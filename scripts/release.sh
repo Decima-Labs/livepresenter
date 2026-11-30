@@ -60,13 +60,13 @@ if [ ! -x "$cache/bin/ffmpeg" ]; then
   [ "$(shasum -a 256 "$source_tarball" | cut -d' ' -f1)" = "$ffmpeg_sha256" ] || { rm -rf "${cache:?}"; fail "FFmpeg's tarball doesn't match its pinned SHA-256; don't build it"; }
   tar -xf "$source_tarball" -C "$work"
   (
-    cd "$work/ffmpeg-$ffmpeg_version"
+    cd "$work/ffmpeg-$ffmpeg_version" &&
     ./configure --prefix="$cache" --disable-autodetect --disable-doc --disable-debug --disable-ffplay \
-      --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-bzlib --enable-iconv \
-      --extra-cflags="-mmacosx-version-min=$minimum_macos" --extra-ldflags="-mmacosx-version-min=$minimum_macos" > "$cache/configure.log"
-    make -j"$(sysctl -n hw.ncpu)" > "$cache/make.log" 2>&1
+      --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-bzlib --enable-iconv --extra-libs=-liconv \
+      --extra-cflags="-mmacosx-version-min=$minimum_macos" --extra-ldflags="-mmacosx-version-min=$minimum_macos" > "$cache/configure.log" &&
+    make -j"$(sysctl -n hw.ncpu)" > "$cache/make.log" 2>&1 &&
     make install > "$cache/install.log" 2>&1
-  )
+  ) || fail "FFmpeg didn't build; the last lines of $cache/make.log say why"
 fi
 "$cache/bin/ffmpeg" -hide_banner -L 2>&1 | grep -q "GNU Lesser General Public License" || fail "the cached FFmpeg isn't LGPL; delete $cache and run again"
 ! "$cache/bin/ffmpeg" -hide_banner -buildconf 2>&1 | grep -qE -- "--enable-(gpl|nonfree)" || fail "the cached FFmpeg was configured with GPL or non-free parts; delete $cache"
