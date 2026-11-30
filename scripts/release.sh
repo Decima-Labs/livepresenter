@@ -68,8 +68,10 @@ if [ ! -x "$cache/bin/ffmpeg" ]; then
     make install > "$cache/install.log" 2>&1
   ) || fail "FFmpeg didn't build; the last lines of $cache/make.log say why"
 fi
-"$cache/bin/ffmpeg" -hide_banner -L 2>&1 | grep -q "GNU Lesser General Public License" || fail "the cached FFmpeg isn't LGPL; delete $cache and run again"
-! "$cache/bin/ffmpeg" -hide_banner -buildconf 2>&1 | grep -qE -- "--enable-(gpl|nonfree)" || fail "the cached FFmpeg was configured with GPL or non-free parts; delete $cache"
+licence="$("$cache/bin/ffmpeg" -hide_banner -L 2>&1 | tr -s ' \n' '  ')"
+buildconf="$("$cache/bin/ffmpeg" -hide_banner -buildconf 2>&1)"
+[[ "$licence" == *"GNU Lesser General Public License"* ]] || fail "the cached FFmpeg isn't LGPL; delete $cache and run again"
+! grep -qE -- "--enable-(gpl|nonfree|version3)" <<<"$buildconf" || fail "the cached FFmpeg was configured with GPL, LGPLv3 or non-free parts; delete $cache"
 
 step "assembling LivePresenter.app"
 app="$work/LivePresenter.app"
