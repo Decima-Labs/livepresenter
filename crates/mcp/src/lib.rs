@@ -1,3 +1,274 @@
 #![forbid(unsafe_code)]
-//! Model Context Protocol server over the engine's API. Its tools are planned in the API design;
-//! it holds no code until that plan lands.
+//! Model Context Protocol server over the engine's API, spoken as newline-delimited JSON-RPC
+//! on standard input and output. Its tools are projections of the API: one per `Command` kind,
+//! plus the reads an assistant needs to see what is live.
+
+use std::io::{self, BufRead, Read, Write};
+
+use base64::Engine as _;
+use livepresenter_api::client::{Client, ClientError};
+use livepresenter_api::{Kind, PRODUCT_NAME, Scope};
+use schemars::generate::SchemaSettings;
+use serde_json::{Map, Value, json};
+
+pub const MAX_MESSAGE_BYTES: u64 = 1 << 20;
+const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const INSTRUCTIONS: &str = "LivePresenter puts words on a church's screens during a live service. \
+Read what is live before changing it, change the screens only when you are asked to, and expect a \
+refusal unless a person in the booth has let AI run the screens.";
+
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    LiveStatus,
+    AiArmStatus,
+    AudienceFrame,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Read(Reading),
+    Command(Kind),
+}
+
+impl Tool {
+    fn all() -> Vec<Self> {
+        [
+            Reading::LiveStatus,
+            Reading::AiArmStatus,
+            Reading::AudienceFrame,
+        ]
+        .into_iter()
+        .map(Self::Read)
+        .chain(Kind::all().into_iter().map(Self::Command))
+        .collect()
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Read(Reading::LiveStatus) => "live_status",
+            Self::Read(Reading::AiArmStatus) => "ai_arm_status",
+            Self::Read(Reading::AudienceFrame) => "audience_frame",
+            Self::Command(kind) => kind.operation().id,
+        }
+    }
+
+    fn describe(self) -> Value {
+        let read = |description: &str| {
+            json!({
+                "name": self.name(),
+                "description": description,
+                "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+                "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            })
+        };
+        match self {
+            Self::Read(Reading::LiveStatus) => read("Read what is on the audience screens now"),
+            Self::Read(Reading::AiArmStatus) => read(
+                "Say whether a person has let AI run the screens, and for how many more seconds",
+            ),
+            Self::Read(Reading::AudienceFrame) => read("See the audience screen as a PNG image"),
+            Self::Command(kind) => {
+                let operation = kind.operation();
+                let mut generator = SchemaSettings::draft2020_12()
+                    .with(|settings| {
+                        settings.inline_subschemas = true;
+                        settings.meta_schema = None;
+                    })
+                    .into_generator();
+                let mut description = operation.summary.to_owned();
+                if operation.scope == Scope::LiveControl {
+                    description.push_str(
+                        ". This changes what the congregation sees, so it works only while a person in the booth has let AI run the screens",
+                    );
+                }
+                json!({
+                    "name": operation.id,
+                    "description": description,
+                    "inputSchema": kind.request_schema(&mut generator).to_value(),
+                    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+                })
+            }
+        }
+    }
+
+    fn by_name(name: &str) -> Option<Self> {
+        Self::all().into_iter().find(|tool| tool.name() == name)
+    }
+}
+
+/// Answers each message on `input` until it ends. A bad message gets a JSON-RPC error and the
+/// server reads on; only an I/O error stops it early.
+///
+/// # Errors
+/// Reading `input` or writing `output` failed.
+pub fn serve(client: &Client, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    loop {
+        let mut line = Vec::new();
+        let read = input
+            .by_ref()
+            .take(MAX_MESSAGE_BYTES + 1)
+            .read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(());
+        }
+        let reply = if line.len() as u64 > MAX_MESSAGE_BYTES && line.last() != Some(&b'\n') {
+            skip_line(&mut input)?;
+            Some(error(
+                &Value::Null,
+                INVALID_REQUEST,
+                "a message is at most 1 MiB",
+            ))
+        } else {
+            answer(client, &line)
+        };
+        if let Some(reply) = reply {
+            serde_json::to_writer(&mut output, &reply)?;
+            output.write_all(b"\n")?;
+            output.flush()?;
+        }
+    }
+}
+
+fn skip_line(input: &mut impl BufRead) -> io::Result<()> {
+    loop {
+        let buffer = input.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok(());
+        }
+        if let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+            input.consume(end + 1);
+            return Ok(());
+        }
+        let all = buffer.len();
+        input.consume(all);
+    }
+}
+
+fn answer(client: &Client, line: &[u8]) -> Option<Value> {
+    if line.trim_ascii().is_empty() {
+        return None;
+    }
+    let Ok(message) = serde_json::from_slice::<Value>(line) else {
+        return Some(error(&Value::Null, PARSE_ERROR, "that line isn't JSON"));
+    };
+    let Some(message) = message.as_object() else {
+        return Some(error(
+            &Value::Null,
+            INVALID_REQUEST,
+            "send one JSON-RPC object a line; batches aren't accepted",
+        ));
+    };
+    let method = message.get("method").and_then(Value::as_str)?;
+    let id = message.get("id")?;
+    if !(id.is_string() || id.is_i64() || id.is_u64()) {
+        return Some(error(
+            &Value::Null,
+            INVALID_REQUEST,
+            "a request id is a string or an integer",
+        ));
+    }
+    let empty = Map::new();
+    let params = match message.get("params") {
+        None => &empty,
+        Some(Value::Object(params)) => params,
+        Some(_) => return Some(error(id, INVALID_PARAMS, "params is an object")),
+    };
+    Some(match method {
+        "initialize" => success(id, initialize(params)),
+        "ping" => success(id, json!({})),
+        "tools/list" => success(
+            id,
+            json!({ "tools": Tool::all().into_iter().map(Tool::describe).collect::<Vec<_>>() }),
+        ),
+        "tools/call" => match call(client, params) {
+            Ok(result) => success(id, result),
+            Err(message) => error(id, INVALID_PARAMS, &message),
+        },
+        _ => error(
+            id,
+            METHOD_NOT_FOUND,
+            "this server answers initialize, ping, tools/list and tools/call",
+        ),
+    })
+}
+
+fn initialize(params: &Map<String, Value>) -> Value {
+    let asked = params.get("protocolVersion").and_then(Value::as_str);
+    let version = PROTOCOL_VERSIONS
+        .into_iter()
+        .find(|version| Some(*version) == asked)
+        .unwrap_or(PROTOCOL_VERSIONS[0]);
+    json!({
+        "protocolVersion": version,
+        "capabilities": { "tools": { "listChanged": false } },
+        "serverInfo": { "name": "livepresenter", "title": PRODUCT_NAME, "version": env!("CARGO_PKG_VERSION") },
+        "instructions": INSTRUCTIONS,
+    })
+}
+
+fn call(client: &Client, params: &Map<String, Value>) -> Result<Value, String> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("tools/call needs the tool's name")?;
+    let tool = Tool::by_name(name).ok_or_else(|| format!("no tool is called {name}"))?;
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => Value::Object(Map::new()),
+        Some(arguments @ Value::Object(_)) => arguments.clone(),
+        Some(_) => return Err("arguments is an object".into()),
+    };
+    Ok(match tool {
+        Tool::Read(reading) => {
+            if arguments.as_object().is_some_and(|given| !given.is_empty()) {
+                return Ok(refused(&format!("{name} takes no arguments")));
+            }
+            match reading {
+                Reading::LiveStatus => as_text(client.state()),
+                Reading::AiArmStatus => as_text(client.ai_arm()),
+                Reading::AudienceFrame => match client.audience_frame() {
+                    Ok(png) => json!({ "content": [{
+                        "type": "image",
+                        "mimeType": "image/png",
+                        "data": base64::engine::general_purpose::STANDARD.encode(png),
+                    }] }),
+                    Err(failure) => refused(&failure.to_string()),
+                },
+            }
+        }
+        Tool::Command(kind) => match kind.parse(arguments) {
+            Ok(command) => as_text(client.send(&command)),
+            Err(failure) => refused(&format!("those aren't {name}'s arguments: {failure}")),
+        },
+    })
+}
+
+fn as_text<T: serde::Serialize>(outcome: Result<T, ClientError>) -> Value {
+    match outcome {
+        Ok(value) => match serde_json::to_string(&value) {
+            Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
+            Err(failure) => refused(&failure.to_string()),
+        },
+        Err(failure) => refused(&failure.to_string()),
+    }
+}
+
+fn refused(text: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }], "isError": true })
+}
+
+fn success(id: &Value, result: Value) -> Value {
+    let mut reply = Map::new();
+    reply.insert("jsonrpc".into(), "2.0".into());
+    reply.insert("id".into(), id.clone());
+    reply.insert("result".into(), result);
+    Value::Object(reply)
+}
+
+fn error(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}

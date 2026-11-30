@@ -2500,6 +2500,7 @@ dependencies = [
  "anyhow",
  "clap",
  "livepresenter-api",
+ "livepresenter-mcp",
  "serde_json",
 ]
 
@@ -2534,7 +2535,11 @@ dependencies = [
 name = "livepresenter-mcp"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "livepresenter-api",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
