@@ -166,6 +166,13 @@ pub struct TokenList {
     pub tokens: Vec<TokenInfo>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Me {
+    pub id: String,
+    pub grant: Grant,
+}
+
 pub const AI_ARM_MAX_SECONDS: u32 = 4 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
