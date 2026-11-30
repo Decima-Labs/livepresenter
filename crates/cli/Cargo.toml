@@ -7,9 +7,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+default-run = "livepresenter"
 
 [[bin]]
 name = "livepresenter"
+path = "src/main.rs"
+
+[[bin]]
+name = "lp"
 path = "src/main.rs"
 
 [dependencies]

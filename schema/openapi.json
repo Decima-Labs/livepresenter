@@ -551,7 +551,8 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Run any command; each one needs the scope its own route names"
+        "summary": "Run any command; each one needs the scope its own route names",
+        "x-cli": "run"
       }
     },
     "/v1/health": {
@@ -580,7 +581,8 @@
           }
         },
         "security": [],
-        "summary": "Say whether the engine is up; needs no token"
+        "summary": "Say whether the engine is up; needs no token",
+        "x-cli": "health"
       }
     },
     "/v1/live": {

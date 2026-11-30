@@ -25,7 +25,7 @@ Open an [issue](https://github.com/Decima-Labs/livepresenter/issues) to report a
 | --- | --- |
 | `crates/engine` | `livepresenterd`: draws the audience screens and serves the local API |
 | `crates/app` | The operator's app |
-| `crates/cli` | `livepresenter`: drives the engine from a terminal |
+| `crates/cli` | `livepresenter` (or `lp`): drives the engine from a terminal |
 | `crates/api` | The one schema for commands and state that everything shares |
 | `crates/mcp` | An MCP server over the same API (to come) |
 | `crates/decklink-sys` | DeckLink output (to come); the only crate allowed `unsafe` code |

@@ -43,6 +43,7 @@ pub fn document() -> Value {
             "operationId": "health",
             "summary": "Say whether the engine is up; needs no token",
             "security": [],
+            "x-cli": "health",
             "responses": ok("The engine is up", "application/json", health.to_value()),
         }}),
     );
@@ -61,6 +62,7 @@ pub fn document() -> Value {
         json!({ "post": {
             "operationId": "command",
             "summary": "Run any command; each one needs the scope its own route names",
+            "x-cli": "run",
             "requestBody": { "required": true, "content": { "application/json": { "schema": command } } },
             "responses": state_ok,
         }}),

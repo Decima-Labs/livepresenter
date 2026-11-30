@@ -87,11 +87,13 @@ fi
 if touches '^crates/(api|cli)/|^schema/'; then
   schema_now() { cargo run -q --locked -p livepresenter-cli -- openapi | diff -u schema/openapi.json - >&2 || { echo "pre-pr: schema/openapi.json is stale; regenerate it with: cargo run -q -p livepresenter-cli -- openapi > schema/openapi.json" >&2; return 1; }; }
   cli_leaves() {
-    local leaf words missing=""
+    local leaf words unnamed missing=""
     while IFS= read -r leaf; do
       read -ra words <<<"$leaf"
       target/debug/livepresenter "${words[@]}" --help > /dev/null 2>&1 || missing="$missing '$leaf'"
     done < <(python3 -I -c 'import json, sys; print("\n".join(op["x-cli"] for item in json.load(open(sys.argv[1]))["paths"].values() for op in item.values() if "x-cli" in op))' schema/openapi.json)
+    unnamed="$(python3 -I -c 'import json, sys; print(" ".join(m.upper() + " " + p for p, item in json.load(open(sys.argv[1]))["paths"].items() for m, op in item.items() if not op.get("x-cli")))' schema/openapi.json)"
+    [ -z "$unnamed" ] || { echo "pre-pr: these operations have no CLI leaf: $unnamed; give each an \"x-cli\" in crates/api/src/openapi.rs and its subcommand in crates/cli/src/main.rs" >&2; return 1; }
     [ -z "$missing" ] || { echo "pre-pr: schema/openapi.json names CLI leaves the livepresenter binary lacks:$missing; add each as a subcommand in crates/cli/src/main.rs" >&2; return 1; }
   }
   step "schema drift" schema_now
