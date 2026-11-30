@@ -1,5 +1,5 @@
 [package]
-name = "decklink-sys"
+name = "livepresenter-decklink-sys"
 description = "Bindings to the Blackmagic DeckLink SDK, loaded at run time. The only crate allowed `unsafe`."
 version.workspace = true
 edition.workspace = true

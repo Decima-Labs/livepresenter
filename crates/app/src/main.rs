@@ -11,7 +11,7 @@ fn main() -> Result<(), tauri::Error> {
     let context = tauri::generate_context!();
     tauri::Builder::default()
         .setup(|app| {
-            let title = format!("{} · Operator", api::PRODUCT_NAME);
+            let title = format!("{} · Operator", livepresenter_api::PRODUCT_NAME);
             if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
                 window.set_title(&title)?;
             }

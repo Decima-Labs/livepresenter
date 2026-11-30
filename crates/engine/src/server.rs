@@ -5,7 +5,6 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use api::{Command, ErrorBody, Health, State, routes};
 use axum::Json;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
@@ -13,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use livepresenter_api::{Command, ErrorBody, Health, State, routes};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
@@ -113,7 +113,7 @@ async fn serve(
         tracing::error!("the renderer never became ready; the API stays closed");
         return;
     }
-    let engine = api::EngineFile {
+    let engine = livepresenter_api::EngineFile {
         port,
         pid: std::process::id(),
     };
@@ -214,8 +214,8 @@ fn error(status: StatusCode, message: &str) -> Response {
 
 async fn health() -> Json<Health> {
     Json(Health {
-        product: api::PRODUCT_NAME.to_owned(),
-        api_version: api::API_VERSION,
+        product: livepresenter_api::PRODUCT_NAME.to_owned(),
+        api_version: livepresenter_api::API_VERSION,
     })
 }
 

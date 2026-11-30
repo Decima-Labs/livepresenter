@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use api::{Command, Live, State};
+use livepresenter_api::{Command, Live, State};
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -49,7 +49,7 @@ impl App {
 
     fn open_screen(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let attributes = Window::default_attributes()
-            .with_title(format!("{} · Audience", api::PRODUCT_NAME))
+            .with_title(format!("{} · Audience", livepresenter_api::PRODUCT_NAME))
             .with_inner_size(LogicalSize::new(1280.0, 720.0));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let renderer = pollster::block_on(Renderer::new(Arc::clone(&window), &self.state.live))?;

@@ -10,7 +10,6 @@ import tomllib
 
 ROOT = pathlib.Path.cwd()
 UNSAFE_CRATE = "decklink-sys"
-NAME_FILES = {"Cargo.toml", "crates/api/src/lib.rs", "README.md", "NOTICE", "schema/api.schema.json", "crates/app/tauri.conf.json"}
 AGENT_FILES = {"CLAUDE.md", "AGENTS.md", "GEMINI.md"}
 HOSTED_RUNNERS = re.compile(
     r"^(ubuntu-(latest|2[2-9]\.04)(-arm)?|macos-(latest|1[4-9]|2\d)(-large|-xlarge)?|windows-(latest|20\d\d)(-arm)?)$"
@@ -28,27 +27,6 @@ def tracked() -> list[pathlib.Path]:
 
 def rel(path: pathlib.Path) -> str:
     return path.relative_to(ROOT).as_posix()
-
-
-def product_name(files: list[pathlib.Path], problems: list[str]) -> None:
-    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())
-    product = workspace["workspace"]["metadata"]["product"]
-    name, slug = product["name"], product["slug"]
-    constant = re.search(r'pub const PRODUCT_NAME: &str = "([^"]*)";', (ROOT / "crates/api/src/lib.rs").read_text())
-    if not constant or constant.group(1) != name:
-        problems.append(f"crates/api/src/lib.rs: PRODUCT_NAME must equal [workspace.metadata.product] name \"{name}\"; "
-                        "rename with scripts/rename.sh, which changes both")
-    pattern = re.compile(re.escape(slug), re.IGNORECASE)
-    for path in files:
-        if rel(path) in NAME_FILES or path.suffix in {".png", ".ico", ".icns"}:
-            continue
-        try:
-            text = path.read_text()
-        except UnicodeDecodeError:
-            continue
-        if pattern.search(text) or pattern.search(rel(path)):
-            problems.append(f"{rel(path)}: names the product directly; use api::PRODUCT_NAME in code, "
-                            "or \"the app\" in prose, so scripts/rename.sh stays a one-step rename")
 
 
 def unsafe_code(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -122,7 +100,7 @@ def executables(files: list[pathlib.Path], problems: list[str]) -> None:
 def main() -> int:
     files = tracked()
     problems: list[str] = []
-    for check in (product_name, unsafe_code, no_agent_files, no_tests, workflows, executables):
+    for check in (unsafe_code, no_agent_files, no_tests, workflows, executables):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)

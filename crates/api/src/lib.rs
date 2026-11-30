@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema, schema_for};
 use serde::{Deserialize, Serialize};
 
-pub const PRODUCT_NAME: &str = "OpenPresenter";
+pub const PRODUCT_NAME: &str = "LivePresenter";
 pub const API_VERSION: u32 = 1;
 
 pub mod routes {

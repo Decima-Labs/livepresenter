@@ -10,17 +10,17 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
-bin="$(cd "$bin" && pwd)" || { echo "text-slide: no build at $bin; run cargo build -p engine -p cli first" >&2; exit 2; }
-engine="$bin/presenterd"
-cli="$bin/presenter"
+bin="$(cd "$bin" && pwd)" || { echo "text-slide: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
-  [ -x "$binary" ] || { echo "text-slide: $binary is missing; run cargo build -p engine -p cli first" >&2; exit 2; }
+  [ -x "$binary" ] || { echo "text-slide: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
 
 evidence="$root/evidence/text-slide/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
 home="$(mktemp -d "${TMPDIR:-/tmp}/text-slide-home.XXXXXX")"
-unset PRESENTER_HOME
+unset LIVEPRESENTER_HOME
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
@@ -67,7 +67,7 @@ if [ "$(echo $perms)" = "700 600 600" ]; then ok "home is 700 and its token and 
 
 words="It's well — with my soul
 Ünïcødé line two"
-if "$cli" --home "$home" show "$words" > "$evidence/show.json" 2>>"$log"; then ok "presenter show"; else fail "presenter show exited non-zero"; fi
+if "$cli" --home "$home" show "$words" > "$evidence/show.json" 2>>"$log"; then ok "livepresenter show"; else fail "livepresenter show exited non-zero"; fi
 "$cli" --home "$home" state > "$evidence/state.json" 2>>"$log"
 if python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if s["live"]=={"type":"text","text":sys.argv[2]} else 1)' "$evidence/state.json" "$words"; then
   ok "state read back holds the exact words"

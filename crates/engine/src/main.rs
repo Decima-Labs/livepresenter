@@ -14,12 +14,12 @@ use winit::event_loop::EventLoop;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "presenterd",
+    name = "livepresenterd",
     version,
     about = "Run the engine: render the screens and serve the API"
 )]
 struct Args {
-    #[arg(long, env = "PRESENTER_HOME")]
+    #[arg(long, env = "LIVEPRESENTER_HOME")]
     home: Option<PathBuf>,
     #[arg(long, default_value_t = 0)]
     port: u16,
@@ -38,10 +38,11 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let home_dir = match args.home {
         Some(dir) => dir,
-        None => api::home::default_dir().context("no data folder on this system; pass --home")?,
+        None => livepresenter_api::home::default_dir()
+            .context("no data folder on this system; pass --home")?,
     };
     let home = home::Home::open(home_dir)?;
-    tracing::info!(home = %home.dir().display(), product = api::PRODUCT_NAME, "engine starting");
+    tracing::info!(home = %home.dir().display(), product = livepresenter_api::PRODUCT_NAME, "engine starting");
 
     let event_loop = EventLoop::<app::UserEvent>::with_user_event()
         .build()

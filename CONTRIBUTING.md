@@ -26,7 +26,6 @@ scripts/setup.sh        # turns on the commit and push hooks
 `scripts/check/repo_rules.py` runs on every commit and in CI. It refuses:
 
 - `unsafe` code outside `crates/decklink-sys`. Every other crate root starts with `#![forbid(unsafe_code)]` and sets `[lints] workspace = true`.
-- The product name anywhere except `Cargo.toml`, `crates/api/src/lib.rs`, `crates/app/tauri.conf.json`, `README.md`, `NOTICE` and the generated schema. Use `api::PRODUCT_NAME` in code.
 - Unit tests and `tests/` folders. Behaviour is proven by verification loops (below).
 - `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`. How-to belongs here, enforced by a check.
 - Workflows that use an action not pinned to a full commit SHA, use `pull_request_target`, lack a top-level `permissions:` block, or run on anything except a GitHub-hosted runner.
@@ -66,7 +65,7 @@ Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on
 When you change the API in `crates/api`, regenerate the schema:
 
 ```sh
-cargo run -q -p cli -- schema > schema/api.schema.json
+cargo run -q -p livepresenter-cli -- schema > schema/api.schema.json
 ```
 
 ## Land it
@@ -84,16 +83,6 @@ gh pr merge --merge --match-head-commit <sha>
 ```
 
 A red `main` gets the merge that broke it reverted at once. Re-run the failing job once first so a flake reverts nothing.
-
-## Rename the product
-
-The name lives in `[workspace.metadata.product]` in `Cargo.toml` and in `api::PRODUCT_NAME`.
-
-```sh
-scripts/rename.sh "New Name" new-slug
-```
-
-The script rewrites the name in every file allowed to hold it. It then regenerates the schema and re-runs the repo rules, which fail if any other file names the product.
 
 ## Dependencies
 

@@ -30,7 +30,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace
       - name: schema drift
-        run: cargo run -q --locked -p cli -- schema | diff -u schema/api.schema.json -
+        run: cargo run -q --locked -p livepresenter-cli -- schema | diff -u schema/api.schema.json -
 
   rules-loop:
     runs-on: ubuntu-24.04
@@ -62,7 +62,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --locked -p engine -p cli -p app
+      - run: cargo build --locked -p livepresenter-engine -p livepresenter-cli -p livepresenter-app
       - run: scripts/verify/text-slide.sh
       - if: always()
         run: scripts/verify/app-window.sh

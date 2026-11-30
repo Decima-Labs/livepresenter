@@ -23,7 +23,7 @@
       "response": "State"
     }
   },
-  "title": "OpenPresenter API",
+  "title": "LivePresenter API",
   "types": {
     "Command": {
       "$defs": {

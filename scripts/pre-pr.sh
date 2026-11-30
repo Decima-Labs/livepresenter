@@ -73,7 +73,7 @@ if touches '^\.github/'; then
   step "zizmor" zizmor --offline --min-severity low .github/workflows
 fi
 if touches '^crates/api/|^schema/'; then
-  schema_now() { cargo run -q --locked -p cli -- schema | diff -u schema/api.schema.json - >&2 || { echo "pre-pr: schema/api.schema.json is stale; regenerate it with: cargo run -q -p cli -- schema > schema/api.schema.json" >&2; return 1; }; }
+  schema_now() { cargo run -q --locked -p livepresenter-cli -- schema | diff -u schema/api.schema.json - >&2 || { echo "pre-pr: schema/api.schema.json is stale; regenerate it with: cargo run -q -p livepresenter-cli -- schema > schema/api.schema.json" >&2; return 1; }; }
   step "schema drift" schema_now
 fi
 
@@ -83,8 +83,8 @@ while IFS=$'\t' read -r pattern loop; do
   if touches "$pattern" && [[ ! " ${loops[*]-} " == *" $loop "* ]]; then loops+=("$loop"); fi
 done < scripts/verify/map.tsv
 binaries=()
-[[ " ${loops[*]-} " == *" text-slide.sh "* ]] && binaries+=(-p engine -p cli)
-[[ " ${loops[*]-} " == *" app-window.sh "* ]] && binaries+=(-p app)
+[[ " ${loops[*]-} " == *" text-slide.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
+[[ " ${loops[*]-} " == *" app-window.sh "* ]] && binaries+=(-p livepresenter-app)
 if [ "${#binaries[@]}" -gt 0 ]; then
   step "build the loops' binaries" cargo build --locked "${binaries[@]}"
 fi

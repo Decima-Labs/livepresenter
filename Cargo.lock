@@ -159,27 +159,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "api"
-version = "0.1.0"
-dependencies = [
- "dirs 6.0.0",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "ureq",
-]
-
-[[package]]
-name = "app"
-version = "0.1.0"
-dependencies = [
- "api",
- "tauri",
- "tauri-build",
-]
-
-[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -655,16 +634,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
-name = "cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "api",
- "clap",
- "serde_json",
-]
-
-[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -963,10 +932,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "decklink-sys"
-version = "0.1.0"
-
-[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1183,27 +1148,6 @@ name = "embed_plist"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
-
-[[package]]
-name = "engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "api",
- "axum",
- "clap",
- "getrandom 0.3.4",
- "glyphon",
- "png",
- "pollster",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "wgpu",
- "winit",
-]
 
 [[package]]
 name = "equivalent"
@@ -2528,6 +2472,69 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
+name = "livepresenter-api"
+version = "0.1.0"
+dependencies = [
+ "dirs 6.0.0",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
+name = "livepresenter-app"
+version = "0.1.0"
+dependencies = [
+ "livepresenter-api",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
+name = "livepresenter-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "livepresenter-api",
+ "serde_json",
+]
+
+[[package]]
+name = "livepresenter-decklink-sys"
+version = "0.1.0"
+
+[[package]]
+name = "livepresenter-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "getrandom 0.3.4",
+ "glyphon",
+ "livepresenter-api",
+ "png",
+ "pollster",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "livepresenter-mcp"
+version = "0.1.0"
+dependencies = [
+ "livepresenter-api",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2573,13 +2580,6 @@ name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
-
-[[package]]
-name = "mcp"
-version = "0.1.0"
-dependencies = [
- "api",
-]
 
 [[package]]
 name = "memchr"

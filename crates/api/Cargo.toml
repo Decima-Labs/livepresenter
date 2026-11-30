@@ -1,5 +1,5 @@
 [package]
-name = "api"
+name = "livepresenter-api"
 description = "The one schema every client and the engine share: commands, state and routes."
 version.workspace = true
 edition.workspace = true

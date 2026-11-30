@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
-use api::Live;
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
+use livepresenter_api::Live;
 use winit::window::Window;
 
 const CANVAS_WIDTH: u32 = 1920;

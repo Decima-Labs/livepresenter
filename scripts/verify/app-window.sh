@@ -10,8 +10,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
-app="$(cd "$bin" 2>/dev/null && pwd)/presenter-app"
-[ -x "$app" ] || { echo "app-window: $app is missing; run cargo build -p app first" >&2; exit 2; }
+app="$(cd "$bin" 2>/dev/null && pwd)/livepresenter-app"
+[ -x "$app" ] || { echo "app-window: $app is missing; run cargo build -p livepresenter-app first" >&2; exit 2; }
 evidence="$root/evidence/app-window/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
 log="$evidence/steps.log"

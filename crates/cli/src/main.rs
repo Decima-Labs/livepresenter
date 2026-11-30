@@ -4,18 +4,18 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use api::client::Client;
-use api::{Command, SlideText};
 use clap::{Parser, Subcommand};
+use livepresenter_api::client::Client;
+use livepresenter_api::{Command, SlideText};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "presenter",
+    name = "livepresenter",
     version,
     about = "Drive a running engine from the command line"
 )]
 struct Cli {
-    #[arg(long, global = true, env = "PRESENTER_HOME")]
+    #[arg(long, global = true, env = "LIVEPRESENTER_HOME")]
     home: Option<PathBuf>,
     #[command(subcommand)]
     action: Action,
@@ -39,7 +39,7 @@ enum Action {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let printed = match cli.action {
-        Action::Schema => serde_json::to_string_pretty(&api::schema_document())?,
+        Action::Schema => serde_json::to_string_pretty(&livepresenter_api::schema_document())?,
         action => run(action, &client(cli.home)?)?,
     };
     writeln!(std::io::stdout().lock(), "{printed}")?;
@@ -49,7 +49,8 @@ fn main() -> Result<()> {
 fn client(home: Option<PathBuf>) -> Result<Client> {
     let home = match home {
         Some(home) => home,
-        None => api::home::default_dir().context("no data folder on this system; pass --home")?,
+        None => livepresenter_api::home::default_dir()
+            .context("no data folder on this system; pass --home")?,
     };
     Ok(Client::from_home(&home)?)
 }
@@ -68,6 +69,6 @@ fn run(action: Action, client: &Client) -> Result<String> {
             std::fs::write(&out, &png).with_context(|| format!("writing {}", out.display()))?;
             serde_json::to_string(&serde_json::json!({ "path": out, "bytes": png.len() }))?
         }
-        Action::Schema => serde_json::to_string_pretty(&api::schema_document())?,
+        Action::Schema => serde_json::to_string_pretty(&livepresenter_api::schema_document())?,
     })
 }

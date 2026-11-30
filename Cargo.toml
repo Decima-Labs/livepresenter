@@ -7,15 +7,11 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 license = "Apache-2.0"
-repository = "https://github.com/Decima-Labs/openpresenter"
+repository = "https://github.com/Decima-Labs/livepresenter"
 publish = false
 
-[workspace.metadata.product]
-name = "OpenPresenter"
-slug = "openpresenter"
-
 [workspace.dependencies]
-api = { path = "crates/api" }
+livepresenter-api = { path = "crates/api" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
 clap = { version = "4", features = ["derive", "env"] }

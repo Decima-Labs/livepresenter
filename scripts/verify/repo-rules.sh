@@ -46,7 +46,6 @@ plant() {
   git -C "$scratch" clean -qfd
 }
 
-slug="$(python3 -I -c 'import tomllib; print(tomllib.load(open("'"$scratch"'/Cargo.toml","rb"))["workspace"]["metadata"]["product"]["slug"])')"
 token="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 36)"
 
 plant "unpinned action" "pin actions/checkout@v4" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4'
@@ -54,7 +53,6 @@ plant "self-hosted runner" "isn't a GitHub-hosted runner" ".github/workflows/pla
 plant "pull_request_target" "pull_request_target runs fork code" ".github/workflows/planted.yml" $'name: planted\non:\n  pull_request_target:\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
 plant "workflow without permissions" "add a top-level" ".github/workflows/planted.yml" $'name: planted\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
 plant "unsafe in engine" "unsafe code outside" "crates/engine/src/render.rs" 'fn planted() { unsafe { std::hint::unreachable_unchecked() } }'
-plant "product name outside the allowlist" "names the product directly" "crates/engine/src/app.rs" "const PLANTED: &str = \"$slug\";"
 plant "unit test" "no unit tests" "crates/api/src/lib.rs" $'#[test]\nfn planted() {}'
 plant "agent instructions file" "no agent instruction files" "CLAUDE.md" "planted"
 plant "secret" "gitleaks found a secret" "crates/cli/src/planted.txt" "github_token = \"$token\""

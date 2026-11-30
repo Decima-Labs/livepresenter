@@ -16,9 +16,12 @@ pub struct Home {
 impl Home {
     pub fn open(dir: PathBuf) -> Result<Self> {
         create_private_dir(&dir)?;
-        refuse_if_running(&dir.join(api::home::ENGINE_FILE))?;
+        refuse_if_running(&dir.join(livepresenter_api::home::ENGINE_FILE))?;
         let token = new_token()?;
-        write_private(&dir.join(api::home::TOKEN_FILE), token.as_bytes())?;
+        write_private(
+            &dir.join(livepresenter_api::home::TOKEN_FILE),
+            token.as_bytes(),
+        )?;
         Ok(Self { dir, token })
     }
 
@@ -31,7 +34,7 @@ impl Home {
     }
 
     pub fn engine_file(&self) -> PathBuf {
-        self.dir.join(api::home::ENGINE_FILE)
+        self.dir.join(livepresenter_api::home::ENGINE_FILE)
     }
 
     pub fn remove_engine_file(&self) {
@@ -75,7 +78,7 @@ fn refuse_if_running(engine_file: &Path) -> Result<()> {
     let Ok(text) = fs::read_to_string(engine_file) else {
         return Ok(());
     };
-    let Ok(engine) = serde_json::from_str::<api::EngineFile>(&text) else {
+    let Ok(engine) = serde_json::from_str::<livepresenter_api::EngineFile>(&text) else {
         return Ok(());
     };
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, engine.port));
