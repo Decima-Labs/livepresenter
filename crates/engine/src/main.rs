@@ -1,0 +1,65 @@
+#![forbid(unsafe_code)]
+
+mod app;
+mod home;
+mod render;
+mod server;
+
+use std::io::IsTerminal;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use winit::event_loop::EventLoop;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "presenterd",
+    version,
+    about = "Run the engine: render the screens and serve the API"
+)]
+struct Args {
+    #[arg(long, env = "PRESENTER_HOME")]
+    home: Option<PathBuf>,
+    #[arg(long, default_value_t = 0)]
+    port: u16,
+}
+
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")
+            }),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::stderr().is_terminal())
+        .init();
+    let args = Args::parse();
+    let home_dir = match args.home {
+        Some(dir) => dir,
+        None => api::home::default_dir().context("no data folder on this system; pass --home")?,
+    };
+    let home = home::Home::open(home_dir)?;
+    tracing::info!(home = %home.dir().display(), product = api::PRODUCT_NAME, "engine starting");
+
+    let event_loop = EventLoop::<app::UserEvent>::with_user_event()
+        .build()
+        .context("creating the window event loop")?;
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let server = server::spawn(
+        server::Config {
+            port: args.port,
+            token: home.token().to_owned(),
+            engine_file: home.engine_file(),
+        },
+        event_loop.create_proxy(),
+        ready_rx,
+    )?;
+    let mut app = app::App::new(ready_tx);
+    let run = event_loop.run_app(&mut app);
+    server.stop();
+    home.remove_engine_file();
+    run.context("running the window event loop")?;
+    app.into_result()
+}

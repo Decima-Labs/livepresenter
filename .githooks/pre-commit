@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+command -v gitleaks >/dev/null || { echo "pre-commit: install gitleaks (brew install gitleaks) so staged changes are scanned for secrets" >&2; exit 1; }
+gitleaks git --staged --redact --no-banner --config .gitleaks.toml . || {
+  echo "pre-commit: gitleaks found a secret in the staged changes; remove it, rotate it if it was real, and keep it in the environment" >&2
+  exit 1
+}
+python3 -I scripts/check/repo_rules.py

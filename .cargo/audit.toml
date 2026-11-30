@@ -1,0 +1,6 @@
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0192", # ttf-parser unmaintained: only reached through glyphon/cosmic-text, no maintained replacement yet
+    "RUSTSEC-2026-0253", # lru 0.16 unsound: glyphon pins ^0.16; drop when glyphon takes lru >=0.18.2
+    "RUSTSEC-2026-0543", # chrono unmaintained: locked through serde_with's optional chrono feature, which nothing enables, so it is never compiled
+]
