@@ -11,6 +11,10 @@ pub enum ClientError {
         "no engine is running for {home}: {file} is missing; start the engine with --home {home}"
     )]
     NotRunning { home: PathBuf, file: PathBuf },
+    #[error(
+        "no engine is running for {home}: {file} was left by an engine that stopped; start the engine with --home {home}"
+    )]
+    Stale { home: PathBuf, file: PathBuf },
     #[error("couldn't read {path}: {source}")]
     Read {
         path: PathBuf,
@@ -48,6 +52,12 @@ impl Client {
         let engine_path = home_dir.join(home::ENGINE_FILE);
         if !engine_path.is_file() {
             return Err(ClientError::NotRunning {
+                home: home_dir.to_path_buf(),
+                file: engine_path,
+            });
+        }
+        if !engine_holds_lock(home_dir)? {
+            return Err(ClientError::Stale {
                 home: home_dir.to_path_buf(),
                 file: engine_path,
             });
@@ -114,6 +124,20 @@ impl Client {
             .with_config()
             .limit(FRAME_LIMIT_BYTES)
             .read_to_vec()?)
+    }
+}
+
+fn engine_holds_lock(home_dir: &Path) -> Result<bool, ClientError> {
+    let path = home_dir.join(home::LOCK_FILE);
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(ClientError::Read { path, source }),
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(source)) => Err(ClientError::Read { path, source }),
     }
 }
 

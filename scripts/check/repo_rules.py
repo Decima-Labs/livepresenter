@@ -41,13 +41,15 @@ def unsafe_code(files: list[pathlib.Path], problems: list[str]) -> None:
                 problems.append(f"{rel(root)}: its first line must be {want}; only {UNSAFE_CRATE} may hold unsafe code")
         if crate != UNSAFE_CRATE and data.get("lints", {}).get("workspace") is not True:
             problems.append(f"{rel(manifest)}: add `[lints] workspace = true` so the workspace's forbid(unsafe_code) and clippy rules apply")
-    unsafe_use = re.compile(r"\bunsafe\s*(\{|fn\b|impl\b|trait\b|extern\b)|allow\(\s*unsafe_code")
+    gap = r"(?:\s|/\*.*?\*/|//[^\n]*\n)*"
+    unsafe_use = re.compile(rf"\bunsafe\b{gap}(\{{|fn\b|impl\b|trait\b|extern\b)|allow{gap}\({gap}unsafe_code", re.DOTALL)
     for path in files:
         if path.suffix != ".rs" or rel(path).startswith(f"crates/{UNSAFE_CRATE}/"):
             continue
-        for number, line in enumerate(path.read_text().splitlines(), 1):
-            if unsafe_use.search(line):
-                problems.append(f"{rel(path)}:{number}: unsafe code outside crates/{UNSAFE_CRATE}; move the FFI there behind a safe API")
+        text = path.read_text()
+        for found in unsafe_use.finditer(text):
+            number = text.count("\n", 0, found.start()) + 1
+            problems.append(f"{rel(path)}:{number}: unsafe code outside crates/{UNSAFE_CRATE}; move the FFI there behind a safe API")
 
 
 def no_agent_files(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -73,21 +75,29 @@ def workflows(files: list[pathlib.Path], problems: list[str]) -> None:
         if not rel(path).startswith(".github/workflows/") or path.suffix not in {".yml", ".yaml"}:
             continue
         text = path.read_text()
-        if not re.search(r"^permissions:", text, re.MULTILINE):
-            problems.append(f"{rel(path)}: add a top-level `permissions: {{}}` (or `contents: read`) and grant more per job")
+        name = rel(path)
+        if not re.search(r"^permissions:\s*\{\}\s*(#.*)?$", text, re.MULTILINE):
+            problems.append(f"{name}: start with a top-level `permissions: {{}}` and grant each job only the scopes it needs")
         if re.search(r"^\s*pull_request_target\s*:|on:\s*\[?[^\n]*pull_request_target", text, re.MULTILINE):
-            problems.append(f"{rel(path)}: pull_request_target runs fork code with a write token; use pull_request")
+            problems.append(f"{name}: pull_request_target runs fork code with a write token; use pull_request")
         for number, line in enumerate(text.splitlines(), 1):
-            uses = re.match(r"^\s*-?\s*uses:\s*([^\s#]+)", line)
-            if uses and not uses.group(1).startswith("./") and not PINNED.match(uses.group(1)):
-                problems.append(f"{rel(path)}:{number}: pin {uses.group(1)} to a full 40-character commit SHA, with the tag in a comment")
-            runs_on = re.match(r"^\s*runs-on:\s*(.+?)\s*(#.*)?$", line)
+            code = re.sub(r"\s#.*$", "", line)
+            if re.search(r"\bpermissions\s*:\s*['\"]?(write-all|read-all)\b", code):
+                problems.append(f"{name}:{number}: name each permission scope instead of {code.split(':', 1)[1].strip()}")
+            uses = re.match(r"^\s*(-\s+)?uses:\s+(['\"]?)([^\s'\"#]+)\2\s*$", code)
+            if uses:
+                if not uses.group(3).startswith("./") and not PINNED.match(uses.group(3)):
+                    problems.append(f"{name}:{number}: pin {uses.group(3)} to a full 40-character commit SHA, with the tag in a comment")
+            elif re.search(r"\buses\s*:", code):
+                problems.append(f"{name}:{number}: write `uses: owner/action@<sha>` on a line of its own so the pin check can read it")
+            runs_on = re.match(r"^\s*runs-on:\s+(['\"]?)([\w.-]+)\1\s*$", code)
             if runs_on:
-                labels = [l.strip(" '\"") for l in runs_on.group(1).strip("[]").split(",")]
-                for label in labels:
-                    if not HOSTED_RUNNERS.match(label):
-                        problems.append(f"{rel(path)}:{number}: runs-on {label} isn't a GitHub-hosted runner; a public repo runs "
-                                        "only on GitHub-hosted runners, never self-hosted ones")
+                if not HOSTED_RUNNERS.match(runs_on.group(2)):
+                    problems.append(f"{name}:{number}: runs-on {runs_on.group(2)} isn't a GitHub-hosted runner; a public repo runs "
+                                    "only on GitHub-hosted runners, never self-hosted ones")
+            elif re.search(r"\bruns-on\s*:", code):
+                problems.append(f"{name}:{number}: write `runs-on: <one GitHub-hosted label>` on a line of its own, with no list, "
+                                "map or expression, so the runner check can read it")
 
 
 def executables(files: list[pathlib.Path], problems: list[str]) -> None:

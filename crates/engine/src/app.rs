@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::Result;
 use livepresenter_api::{Command, Live, State};
@@ -13,10 +14,34 @@ use crate::render::Renderer;
 
 #[derive(Debug)]
 pub enum UserEvent {
-    Command(Command, oneshot::Sender<State>),
+    Command(Command, Ticket, oneshot::Sender<State>),
     State(oneshot::Sender<State>),
     Frame(oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
+    Fail(anyhow::Error),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Ticket(Arc<AtomicU8>);
+
+const WAITING: u8 = 0;
+const TAKEN: u8 = 1;
+const ABANDONED: u8 = 2;
+
+impl Ticket {
+    pub fn take(&self) -> bool {
+        self.settle(TAKEN)
+    }
+
+    pub fn abandon(&self) -> bool {
+        self.settle(ABANDONED)
+    }
+
+    fn settle(&self, to: u8) -> bool {
+        self.0
+            .compare_exchange(WAITING, to, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
 }
 
 #[derive(Debug)]
@@ -60,7 +85,7 @@ impl App {
     fn apply(&mut self, command: Command) {
         self.state.live = match command {
             Command::ShowText { text } => Live::Text { text },
-            Command::Clear => Live::Nothing,
+            Command::Clear {} => Live::Nothing,
         };
         if let Some(screen) = &mut self.screen {
             screen.renderer.set_live(&self.state.live);
@@ -107,9 +132,13 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Command(command, reply) => {
-                self.apply(command);
-                let _ = reply.send(self.state.clone());
+            UserEvent::Command(command, ticket, reply) => {
+                if ticket.take() {
+                    self.apply(command);
+                    let _ = reply.send(self.state.clone());
+                } else {
+                    tracing::warn!("skipped a command its caller had already given up on");
+                }
             }
             UserEvent::State(reply) => {
                 let _ = reply.send(self.state.clone());
@@ -122,6 +151,10 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.send(frame);
             }
             UserEvent::Shutdown => event_loop.exit(),
+            UserEvent::Fail(error) => {
+                self.failure = Some(error);
+                event_loop.exit();
+            }
         }
     }
 }

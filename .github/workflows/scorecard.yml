@@ -8,6 +8,7 @@ on:
 permissions: {}
 jobs:
   analysis:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

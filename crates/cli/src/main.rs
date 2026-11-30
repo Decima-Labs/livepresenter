@@ -61,7 +61,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
             let text = SlideText::try_from(text)?;
             serde_json::to_string(&client.send(&Command::ShowText { text })?)?
         }
-        Action::Clear => serde_json::to_string(&client.send(&Command::Clear)?)?,
+        Action::Clear => serde_json::to_string(&client.send(&Command::Clear {})?)?,
         Action::State => serde_json::to_string(&client.state()?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
         Action::Frame { out } => {

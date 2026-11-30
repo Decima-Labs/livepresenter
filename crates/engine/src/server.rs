@@ -16,7 +16,7 @@ use livepresenter_api::{Command, ErrorBody, Health, State, routes};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
-use crate::app::UserEvent;
+use crate::app::{Ticket, UserEvent};
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -106,13 +106,23 @@ async fn serve(
     engine_file: PathBuf,
     port: u16,
     ready: oneshot::Receiver<()>,
-    shutdown: oneshot::Receiver<()>,
+    mut shutdown: oneshot::Receiver<()>,
     proxy: EventLoopProxy<UserEvent>,
 ) {
-    if ready.await.is_err() {
-        tracing::error!("the renderer never became ready; the API stays closed");
-        return;
+    tokio::select! {
+        became_ready = ready => if became_ready.is_err() {
+            tracing::error!("the renderer never became ready; the API stays closed");
+            return;
+        },
+        _ = &mut shutdown => return,
     }
+    let stop = stop_signal();
+    let signal_proxy = proxy.clone();
+    tokio::spawn(async move {
+        stop.await;
+        tracing::info!("stop signal received; shutting down");
+        let _ = signal_proxy.send_event(UserEvent::Shutdown);
+    });
     let engine = livepresenter_api::EngineFile {
         port,
         pid: std::process::id(),
@@ -122,17 +132,10 @@ async fn serve(
         .and_then(|bytes| crate::home::write_private(&engine_file, &bytes));
     if let Err(error) = written {
         tracing::error!(%error, "couldn't write the engine file; the API stays closed");
-        let _ = proxy.send_event(UserEvent::Shutdown);
+        let _ = proxy.send_event(UserEvent::Fail(error.context("writing the engine file")));
         return;
     }
     tracing::info!(port, "API listening on 127.0.0.1");
-
-    let signal_proxy = proxy.clone();
-    tokio::spawn(async move {
-        stop_signal().await;
-        tracing::info!("stop signal received; shutting down");
-        let _ = signal_proxy.send_event(UserEvent::Shutdown);
-    });
 
     let router = Router::new()
         .route(routes::HEALTH, get(health))
@@ -220,7 +223,7 @@ async fn health() -> Json<Health> {
 }
 
 async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
-    match ask(&shared.proxy, UserEvent::State).await {
+    match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
     }
@@ -231,14 +234,16 @@ async fn command(
     Json(command): Json<Command>,
 ) -> Response {
     tracing::info!(command = command_name(&command), "command received");
-    match ask(&shared.proxy, |reply| UserEvent::Command(command, reply)).await {
+    let ticket = Ticket::default();
+    let event = |reply| UserEvent::Command(command, ticket.clone(), reply);
+    match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
     }
 }
 
 async fn audience_frame(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
-    match ask(&shared.proxy, UserEvent::Frame).await {
+    match ask(&shared.proxy, None, UserEvent::Frame).await {
         Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
         Ok(Err(message)) => {
             tracing::error!(error = message, "frame capture failed");
@@ -254,52 +259,64 @@ async fn audience_frame(axum::extract::State(shared): axum::extract::State<Share
 fn command_name(command: &Command) -> &'static str {
     match command {
         Command::ShowText { .. } => "show_text",
-        Command::Clear => "clear",
+        Command::Clear {} => "clear",
     }
 }
 
 async fn ask<T>(
     proxy: &EventLoopProxy<UserEvent>,
+    ticket: Option<&Ticket>,
     make: impl FnOnce(oneshot::Sender<T>) -> UserEvent,
 ) -> Result<T, Response> {
-    let (reply_tx, reply_rx) = oneshot::channel();
+    let (reply_tx, mut reply_rx) = oneshot::channel();
     if proxy.send_event(make(reply_tx)).is_err() {
         return Err(error(
             StatusCode::SERVICE_UNAVAILABLE,
             "the engine is shutting down",
         ));
     }
-    match tokio::time::timeout(RENDER_TIMEOUT, reply_rx).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(_)) => Err(error(
+    let answer = match tokio::time::timeout(RENDER_TIMEOUT, &mut reply_rx).await {
+        Ok(answer) => answer,
+        Err(_) if ticket.is_none_or(Ticket::abandon) => {
+            return Err(error(
+                StatusCode::GATEWAY_TIMEOUT,
+                "the renderer didn't answer in time; nothing was changed",
+            ));
+        }
+        Err(_) => reply_rx.await,
+    };
+    answer.map_err(|_| {
+        error(
             StatusCode::SERVICE_UNAVAILABLE,
             "the engine dropped the request",
-        )),
-        Err(_) => Err(error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "the renderer didn't answer in time",
-        )),
-    }
+        )
+    })
 }
 
 #[cfg(unix)]
-async fn stop_signal() {
+fn stop_signal() -> impl Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
-    match signal(SignalKind::terminate()) {
-        Ok(mut terminate) => {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminate.recv() => {}
+    let terminate = signal(SignalKind::terminate());
+    let interrupt = signal(SignalKind::interrupt());
+    async move {
+        match (terminate, interrupt) {
+            (Ok(mut terminate), Ok(mut interrupt)) => {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
             }
-        }
-        Err(error) => {
-            tracing::warn!(%error, "can't listen for SIGTERM; only Ctrl-C stops the engine cleanly");
-            let _ = tokio::signal::ctrl_c().await;
+            (Err(error), _) | (_, Err(error)) => {
+                tracing::warn!(%error, "can't listen for stop signals; close the window to stop the engine");
+                std::future::pending::<()>().await;
+            }
         }
     }
 }
 
 #[cfg(not(unix))]
-async fn stop_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+fn stop_signal() -> impl Future<Output = ()> {
+    async {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

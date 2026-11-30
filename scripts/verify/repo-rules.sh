@@ -51,11 +51,35 @@ token="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 36)"
 plant "unpinned action" "pin actions/checkout@v4" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4'
 plant "self-hosted runner" "isn't a GitHub-hosted runner" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: true'
 plant "pull_request_target" "pull_request_target runs fork code" ".github/workflows/planted.yml" $'name: planted\non:\n  pull_request_target:\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
-plant "workflow without permissions" "add a top-level" ".github/workflows/planted.yml" $'name: planted\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
+plant "workflow without permissions" "start with a top-level" ".github/workflows/planted.yml" $'name: planted\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
+plant "runs-on as a list" "on a line of its own" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on:\n      - self-hosted\n    steps:\n      - run: true'
+plant "job as a flow map" "on a line of its own" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs: {a: {runs-on: self-hosted, steps: [{uses: evil/act@main}]}}'
+plant "write-all job token" "name each permission scope" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions: write-all\n    steps:\n      - run: true'
+plant "write-all top-level token" "start with a top-level" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: write-all\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
+plant "unsafe split over lines" "unsafe code outside" "crates/cli/src/main.rs" $'fn planted() {\n    unsafe\n    { std::hint::unreachable_unchecked() }\n}'
 plant "unsafe in engine" "unsafe code outside" "crates/engine/src/render.rs" 'fn planted() { unsafe { std::hint::unreachable_unchecked() } }'
 plant "unit test" "no unit tests" "crates/api/src/lib.rs" $'#[test]\nfn planted() {}'
 plant "agent instructions file" "no agent instruction files" "CLAUDE.md" "planted"
 plant "secret" "gitleaks found a secret" "crates/cli/src/planted.txt" "github_token = \"$token\""
+plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_token = \"$token\""
+
+remote="$scratch/.remote.git"
+git init -q --bare "$remote"
+git -C "$scratch" remote add origin "$remote"
+git -C "$scratch" rev-parse HEAD > "$(git -C "$scratch" rev-parse --absolute-git-dir)/pre-pr-passed"
+git -C "$scratch" switch -q -c unproven
+git -C "$scratch" commit -q --allow-empty -m unproven --no-verify
+git -C "$scratch" switch -q -
+out="$evidence/push-unproven.log"
+if git -C "$scratch" push -q origin unproven:refs/heads/feature > "$out" 2>&1; then
+  note "FAIL a commit with no pre-pr pass was pushed from another branch"
+  failures=$((failures + 1))
+elif grep -q "run scripts/pre-pr.sh on" "$out"; then
+  note "ok   pushing an unproven commit from another branch refused: $(grep -m1 "pre-pr" "$out")"
+else
+  note "FAIL the unproven push was refused for the wrong reason: $(tail -1 "$out")"
+  failures=$((failures + 1))
+fi
 
 if grep -rqF "$token" "$evidence"; then note "FAIL the planted secret appears in the evidence"; failures=$((failures + 1)); fi
 if [ "$failures" -eq 0 ]; then note "repo-rules: passed; evidence in ${evidence#"$root"/}"; exit 0; fi

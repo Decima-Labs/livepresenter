@@ -1,9 +1,8 @@
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write;
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::fs::{File, TryLockError};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -11,18 +10,24 @@ use anyhow::{Context, Result, bail};
 pub struct Home {
     dir: PathBuf,
     token: String,
+    _lock: File,
 }
 
 impl Home {
     pub fn open(dir: PathBuf) -> Result<Self> {
         create_private_dir(&dir)?;
-        refuse_if_running(&dir.join(livepresenter_api::home::ENGINE_FILE))?;
+        let lock = take_lock(&dir)?;
+        remove_if_present(&dir.join(livepresenter_api::home::ENGINE_FILE))?;
         let token = new_token()?;
         write_private(
             &dir.join(livepresenter_api::home::TOKEN_FILE),
             token.as_bytes(),
         )?;
-        Ok(Self { dir, token })
+        Ok(Self {
+            dir,
+            token,
+            _lock: lock,
+        })
     }
 
     pub fn dir(&self) -> &Path {
@@ -47,8 +52,9 @@ impl Home {
 
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let staging = path.with_extension("partial");
+    remove_if_present(&staging)?;
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options
@@ -71,25 +77,40 @@ fn create_private_dir(dir: &Path) -> Result<()> {
     if !dir.is_dir() {
         bail!("{} isn't a folder", dir.display());
     }
+    #[cfg(unix)]
+    fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .with_context(|| format!("making the home folder {} private to you", dir.display()))?;
     Ok(())
 }
 
-fn refuse_if_running(engine_file: &Path) -> Result<()> {
-    let Ok(text) = fs::read_to_string(engine_file) else {
-        return Ok(());
-    };
-    let Ok(engine) = serde_json::from_str::<livepresenter_api::EngineFile>(&text) else {
-        return Ok(());
-    };
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, engine.port));
-    if TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok() {
-        bail!(
-            "an engine (pid {}) is already serving this home on port {}; stop it or pass another --home",
-            engine.pid,
-            engine.port
-        );
+fn take_lock(dir: &Path) -> Result<File> {
+    let path = dir.join(livepresenter_api::home::LOCK_FILE);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => bail!(
+            "an engine is already serving {}; stop it or pass another --home",
+            dir.display()
+        ),
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("locking {}", path.display()))
+        }
     }
-    Ok(())
+}
+
+fn remove_if_present(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("removing {}", path.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn new_token() -> Result<String> {

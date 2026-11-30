@@ -1,13 +1,15 @@
 #!/bin/bash
 set -euo pipefail
-head="$(git rev-parse HEAD)"
-while read -r _ _ remote_ref _; do
+passed_file="$(git rev-parse --git-path pre-pr-passed)"
+passed="$(cat "$passed_file" 2>/dev/null || true)"
+while read -r _ local_sha remote_ref _; do
   if [ "$remote_ref" = "refs/heads/main" ]; then
     echo "pre-push: main changes only through a pull request" >&2
     exit 1
   fi
+  if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then continue; fi
+  if [ "$local_sha" != "$passed" ]; then
+    echo "pre-push: run scripts/pre-pr.sh on $local_sha first; it proves the change before it leaves this machine" >&2
+    exit 1
+  fi
 done
-passed="$(git rev-parse --git-path pre-pr-passed)"
-if [ -f "$passed" ] && [ "$(cat "$passed")" = "$head" ]; then exit 0; fi
-echo "pre-push: run scripts/pre-pr.sh on $head first; it proves the change before it leaves this machine" >&2
-exit 1

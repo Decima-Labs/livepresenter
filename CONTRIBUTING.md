@@ -28,7 +28,7 @@ scripts/setup.sh        # turns on the commit and push hooks
 - `unsafe` code outside `crates/decklink-sys`. Every other crate root starts with `#![forbid(unsafe_code)]` and sets `[lints] workspace = true`.
 - Unit tests and `tests/` folders. Behaviour is proven by verification loops (below).
 - `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`. How-to belongs here, enforced by a check.
-- Workflows that use an action not pinned to a full commit SHA, use `pull_request_target`, lack a top-level `permissions:` block, or run on anything except a GitHub-hosted runner.
+- Workflows that use an action not pinned to a full commit SHA, use `pull_request_target`, lack a top-level `permissions: {}`, grant `write-all` or `read-all`, or run on anything except a GitHub-hosted runner. Write each `uses:` and `runs-on:` on a line of its own so the check can read it.
 - Scripts and hooks that aren't executable.
 
 The commit hook also runs gitleaks on the staged changes. A secret is refused before it reaches history.
