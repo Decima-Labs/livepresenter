@@ -1,0 +1,96 @@
+#!/bin/bash
+set -euo pipefail
+usage="usage: scripts/pre-pr.sh: proves the committed change on this branch (lints, a build of what changed, its loops), then lets git push it"
+[ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+[ "$(git config core.hooksPath || true)" = ".githooks" ] || { echo "pre-pr: run scripts/setup.sh first so the commit and push hooks are on" >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "pre-pr: commit or stash every change first; the check proves exactly what will be pushed" >&2; exit 1; }
+
+if git rev-parse -q --verify origin/main >/dev/null; then base="$(git merge-base HEAD origin/main)"
+elif git rev-parse -q --verify main >/dev/null && [ "$(git rev-parse main)" != "$(git rev-parse HEAD)" ]; then base="$(git merge-base HEAD main)"
+else base="$(git hash-object -t tree /dev/null)"
+fi
+changed="$(git diff --name-only "$base" HEAD)"
+[ -n "$changed" ] || { echo "pre-pr: nothing changed since $base" >&2; exit 1; }
+
+export RUSTC_WRAPPER="${RUSTC_WRAPPER:-$(command -v sccache || true)}"
+export CARGO_TERM_COLOR=never
+timings=()
+step() {
+  local label="$1"
+  shift
+  local started=$SECONDS
+  echo "pre-pr: $label" >&2
+  if ! "$@"; then
+    echo "pre-pr: FAILED at $label" >&2
+    exit 1
+  fi
+  timings+=("$label $((SECONDS - started))s")
+}
+touches() { grep -qE "$1" <<<"$changed"; }
+
+step "repo rules" python3 -I scripts/check/repo_rules.py
+if [ "$base" = "$(git hash-object -t tree /dev/null)" ]; then
+  step "secrets (gitleaks, all history)" gitleaks git --redact --no-banner --config .gitleaks.toml .
+else
+  step "secrets (gitleaks, $base..HEAD)" gitleaks git --redact --no-banner --config .gitleaks.toml --log-opts="$base..HEAD" .
+fi
+
+packages=()
+if touches '\.rs$|Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^clippy\.toml$|^rustfmt\.toml$'; then
+  while IFS= read -r package; do packages+=("$package"); done < <(
+    cargo metadata --format-version 1 --no-deps --offline 2>/dev/null | python3 -I -c '
+import json, os, sys
+meta = json.load(sys.stdin)
+changed = sys.argv[1].split()
+root = meta["workspace_root"]
+whole = any(not path.startswith("crates/") for path in changed if path.endswith((".rs", ".toml", ".lock")))
+by_dir = {os.path.relpath(os.path.dirname(p["manifest_path"]), root): p["name"] for p in meta["packages"]}
+hit = set(by_dir.values()) if whole else {name for d, name in by_dir.items() if any(path.startswith(d + "/") for path in changed)}
+grew = True
+while grew:
+    grew = False
+    for p in meta["packages"]:
+        if p["name"] not in hit and any(dep["name"] in hit and dep.get("path") for dep in p["dependencies"]):
+            hit.add(p["name"])
+            grew = True
+print("\n".join(sorted(hit)))' "$changed")
+  flags=()
+  for package in "${packages[@]}"; do flags+=(-p "$package"); done
+  step "rustfmt" cargo fmt --all --check
+  step "clippy (${packages[*]})" cargo clippy --locked --all-targets "${flags[@]}" -- -D warnings
+  step "build (${packages[*]})" cargo build --locked "${flags[@]}"
+fi
+
+if touches 'Cargo\.(toml|lock)$|^deny\.toml$'; then
+  step "cargo deny" cargo deny --locked check
+  step "cargo audit" cargo audit --deny warnings
+fi
+if touches '^\.github/'; then
+  step "actionlint" actionlint
+  step "zizmor" zizmor --offline --min-severity low .github/workflows
+fi
+if touches '^crates/api/|^schema/'; then
+  schema_now() { cargo run -q --locked -p livepresenter-cli -- schema | diff -u schema/api.schema.json - >&2 || { echo "pre-pr: schema/api.schema.json is stale; regenerate it with: cargo run -q -p livepresenter-cli -- schema > schema/api.schema.json" >&2; return 1; }; }
+  step "schema drift" schema_now
+fi
+
+loops=()
+while IFS=$'\t' read -r pattern loop; do
+  [[ -z "$pattern" || "$pattern" == \#* ]] && continue
+  if touches "$pattern" && [[ ! " ${loops[*]-} " == *" $loop "* ]]; then loops+=("$loop"); fi
+done < scripts/verify/map.tsv
+binaries=()
+[[ " ${loops[*]-} " == *" text-slide.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
+[[ " ${loops[*]-} " == *" app-window.sh "* ]] && binaries+=(-p livepresenter-app)
+if [ "${#binaries[@]}" -gt 0 ]; then
+  step "build the loops' binaries" cargo build --locked "${binaries[@]}"
+fi
+for loop in "${loops[@]+"${loops[@]}"}"; do
+  step "loop $loop" "scripts/verify/$loop"
+done
+
+git rev-parse HEAD > "$(git rev-parse --git-path pre-pr-passed)"
+echo "pre-pr: passed for $(git rev-parse --short HEAD): ${timings[*]/%/;}" >&2

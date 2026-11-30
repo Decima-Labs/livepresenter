@@ -1,0 +1,15 @@
+[package]
+name = "livepresenter-mcp"
+description = "Model Context Protocol server exposing the engine's API to AI agents."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+livepresenter-api.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+# Security
+
+## Reporting a vulnerability
+
+Report privately through [GitHub's private vulnerability reporting](../../security/advisories/new) (the "Report a vulnerability" button on the Security tab). Don't open a public issue, discussion or pull request for a vulnerability.
+
+Include what you found, the version or commit, and the steps that show it. You'll get an acknowledgement within 3 working days and a plan within 10. We'll credit you in the advisory unless you ask us not to.
+
+## Supported versions
+
+Until 1.0, only the latest release and `main` get security fixes.
+
+## What the app defends
+
+- The engine's API listens on 127.0.0.1 only. Every request except `/v1/health` needs the bearer token the engine writes to its home folder (mode 0600, new on each start).
+- Requests whose Host header isn't the engine's own loopback address are refused, which stops DNS rebinding. Requests with an Origin header are refused, so a web page can't drive the engine.
+- Request bodies are capped at 64 KiB, slide text at 2,000 characters with no control characters, and unknown fields or commands are rejected.
+- Only `crates/decklink-sys` may contain `unsafe` code; every other crate has `#![forbid(unsafe_code)]`, enforced by `scripts/check/repo_rules.py`.
+- Dependencies are checked by `cargo deny` (licences, sources, advisories) and `cargo audit`. CI actions are pinned to commit SHAs, and workflows get a read-only token unless a job needs more.
+
+Anyone who can run code as the same user on the same machine can read the token. That is outside this model.

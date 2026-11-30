@@ -1,0 +1,23 @@
+[package]
+name = "livepresenter-api"
+description = "The one schema every client and the engine share: commands, state and routes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+client = ["dep:ureq"]
+
+[dependencies]
+dirs.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq = { workspace = true, optional = true }
+
+[lints]
+workspace = true

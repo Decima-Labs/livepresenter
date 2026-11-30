@@ -1,0 +1,9 @@
+/target
+.claude/
+.scratch/
+*-plan.md
+*-brainstorm.md
+/evidence/
+.DS_Store
+node_modules/
+/crates/app/gen/

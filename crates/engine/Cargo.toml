@@ -1,0 +1,33 @@
+[package]
+name = "livepresenter-engine"
+description = "The headless engine: owns the show, renders every screen, serves the API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "livepresenterd"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+livepresenter-api.workspace = true
+axum.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+glyphon.workspace = true
+png.workspace = true
+pollster.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

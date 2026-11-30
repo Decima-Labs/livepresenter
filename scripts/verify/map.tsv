@@ -1,0 +1,12 @@
+# path regex	loop to run when a changed file matches
+^crates/(engine|api|cli)/	text-slide.sh
+^Cargo\.(toml|lock)$	text-slide.sh
+^rust-toolchain\.toml$	text-slide.sh
+^scripts/verify/(text-slide\.sh|png_stats\.py)$	text-slide.sh
+^scripts/(check/|pre-pr\.sh|verify/repo-rules\.sh|verify/map\.tsv)	repo-rules.sh
+^\.githooks/	repo-rules.sh
+^\.gitleaks\.toml$	repo-rules.sh
+^\.github/workflows/	repo-rules.sh
+^crates/(app|api)/	app-window.sh
+^Cargo\.(toml|lock)$	app-window.sh
+^scripts/verify/(app-window\.sh|windows\.swift)$	app-window.sh

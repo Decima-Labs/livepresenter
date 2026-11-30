@@ -1,0 +1,184 @@
+{
+  "api_version": 1,
+  "routes": {
+    "audience_frame": {
+      "method": "GET",
+      "path": "/v1/screens/audience/frame.png",
+      "response": "image/png"
+    },
+    "commands": {
+      "method": "POST",
+      "path": "/v1/commands",
+      "request": "Command",
+      "response": "State"
+    },
+    "health": {
+      "method": "GET",
+      "path": "/v1/health",
+      "response": "Health"
+    },
+    "state": {
+      "method": "GET",
+      "path": "/v1/state",
+      "response": "State"
+    }
+  },
+  "title": "LivePresenter API",
+  "types": {
+    "Command": {
+      "$defs": {
+        "SlideText": {
+          "description": "Slide words. Newlines and tabs are the only control characters allowed.",
+          "maxLength": 2000,
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "$ref": "#/$defs/SlideText"
+            },
+            "type": {
+              "const": "show_text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "clear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "Command"
+    },
+    "EngineFile": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "pid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pid"
+      ],
+      "title": "EngineFile",
+      "type": "object"
+    },
+    "ErrorBody": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "ErrorBody",
+      "type": "object"
+    },
+    "Health": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "product": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "product",
+        "api_version"
+      ],
+      "title": "Health",
+      "type": "object"
+    },
+    "State": {
+      "$defs": {
+        "Live": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "nothing",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "$ref": "#/$defs/SlideText"
+                },
+                "type": {
+                  "const": "text",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "text"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "SlideText": {
+          "description": "Slide words. Newlines and tabs are the only control characters allowed.",
+          "maxLength": 2000,
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "live": {
+          "$ref": "#/$defs/Live"
+        }
+      },
+      "required": [
+        "live"
+      ],
+      "title": "State",
+      "type": "object"
+    }
+  }
+}
