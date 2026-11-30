@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 #[strum(serialize_all = "snake_case")]
 pub enum ProblemCode {
     Unauthorized,
+    ScopeMissing,
     ForeignHost,
     BrowserRequest,
     InvalidRequest,
@@ -17,6 +18,7 @@ pub enum ProblemCode {
     RendererTimeout,
     ShuttingDown,
     FrameFailed,
+    TokenStoreFailed,
 }
 
 impl ProblemCode {
@@ -24,12 +26,12 @@ impl ProblemCode {
     pub fn status(self) -> u16 {
         match self {
             Self::Unauthorized => 401,
-            Self::ForeignHost | Self::BrowserRequest => 403,
+            Self::ScopeMissing | Self::ForeignHost | Self::BrowserRequest => 403,
             Self::NotFound => 404,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest => 422,
-            Self::FrameFailed => 500,
+            Self::FrameFailed | Self::TokenStoreFailed => 500,
             Self::ShuttingDown => 503,
             Self::RendererTimeout => 504,
         }
@@ -39,6 +41,7 @@ impl ProblemCode {
     pub fn title(self) -> &'static str {
         match self {
             Self::Unauthorized => "A valid bearer token is required",
+            Self::ScopeMissing => "The token doesn't hold the scope this needs",
             Self::ForeignHost => "The Host header must be this engine's own loopback address",
             Self::BrowserRequest => "Browser requests are not accepted",
             Self::InvalidRequest => "The request doesn't match the API schema",
@@ -48,6 +51,7 @@ impl ProblemCode {
             Self::RendererTimeout => "The renderer didn't answer in time; nothing was changed",
             Self::ShuttingDown => "The engine is shutting down",
             Self::FrameFailed => "The frame couldn't be captured",
+            Self::TokenStoreFailed => "The token file couldn't be saved; nothing was changed",
         }
     }
 }

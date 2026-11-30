@@ -45,6 +45,7 @@ A change is proven by driving the real build on made-up data and keeping the evi
 | Loop | What it proves |
 | --- | --- |
 | `text-slide.sh` | Launches the engine on a scratch home, then uses the CLI to show text. It reads the audience frame back as a PNG and checks the words are lit and centred, and that clear blanks it. It checks that unauthenticated, cross-site, oversize and malformed requests are refused, and that shutdown cleans up |
+| `scopes.sh` | Mints human, device and agent tokens through the CLI. It checks each scope is enforced and that an agent can't hold `live:control`, `outputs:admin` or `admin`. It also checks that tokens are stored hashed, survive a restart, and stop working the moment they are revoked |
 | `app-window.sh` | Launches the operator app and checks it stays up, puts a window on screen and logs no errors |
 | `repo-rules.sh` | Copies the repo to a scratch folder and plants each broken rule above, including a fake secret and a workflow. Each must be refused by the commit hook |
 
@@ -72,6 +73,8 @@ The API is one `Command` enum in `crates/api/src/command.rs`. Each kind of comma
 ```sh
 cargo run -q -p livepresenter-cli -- openapi > schema/openapi.json
 ```
+
+The engine checks `Command::required_scope()` for every command, on both the command's own route and `/v1/commands`. Every other route is mounted through `guarded()` in `crates/engine/src/server.rs`, which names that route's scope. An agent token's scopes are typed `AgentScope`, which has no `live:control`, `outputs:admin` or `admin`.
 
 ## Land it
 

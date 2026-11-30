@@ -104,7 +104,7 @@ while IFS=$'\t' read -r pattern loop; do
   if touches "$pattern" && [[ ! " ${loops[*]-} " == *" $loop "* ]]; then loops+=("$loop"); fi
 done < scripts/verify/map.tsv
 binaries=()
-[[ " ${loops[*]-} " == *" text-slide.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
+[[ " ${loops[*]-} " == *" text-slide.sh "* || " ${loops[*]-} " == *" scopes.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
 [[ " ${loops[*]-} " == *" app-window.sh "* ]] && binaries+=(-p livepresenter-app)
 if [ "${#binaries[@]}" -gt 0 ]; then
   step "build the loops' binaries" cargo build --locked "${binaries[@]}"

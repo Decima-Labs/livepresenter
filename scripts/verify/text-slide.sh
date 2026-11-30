@@ -123,8 +123,8 @@ else
 fi
 unserved=""
 while IFS=$'\t' read -r method path; do
-  got="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X "$method" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}' "$base$path")"
-  if [ "$got" = 404 ] || [ "$got" = 405 ]; then unserved="$unserved $method $path ($got);"; fi
+  got="$(curl -s -o "$evidence/route-body.json" -w '%{http_code}' --max-time 5 -X "$method" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}' "$base$path")"
+  if [ "$got" = 405 ] || { [ "$got" = 404 ] && grep -q "no route has this path" "$evidence/route-body.json"; }; then unserved="$unserved $method $path ($got);"; fi
 done < <(python3 -I -c '
 import json, sys
 for path, item in json.load(open(sys.argv[1]))["paths"].items():

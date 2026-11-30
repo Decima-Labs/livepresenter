@@ -1,6 +1,15 @@
 {
   "components": {
     "schemas": {
+      "AgentScope": {
+        "enum": [
+          "library:read",
+          "library:write",
+          "live:view",
+          "live:cue"
+        ],
+        "type": "string"
+      },
       "Clear": {
         "additionalProperties": false,
         "type": "object"
@@ -46,6 +55,73 @@
             },
             "required": [
               "area"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Grant": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "human",
+                "type": "string"
+              },
+              "scopes": {
+                "items": {
+                  "$ref": "#/components/schemas/Scope"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "kind",
+              "scopes"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "device",
+                "type": "string"
+              },
+              "scopes": {
+                "items": {
+                  "$ref": "#/components/schemas/Scope"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "kind",
+              "scopes"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "agent",
+                "type": "string"
+              },
+              "scopes": {
+                "items": {
+                  "$ref": "#/components/schemas/AgentScope"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "kind",
+              "scopes"
             ],
             "type": "object"
           }
@@ -103,6 +179,38 @@
           }
         ]
       },
+      "MintedToken": {
+        "additionalProperties": false,
+        "properties": {
+          "info": {
+            "$ref": "#/components/schemas/TokenInfo"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "info"
+        ],
+        "type": "object"
+      },
+      "NewToken": {
+        "additionalProperties": false,
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/Grant"
+          },
+          "name": {
+            "$ref": "#/components/schemas/TokenName"
+          }
+        },
+        "required": [
+          "name",
+          "grant"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "properties": {
           "code": {
@@ -136,6 +244,7 @@
       "ProblemCode": {
         "enum": [
           "unauthorized",
+          "scope_missing",
           "foreign_host",
           "browser_request",
           "invalid_request",
@@ -144,7 +253,20 @@
           "not_found",
           "renderer_timeout",
           "shutting_down",
-          "frame_failed"
+          "frame_failed",
+          "token_store_failed"
+        ],
+        "type": "string"
+      },
+      "Scope": {
+        "enum": [
+          "library:read",
+          "library:write",
+          "live:view",
+          "live:cue",
+          "live:control",
+          "outputs:admin",
+          "admin"
         ],
         "type": "string"
       },
@@ -176,6 +298,54 @@
           "live"
         ],
         "type": "object"
+      },
+      "TokenInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "created_unix": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "grant": {
+            "$ref": "#/components/schemas/Grant"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/components/schemas/TokenName"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "grant",
+          "created_unix"
+        ],
+        "type": "object"
+      },
+      "TokenList": {
+        "additionalProperties": false,
+        "properties": {
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/TokenInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "TokenName": {
+        "description": "Who holds the token, such as \"Worship leader's phone\"",
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[\\p{L}\\p{N}._' -]+$",
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -195,6 +365,114 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/auth/tokens": {
+      "get": {
+        "operationId": "tokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenList"
+                }
+              }
+            },
+            "description": "The tokens"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the tokens this engine accepts, without their secrets",
+        "x-cli": "tokens list",
+        "x-scope": "admin"
+      },
+      "post": {
+        "operationId": "token_new",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MintedToken"
+                }
+              }
+            },
+            "description": "The new token"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Mint a token; its secret is shown only in this response",
+        "x-cli": "tokens new",
+        "x-scope": "admin"
+      }
+    },
+    "/v1/auth/tokens/{id}": {
+      "delete": {
+        "operationId": "token_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenList"
+                }
+              }
+            },
+            "description": "The tokens left"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Revoke a token at once",
+        "x-cli": "tokens revoke",
+        "x-scope": "admin"
+      }
+    },
     "/v1/commands": {
       "post": {
         "operationId": "command",

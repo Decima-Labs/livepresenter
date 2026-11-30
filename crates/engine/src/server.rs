@@ -8,16 +8,20 @@ use anyhow::{Context, Result};
 use axum::Json;
 use axum::Router;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Request};
+use axum::extract::{DefaultBodyLimit, Extension, Path, Request};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use livepresenter_api::{Command, Health, Kind, Problem, ProblemCode, State, routes};
+use axum::routing::{MethodRouter, get, post};
+use livepresenter_api::{
+    Command, Health, Kind, MintedToken, NewToken, Problem, ProblemCode, Scope, State, TokenList,
+    routes,
+};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Ticket, UserEvent};
+use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -25,7 +29,7 @@ const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub struct Config {
     pub port: u16,
-    pub token: String,
+    pub tokens: Tokens,
     pub engine_file: PathBuf,
 }
 
@@ -51,7 +55,7 @@ impl Server {
 #[derive(Debug, Clone)]
 struct Shared {
     proxy: EventLoopProxy<UserEvent>,
-    authorization: Arc<str>,
+    tokens: Arc<Tokens>,
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
 }
@@ -78,7 +82,7 @@ pub fn spawn(
         .port();
     let shared = Shared {
         proxy: proxy.clone(),
-        authorization: format!("Bearer {}", config.token).into(),
+        tokens: Arc::new(config.tokens),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
     };
@@ -142,14 +146,34 @@ async fn serve(
 
     let mut router = Router::new()
         .route(routes::HEALTH, get(health))
-        .route(routes::LIVE, get(state))
-        .route(routes::COMMANDS, post(command))
-        .route(routes::AUDIENCE_FRAME, get(audience_frame))
-        .route(routes::OPENAPI, get(openapi));
+        .route(
+            routes::LIVE,
+            guarded(Access::Scope(Scope::LiveView), get(state)),
+        )
+        .route(routes::COMMANDS, guarded(Access::AnyToken, post(command)))
+        .route(
+            routes::AUDIENCE_FRAME,
+            guarded(Access::Scope(Scope::LiveView), get(audience_frame)),
+        )
+        .route(routes::OPENAPI, guarded(Access::AnyToken, get(openapi)))
+        .route(
+            routes::TOKENS,
+            guarded(Access::Scope(Scope::Admin), get(tokens).post(token_new)),
+        )
+        .route(
+            routes::TOKEN,
+            guarded(
+                Access::Scope(Scope::Admin),
+                axum::routing::delete(token_revoke),
+            ),
+        );
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
-            post(move |shared, body| operation(kind, shared, body)),
+            guarded(
+                Access::AnyToken,
+                post(move |shared, caller, body| operation(kind, shared, caller, body)),
+            ),
         );
     }
     let router = router
@@ -167,21 +191,72 @@ async fn serve(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Access {
+    AnyToken,
+    Scope(Scope),
+}
+
+fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> {
+    route.route_layer(axum::middleware::from_fn(
+        move |caller: Option<Extension<Caller>>, request: Request, next: Next| async move {
+            let Some(Extension(caller)) = caller else {
+                return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
+            };
+            let scope = match access {
+                Access::AnyToken => return next.run(request).await,
+                Access::Scope(scope) => scope,
+            };
+            if !caller.grant.allows(scope) {
+                return scope_missing(&caller, scope);
+            }
+            next.run(request).await
+        },
+    ))
+}
+
+fn scope_missing(caller: &Caller, scope: Scope) -> Response {
+    let name = serde_json::to_value(scope)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    tracing::warn!(
+        token = caller.id,
+        scope = name,
+        "refused a token without the scope"
+    );
+    problem(
+        ProblemCode::ScopeMissing,
+        &format!("this needs the {name} scope, which the token doesn't hold"),
+    )
+}
+
 async fn guard(
     axum::extract::State(shared): axum::extract::State<Shared>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let headers = request.headers();
     let path = request.uri().path().to_owned();
-    if let Some(code) = refusal(&shared, headers, &path) {
+    if let Some(code) = refusal(&shared, headers) {
         tracing::warn!(path, code = <&str>::from(code), "refused a request");
         return problem(code, code.title());
+    }
+    if path != routes::HEALTH {
+        let presented = headers
+            .get(header::AUTHORIZATION)
+            .map(axum::http::HeaderValue::as_bytes)
+            .unwrap_or_default();
+        let Some(caller) = shared.tokens.resolve(presented) else {
+            tracing::warn!(path, "refused a request without a valid token");
+            return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
+        };
+        request.extensions_mut().insert(caller);
     }
     next.run(request).await
 }
 
-fn refusal(shared: &Shared, headers: &HeaderMap, path: &str) -> Option<ProblemCode> {
+fn refusal(shared: &Shared, headers: &HeaderMap) -> Option<ProblemCode> {
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
     if !host.is_some_and(|host| shared.allowed_hosts.iter().any(|allowed| allowed == host)) {
         return Some(ProblemCode::ForeignHost);
@@ -189,21 +264,7 @@ fn refusal(shared: &Shared, headers: &HeaderMap, path: &str) -> Option<ProblemCo
     if headers.contains_key(header::ORIGIN) {
         return Some(ProblemCode::BrowserRequest);
     }
-    if path == routes::HEALTH {
-        return None;
-    }
-    let presented = headers
-        .get(header::AUTHORIZATION)
-        .map(axum::http::HeaderValue::as_bytes)
-        .unwrap_or_default();
-    if !constant_time_eq(presented, shared.authorization.as_bytes()) {
-        return Some(ProblemCode::Unauthorized);
-    }
     None
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn problem(code: ProblemCode, detail: &str) -> Response {
@@ -250,11 +311,12 @@ async fn openapi(axum::extract::State(shared): axum::extract::State<Shared>) -> 
 async fn operation(
     kind: Kind,
     shared: axum::extract::State<Shared>,
+    caller: Extension<Caller>,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Response {
     match body.map_err(|rejection| rejected(&rejection)) {
         Ok(Json(body)) => match kind.parse(body) {
-            Ok(command) => run(shared, command).await,
+            Ok(command) => run(shared, caller, command).await,
             Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
         },
         Err(response) => response,
@@ -263,24 +325,79 @@ async fn operation(
 
 async fn command(
     shared: axum::extract::State<Shared>,
+    caller: Extension<Caller>,
     body: Result<Json<Command>, JsonRejection>,
 ) -> Response {
     match body {
-        Ok(Json(command)) => run(shared, command).await,
+        Ok(Json(command)) => run(shared, caller, command).await,
         Err(rejection) => rejected(&rejection),
     }
 }
 
 async fn run(
     axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
     command: Command,
 ) -> Response {
-    tracing::info!(command = command.kind().operation().id, "command received");
+    let scope = command.required_scope();
+    if !caller.grant.allows(scope) {
+        return scope_missing(&caller, scope);
+    }
+    tracing::info!(
+        command = command.kind().operation().id,
+        token = caller.id,
+        "command received"
+    );
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Command(command, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
+    }
+}
+
+async fn tokens(axum::extract::State(shared): axum::extract::State<Shared>) -> Json<TokenList> {
+    Json(shared.tokens.list())
+}
+
+async fn token_new(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<NewToken>, JsonRejection>,
+) -> Response {
+    let new = match body {
+        Ok(Json(new)) => new,
+        Err(rejection) => return rejected(&rejection),
+    };
+    match shared.tokens.mint(new) {
+        Ok(minted) => {
+            tracing::warn!(by = caller.id, token = minted.info.id, "minted a token");
+            Json::<MintedToken>(minted).into_response()
+        }
+        Err(MintError::Full) => problem(ProblemCode::InvalidRequest, &MintError::Full.to_string()),
+        Err(MintError::Save(error)) => {
+            tracing::error!(%error, "couldn't save the token file");
+            problem(ProblemCode::TokenStoreFailed, "see the engine log")
+        }
+    }
+}
+
+async fn token_revoke(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<String>,
+) -> Response {
+    match shared.tokens.revoke(&id) {
+        Ok(list) => {
+            tracing::warn!(by = caller.id, token = id, "revoked a token");
+            Json(list).into_response()
+        }
+        Err(error @ RevokeError::Local) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+        Err(error @ RevokeError::Unknown(_)) => problem(ProblemCode::NotFound, &error.to_string()),
+        Err(RevokeError::Save(error)) => {
+            tracing::error!(%error, "couldn't save the token file");
+            problem(ProblemCode::TokenStoreFailed, "see the engine log")
+        }
     }
 }
 

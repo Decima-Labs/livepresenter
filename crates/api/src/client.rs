@@ -4,7 +4,13 @@ use std::time::Duration;
 use ureq::http::Response;
 use ureq::{Body, RequestBuilder};
 
-use crate::{Command, EngineFile, Health, Problem, State, home, routes};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::{
+    Command, EngineFile, Health, MintedToken, NewToken, Problem, ProblemCode, State, TokenList,
+    home, routes,
+};
 
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -28,8 +34,15 @@ pub enum ClientError {
         path: PathBuf,
         source: serde_json::Error,
     },
-    #[error("the engine refused the request with HTTP {status}: {detail}")]
-    Refused { status: u16, detail: String },
+    #[error(
+        "the engine refused the request with HTTP {status}{}: {detail}",
+        code.map(|code| format!(" ({})", <&str>::from(code))).unwrap_or_default()
+    )]
+    Refused {
+        status: u16,
+        code: Option<ProblemCode>,
+        detail: String,
+    },
     #[error("couldn't reach the engine: {0}")]
     Transport(#[from] ureq::Error),
 }
@@ -42,7 +55,7 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn from_home(home_dir: &Path) -> Result<Self, ClientError> {
+    pub fn from_home(home_dir: &Path, token: Option<&str>) -> Result<Self, ClientError> {
         let engine_path = home_dir.join(home::ENGINE_FILE);
         if !engine_path.is_file() {
             return Err(ClientError::NotRunning {
@@ -62,8 +75,13 @@ impl Client {
                 path: engine_path,
                 source,
             })?;
-        let token = read(&home_dir.join(home::TOKEN_FILE))?;
-        Ok(Self::new(engine.port, token.trim()))
+        match token {
+            Some(token) => Ok(Self::new(engine.port, token)),
+            None => Ok(Self::new(
+                engine.port,
+                read(&home_dir.join(home::TOKEN_FILE))?.trim(),
+            )),
+        }
     }
 
     #[must_use]
@@ -125,6 +143,59 @@ impl Client {
         .read_to_vec()?)
     }
 
+    pub fn tokens(&self) -> Result<TokenList, ClientError> {
+        self.get_json(routes::TOKENS)
+    }
+
+    pub fn mint(&self, new: &NewToken) -> Result<MintedToken, ClientError> {
+        self.post_json(routes::TOKENS, new)
+    }
+
+    pub fn revoke(&self, id: &str) -> Result<TokenList, ClientError> {
+        let encoded: String = id
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {
+                    char::from(b).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect();
+        self.delete_json(&routes::TOKEN.replace("{id}", &encoded))
+    }
+
+    fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.get(format!("{}{path}", self.base)))
+                .call()?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    fn post_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.post(format!("{}{path}", self.base)))
+                .send_json(body)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.delete(format!("{}{path}", self.base)))
+                .call()?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     fn authorized<B>(&self, request: RequestBuilder<B>) -> RequestBuilder<B> {
         request.header("Authorization", &self.authorization)
     }
@@ -135,11 +206,15 @@ fn accept(mut response: Response<Body>) -> Result<Response<Body>, ClientError> {
         return Ok(response);
     }
     let status = response.status().as_u16();
-    let detail = response.body_mut().read_json::<Problem>().map_or_else(
-        |_| "no problem details".to_owned(),
-        |problem| problem.detail,
+    let (code, detail) = response.body_mut().read_json::<Problem>().map_or_else(
+        |_| (None, "no problem details".to_owned()),
+        |problem| (Some(problem.code), problem.detail),
     );
-    Err(ClientError::Refused { status, detail })
+    Err(ClientError::Refused {
+        status,
+        code,
+        detail,
+    })
 }
 
 fn engine_holds_lock(home_dir: &Path) -> Result<bool, ClientError> {

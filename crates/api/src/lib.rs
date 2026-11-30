@@ -2,6 +2,7 @@
 //! The one schema every client and the engine share. The Rust types here are the source of
 //! truth; `schema/openapi.json` is generated from them and checked for drift.
 
+pub mod auth;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod command;
@@ -10,6 +11,9 @@ pub mod problem;
 
 use std::borrow::Cow;
 
+pub use auth::{
+    AgentScope, Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
+};
 pub use command::{Clear, Command, Kind, LiveCmd, Scope, ShowText};
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -24,6 +28,8 @@ pub mod routes {
     pub const COMMANDS: &str = "/v1/commands";
     pub const AUDIENCE_FRAME: &str = "/v1/screens/audience/frame.png";
     pub const OPENAPI: &str = "/v1/openapi.json";
+    pub const TOKENS: &str = "/v1/auth/tokens";
+    pub const TOKEN: &str = "/v1/auth/tokens/{id}";
 }
 
 pub mod home {
@@ -31,6 +37,7 @@ pub mod home {
 
     pub const ENGINE_FILE: &str = "engine.json";
     pub const TOKEN_FILE: &str = "api-token";
+    pub const TOKENS_FILE: &str = "tokens.json";
     pub const LOCK_FILE: &str = "engine.lock";
 
     #[must_use]

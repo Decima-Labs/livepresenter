@@ -2,6 +2,7 @@ use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
+use crate::auth::{MintedToken, NewToken, TokenList};
 use crate::command::Kind;
 use crate::problem::Problem;
 use crate::{API_VERSION, Command, Health, PRODUCT_NAME, State, routes};
@@ -65,6 +66,7 @@ pub fn document() -> Value {
         }}),
     );
     add_commands(&mut paths, &mut generator, &state_ok);
+    add_auth(&mut paths, &mut generator, &problems);
     paths.insert(
         routes::AUDIENCE_FRAME.into(),
         json!({ "get": {
@@ -117,4 +119,45 @@ fn add_commands(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator,
             }}),
         );
     }
+}
+
+fn add_auth(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, problems: &Value) {
+    let body = |schema: Value| json!({ "required": true, "content": { "application/json": { "schema": schema } } });
+    let ok = |description: &str, schema: Value| {
+        json!({
+            "200": { "description": description, "content": { "application/json": { "schema": schema } } },
+            "default": problems,
+        })
+    };
+    paths.insert(
+        routes::TOKENS.into(),
+        json!({
+            "get": {
+                "operationId": "tokens",
+                "summary": "List the tokens this engine accepts, without their secrets",
+                "x-scope": "admin",
+                "x-cli": "tokens list",
+                "responses": ok("The tokens", generator.subschema_for::<TokenList>().to_value()),
+            },
+            "post": {
+                "operationId": "token_new",
+                "summary": "Mint a token; its secret is shown only in this response",
+                "x-scope": "admin",
+                "x-cli": "tokens new",
+                "requestBody": body(generator.subschema_for::<NewToken>().to_value()),
+                "responses": ok("The new token", generator.subschema_for::<MintedToken>().to_value()),
+            },
+        }),
+    );
+    paths.insert(
+        routes::TOKEN.into(),
+        json!({ "delete": {
+            "operationId": "token_revoke",
+            "summary": "Revoke a token at once",
+            "x-scope": "admin",
+            "x-cli": "tokens revoke",
+            "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+            "responses": ok("The tokens left", generator.subschema_for::<TokenList>().to_value()),
+        }}),
+    );
 }
