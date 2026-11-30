@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum ProblemCode {
     Unauthorized,
     ScopeMissing,
+    AiNotArmed,
+    PeopleOnly,
     ForeignHost,
     BrowserRequest,
     InvalidRequest,
@@ -26,7 +28,11 @@ impl ProblemCode {
     pub fn status(self) -> u16 {
         match self {
             Self::Unauthorized => 401,
-            Self::ScopeMissing | Self::ForeignHost | Self::BrowserRequest => 403,
+            Self::ScopeMissing
+            | Self::AiNotArmed
+            | Self::PeopleOnly
+            | Self::ForeignHost
+            | Self::BrowserRequest => 403,
             Self::NotFound => 404,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
@@ -42,6 +48,10 @@ impl ProblemCode {
         match self {
             Self::Unauthorized => "A valid bearer token is required",
             Self::ScopeMissing => "The token doesn't hold the scope this needs",
+            Self::AiNotArmed => {
+                "An assistant can run the screens only while a person has let AI run them"
+            }
+            Self::PeopleOnly => "Only a person's token can do this, never an assistant's",
             Self::ForeignHost => "The Host header must be this engine's own loopback address",
             Self::BrowserRequest => "Browser requests are not accepted",
             Self::InvalidRequest => "The request doesn't match the API schema",

@@ -17,6 +17,8 @@ pub enum AgentScope {
     LiveView,
     #[serde(rename = "live:cue")]
     LiveCue,
+    #[serde(rename = "live:control")]
+    LiveControl,
 }
 
 impl From<AgentScope> for Scope {
@@ -26,6 +28,7 @@ impl From<AgentScope> for Scope {
             AgentScope::LibraryWrite => Self::LibraryWrite,
             AgentScope::LiveView => Self::LiveView,
             AgentScope::LiveCue => Self::LiveCue,
+            AgentScope::LiveControl => Self::LiveControl,
         }
     }
 }
@@ -159,4 +162,21 @@ pub struct MintedToken {
 #[serde(deny_unknown_fields)]
 pub struct TokenList {
     pub tokens: Vec<TokenInfo>,
+}
+
+pub const AI_ARM_MAX_SECONDS: u32 = 4 * 60 * 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArmRequest {
+    #[schemars(range(min = 1, max = 14400))]
+    pub seconds: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AiArm {
+    pub armed: bool,
+    pub seconds_left: u64,
+    pub by: Option<String>,
 }

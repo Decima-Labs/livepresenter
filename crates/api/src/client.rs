@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    Command, EngineFile, Health, MintedToken, NewToken, Problem, ProblemCode, State, TokenList,
-    home, routes,
+    AiArm, ArmRequest, Command, EngineFile, Health, MintedToken, NewToken, Problem, ProblemCode,
+    State, TokenList, home, routes,
 };
 
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
@@ -141,6 +141,18 @@ impl Client {
         .with_config()
         .limit(FRAME_LIMIT_BYTES)
         .read_to_vec()?)
+    }
+
+    pub fn ai_arm(&self) -> Result<AiArm, ClientError> {
+        self.get_json(routes::AI_ARM)
+    }
+
+    pub fn arm(&self, seconds: u32) -> Result<AiArm, ClientError> {
+        self.post_json(routes::AI_ARM, &ArmRequest { seconds })
+    }
+
+    pub fn disarm(&self) -> Result<AiArm, ClientError> {
+        self.delete_json(routes::AI_ARM)
     }
 
     pub fn tokens(&self) -> Result<TokenList, ClientError> {

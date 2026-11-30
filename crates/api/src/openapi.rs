@@ -2,7 +2,7 @@ use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
-use crate::auth::{MintedToken, NewToken, TokenList};
+use crate::auth::{AiArm, ArmRequest, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
 use crate::problem::Problem;
 use crate::{API_VERSION, Command, Health, PRODUCT_NAME, State, routes};
@@ -129,6 +129,39 @@ fn add_auth(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pro
             "default": problems,
         })
     };
+    let arm = generator.subschema_for::<AiArm>().to_value();
+    let people_only = "Only a human token may call this; an agent token gets people_only";
+    paths.insert(
+        routes::AI_ARM.into(),
+        json!({
+            "get": {
+                "operationId": "ai_arm",
+                "summary": "Say whether AI may run the screens, and for how long",
+                "x-scope": "live:view",
+                "x-cli": "mcp arm-status",
+                "responses": ok("The AI window", arm.clone()),
+            },
+            "post": {
+                "operationId": "ai_arm_open",
+                "summary": "Let AI run the screens for a while",
+                "description": people_only,
+                "x-scope": "live:control",
+                "x-people-only": true,
+                "x-cli": "mcp arm",
+                "requestBody": body(generator.subschema_for::<ArmRequest>().to_value()),
+                "responses": ok("The AI window", arm.clone()),
+            },
+            "delete": {
+                "operationId": "ai_arm_close",
+                "summary": "Stop AI running the screens now",
+                "description": people_only,
+                "x-scope": "live:control",
+                "x-people-only": true,
+                "x-cli": "mcp disarm",
+                "responses": ok("The AI window", arm),
+            },
+        }),
+    );
     paths.insert(
         routes::TOKENS.into(),
         json!({

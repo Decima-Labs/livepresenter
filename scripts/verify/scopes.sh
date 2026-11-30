@@ -1,6 +1,6 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/verify/scopes.sh [--bin <dir>]: launches the built engine on a scratch home, mints human, device and agent tokens through the CLI, and proves every scope holds"
+usage="usage: scripts/verify/scopes.sh [--bin <dir>]: launches the built engine on a scratch home, mints human, device and agent tokens through the CLI, and proves every scope, the people-only routes and the AI arm hold"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -104,11 +104,7 @@ cue_token="$(field "$evidence/mint-cue.out" token)"
 cue_id="$(field "$evidence/mint-cue.out" info id)"
 [[ "$cue_token" == lp_agt_* ]] && ok "an agent token starts lp_agt_" || fail "agent token prefix is ${cue_token:0:7}"
 
-lp mint-live-agent tokens new "Booth assistant" --kind agent --scope live:control
-[ $? != 0 ] && ok "an agent token can't hold live:control" || fail "the CLI minted an agent token with live:control"
-status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"Booth assistant","grant":{"kind":"agent","scopes":["live:control"]}}')"
-[ "$status" = 422 ] && ok "the engine refuses an agent grant holding live:control (422)" || fail "agent live:control grant got HTTP $status"
-expect_exit 0 mint-live "mint an agent token that can watch" tokens new "Booth assistant" --kind agent --scope live:view
+expect_exit 0 mint-live "mint an agent token with live:control (the configuration key)" tokens new "Booth assistant" --kind agent --scope live:view --scope live:control
 live_token="$(field "$evidence/mint-live.out" token)"
 live_id="$(field "$evidence/mint-live.out" info id)"
 
@@ -131,19 +127,43 @@ if grep -qF -e "$cue_token" -e "$live_token" -e "$device_token" "$home/tokens.js
 expect_refusal scope_missing cue-show "an agent without live:control can't show text" --token "$cue_token" live show "hello"
 expect_refusal scope_missing cue-view "an agent without live:view can't read what is live" --token "$cue_token" live status
 expect_refusal scope_missing agent-tokens "an agent can't list tokens" --token "$live_token" tokens list
-expect_refusal scope_missing watcher-show "an agent that can watch can't show text" --token "$live_token" live show "Assistant slide"
+expect_refusal ai_not_armed live-unarmed "an agent with live:control can't show text until a person arms AI" --token "$live_token" live show "Assistant slide"
 status="$(raw "$live_token" POST /v1/commands '{"area":"live","type":"clear"}')"
-[ "$status" = 403 ] && [ "$(raw_code)" = scope_missing ] && ok "the generic /v1/commands route checks the same scope" || fail "/v1/commands with a watching agent got HTTP $status $(raw_code)"
-expect_exit 0 watcher-status "an agent with live:view reads what is live" --token "$live_token" live status
-lp status-unchanged live status
-[ "$(field "$evidence/status-unchanged.out" live type)" = nothing ] && ok "nothing reached the screens" || fail "screens changed: $(cat "$evidence/status-unchanged.out")"
+[ "$status" = 403 ] && [ "$(raw_code)" = ai_not_armed ] && ok "the generic /v1/commands route holds the same gate" || fail "/v1/commands with an unarmed agent got HTTP $status $(raw_code)"
+lp status-unarmed live status
+[ "$(field "$evidence/status-unarmed.out" live type)" = nothing ] && ok "nothing reached the screens" || fail "screens changed: $(cat "$evidence/status-unarmed.out")"
 
-expect_exit 0 device-show "a device token with live:control runs the screens" --token "$device_token" live clear
+expect_refusal people_only agent-arm "an agent can't arm itself" --token "$live_token" mcp arm --minutes 5
+expect_refusal people_only device-arm "a device token can't arm AI either" --token "$device_token" mcp arm --minutes 5
+expect_refusal people_only agent-disarm "an agent can't disarm" --token "$live_token" mcp disarm
+status="$(raw "$local_token" POST /v1/live/ai-arm '{"seconds":0}')"
+[ "$status" = 422 ] && ok "an arm of 0 seconds is refused (422)" || fail "0-second arm got HTTP $status"
+status="$(raw "$local_token" POST /v1/live/ai-arm '{"seconds":14401}')"
+[ "$status" = 422 ] && ok "an arm over 4 hours is refused (422)" || fail "over-long arm got HTTP $status"
+
+expect_exit 0 arm "a person arms AI for 3 seconds" mcp arm --seconds 3
+[ "$(field "$evidence/arm.out" armed)" = True ] && [ "$(field "$evidence/arm.out" by)" = local ] && ok "the arm says who opened it" || fail "arm reads $(cat "$evidence/arm.out")"
+expect_exit 0 armed-status "an agent with live:view can read the arm" --token "$live_token" mcp arm-status
+expect_exit 0 live-armed "an armed agent shows text" --token "$live_token" live show "Assistant slide"
+lp status-armed live status
+[ "$(field "$evidence/status-armed.out" live text)" = "Assistant slide" ] && ok "the agent's words are live" || fail "live reads $(cat "$evidence/status-armed.out")"
+expect_refusal scope_missing cue-armed "arming doesn't lend live:control to an agent without it" --token "$cue_token" live clear
+
+sleep 3.5
+expect_refusal ai_not_armed live-expired "the arm ends by itself after its window" --token "$live_token" live clear
+lp expired-status mcp arm-status
+[ "$(field "$evidence/expired-status.out" armed)" = False ] && ok "arm-status reads disarmed after the window" || fail "arm-status reads $(cat "$evidence/expired-status.out")"
+
+expect_exit 0 rearm "a person arms again" mcp arm --minutes 30
+expect_exit 0 disarm "a person disarms" mcp disarm
+expect_refusal ai_not_armed live-disarmed "disarm takes effect at once" --token "$live_token" live clear
+
+expect_exit 0 device-show "a device token with live:control needs no arm" --token "$device_token" live clear
 
 expect_exit 1 revoke-local "the local token can't be revoked" tokens revoke local
 expect_exit 3 revoke-unknown "revoking an unknown id is not found" tokens revoke tok_nope
 expect_exit 0 revoke "revoke the cue agent" tokens revoke "$cue_id"
-expect_refusal unauthorized revoked "a revoked token is refused at once" --token "$cue_token" tokens list
+expect_refusal unauthorized revoked "a revoked token is refused at once" --token "$cue_token" mcp arm-status
 status="$(raw "lp_agt_$(printf '0%.0s' $(seq 64))" GET /v1/live)"
 [ "$status" = 401 ] && ok "a made-up token is refused (401)" || fail "a made-up token got HTTP $status"
 
@@ -155,6 +175,9 @@ status="$(raw "$local_token" GET /v1/live)"
 expect_exit 0 restarted-list "minted tokens survive a restart" tokens list
 python3 -I -c 'import json,sys; ids=[t["id"] for t in json.load(open(sys.argv[1]))["tokens"]]; sys.exit(0 if sys.argv[2] in ids and sys.argv[3] not in ids else 1)' "$evidence/restarted-list.out" "$live_id" "$cue_id" \
   && ok "the live agent is kept and the revoked one stays gone" || fail "token list after restart: $(cat "$evidence/restarted-list.out")"
+lp restarted-arm --token "$live_token" mcp arm-status
+[ "$(field "$evidence/restarted-arm.out" armed)" = False ] && ok "the arm is gone after a restart" || fail "arm after restart reads $(cat "$evidence/restarted-arm.out")"
+
 stop_engine
 printf 'not json' > "$home/tokens.json"
 "$engine" --home "$home" >> "$evidence/engine.log" 2> "$evidence/corrupt.err"
