@@ -3,6 +3,9 @@
 ^Cargo\.(toml|lock)$	text-slide.sh
 ^rust-toolchain\.toml$	text-slide.sh
 ^scripts/verify/(text-slide\.sh|png_stats\.py)$	text-slide.sh
+^crates/(engine|api|cli)/	scopes.sh
+^Cargo\.(toml|lock)$	scopes.sh
+^scripts/verify/scopes\.sh$	scopes.sh
 ^scripts/(check/|pre-pr\.sh|verify/repo-rules\.sh|verify/map\.tsv)	repo-rules.sh
 ^\.githooks/	repo-rules.sh
 ^\.gitleaks\.toml$	repo-rules.sh

@@ -1,0 +1,170 @@
+#!/bin/bash
+set -uo pipefail
+usage="usage: scripts/verify/scopes.sh [--bin <dir>]: launches the built engine on a scratch home, mints human, device and agent tokens through the CLI, and proves every scope holds"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+bin="$(cd "$bin" && pwd)" || { echo "scopes: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "scopes: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/scopes/$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$evidence"
+home="$(mktemp -d "${TMPDIR:-/tmp}/scopes-home.XXXXXX")"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  rm -rf "${home:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+start_engine() {
+  "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  local i
+  for i in $(seq 1 150); do
+    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
+    kill -0 "$engine_pid" 2>/dev/null || return 1
+    sleep 0.1
+  done
+  return 1
+}
+
+stop_engine() {
+  kill "$engine_pid" 2>/dev/null
+  wait "$engine_pid" 2>/dev/null
+  engine_pid=""
+}
+
+lp() {
+  local name="$1"; shift
+  "$cli" "$@" > "$evidence/$name.out" 2> "$evidence/$name.err"
+}
+
+expect_exit() {
+  local want="$1" name="$2" what="$3"; shift 3
+  lp "$name" "$@"
+  local got=$?
+  if [ "$got" = "$want" ]; then ok "$what (exit $got)"; else fail "$what: exit $got, want $want; $(head -c 300 "$evidence/$name.err")"; fi
+}
+
+expect_refusal() {
+  local code="$1" name="$2" what="$3"; shift 3
+  lp "$name" "$@"
+  local got=$?
+  if [ "$got" = 5 ] && grep -qF "($code)" "$evidence/$name.err"; then
+    ok "$what"
+  else
+    fail "$what: exit $got, want 5 with $code; $(head -c 300 "$evidence/$name.err")"
+  fi
+}
+
+raw() {
+  local token="$1" method="$2" path="$3" body="${4:-}"
+  local args=(-s -o "$evidence/raw.json" -w '%{http_code}' --max-time 5 -X "$method" -H "Authorization: Bearer $token")
+  [ -n "$body" ] && args+=(-H 'Content-Type: application/json' --data "$body")
+  curl "${args[@]}" "$base$path"
+}
+
+raw_code() { field "$evidence/raw.json" code 2>/dev/null; }
+
+if start_engine; then ok "engine ready (pid $engine_pid)"; else fail "engine never wrote engine.json; see engine.log"; exit 1; fi
+base="http://127.0.0.1:$(field "$home/engine.json" port)"
+local_token="$(cat "$home/api-token")"
+
+expect_exit 0 list-empty "the local token lists no minted tokens" tokens list
+[ "$(field "$evidence/list-empty.out" tokens)" = "[]" ] && ok "the list is empty" || fail "a fresh engine lists $(cat "$evidence/list-empty.out")"
+
+expect_exit 0 mint-cue "mint an agent token with library and cue scopes" tokens new "Planning assistant" --kind agent --scope library:read --scope library:write --scope live:cue
+cue_token="$(field "$evidence/mint-cue.out" token)"
+cue_id="$(field "$evidence/mint-cue.out" info id)"
+[[ "$cue_token" == lp_agt_* ]] && ok "an agent token starts lp_agt_" || fail "agent token prefix is ${cue_token:0:7}"
+
+lp mint-live-agent tokens new "Booth assistant" --kind agent --scope live:control
+[ $? != 0 ] && ok "an agent token can't hold live:control" || fail "the CLI minted an agent token with live:control"
+status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"Booth assistant","grant":{"kind":"agent","scopes":["live:control"]}}')"
+[ "$status" = 422 ] && ok "the engine refuses an agent grant holding live:control (422)" || fail "agent live:control grant got HTTP $status"
+expect_exit 0 mint-live "mint an agent token that can watch" tokens new "Booth assistant" --kind agent --scope live:view
+live_token="$(field "$evidence/mint-live.out" token)"
+live_id="$(field "$evidence/mint-live.out" info id)"
+
+expect_exit 0 mint-device "mint a device token with live:control" tokens new "Worship leader's phone" --kind device --scope live:control --scope live:view
+device_token="$(field "$evidence/mint-device.out" token)"
+
+lp mint-admin-agent tokens new "Rogue" --kind agent --scope admin
+[ $? != 0 ] && ok "the CLI won't build an agent token with admin" || fail "the CLI minted an agent token with admin"
+status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"Rogue","grant":{"kind":"agent","scopes":["admin"]}}')"
+[ "$status" = 422 ] && ok "the engine refuses an agent grant holding admin (422)" || fail "agent admin grant got HTTP $status"
+status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"Rogue","grant":{"kind":"agent","scopes":["outputs:admin"]}}')"
+[ "$status" = 422 ] && ok "the engine refuses an agent grant holding outputs:admin (422)" || fail "agent outputs:admin grant got HTTP $status"
+status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"bad\u0000name","grant":{"kind":"human","scopes":["live:view"]}}')"
+[ "$status" = 422 ] && ok "a token name with a control character is refused (422)" || fail "a control-character name got HTTP $status"
+
+perms="$(stat -f '%Lp' "$home/tokens.json" 2>/dev/null || stat -c '%a' "$home/tokens.json")"
+[ "$perms" = 600 ] && ok "tokens.json is 600" || fail "tokens.json is $perms"
+if grep -qF -e "$cue_token" -e "$live_token" -e "$device_token" "$home/tokens.json"; then fail "tokens.json holds a token secret"; else ok "tokens.json holds hashes, not secrets"; fi
+
+expect_refusal scope_missing cue-show "an agent without live:control can't show text" --token "$cue_token" live show "hello"
+expect_refusal scope_missing cue-view "an agent without live:view can't read what is live" --token "$cue_token" live status
+expect_refusal scope_missing agent-tokens "an agent can't list tokens" --token "$live_token" tokens list
+expect_refusal scope_missing watcher-show "an agent that can watch can't show text" --token "$live_token" live show "Assistant slide"
+status="$(raw "$live_token" POST /v1/commands '{"area":"live","type":"clear"}')"
+[ "$status" = 403 ] && [ "$(raw_code)" = scope_missing ] && ok "the generic /v1/commands route checks the same scope" || fail "/v1/commands with a watching agent got HTTP $status $(raw_code)"
+expect_exit 0 watcher-status "an agent with live:view reads what is live" --token "$live_token" live status
+lp status-unchanged live status
+[ "$(field "$evidence/status-unchanged.out" live type)" = nothing ] && ok "nothing reached the screens" || fail "screens changed: $(cat "$evidence/status-unchanged.out")"
+
+expect_exit 0 device-show "a device token with live:control runs the screens" --token "$device_token" live clear
+
+expect_exit 1 revoke-local "the local token can't be revoked" tokens revoke local
+expect_exit 3 revoke-unknown "revoking an unknown id is not found" tokens revoke tok_nope
+expect_exit 0 revoke "revoke the cue agent" tokens revoke "$cue_id"
+expect_refusal unauthorized revoked "a revoked token is refused at once" --token "$cue_token" tokens list
+status="$(raw "lp_agt_$(printf '0%.0s' $(seq 64))" GET /v1/live)"
+[ "$status" = 401 ] && ok "a made-up token is refused (401)" || fail "a made-up token got HTTP $status"
+
+stop_engine
+if start_engine; then ok "engine restarted"; else fail "engine didn't restart; see engine.log"; exit 1; fi
+base="http://127.0.0.1:$(field "$home/engine.json" port)"
+status="$(raw "$local_token" GET /v1/live)"
+[ "$status" = 401 ] && ok "the old local token dies with the engine" || fail "old local token got HTTP $status after restart"
+expect_exit 0 restarted-list "minted tokens survive a restart" tokens list
+python3 -I -c 'import json,sys; ids=[t["id"] for t in json.load(open(sys.argv[1]))["tokens"]]; sys.exit(0 if sys.argv[2] in ids and sys.argv[3] not in ids else 1)' "$evidence/restarted-list.out" "$live_id" "$cue_id" \
+  && ok "the live agent is kept and the revoked one stays gone" || fail "token list after restart: $(cat "$evidence/restarted-list.out")"
+stop_engine
+printf 'not json' > "$home/tokens.json"
+"$engine" --home "$home" >> "$evidence/engine.log" 2> "$evidence/corrupt.err"
+if [ $? != 0 ] && grep -q "isn't a valid token file" "$evidence/corrupt.err"; then ok "a damaged token file stops the engine with a fix"; else fail "a damaged token file: $(tail -c 300 "$evidence/corrupt.err")"; fi
+
+if grep -qF -e "$cue_token" -e "$live_token" -e "$device_token" -e "$local_token" "$evidence/engine.log"; then fail "the engine log holds a token secret"; else ok "the engine log holds no token secret"; fi
+
+if [ "$failures" -eq 0 ]; then
+  note "scopes: passed; evidence in ${evidence#"$root"/}"
+else
+  note "scopes: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi

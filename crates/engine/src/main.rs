@@ -4,6 +4,7 @@ mod app;
 mod home;
 mod render;
 mod server;
+mod tokens;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -51,7 +52,10 @@ fn main() -> Result<()> {
     let server = server::spawn(
         server::Config {
             port: args.port,
-            token: home.token().to_owned(),
+            tokens: tokens::Tokens::open(
+                home.dir().join(livepresenter_api::home::TOKENS_FILE),
+                home.token(),
+            )?,
             engine_file: home.engine_file(),
         },
         event_loop.create_proxy(),

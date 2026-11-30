@@ -13,6 +13,8 @@ Until 1.0, only the latest release and `main` get security fixes.
 ## What the app defends
 
 - The engine's API listens on 127.0.0.1 only. Every request except `/v1/health` needs the bearer token the engine writes to its home folder (mode 0600, new on each start).
+- Every token holds scopes, and every route and command needs one. The local token holds `admin`. Minted tokens are human, device or agent tokens. Only their SHA-256 hashes are stored, in `tokens.json` (mode 0600), and a revoked token stops working at once.
+- An agent token can never hold `live:control`, `outputs:admin` or `admin`: the type has no such scopes, so an assistant can't run the screens.
 - Requests whose Host header isn't the engine's own loopback address are refused, which stops DNS rebinding. Requests with an Origin header are refused, so a web page can't drive the engine.
 - Request bodies are capped at 64 KiB, slide text at 2,000 characters with no control characters, and unknown fields or commands are rejected.
 - Only `crates/decklink-sys` may contain `unsafe` code; every other crate has `#![forbid(unsafe_code)]`, enforced by `scripts/check/repo_rules.py`.

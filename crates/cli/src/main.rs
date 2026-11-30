@@ -2,11 +2,14 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
-use livepresenter_api::client::Client;
-use livepresenter_api::{Clear, Command, LiveCmd, ShowText, SlideText};
+use clap::{Parser, Subcommand, ValueEnum};
+use livepresenter_api::client::{Client, ClientError};
+use livepresenter_api::{
+    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, TokenName,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -17,6 +20,14 @@ use livepresenter_api::{Clear, Command, LiveCmd, ShowText, SlideText};
 struct Cli {
     #[arg(long, global = true, env = "LIVEPRESENTER_HOME")]
     home: Option<PathBuf>,
+    /// Use this token instead of the engine's local one
+    #[arg(
+        long,
+        global = true,
+        env = "LIVEPRESENTER_TOKEN",
+        hide_env_values = true
+    )]
+    token: Option<String>,
     #[command(subcommand)]
     action: Action,
 }
@@ -26,6 +37,9 @@ enum Action {
     /// What is on the audience screens
     #[command(subcommand)]
     Live(LiveAction),
+    /// The tokens this engine accepts
+    #[command(subcommand)]
+    Tokens(TokensAction),
     /// Whether the engine is up
     Health,
     /// Save the audience screen as a PNG
@@ -47,23 +61,71 @@ enum LiveAction {
     Status,
 }
 
-fn main() -> Result<()> {
-    let cli = Cli::parse();
-    let printed = match cli.action {
-        Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
-        action => run(action, &client(cli.home)?)?,
-    };
-    writeln!(std::io::stdout().lock(), "{printed}")?;
-    Ok(())
+#[derive(Debug, Subcommand)]
+enum TokensAction {
+    /// List the tokens, without their secrets
+    List,
+    /// Mint a token and print its secret once
+    New {
+        name: String,
+        #[arg(long, value_enum)]
+        kind: Kind,
+        /// A scope, such as live:control; repeat for more
+        #[arg(long = "scope", required = true)]
+        scopes: Vec<String>,
+    },
+    /// Revoke a token by its id
+    Revoke { id: String },
 }
 
-fn client(home: Option<PathBuf>) -> Result<Client> {
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Kind {
+    Human,
+    Device,
+    Agent,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let printed = match cli.action {
+        Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())
+            .map_err(anyhow::Error::from),
+        action => client(cli.home, cli.token.as_deref()).and_then(|client| run(action, &client)),
+    };
+    match printed {
+        Ok(printed) => {
+            let _ = writeln!(std::io::stdout().lock(), "{printed}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            let _ = writeln!(std::io::stderr().lock(), "livepresenter: {error:#}");
+            ExitCode::from(exit_code(&error))
+        }
+    }
+}
+
+fn exit_code(error: &anyhow::Error) -> u8 {
+    match error.downcast_ref::<ClientError>() {
+        Some(ClientError::Refused { code, status, .. }) => match code {
+            Some(ProblemCode::Unauthorized | ProblemCode::ScopeMissing) => 5,
+            Some(ProblemCode::NotFound) => 3,
+            _ if *status == 409 => 4,
+            _ => 1,
+        },
+        Some(
+            ClientError::NotRunning { .. } | ClientError::Stale { .. } | ClientError::Transport(_),
+        ) => 6,
+        _ => 1,
+    }
+}
+
+fn client(home: Option<PathBuf>, token: Option<&str>) -> Result<Client> {
     let home = match home {
         Some(home) => home,
         None => livepresenter_api::home::default_dir()
             .context("no data folder on this system; pass --home")?,
     };
-    Ok(Client::from_home(&home)?)
+    Ok(Client::from_home(&home, token)?)
 }
 
 fn run(action: Action, client: &Client) -> Result<String> {
@@ -78,6 +140,15 @@ fn run(action: Action, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         Action::Live(LiveAction::Status) => serde_json::to_string(&client.state()?)?,
+        Action::Tokens(TokensAction::List) => serde_json::to_string(&client.tokens()?)?,
+        Action::Tokens(TokensAction::New { name, kind, scopes }) => {
+            let new = NewToken {
+                name: TokenName::try_from(name)?,
+                grant: grant(kind, &scopes)?,
+            };
+            serde_json::to_string(&client.mint(&new)?)?
+        }
+        Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
         Action::Frame { out } => {
             let png = client.audience_frame()?;
@@ -86,4 +157,15 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
     })
+}
+
+fn grant(kind: Kind, scopes: &[String]) -> Result<Grant> {
+    let kind = match kind {
+        Kind::Human => "human",
+        Kind::Device => "device",
+        Kind::Agent => "agent",
+    };
+    serde_json::from_value(serde_json::json!({ "kind": kind, "scopes": scopes })).with_context(
+        || format!("a {kind} token can't hold one of those scopes; agents never hold live:control, outputs:admin or admin"),
+    )
 }
