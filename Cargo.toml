@@ -12,7 +12,9 @@ publish = false
 
 [workspace.dependencies]
 livepresenter-api = { path = "crates/api" }
+livepresenter-mcp = { path = "crates/mcp" }
 anyhow = "1"
+base64 = "0.23"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"

@@ -8,7 +8,8 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::{
-    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, TokenName,
+    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, TokenKind,
+    TokenName,
 };
 
 #[derive(Debug, Parser)]
@@ -80,6 +81,16 @@ enum McpAction {
     Disarm,
     /// Say whether AI may run the screens, and for how long
     ArmStatus,
+    /// Serve the MCP tools on standard input and output; needs an agent token
+    Serve,
+    /// Mint an agent token and print the MCP client settings that use it
+    Install {
+        #[arg(long, default_value = "AI assistant")]
+        name: String,
+        /// Let the assistant run the screens, still only while a person allows it
+        #[arg(long)]
+        allow_live: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -112,11 +123,21 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let printed = match cli.action {
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())
+            .map(Some)
             .map_err(anyhow::Error::from),
-        action => client(cli.home, cli.token.as_deref()).and_then(|client| run(action, &client)),
+        Action::Mcp(McpAction::Serve) => client(cli.home, cli.token.as_deref())
+            .and_then(|client| mcp_serve(&client).map(|()| None)),
+        Action::Mcp(McpAction::Install { name, allow_live }) => {
+            client(cli.home.clone(), cli.token.as_deref())
+                .and_then(|client| mcp_install(&client, cli.home, name, allow_live).map(Some))
+        }
+        action => {
+            client(cli.home, cli.token.as_deref()).and_then(|client| run(action, &client).map(Some))
+        }
     };
     match printed {
-        Ok(printed) => {
+        Ok(None) => ExitCode::SUCCESS,
+        Ok(Some(printed)) => {
             let _ = writeln!(std::io::stdout().lock(), "{printed}");
             ExitCode::SUCCESS
         }
@@ -138,8 +159,60 @@ impl std::fmt::Display for MalformedToken {
 
 impl std::error::Error for MalformedToken {}
 
+#[derive(Debug)]
+struct NotAnAgent;
+
+impl std::fmt::Display for NotAnAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the MCP server runs only with an agent token, so an assistant never holds a person's powers; mint one with `livepresenter mcp install`")
+    }
+}
+
+impl std::error::Error for NotAnAgent {}
+
+fn mcp_serve(client: &Client) -> Result<()> {
+    if client.me()?.grant.kind() != TokenKind::Agent {
+        return Err(NotAnAgent.into());
+    }
+    livepresenter_mcp::serve(client, std::io::stdin().lock(), std::io::stdout().lock())
+        .context("talking to the assistant")
+}
+
+fn mcp_install(
+    client: &Client,
+    home: Option<PathBuf>,
+    name: String,
+    allow_live: bool,
+) -> Result<String> {
+    let mut scopes = ["library:read", "library:write", "live:view", "live:cue"]
+        .map(String::from)
+        .to_vec();
+    if allow_live {
+        scopes.push("live:control".into());
+    }
+    let minted = client.mint(&NewToken {
+        name: TokenName::try_from(name)?,
+        grant: grant(Kind::Agent, &scopes)?,
+    })?;
+    let program = std::env::current_exe().context("finding this program's own path")?;
+    let mut env = serde_json::Map::new();
+    env.insert("LIVEPRESENTER_TOKEN".into(), minted.token.into());
+    if let Some(home) = home {
+        env.insert("LIVEPRESENTER_HOME".into(), serde_json::json!(home));
+    }
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "livepresenter: minted {}; add these settings to your assistant, and revoke it any time with `livepresenter tokens revoke {}`",
+        minted.info.id,
+        minted.info.id
+    );
+    Ok(serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": { "livepresenter": { "command": program, "args": ["mcp", "serve"], "env": env } }
+    }))?)
+}
+
 fn exit_code(error: &anyhow::Error) -> u8 {
-    if error.is::<MalformedToken>() {
+    if error.is::<MalformedToken>() || error.is::<NotAnAgent>() {
         return 5;
     }
     match error.downcast_ref::<ClientError>() {
@@ -218,6 +291,9 @@ fn run(action: Action, client: &Client) -> Result<String> {
             serde_json::to_string(&serde_json::json!({ "path": out, "bytes": png.len() }))?
         }
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
+        Action::Mcp(McpAction::Serve | McpAction::Install { .. }) => {
+            anyhow::bail!("main runs the MCP server and its install itself")
+        }
     })
 }
 

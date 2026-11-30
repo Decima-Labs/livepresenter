@@ -46,6 +46,7 @@ A change is proven by driving the real build on made-up data and keeping the evi
 | --- | --- |
 | `text-slide.sh` | Launches the engine on a scratch home, then uses the CLI to show text. It reads the audience frame back as a PNG and checks the words are lit and centred, and that clear blanks it. It checks that unauthenticated, cross-site, oversize and malformed requests are refused, and that shutdown cleans up |
 | `scopes.sh` | Mints human, device and agent tokens through the CLI. It checks each scope is enforced, that only a person can arm AI, that an agent needs the arm to run the screens, and that the arm expires and ends on disarm. It also checks that tokens are stored hashed, survive a restart, and stop working the moment they are revoked |
+| `mcp.sh` | Installs an assistant through the CLI, then drives `livepresenter mcp serve` the way an MCP client does. It checks that the server refuses any token that isn't an agent's, that there is a tool for every live command, and that live tools are refused until a person arms AI and work once they have. It also checks that bad, batched and oversized messages get JSON-RPC errors, and that no token reaches the evidence |
 | `app-window.sh` | Launches the operator app and checks it stays up, puts a window on screen and logs no errors |
 | `repo-rules.sh` | Copies the repo to a scratch folder and plants each broken rule above, including a fake secret and a workflow. Each must be refused by the commit hook |
 

@@ -9,7 +9,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-livepresenter-api.workspace = true
+base64.workspace = true
+livepresenter-api = { workspace = true, features = ["client"] }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

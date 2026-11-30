@@ -13,3 +13,6 @@
 ^crates/(app|api)/	app-window.sh
 ^Cargo\.(toml|lock)$	app-window.sh
 ^scripts/verify/(app-window\.sh|windows\.swift)$	app-window.sh
+^crates/(engine|api|cli|mcp)/	mcp.sh
+^Cargo\.(toml|lock)$	mcp.sh
+^scripts/verify/(mcp\.sh|png_stats\.py)$	mcp.sh
