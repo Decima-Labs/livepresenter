@@ -24,6 +24,21 @@ pub enum Scope {
     Admin,
 }
 
+impl Scope {
+    #[must_use]
+    pub fn agents_need_arm(self) -> bool {
+        match self {
+            Self::LiveControl => true,
+            Self::LibraryRead
+            | Self::LibraryWrite
+            | Self::LiveView
+            | Self::LiveCue
+            | Self::OutputsAdmin
+            | Self::Admin => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumDiscriminants)]
 #[strum_discriminants(name(Area), derive(EnumIter))]
 #[serde(tag = "area", rename_all = "snake_case")]

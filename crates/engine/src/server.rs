@@ -1,8 +1,8 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use axum::Json;
@@ -14,8 +14,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::{
-    Command, Health, Kind, MintedToken, NewToken, Problem, ProblemCode, Scope, State, TokenList,
-    routes,
+    AiArm, ArmRequest, Command, Health, Kind, MintedToken, NewToken, Problem, ProblemCode, Scope,
+    State, TokenKind, TokenList, routes,
 };
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
@@ -56,6 +56,7 @@ impl Server {
 struct Shared {
     proxy: EventLoopProxy<UserEvent>,
     tokens: Arc<Tokens>,
+    arm: Arc<Mutex<Option<Arm>>>,
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
 }
@@ -83,6 +84,7 @@ pub fn spawn(
     let shared = Shared {
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
+        arm: Arc::default(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
     };
@@ -157,6 +159,13 @@ async fn serve(
         )
         .route(routes::OPENAPI, guarded(Access::AnyToken, get(openapi)))
         .route(
+            routes::AI_ARM,
+            guarded(Access::Scope(Scope::LiveView), get(arm_status)).merge(guarded(
+                Access::Person(Scope::LiveControl),
+                post(arm_open).delete(arm_close),
+            )),
+        )
+        .route(
             routes::TOKENS,
             guarded(Access::Scope(Scope::Admin), get(tokens).post(token_new)),
         )
@@ -191,10 +200,17 @@ async fn serve(
     }
 }
 
+#[derive(Debug)]
+struct Arm {
+    until: Instant,
+    by: String,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Access {
     AnyToken,
     Scope(Scope),
+    Person(Scope),
 }
 
 fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> {
@@ -203,10 +219,15 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
             let Some(Extension(caller)) = caller else {
                 return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
             };
-            let scope = match access {
+            let (scope, people_only) = match access {
                 Access::AnyToken => return next.run(request).await,
-                Access::Scope(scope) => scope,
+                Access::Scope(scope) => (scope, false),
+                Access::Person(scope) => (scope, true),
             };
+            if people_only && caller.grant.kind() != TokenKind::Human {
+                tracing::warn!(token = caller.id, "refused a token that isn't a person's");
+                return problem(ProblemCode::PeopleOnly, ProblemCode::PeopleOnly.title());
+            }
             if !caller.grant.allows(scope) {
                 return scope_missing(&caller, scope);
             }
@@ -343,6 +364,13 @@ async fn run(
     if !caller.grant.allows(scope) {
         return scope_missing(&caller, scope);
     }
+    if caller.grant.kind() == TokenKind::Agent && scope.agents_need_arm() && !armed(&shared) {
+        tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
+        return problem(
+            ProblemCode::AiNotArmed,
+            "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>",
+        );
+    }
     tracing::info!(
         command = command.kind().operation().id,
         token = caller.id,
@@ -354,6 +382,73 @@ async fn run(
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
     }
+}
+
+fn armed(shared: &Shared) -> bool {
+    arm_view(shared).armed
+}
+
+fn arm_view(shared: &Shared) -> AiArm {
+    let mut arm = shared.arm.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    if arm.as_ref().is_some_and(|open| open.until <= now) {
+        *arm = None;
+    }
+    arm.as_ref().map_or(
+        AiArm {
+            armed: false,
+            seconds_left: 0,
+            by: None,
+        },
+        |open| AiArm {
+            armed: true,
+            seconds_left: open.until.duration_since(now).as_secs(),
+            by: Some(open.by.clone()),
+        },
+    )
+}
+
+async fn arm_status(axum::extract::State(shared): axum::extract::State<Shared>) -> Json<AiArm> {
+    Json(arm_view(&shared))
+}
+
+async fn arm_open(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<ArmRequest>, JsonRejection>,
+) -> Response {
+    let request = match body {
+        Ok(Json(request)) => request,
+        Err(rejection) => return rejected(&rejection),
+    };
+    if !(1..=livepresenter_api::auth::AI_ARM_MAX_SECONDS).contains(&request.seconds) {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!(
+                "seconds must be 1 to {}",
+                livepresenter_api::auth::AI_ARM_MAX_SECONDS
+            ),
+        );
+    }
+    *shared.arm.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arm {
+        until: Instant::now() + Duration::from_secs(u64::from(request.seconds)),
+        by: caller.id.clone(),
+    });
+    tracing::warn!(
+        token = caller.id,
+        seconds = request.seconds,
+        "AI may run the screens"
+    );
+    Json(arm_view(&shared)).into_response()
+}
+
+async fn arm_close(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Json<AiArm> {
+    *shared.arm.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    tracing::warn!(token = caller.id, "AI may no longer run the screens");
+    Json(arm_view(&shared))
 }
 
 async fn tokens(axum::extract::State(shared): axum::extract::State<Shared>) -> Json<TokenList> {

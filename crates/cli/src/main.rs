@@ -37,6 +37,9 @@ enum Action {
     /// What is on the audience screens
     #[command(subcommand)]
     Live(LiveAction),
+    /// Whether AI assistants may run the screens
+    #[command(subcommand)]
+    Mcp(McpAction),
     /// The tokens this engine accepts
     #[command(subcommand)]
     Tokens(TokensAction),
@@ -59,6 +62,22 @@ enum LiveAction {
     Clear,
     /// Print what is live
     Status,
+}
+
+#[derive(Debug, Subcommand)]
+enum McpAction {
+    /// Let AI run the screens for a while; a person's token only
+    Arm {
+        #[arg(long, default_value_t = 30)]
+        minutes: u32,
+        /// A window in seconds instead of minutes
+        #[arg(long, conflicts_with = "minutes")]
+        seconds: Option<u32>,
+    },
+    /// Stop AI running the screens now
+    Disarm,
+    /// Say whether AI may run the screens, and for how long
+    ArmStatus,
 }
 
 #[derive(Debug, Subcommand)]
@@ -107,7 +126,12 @@ fn main() -> ExitCode {
 fn exit_code(error: &anyhow::Error) -> u8 {
     match error.downcast_ref::<ClientError>() {
         Some(ClientError::Refused { code, status, .. }) => match code {
-            Some(ProblemCode::Unauthorized | ProblemCode::ScopeMissing) => 5,
+            Some(
+                ProblemCode::Unauthorized
+                | ProblemCode::ScopeMissing
+                | ProblemCode::AiNotArmed
+                | ProblemCode::PeopleOnly,
+            ) => 5,
             Some(ProblemCode::NotFound) => 3,
             _ if *status == 409 => 4,
             _ => 1,
@@ -140,6 +164,12 @@ fn run(action: Action, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         Action::Live(LiveAction::Status) => serde_json::to_string(&client.state()?)?,
+        Action::Mcp(McpAction::Arm { minutes, seconds }) => {
+            let seconds = seconds.unwrap_or_else(|| minutes.saturating_mul(60));
+            serde_json::to_string(&client.arm(seconds)?)?
+        }
+        Action::Mcp(McpAction::Disarm) => serde_json::to_string(&client.disarm()?)?,
+        Action::Mcp(McpAction::ArmStatus) => serde_json::to_string(&client.ai_arm()?)?,
         Action::Tokens(TokensAction::List) => serde_json::to_string(&client.tokens()?)?,
         Action::Tokens(TokensAction::New { name, kind, scopes }) => {
             let new = NewToken {
@@ -166,6 +196,6 @@ fn grant(kind: Kind, scopes: &[String]) -> Result<Grant> {
         Kind::Agent => "agent",
     };
     serde_json::from_value(serde_json::json!({ "kind": kind, "scopes": scopes })).with_context(
-        || format!("a {kind} token can't hold one of those scopes; agents never hold live:control, outputs:admin or admin"),
+        || format!("a {kind} token can't hold one of those scopes; agents never hold outputs:admin or admin"),
     )
 }

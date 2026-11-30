@@ -6,9 +6,49 @@
           "library:read",
           "library:write",
           "live:view",
-          "live:cue"
+          "live:cue",
+          "live:control"
         ],
         "type": "string"
+      },
+      "AiArm": {
+        "additionalProperties": false,
+        "properties": {
+          "armed": {
+            "type": "boolean"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seconds_left": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "armed",
+          "seconds_left"
+        ],
+        "type": "object"
+      },
+      "ArmRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "seconds": {
+            "format": "uint32",
+            "maximum": 14400,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seconds"
+        ],
+        "type": "object"
       },
       "Clear": {
         "additionalProperties": false,
@@ -245,6 +285,8 @@
         "enum": [
           "unauthorized",
           "scope_missing",
+          "ai_not_armed",
+          "people_only",
           "foreign_host",
           "browser_request",
           "invalid_request",
@@ -568,6 +610,106 @@
         "summary": "Read what is live",
         "x-cli": "live status",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/live/ai-arm": {
+      "delete": {
+        "description": "Only a human token may call this; an agent token gets people_only",
+        "operationId": "ai_arm_close",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiArm"
+                }
+              }
+            },
+            "description": "The AI window"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop AI running the screens now",
+        "x-cli": "mcp disarm",
+        "x-people-only": true,
+        "x-scope": "live:control"
+      },
+      "get": {
+        "operationId": "ai_arm",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiArm"
+                }
+              }
+            },
+            "description": "The AI window"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether AI may run the screens, and for how long",
+        "x-cli": "mcp arm-status",
+        "x-scope": "live:view"
+      },
+      "post": {
+        "description": "Only a human token may call this; an agent token gets people_only",
+        "operationId": "ai_arm_open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiArm"
+                }
+              }
+            },
+            "description": "The AI window"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Let AI run the screens for a while",
+        "x-cli": "mcp arm",
+        "x-people-only": true,
+        "x-scope": "live:control"
       }
     },
     "/v1/live/clear": {
