@@ -1,0 +1,126 @@
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::{Deserialize, Serialize};
+use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
+
+use crate::SlideText;
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+pub enum Scope {
+    #[serde(rename = "library:read")]
+    LibraryRead,
+    #[serde(rename = "library:write")]
+    LibraryWrite,
+    #[serde(rename = "live:view")]
+    LiveView,
+    #[serde(rename = "live:cue")]
+    LiveCue,
+    #[serde(rename = "live:control")]
+    LiveControl,
+    #[serde(rename = "outputs:admin")]
+    OutputsAdmin,
+    #[serde(rename = "admin")]
+    Admin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumDiscriminants)]
+#[strum_discriminants(name(Area), derive(EnumIter))]
+#[serde(tag = "area", rename_all = "snake_case")]
+pub enum Command {
+    Live(LiveCmd),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumDiscriminants)]
+#[strum_discriminants(name(LiveKind), derive(EnumIter))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LiveCmd {
+    ShowText(ShowText),
+    Clear(Clear),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShowText {
+    pub text: SlideText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Clear {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Live(LiveKind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Operation {
+    pub id: &'static str,
+    pub path: &'static str,
+    pub scope: Scope,
+    pub cli: &'static str,
+    pub summary: &'static str,
+}
+
+impl Command {
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Live(command) => Kind::Live(command.into()),
+        }
+    }
+
+    #[must_use]
+    pub fn required_scope(&self) -> Scope {
+        self.kind().operation().scope
+    }
+}
+
+impl Kind {
+    #[must_use]
+    pub fn all() -> Vec<Self> {
+        Area::iter()
+            .flat_map(|area| match area {
+                Area::Live => LiveKind::iter().map(Self::Live).collect::<Vec<_>>(),
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn operation(self) -> Operation {
+        match self {
+            Self::Live(LiveKind::ShowText) => Operation {
+                id: "live_show_text",
+                path: "/v1/live/show-text",
+                scope: Scope::LiveControl,
+                cli: "live show",
+                summary: "Put words on every audience screen",
+            },
+            Self::Live(LiveKind::Clear) => Operation {
+                id: "live_clear",
+                path: "/v1/live/clear",
+                scope: Scope::LiveControl,
+                cli: "live clear",
+                summary: "Clear the audience screens",
+            },
+        }
+    }
+
+    pub fn parse(self, body: serde_json::Value) -> Result<Command, serde_json::Error> {
+        Ok(match self {
+            Self::Live(kind) => Command::Live(match kind {
+                LiveKind::ShowText => LiveCmd::ShowText(serde_json::from_value(body)?),
+                LiveKind::Clear => LiveCmd::Clear(serde_json::from_value(body)?),
+            }),
+        })
+    }
+
+    #[must_use]
+    pub fn request_schema(self, generator: &mut SchemaGenerator) -> Schema {
+        match self {
+            Self::Live(LiveKind::ShowText) => generator.subschema_for::<ShowText>(),
+            Self::Live(LiveKind::Clear) => generator.subschema_for::<Clear>(),
+        }
+    }
+}

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::Result;
-use livepresenter_api::{Command, Live, State};
+use livepresenter_api::{Clear, Command, Live, LiveCmd, ShowText, State};
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -84,8 +84,8 @@ impl App {
 
     fn apply(&mut self, command: Command) {
         self.state.live = match command {
-            Command::ShowText { text } => Live::Text { text },
-            Command::Clear {} => Live::Nothing,
+            Command::Live(LiveCmd::ShowText(ShowText { text })) => Live::Text { text },
+            Command::Live(LiveCmd::Clear(Clear {})) => Live::Nothing,
         };
         if let Some(screen) = &mut self.screen {
             screen.renderer.set_live(&self.state.live);
