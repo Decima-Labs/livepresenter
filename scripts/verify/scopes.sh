@@ -108,6 +108,12 @@ expect_exit 0 mint-live "mint an agent token with live:control (the configuratio
 live_token="$(field "$evidence/mint-live.out" token)"
 live_id="$(field "$evidence/mint-live.out" info id)"
 
+expect_exit 0 me-local "the local token can say who it is" tokens me
+[ "$(field "$evidence/me-local.out" id)" = local ] && [ "$(field "$evidence/me-local.out" grant)" = '{"kind": "human", "scopes": ["admin"]}' ] && ok "the local token is a person's, with admin" || fail "tokens me with the local token said $(cat "$evidence/me-local.out")"
+expect_exit 0 me-agent "an agent token can say who it is, with no scope needed" tokens me --token "$live_token"
+[ "$(field "$evidence/me-agent.out" id)" = "$live_id" ] && [ "$(field "$evidence/me-agent.out" grant kind)" = agent ] && [ "$(field "$evidence/me-agent.out" grant scopes)" = '["live:view", "live:control"]' ] && ok "the agent token says it is an agent, with its own scopes" || fail "tokens me with the agent token said $(cat "$evidence/me-agent.out")"
+[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$base/v1/auth/me")" = 401 ] && ok "who-am-I without a token is 401" || fail "GET /v1/auth/me without a token wasn't 401"
+
 expect_exit 0 mint-device "mint a device token with live:control" tokens new "Worship leader's phone" --kind device --scope live:control --scope live:view
 device_token="$(field "$evidence/mint-device.out" token)"
 

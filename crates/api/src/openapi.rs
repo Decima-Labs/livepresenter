@@ -2,7 +2,7 @@ use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
-use crate::auth::{AiArm, ArmRequest, MintedToken, NewToken, TokenList};
+use crate::auth::{AiArm, ArmRequest, Me, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
 use crate::problem::Problem;
 use crate::{API_VERSION, Command, Health, PRODUCT_NAME, State, routes};
@@ -163,6 +163,15 @@ fn add_auth(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pro
                 "responses": ok("The AI window", arm),
             },
         }),
+    );
+    paths.insert(
+        routes::ME.into(),
+        json!({ "get": {
+            "operationId": "me",
+            "summary": "Say which token made this call, its kind and its scopes",
+            "x-cli": "tokens me",
+            "responses": ok("The calling token", generator.subschema_for::<Me>().to_value()),
+        }}),
     );
     paths.insert(
         routes::TOKENS.into(),

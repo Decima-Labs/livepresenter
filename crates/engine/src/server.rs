@@ -14,8 +14,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::{
-    AiArm, ArmRequest, Command, Health, Kind, MintedToken, NewToken, Problem, ProblemCode, Scope,
-    State, TokenKind, TokenList, routes,
+    AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
+    Scope, State, TokenKind, TokenList, routes,
 };
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
@@ -165,6 +165,7 @@ async fn serve(
                 post(arm_open).delete(arm_close),
             )),
         )
+        .route(routes::ME, guarded(Access::AnyToken, get(me)))
         .route(
             routes::TOKENS,
             guarded(Access::Scope(Scope::Admin), get(tokens).post(token_new)),
@@ -469,6 +470,13 @@ async fn arm_close(
     *shared.arm.lock().unwrap_or_else(PoisonError::into_inner) = None;
     tracing::warn!(token = caller.id, "AI may no longer run the screens");
     Json(arm_view(&shared))
+}
+
+async fn me(Extension(caller): Extension<Caller>) -> Json<Me> {
+    Json(Me {
+        id: caller.id,
+        grant: caller.grant,
+    })
 }
 
 async fn tokens(axum::extract::State(shared): axum::extract::State<Shared>) -> Json<TokenList> {

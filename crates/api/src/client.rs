@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    AiArm, ArmRequest, Command, EngineFile, Health, MintedToken, NewToken, Problem, ProblemCode,
-    State, TokenList, home, routes,
+    AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
+    ProblemCode, State, TokenList, home, routes,
 };
 
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
@@ -153,6 +153,10 @@ impl Client {
 
     pub fn disarm(&self) -> Result<AiArm, ClientError> {
         self.delete_json(routes::AI_ARM)
+    }
+
+    pub fn me(&self) -> Result<Me, ClientError> {
+        self.get_json(routes::ME)
     }
 
     pub fn tokens(&self) -> Result<TokenList, ClientError> {

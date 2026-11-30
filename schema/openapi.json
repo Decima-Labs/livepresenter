@@ -219,6 +219,22 @@
           }
         ]
       },
+      "Me": {
+        "additionalProperties": false,
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/Grant"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "grant"
+        ],
+        "type": "object"
+      },
       "MintedToken": {
         "additionalProperties": false,
         "properties": {
@@ -408,6 +424,35 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/auth/me": {
+      "get": {
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "The calling token"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say which token made this call, its kind and its scopes",
+        "x-cli": "tokens me"
+      }
+    },
     "/v1/auth/tokens": {
       "get": {
         "operationId": "tokens",

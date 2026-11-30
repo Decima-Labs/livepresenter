@@ -86,6 +86,8 @@ enum McpAction {
 enum TokensAction {
     /// List the tokens, without their secrets
     List,
+    /// Say which token this is, its kind and its scopes
+    Me,
     /// Mint a token and print its secret once
     New {
         name: String,
@@ -189,6 +191,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Mcp(McpAction::Disarm) => serde_json::to_string(&client.disarm()?)?,
         Action::Mcp(McpAction::ArmStatus) => serde_json::to_string(&client.ai_arm()?)?,
+        Action::Tokens(TokensAction::Me) => serde_json::to_string(&client.me()?)?,
         Action::Tokens(TokensAction::List) => serde_json::to_string(&client.tokens()?)?,
         Action::Tokens(TokensAction::New { name, kind, scopes }) => {
             let new = NewToken {

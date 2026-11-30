@@ -12,8 +12,8 @@ pub mod problem;
 use std::borrow::Cow;
 
 pub use auth::{
-    AgentScope, AiArm, ArmRequest, Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList,
-    TokenName,
+    AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo, TokenKind,
+    TokenList, TokenName,
 };
 pub use command::{Clear, Command, Kind, LiveCmd, Scope, ShowText};
 pub use problem::{Problem, ProblemCode};
@@ -31,6 +31,7 @@ pub mod routes {
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";
+    pub const ME: &str = "/v1/auth/me";
     pub const TOKEN: &str = "/v1/auth/tokens/{id}";
 }
 
