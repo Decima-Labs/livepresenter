@@ -73,8 +73,8 @@ if [ -L "$home/api-token" ] || [ -s "$outside" ]; then fail "a planted symlink c
 
 words="It's well — with my soul
 Ünïcødé line two"
-if "$cli" --home "$home" show "$words" > "$evidence/show.json" 2>>"$log"; then ok "livepresenter show"; else fail "livepresenter show exited non-zero"; fi
-"$cli" --home "$home" state > "$evidence/state.json" 2>>"$log"
+if "$cli" --home "$home" live show "$words" > "$evidence/show.json" 2>>"$log"; then ok "livepresenter live show"; else fail "livepresenter live show exited non-zero"; fi
+"$cli" --home "$home" live status > "$evidence/state.json" 2>>"$log"
 if python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if s["live"]=={"type":"text","text":sys.argv[2]} else 1)' "$evidence/state.json" "$words"; then
   ok "state read back holds the exact words"
 else
@@ -96,13 +96,47 @@ else
   fail "audience frame doesn't show centred words: $(cat "$evidence/frame-text.json")"
 fi
 
-"$cli" --home "$home" clear > /dev/null 2>>"$log"
+"$cli" --home "$home" live clear > /dev/null 2>>"$log"
 "$cli" --home "$home" frame --out "$evidence/frame-clear.png" > /dev/null 2>>"$log"
 python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-clear.png" > "$evidence/frame-clear.json" 2>>"$log"
 if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["lit_pixels"] == 0 else 1)' "$evidence/frame-clear.json"; then
   ok "after clear the audience frame is black"
 else
   fail "after clear the frame still has lit pixels: $(cat "$evidence/frame-clear.json")"
+fi
+
+route() {
+  curl -s -o "$evidence/route.json" -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "$2" "$base$1"
+}
+if [ "$(route /v1/live/show-text '{"text":"Holy, holy, holy"}')" = 200 ] && python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["live"]=={"type":"text","text":"Holy, holy, holy"} else 1)' "$evidence/route.json"; then
+  ok "POST /v1/live/show-text puts the words live"
+else
+  fail "POST /v1/live/show-text answered $(cat "$evidence/route.json")"
+fi
+if [ "$(route /v1/live/clear '{}')" = 200 ] && grep -q '"nothing"' "$evidence/route.json"; then ok "POST /v1/live/clear clears"; else fail "POST /v1/live/clear answered $(cat "$evidence/route.json")"; fi
+
+curl -s --max-time 5 -H "Authorization: Bearer $token" "$base/v1/openapi.json" > "$evidence/openapi.json"
+if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])) else 1)' "$evidence/openapi.json" "$root/schema/openapi.json"; then
+  ok "the engine serves the committed schema/openapi.json"
+else
+  fail "the engine's /v1/openapi.json differs from schema/openapi.json"
+fi
+unserved=""
+while IFS=$'\t' read -r method path; do
+  got="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X "$method" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}' "$base$path")"
+  if [ "$got" = 404 ] || [ "$got" = 405 ]; then unserved="$unserved $method $path ($got);"; fi
+done < <(python3 -I -c '
+import json, sys
+for path, item in json.load(open(sys.argv[1]))["paths"].items():
+    for method in item:
+        print(f"{method.upper()}\t{path}")' "$evidence/openapi.json")
+if [ -z "$unserved" ]; then ok "every path in the document has a route"; else fail "documented but not served:$unserved"; fi
+
+curl -s -D "$evidence/problem-headers.txt" -o "$evidence/problem.json" --max-time 5 "$base/v1/live"
+if grep -qi '^content-type: application/problem+json' "$evidence/problem-headers.txt" && python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p["code"]=="unauthorized" and p["status"]==401 and p["type"].endswith(":unauthorized") else 1)' "$evidence/problem.json"; then
+  ok "a refusal is an RFC 9457 problem with a stable code"
+else
+  fail "the 401 body isn't problem JSON: $(cat "$evidence/problem.json")"
 fi
 
 expect() {
@@ -112,20 +146,23 @@ expect() {
   got="$(status_of "$@")"
   if [ "$got" = "$want" ]; then ok "$label: HTTP $got"; else fail "$label: HTTP $got, want $want ($(cat "$evidence/last-body.txt"))"; fi
 }
-show_body='{"type":"show_text","text":"refused"}'
-expect 401 "no token" "$base/v1/state"
-expect 401 "wrong token" -H "Authorization: Bearer ${token//?/0}" "$base/v1/state"
-expect 403 "foreign Host header (DNS rebinding)" -H "Host: attacker.example" -H "Authorization: Bearer $token" "$base/v1/state"
+show_body='{"area":"live","type":"show_text","text":"refused"}'
+expect 401 "no token" "$base/v1/live"
+expect 401 "wrong token" -H "Authorization: Bearer ${token//?/0}" "$base/v1/live"
+expect 403 "foreign Host header (DNS rebinding)" -H "Host: attacker.example" -H "Authorization: Bearer $token" "$base/v1/live"
 expect 403 "browser Origin header (cross-site request)" -H "Origin: https://attacker.example" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "$show_body" "$base/v1/commands"
 expect 415 "text/plain body" -H "Authorization: Bearer $token" -H 'Content-Type: text/plain' -d "$show_body" "$base/v1/commands"
-expect 422 "unknown command" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"format_disk"}' "$base/v1/commands"
-expect 422 "control character in slide text" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"show_text","text":"bell\u0007"}' "$base/v1/commands"
-expect 422 "unknown field on clear" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"clear","wipe":true}' "$base/v1/commands"
-expect 422 "right-to-left override in slide text" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"show_text","text":"evil\u202edrow"}' "$base/v1/commands"
-python3 -I -c 'import json; print(json.dumps({"type": "show_text", "text": "x" * 100000}))' > "$evidence/oversize.json"
+expect 422 "unknown command" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"area":"live","type":"format_disk"}' "$base/v1/commands"
+expect 422 "control character in slide text" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"area":"live","type":"show_text","text":"bell\u0007"}' "$base/v1/commands"
+expect 422 "unknown field on a route body" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"text":"x","colour":"red"}' "$base/v1/live/show-text"
+expect 422 "command without its area" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"clear"}' "$base/v1/commands"
+expect 404 "unknown path" -H "Authorization: Bearer $token" "$base/v1/format-disk"
+expect 422 "unknown field on clear" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"area":"live","type":"clear","wipe":true}' "$base/v1/commands"
+expect 422 "right-to-left override in slide text" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"area":"live","type":"show_text","text":"evil\u202edrow"}' "$base/v1/commands"
+python3 -I -c 'import json; print(json.dumps({"area": "live", "type": "show_text", "text": "x" * 100000}))' > "$evidence/oversize.json"
 expect 413 "100 kB body" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$evidence/oversize.json" "$base/v1/commands"
 rm -f "$evidence/oversize.json"
-"$cli" --home "$home" state > "$evidence/state-after-refusals.json" 2>>"$log"
+"$cli" --home "$home" live status > "$evidence/state-after-refusals.json" 2>>"$log"
 if grep -q '"nothing"' "$evidence/state-after-refusals.json"; then ok "no refused request changed what is live"; else fail "a refused request changed the live state: $(cat "$evidence/state-after-refusals.json")"; fi
 
 if "$engine" --home "$home" > "$evidence/second-engine.log" 2>&1; then
@@ -159,7 +196,7 @@ while True:
 ' "$stale_port" "$evidence/squatter.bin" 2>>"$log" &
 squatter_pid=$!
 sleep 0.5
-if "$cli" --home "$home" state > /dev/null 2> "$evidence/stale-cli.log"; then
+if "$cli" --home "$home" live status > /dev/null 2> "$evidence/stale-cli.log"; then
   fail "the CLI trusted engine.json left by a killed engine"
 elif grep -q "left by an engine that stopped" "$evidence/stale-cli.log"; then
   ok "after SIGKILL the CLI refuses the stale engine.json"
@@ -169,7 +206,7 @@ fi
 if [ -s "$evidence/squatter.bin" ]; then fail "a process on the dead engine's port received a request"; else ok "a process on the dead engine's port received nothing"; fi
 "$engine" --home "$home" > "$evidence/engine-after-kill.log" 2>&1 &
 engine_pid=$!
-if wait_for_engine && "$cli" --home "$home" state > /dev/null 2>>"$log"; then ok "a new engine starts over the stale engine.json and answers"; else fail "a new engine didn't take over the stale home; see engine-after-kill.log"; fi
+if wait_for_engine && "$cli" --home "$home" live status > /dev/null 2>>"$log"; then ok "a new engine starts over the stale engine.json and answers"; else fail "a new engine didn't take over the stale home; see engine-after-kill.log"; fi
 kill "$squatter_pid" 2>/dev/null; squatter_pid=""
 kill -TERM "$engine_pid"; wait "$engine_pid" 2>/dev/null
 engine_pid=""

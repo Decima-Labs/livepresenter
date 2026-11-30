@@ -84,9 +84,18 @@ if touches 'Cargo\.(toml|lock)$|^deny\.toml$'; then
   step "cargo deny" cargo deny --locked check
   step "cargo audit" cargo audit --deny warnings
 fi
-if touches '^crates/api/|^schema/'; then
-  schema_now() { cargo run -q --locked -p livepresenter-cli -- schema | diff -u schema/api.schema.json - >&2 || { echo "pre-pr: schema/api.schema.json is stale; regenerate it with: cargo run -q -p livepresenter-cli -- schema > schema/api.schema.json" >&2; return 1; }; }
+if touches '^crates/(api|cli)/|^schema/'; then
+  schema_now() { cargo run -q --locked -p livepresenter-cli -- openapi | diff -u schema/openapi.json - >&2 || { echo "pre-pr: schema/openapi.json is stale; regenerate it with: cargo run -q -p livepresenter-cli -- openapi > schema/openapi.json" >&2; return 1; }; }
+  cli_leaves() {
+    local leaf words missing=""
+    while IFS= read -r leaf; do
+      read -ra words <<<"$leaf"
+      target/debug/livepresenter "${words[@]}" --help > /dev/null 2>&1 || missing="$missing '$leaf'"
+    done < <(python3 -I -c 'import json, sys; print("\n".join(op["x-cli"] for item in json.load(open(sys.argv[1]))["paths"].values() for op in item.values() if "x-cli" in op))' schema/openapi.json)
+    [ -z "$missing" ] || { echo "pre-pr: schema/openapi.json names CLI leaves the livepresenter binary lacks:$missing; add each as a subcommand in crates/cli/src/main.rs" >&2; return 1; }
+  }
   step "schema drift" schema_now
+  step "a CLI leaf for every operation" cli_leaves
 fi
 
 loops=()

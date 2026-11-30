@@ -7,12 +7,13 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::Router;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use livepresenter_api::{Command, ErrorBody, Health, State, routes};
+use livepresenter_api::{Command, Health, Kind, Problem, ProblemCode, State, routes};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
@@ -52,6 +53,7 @@ struct Shared {
     proxy: EventLoopProxy<UserEvent>,
     authorization: Arc<str>,
     allowed_hosts: Arc<[String]>,
+    openapi: Arc<str>,
 }
 
 pub fn spawn(
@@ -78,6 +80,7 @@ pub fn spawn(
         proxy: proxy.clone(),
         authorization: format!("Bearer {}", config.token).into(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
+        openapi: livepresenter_api::openapi::document().to_string().into(),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -137,11 +140,20 @@ async fn serve(
     }
     tracing::info!(port, "API listening on 127.0.0.1");
 
-    let router = Router::new()
+    let mut router = Router::new()
         .route(routes::HEALTH, get(health))
-        .route(routes::STATE, get(state))
+        .route(routes::LIVE, get(state))
         .route(routes::COMMANDS, post(command))
         .route(routes::AUDIENCE_FRAME, get(audience_frame))
+        .route(routes::OPENAPI, get(openapi));
+    for kind in Kind::all() {
+        router = router.route(
+            kind.operation().path,
+            post(move |shared, body| operation(kind, shared, body)),
+        );
+    }
+    let router = router
+        .fallback(|| async { problem(ProblemCode::NotFound, "no route has this path") })
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(axum::middleware::from_fn_with_state(shared.clone(), guard))
         .with_state(shared);
@@ -162,28 +174,20 @@ async fn guard(
 ) -> Response {
     let headers = request.headers();
     let path = request.uri().path().to_owned();
-    if let Some(refusal) = refusal(&shared, headers, &path) {
-        tracing::warn!(
-            path,
-            status = refusal.0.as_u16(),
-            reason = refusal.1,
-            "refused a request"
-        );
-        return error(refusal.0, refusal.1);
+    if let Some(code) = refusal(&shared, headers, &path) {
+        tracing::warn!(path, code = <&str>::from(code), "refused a request");
+        return problem(code, code.title());
     }
     next.run(request).await
 }
 
-fn refusal(shared: &Shared, headers: &HeaderMap, path: &str) -> Option<(StatusCode, &'static str)> {
+fn refusal(shared: &Shared, headers: &HeaderMap, path: &str) -> Option<ProblemCode> {
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
     if !host.is_some_and(|host| shared.allowed_hosts.iter().any(|allowed| allowed == host)) {
-        return Some((
-            StatusCode::FORBIDDEN,
-            "the Host header must be this engine's own loopback address",
-        ));
+        return Some(ProblemCode::ForeignHost);
     }
     if headers.contains_key(header::ORIGIN) {
-        return Some((StatusCode::FORBIDDEN, "browser requests are not accepted"));
+        return Some(ProblemCode::BrowserRequest);
     }
     if path == routes::HEALTH {
         return None;
@@ -193,10 +197,7 @@ fn refusal(shared: &Shared, headers: &HeaderMap, path: &str) -> Option<(StatusCo
         .map(axum::http::HeaderValue::as_bytes)
         .unwrap_or_default();
     if !constant_time_eq(presented, shared.authorization.as_bytes()) {
-        return Some((
-            StatusCode::UNAUTHORIZED,
-            "a valid bearer token from the home folder is required",
-        ));
+        return Some(ProblemCode::Unauthorized);
     }
     None
 }
@@ -205,14 +206,23 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-fn error(status: StatusCode, message: &str) -> Response {
-    (
-        status,
-        Json(ErrorBody {
-            error: message.to_owned(),
-        }),
-    )
-        .into_response()
+fn problem(code: ProblemCode, detail: &str) -> Response {
+    let status = StatusCode::from_u16(code.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut response = (status, Json(Problem::new(code, detail))).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static(Problem::CONTENT_TYPE),
+    );
+    response
+}
+
+fn rejected(rejection: &JsonRejection) -> Response {
+    let code = match rejection.status() {
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => ProblemCode::UnsupportedMediaType,
+        StatusCode::PAYLOAD_TOO_LARGE => ProblemCode::BodyTooLarge,
+        _ => ProblemCode::InvalidRequest,
+    };
+    problem(code, &rejection.body_text())
 }
 
 async fn health() -> Json<Health> {
@@ -229,11 +239,43 @@ async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Re
     }
 }
 
-async fn command(
-    axum::extract::State(shared): axum::extract::State<Shared>,
-    Json(command): Json<Command>,
+async fn openapi(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        shared.openapi.to_string(),
+    )
+        .into_response()
+}
+
+async fn operation(
+    kind: Kind,
+    shared: axum::extract::State<Shared>,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Response {
-    tracing::info!(command = command_name(&command), "command received");
+    match body.map_err(|rejection| rejected(&rejection)) {
+        Ok(Json(body)) => match kind.parse(body) {
+            Ok(command) => run(shared, command).await,
+            Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+        },
+        Err(response) => response,
+    }
+}
+
+async fn command(
+    shared: axum::extract::State<Shared>,
+    body: Result<Json<Command>, JsonRejection>,
+) -> Response {
+    match body {
+        Ok(Json(command)) => run(shared, command).await,
+        Err(rejection) => rejected(&rejection),
+    }
+}
+
+async fn run(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    command: Command,
+) -> Response {
+    tracing::info!(command = command.kind().operation().id, "command received");
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Command(command, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
@@ -247,19 +289,9 @@ async fn audience_frame(axum::extract::State(shared): axum::extract::State<Share
         Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
         Ok(Err(message)) => {
             tracing::error!(error = message, "frame capture failed");
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "the frame couldn't be captured",
-            )
+            problem(ProblemCode::FrameFailed, "see the engine log")
         }
         Err(response) => response,
-    }
-}
-
-fn command_name(command: &Command) -> &'static str {
-    match command {
-        Command::ShowText { .. } => "show_text",
-        Command::Clear {} => "clear",
     }
 }
 
@@ -270,27 +302,22 @@ async fn ask<T>(
 ) -> Result<T, Response> {
     let (reply_tx, mut reply_rx) = oneshot::channel();
     if proxy.send_event(make(reply_tx)).is_err() {
-        return Err(error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the engine is shutting down",
+        return Err(problem(
+            ProblemCode::ShuttingDown,
+            "the engine stopped taking requests",
         ));
     }
     let answer = match tokio::time::timeout(RENDER_TIMEOUT, &mut reply_rx).await {
         Ok(answer) => answer,
         Err(_) if ticket.is_none_or(Ticket::abandon) => {
-            return Err(error(
-                StatusCode::GATEWAY_TIMEOUT,
-                "the renderer didn't answer in time; nothing was changed",
+            return Err(problem(
+                ProblemCode::RendererTimeout,
+                "the renderer didn't answer within 5 seconds",
             ));
         }
         Err(_) => reply_rx.await,
     };
-    answer.map_err(|_| {
-        error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the engine dropped the request",
-        )
-    })
+    answer.map_err(|_| problem(ProblemCode::ShuttingDown, "the engine dropped the request"))
 }
 
 #[cfg(unix)]

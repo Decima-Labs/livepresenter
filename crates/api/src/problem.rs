@@ -1,0 +1,79 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ProblemCode {
+    Unauthorized,
+    ForeignHost,
+    BrowserRequest,
+    InvalidRequest,
+    UnsupportedMediaType,
+    BodyTooLarge,
+    NotFound,
+    RendererTimeout,
+    ShuttingDown,
+    FrameFailed,
+}
+
+impl ProblemCode {
+    #[must_use]
+    pub fn status(self) -> u16 {
+        match self {
+            Self::Unauthorized => 401,
+            Self::ForeignHost | Self::BrowserRequest => 403,
+            Self::NotFound => 404,
+            Self::BodyTooLarge => 413,
+            Self::UnsupportedMediaType => 415,
+            Self::InvalidRequest => 422,
+            Self::FrameFailed => 500,
+            Self::ShuttingDown => 503,
+            Self::RendererTimeout => 504,
+        }
+    }
+
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "A valid bearer token is required",
+            Self::ForeignHost => "The Host header must be this engine's own loopback address",
+            Self::BrowserRequest => "Browser requests are not accepted",
+            Self::InvalidRequest => "The request doesn't match the API schema",
+            Self::UnsupportedMediaType => "The body must be application/json",
+            Self::BodyTooLarge => "The body is larger than the engine accepts",
+            Self::NotFound => "No such route",
+            Self::RendererTimeout => "The renderer didn't answer in time; nothing was changed",
+            Self::ShuttingDown => "The engine is shutting down",
+            Self::FrameFailed => "The frame couldn't be captured",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Problem {
+    #[serde(rename = "type")]
+    pub problem_type: String,
+    pub title: String,
+    pub status: u16,
+    pub detail: String,
+    pub code: ProblemCode,
+}
+
+impl Problem {
+    pub const CONTENT_TYPE: &str = "application/problem+json";
+
+    #[must_use]
+    pub fn new(code: ProblemCode, detail: impl Into<String>) -> Self {
+        let name: &'static str = code.into();
+        Self {
+            problem_type: format!("urn:livepresenter:problem:{name}"),
+            title: code.title().to_owned(),
+            status: code.status(),
+            detail: detail.into(),
+            code,
+        }
+    }
+}

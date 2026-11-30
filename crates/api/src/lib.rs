@@ -1,13 +1,18 @@
 #![forbid(unsafe_code)]
 //! The one schema every client and the engine share. The Rust types here are the source of
-//! truth; `schema/api.schema.json` is generated from them and checked for drift.
+//! truth; `schema/openapi.json` is generated from them and checked for drift.
 
 #[cfg(feature = "client")]
 pub mod client;
+pub mod command;
+pub mod openapi;
+pub mod problem;
 
 use std::borrow::Cow;
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema, schema_for};
+pub use command::{Clear, Command, Kind, LiveCmd, Scope, ShowText};
+pub use problem::{Problem, ProblemCode};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 pub const PRODUCT_NAME: &str = "LivePresenter";
@@ -15,9 +20,10 @@ pub const API_VERSION: u32 = 1;
 
 pub mod routes {
     pub const HEALTH: &str = "/v1/health";
-    pub const STATE: &str = "/v1/state";
+    pub const LIVE: &str = "/v1/live";
     pub const COMMANDS: &str = "/v1/commands";
     pub const AUDIENCE_FRAME: &str = "/v1/screens/audience/frame.png";
+    pub const OPENAPI: &str = "/v1/openapi.json";
 }
 
 pub mod home {
@@ -103,13 +109,6 @@ impl JsonSchema for SlideText {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Command {
-    ShowText { text: SlideText },
-    Clear {},
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Live {
@@ -138,31 +137,4 @@ pub struct Health {
 pub struct EngineFile {
     pub port: u16,
     pub pid: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ErrorBody {
-    pub error: String,
-}
-
-#[must_use]
-pub fn schema_document() -> serde_json::Value {
-    serde_json::json!({
-        "title": format!("{PRODUCT_NAME} API"),
-        "api_version": API_VERSION,
-        "routes": {
-            "health": { "method": "GET", "path": routes::HEALTH, "response": "Health" },
-            "state": { "method": "GET", "path": routes::STATE, "response": "State" },
-            "commands": { "method": "POST", "path": routes::COMMANDS, "request": "Command", "response": "State" },
-            "audience_frame": { "method": "GET", "path": routes::AUDIENCE_FRAME, "response": "image/png" },
-        },
-        "types": {
-            "Command": schema_for!(Command),
-            "State": schema_for!(State),
-            "Health": schema_for!(Health),
-            "EngineFile": schema_for!(EngineFile),
-            "ErrorBody": schema_for!(ErrorBody),
-        },
-    })
 }

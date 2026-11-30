@@ -62,15 +62,15 @@ It needs a clean tree and checks exactly what you committed. It runs:
 - the repo rules, then gitleaks over your commits;
 - rustfmt, then clippy and a build of only the crates you changed and the crates that depend on them;
 - `cargo deny` and `cargo audit` when dependencies change;
-- the schema drift check when the API changes;
+- when the API or CLI changes, the schema drift check and a check that every operation in `schema/openapi.json` has its `livepresenter` command;
 - the loops `map.tsv` names.
 
 Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on that exact commit.
 
-When you change the API in `crates/api`, regenerate the schema:
+The API is one `Command` enum in `crates/api/src/command.rs`. Each kind of command names its route, its scope and its CLI command in `Kind::operation`, so a new command doesn't compile until it has all three. `schema/openapi.json` (OpenAPI 3.1) is generated from those types. When you change the API, regenerate it:
 
 ```sh
-cargo run -q -p livepresenter-cli -- schema > schema/api.schema.json
+cargo run -q -p livepresenter-cli -- openapi > schema/openapi.json
 ```
 
 ## Land it

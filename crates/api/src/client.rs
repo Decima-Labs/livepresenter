@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{Command, EngineFile, Health, State, home, routes};
+use ureq::http::Response;
+use ureq::{Body, RequestBuilder};
+
+use crate::{Command, EngineFile, Health, Problem, State, home, routes};
 
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -25,19 +28,10 @@ pub enum ClientError {
         path: PathBuf,
         source: serde_json::Error,
     },
-    #[error("the engine refused the request with HTTP {0}")]
-    Status(u16),
+    #[error("the engine refused the request with HTTP {status}: {detail}")]
+    Refused { status: u16, detail: String },
     #[error("couldn't reach the engine: {0}")]
-    Transport(ureq::Error),
-}
-
-impl From<ureq::Error> for ClientError {
-    fn from(error: ureq::Error) -> Self {
-        match error {
-            ureq::Error::StatusCode(code) => Self::Status(code),
-            other => Self::Transport(other),
-        }
-    }
+    Transport(#[from] ureq::Error),
 }
 
 #[derive(Debug)]
@@ -76,6 +70,7 @@ impl Client {
     pub fn new(port: u16, token: &str) -> Self {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(10)))
+            .http_status_as_error(false)
             .build()
             .into();
         Self {
@@ -86,45 +81,65 @@ impl Client {
     }
 
     pub fn health(&self) -> Result<Health, ClientError> {
-        Ok(self
-            .agent
-            .get(format!("{}{}", self.base, routes::HEALTH))
-            .call()?
-            .body_mut()
-            .read_json()?)
+        Ok(accept(
+            self.agent
+                .get(format!("{}{}", self.base, routes::HEALTH))
+                .call()?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn state(&self) -> Result<State, ClientError> {
-        Ok(self
-            .agent
-            .get(format!("{}{}", self.base, routes::STATE))
-            .header("Authorization", &self.authorization)
-            .call()?
-            .body_mut()
-            .read_json()?)
+        Ok(accept(
+            self.authorized(self.agent.get(format!("{}{}", self.base, routes::LIVE)))
+                .call()?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn send(&self, command: &Command) -> Result<State, ClientError> {
-        Ok(self
-            .agent
-            .post(format!("{}{}", self.base, routes::COMMANDS))
-            .header("Authorization", &self.authorization)
-            .send_json(command)?
-            .body_mut()
-            .read_json()?)
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .post(format!("{}{}", self.base, routes::COMMANDS)),
+            )
+            .send_json(command)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn audience_frame(&self) -> Result<Vec<u8>, ClientError> {
-        Ok(self
-            .agent
-            .get(format!("{}{}", self.base, routes::AUDIENCE_FRAME))
-            .header("Authorization", &self.authorization)
-            .call()?
-            .body_mut()
-            .with_config()
-            .limit(FRAME_LIMIT_BYTES)
-            .read_to_vec()?)
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .get(format!("{}{}", self.base, routes::AUDIENCE_FRAME)),
+            )
+            .call()?,
+        )?
+        .body_mut()
+        .with_config()
+        .limit(FRAME_LIMIT_BYTES)
+        .read_to_vec()?)
     }
+
+    fn authorized<B>(&self, request: RequestBuilder<B>) -> RequestBuilder<B> {
+        request.header("Authorization", &self.authorization)
+    }
+}
+
+fn accept(mut response: Response<Body>) -> Result<Response<Body>, ClientError> {
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    let status = response.status().as_u16();
+    let detail = response.body_mut().read_json::<Problem>().map_or_else(
+        |_| "no problem details".to_owned(),
+        |problem| problem.detail,
+    );
+    Err(ClientError::Refused { status, detail })
 }
 
 fn engine_holds_lock(home_dir: &Path) -> Result<bool, ClientError> {
