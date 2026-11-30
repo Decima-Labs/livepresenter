@@ -13,7 +13,8 @@ root="$(git rev-parse --show-toplevel)" || exit 2
 bin="$(cd "$bin" && pwd)" || { echo "text-slide: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
-for binary in "$engine" "$cli"; do
+lp="$bin/lp"
+for binary in "$engine" "$cli" "$lp"; do
   [ -x "$binary" ] || { echo "text-slide: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
 
@@ -41,7 +42,7 @@ trap cleanup EXIT
 
 {
   echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
-  shasum -a 256 "$engine" "$cli"
+  shasum -a 256 "$engine" "$cli" "$lp"
 } > "$evidence/revision.txt"
 
 wait_for_engine() {
@@ -104,6 +105,24 @@ if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["l
 else
   fail "after clear the frame still has lit pixels: $(cat "$evidence/frame-clear.json")"
 fi
+
+is_live() { python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["live"]==json.loads(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+if "$lp" --home "$home" run '{"area":"live","type":"show_text","text":"Amazing grace"}' > "$evidence/run.json" 2>>"$log" && is_live "$evidence/run.json" '{"type":"text","text":"Amazing grace"}'; then
+  ok "lp run takes a command as JSON and shows it"
+else
+  fail "lp run '{show_text}' answered $(cat "$evidence/run.json")"
+fi
+if echo '{"area":"live","type":"clear"}' | "$lp" --home "$home" run > "$evidence/run-stdin.json" 2>>"$log" && is_live "$evidence/run-stdin.json" '{"type":"nothing"}'; then
+  ok "lp run reads a command from standard input"
+else
+  fail "lp run on standard input answered $(cat "$evidence/run-stdin.json")"
+fi
+"$lp" --home "$home" run '{"area":"live","type":"explode"}' > /dev/null 2> "$evidence/run-bad.txt"
+code=$?
+if [ "$code" = 1 ] && grep -q "that isn't a command" "$evidence/run-bad.txt"; then ok "lp run refuses JSON that isn't a command, exit 1"; else fail "lp run on a bad command exited $code: $(cat "$evidence/run-bad.txt")"; fi
+head -c 1048577 /dev/zero | tr '\0' ' ' | "$lp" --home "$home" run > /dev/null 2> "$evidence/run-huge.txt"
+code=$?
+if [ "$code" = 1 ] && grep -q "at most 1 MiB" "$evidence/run-huge.txt"; then ok "lp run refuses more than 1 MiB on standard input"; else fail "lp run on 1 MiB + 1 exited $code: $(cat "$evidence/run-huge.txt")"; fi
 
 route() {
   curl -s -o "$evidence/route.json" -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "$2" "$base$1"

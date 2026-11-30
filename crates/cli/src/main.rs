@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -45,6 +45,8 @@ enum Action {
     Tokens(TokensAction),
     /// Whether the engine is up
     Health,
+    /// Run any command written as JSON, read from standard input when not given
+    Run { json: Option<String> },
     /// Save the audience screen as a PNG
     Frame {
         #[arg(long)]
@@ -197,6 +199,16 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
+        Action::Run { json } => {
+            let json = match json {
+                Some(json) => json,
+                None => read_stdin()?,
+            };
+            let command: Command = serde_json::from_str(&json).context(
+                "that isn't a command; see components.schemas.Command in `livepresenter openapi`",
+            )?;
+            serde_json::to_string(&client.send(&command)?)?
+        }
         Action::Frame { out } => {
             let png = client.audience_frame()?;
             std::fs::write(&out, &png).with_context(|| format!("writing {}", out.display()))?;
@@ -204,6 +216,22 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
     })
+}
+
+const MAX_COMMAND_BYTES: u64 = 1 << 20;
+
+fn read_stdin() -> Result<String> {
+    let mut json = String::new();
+    std::io::stdin()
+        .lock()
+        .take(MAX_COMMAND_BYTES + 1)
+        .read_to_string(&mut json)
+        .context("reading the command from standard input")?;
+    anyhow::ensure!(
+        json.len() as u64 <= MAX_COMMAND_BYTES,
+        "a command is at most 1 MiB of JSON"
+    );
+    Ok(json)
 }
 
 fn grant(kind: Kind, scopes: &[String]) -> Result<Grant> {
