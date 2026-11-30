@@ -16,7 +16,7 @@ scripts/setup.sh        # turns on the commit and push hooks
 ## Make a change
 
 1. Branch from `main`. Never commit to `main`; the push hook refuses it.
-2. Keep changes small: one pull request does one thing.
+2. Keep changes small: one pull request does one thing, in 1000 changed lines at most (`Cargo.lock` and `schema/` aside). Its title says what it does, like a good commit subject.
 3. Write the code. The workspace denies clippy's `all` and `pedantic` groups, plus `unwrap`, `expect`, `panic`, `todo`, indexing and printing outside the CLI. Return errors instead.
 4. Comment only for a reason the code can't say.
 5. Commits are signed (`git config commit.gpgsign true`, with an SSH or GPG key registered on GitHub).
@@ -30,6 +30,11 @@ scripts/setup.sh        # turns on the commit and push hooks
 - `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`. How-to belongs here, enforced by a check.
 - Anything in `.github/workflows/`. The repo has no CI jobs and no runners: every check runs on a Mac, in `scripts/pre-pr.sh`.
 - Scripts and hooks that aren't executable.
+- Scratch and generated output: logs, `.orig` and `.rej` files, `.env` files, editor backups, `evidence/`, `target/`.
+- Markdown outside `docs/` other than the README, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT files. Plans and notes stay out of the repo; decisions go in the commit message.
+- Files over 1 MiB. Large binaries such as FFmpeg are fetched by `scripts/release.sh`, never committed.
+
+The `commit-msg` hook refuses a commit subject that doesn't say what changed. A subject is one sentence of at least three words, starts with a capital letter, is at most 72 characters and has no full stop, such as "Show song lyrics with the theme's font". `fixup!` commits are folded in before pushing.
 
 The commit hook also runs gitleaks on the staged changes. A secret is refused before it reaches history.
 
@@ -53,6 +58,7 @@ scripts/pre-pr.sh
 
 It needs a clean tree and checks exactly what you committed. It runs:
 
+- the size limit and each commit's subject;
 - the repo rules, then gitleaks over your commits;
 - rustfmt, then clippy and a build of only the crates you changed and the crates that depend on them;
 - `cargo deny` and `cargo audit` when dependencies change;
