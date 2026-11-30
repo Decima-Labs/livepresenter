@@ -20,6 +20,16 @@ else base="$(git hash-object -t tree /dev/null)"
 fi
 changed="$(git diff --name-only "$base" HEAD)"
 [ -n "$changed" ] || { echo "pre-pr: nothing changed since $base" >&2; exit 1; }
+if ! "$all"; then
+  size="$(git diff --numstat "$base" HEAD -- . ':!Cargo.lock' ':!schema/' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}')"
+  [ "$size" -le 1000 ] || { echo "pre-pr: this change touches $size lines, not counting Cargo.lock and schema/; split it into pull requests that each do one thing, 1000 lines at most" >&2; exit 1; }
+  message="$(mktemp)"
+  trap 'rm -f "${message:?}"' EXIT
+  while IFS= read -r commit; do
+    git log -1 --format=%B "$commit" > "$message"
+    .githooks/commit-msg "$message" || { echo "pre-pr: commit ${commit:0:9} has that subject; reword it with git rebase -i $base" >&2; exit 1; }
+  done < <(git rev-list --no-merges "$base..HEAD")
+fi
 
 export RUSTC_WRAPPER="${RUSTC_WRAPPER:-$(command -v sccache || true)}"
 export CARGO_TERM_COLOR=never

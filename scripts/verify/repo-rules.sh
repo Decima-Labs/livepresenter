@@ -18,7 +18,7 @@ git -C "$scratch" config user.email "loop@example.invalid"
 git -C "$scratch" config commit.gpgsign false
 git -C "$scratch" config core.hooksPath .githooks
 git -C "$scratch" add -A
-if git -C "$scratch" commit -q -m baseline > "$evidence/baseline.log" 2>&1; then
+if git -C "$scratch" commit -q -m "Start the scratch copy" > "$evidence/baseline.log" 2>&1; then
   note "ok   the clean repo commits through the hook"
 else
   note "FAIL the clean repo was refused: $(tail -3 "$evidence/baseline.log")"
@@ -32,7 +32,7 @@ plant() {
   printf '%s\n' "$content" >> "$scratch/$file"
   git -C "$scratch" add -A
   local out="$evidence/${label// /-}.log"
-  if git -C "$scratch" commit -q -m "plant $label" > "$out" 2>&1; then
+  if git -C "$scratch" commit -q -m "Plant the $label" > "$out" 2>&1; then
     note "FAIL $label was committed"
     failures=$((failures + 1))
     git -C "$scratch" reset -q --hard HEAD~1
@@ -56,6 +56,29 @@ plant "unit test" "no unit tests" "crates/api/src/lib.rs" $'#[test]\nfn planted(
 plant "agent instructions file" "no agent instruction files" "CLAUDE.md" "planted"
 plant "secret" "gitleaks found a secret" "crates/cli/src/planted.txt" "github_token = \"$token\""
 plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_token = \"$token\""
+
+plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
+plant "log file" "scratch or generated output" "crates/engine/debug.log" "planted"
+plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000 /dev/zero | tr '\0' 'x')"
+
+subject() {
+  local label="$1" message="$2"
+  local out="$evidence/subject-${label// /-}.log"
+  if git -C "$scratch" commit -q --allow-empty -m "$message" > "$out" 2>&1; then
+    note "FAIL commit subject \"$message\" was accepted"
+    failures=$((failures + 1))
+    git -C "$scratch" reset -q --hard HEAD~1
+  elif grep -q "commit-msg:" "$out"; then
+    note "ok   $label refused: $(grep -m1 "commit-msg:" "$out")"
+  else
+    note "FAIL $label refused for the wrong reason: $(tail -1 "$out")"
+    failures=$((failures + 1))
+  fi
+}
+subject "vague subject" "wip"
+subject "lower-case subject" "fix the thing in the engine"
+subject "fixup commit" "fixup! Show a text slide"
+subject "long subject" "Make the engine render the audience frame with a lot more words than anyone needs to read"
 
 remote="$scratch/.remote.git"
 git init -q --bare "$remote"

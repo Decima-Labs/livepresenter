@@ -73,6 +73,23 @@ def no_workflows(files: list[pathlib.Path], problems: list[str]) -> None:
                             "scripts/pre-pr.sh, which scripts/main-run.sh also runs after each merge and nightly")
 
 
+DOCS = {"README.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md"}
+JUNK = re.compile(r"(^|/)(\.DS_Store|\.env(\..*)?|[^/]*\.(log|orig|rej|bak|tmp|swp)|[^/]*~|(evidence|target|node_modules|\.scratch|\.claude)/.*)$")
+LARGEST = 1024 * 1024
+
+
+def clean_repo(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if JUNK.search(name):
+            problems.append(f"{name}: scratch or generated output stays out of the repo; delete it, and add its pattern to .gitignore")
+        elif path.suffix == ".md" and name not in DOCS and not name.startswith("docs/"):
+            problems.append(f"{name}: plans, notes and drafts stay out of the repo; lasting docs go in docs/, "
+                            "and decisions go in the commit message")
+        elif path.stat().st_size > LARGEST:
+            problems.append(f"{name}: over 1 MiB; keep large binaries out of git and have scripts/release.sh fetch them")
+
+
 def executables(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         runnable = rel(path).startswith(".githooks/") or (rel(path).startswith("scripts/") and path.suffix in {".sh", ".py"})
@@ -83,7 +100,7 @@ def executables(files: list[pathlib.Path], problems: list[str]) -> None:
 def main() -> int:
     files = tracked()
     problems: list[str] = []
-    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, executables):
+    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)

@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+subject="$(grep -v '^#' "$1" | head -1)"
+refuse() { echo "commit-msg: $1; reword it as a short sentence saying what the change does, such as \"Show song lyrics with the theme's font\"" >&2; exit 1; }
+[[ "$subject" =~ ^(Merge|Revert)\  ]] && exit 0
+[[ "$subject" =~ ^(fixup|squash|amend)! ]] && refuse "fold \"$subject\" into its commit before you push (git rebase --autosquash)"
+[[ "$subject" =~ ^[[:upper:]] ]] || refuse "the subject must start with a capital letter"
+[[ "$subject" =~ ^(WIP|Wip|Tmp|Temp|Test|Fix|Update|Changes|Misc|Stuff)([[:space:][:punct:]]|$) && "$(wc -w <<<"$subject")" -lt 4 ]] && refuse "\"$subject\" doesn't say what changed"
+[ "$(wc -w <<<"$subject")" -ge 3 ] || refuse "the subject needs at least three words"
+[ "${#subject}" -le 72 ] || refuse "the subject is ${#subject} characters; keep it to 72"
+[[ "$subject" =~ \.$ ]] && refuse "drop the full stop at the end of the subject"
+exit 0
