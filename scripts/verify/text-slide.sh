@@ -20,6 +20,10 @@ done
 evidence="$root/evidence/text-slide/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
 home="$(mktemp -d "${TMPDIR:-/tmp}/text-slide-home.XXXXXX")"
+outside="$(mktemp "${TMPDIR:-/tmp}/text-slide-outside.XXXXXX")"
+chmod 777 "$home"
+chmod 666 "$outside"
+ln -s "$outside" "$home/api-token.partial"
 unset LIVEPRESENTER_HOME
 log="$evidence/steps.log"
 failures=0
@@ -30,7 +34,8 @@ ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
-  rm -rf "${home:?}"
+  if [ -n "${squatter_pid:-}" ]; then kill "$squatter_pid" 2>/dev/null; fi
+  rm -rf "${home:?}" "${outside:?}"
 }
 trap cleanup EXIT
 
@@ -42,7 +47,7 @@ trap cleanup EXIT
 wait_for_engine() {
   local i
   for i in $(seq 1 150); do
-    [ -f "$home/engine.json" ] && return 0
+    [ -f "$home/engine.json" ] && [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$home/engine.json" 2>/dev/null)" = "$engine_pid" ] && return 0
     kill -0 "$engine_pid" 2>/dev/null || return 1
     sleep 0.1
   done
@@ -63,7 +68,8 @@ base="http://127.0.0.1:$port"
 token="$(cat "$home/api-token")"
 
 perms="$(stat -f '%Lp' "$home" "$home/api-token" "$home/engine.json" 2>/dev/null || stat -c '%a' "$home" "$home/api-token" "$home/engine.json")"
-if [ "$(echo $perms)" = "700 600 600" ]; then ok "home is 700 and its token and engine files 600"; else fail "home permissions are $(echo $perms), want 700 600 600"; fi
+if [ "$(echo $perms)" = "700 600 600" ]; then ok "a pre-made 777 home is tightened to 700, and its token and engine files are 600"; else fail "home permissions are $(echo $perms), want 700 600 600"; fi
+if [ -L "$home/api-token" ] || [ -s "$outside" ]; then fail "a planted symlink carried the token outside the home"; else ok "a planted staging symlink didn't carry the token outside the home"; fi
 
 words="It's well — with my soul
 Ünïcødé line two"
@@ -114,6 +120,8 @@ expect 403 "browser Origin header (cross-site request)" -H "Origin: https://atta
 expect 415 "text/plain body" -H "Authorization: Bearer $token" -H 'Content-Type: text/plain' -d "$show_body" "$base/v1/commands"
 expect 422 "unknown command" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"format_disk"}' "$base/v1/commands"
 expect 422 "control character in slide text" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"show_text","text":"bell\u0007"}' "$base/v1/commands"
+expect 422 "unknown field on clear" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"clear","wipe":true}' "$base/v1/commands"
+expect 422 "right-to-left override in slide text" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"type":"show_text","text":"evil\u202edrow"}' "$base/v1/commands"
 python3 -I -c 'import json; print(json.dumps({"type": "show_text", "text": "x" * 100000}))' > "$evidence/oversize.json"
 expect 413 "100 kB body" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$evidence/oversize.json" "$base/v1/commands"
 rm -f "$evidence/oversize.json"
@@ -123,7 +131,7 @@ if grep -q '"nothing"' "$evidence/state-after-refusals.json"; then ok "no refuse
 if "$engine" --home "$home" > "$evidence/second-engine.log" 2>&1; then
   fail "a second engine started on the same home"
 else
-  if grep -q "already serving this home" "$evidence/second-engine.log"; then ok "a second engine on the same home refuses"; else fail "the second engine failed for another reason: $(tail -1 "$evidence/second-engine.log")"; fi
+  if grep -q "already serving" "$evidence/second-engine.log"; then ok "a second engine on the same home refuses"; else fail "the second engine failed for another reason: $(tail -1 "$evidence/second-engine.log")"; fi
 fi
 
 kill -TERM "$engine_pid"
@@ -131,6 +139,42 @@ for _ in $(seq 1 50); do kill -0 "$engine_pid" 2>/dev/null || break; sleep 0.1; 
 if kill -0 "$engine_pid" 2>/dev/null; then fail "engine still running 5 s after SIGTERM"; else ok "engine stopped on SIGTERM"; fi
 if [ -e "$home/engine.json" ]; then fail "engine.json left behind after a clean stop"; else ok "engine.json removed on stop"; fi
 engine_pid=""
+
+"$engine" --home "$home" > "$evidence/engine-killed.log" 2>&1 &
+engine_pid=$!
+if wait_for_engine; then ok "engine restarted on the same home"; else fail "engine didn't restart; see engine-killed.log"; fi
+stale_port="$(port_of)"
+kill -KILL "$engine_pid"; wait "$engine_pid" 2>/dev/null
+engine_pid=""
+python3 -I -c '
+import socket, sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8)
+out = open(sys.argv[2], "ab", buffering=0)
+while True:
+    c, _ = s.accept(); c.settimeout(2)
+    try: out.write(c.recv(65536))
+    except OSError: pass
+    c.sendall(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 34\r\n\r\n{\"live\":{\"type\":\"text\",\"text\":\"x\"}}"); c.close()
+' "$stale_port" "$evidence/squatter.bin" 2>>"$log" &
+squatter_pid=$!
+sleep 0.5
+if "$cli" --home "$home" state > /dev/null 2> "$evidence/stale-cli.log"; then
+  fail "the CLI trusted engine.json left by a killed engine"
+elif grep -q "left by an engine that stopped" "$evidence/stale-cli.log"; then
+  ok "after SIGKILL the CLI refuses the stale engine.json"
+else
+  fail "the CLI failed on the stale engine.json for another reason: $(tail -1 "$evidence/stale-cli.log")"
+fi
+if [ -s "$evidence/squatter.bin" ]; then fail "a process on the dead engine's port received a request"; else ok "a process on the dead engine's port received nothing"; fi
+"$engine" --home "$home" > "$evidence/engine-after-kill.log" 2>&1 &
+engine_pid=$!
+if wait_for_engine && "$cli" --home "$home" state > /dev/null 2>>"$log"; then ok "a new engine starts over the stale engine.json and answers"; else fail "a new engine didn't take over the stale home; see engine-after-kill.log"; fi
+kill "$squatter_pid" 2>/dev/null; squatter_pid=""
+kill -TERM "$engine_pid"; wait "$engine_pid" 2>/dev/null
+engine_pid=""
+rm -f "$evidence/squatter.bin"
+
 if grep -q "$token" "$evidence"/*.log "$evidence"/*.json 2>/dev/null; then fail "the API token appears in the evidence or logs"; else ok "the API token appears in no log or evidence file"; fi
 
 if [ "$failures" -eq 0 ]; then

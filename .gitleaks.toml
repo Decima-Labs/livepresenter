@@ -1,6 +1,2 @@
 [extend]
 useDefault = true
-
-[allowlist]
-description = "The lockfile's checksums aren't secrets"
-paths = ['''^Cargo\.lock$''']

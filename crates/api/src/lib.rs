@@ -25,6 +25,7 @@ pub mod home {
 
     pub const ENGINE_FILE: &str = "engine.json";
     pub const TOKEN_FILE: &str = "api-token";
+    pub const LOCK_FILE: &str = "engine.lock";
 
     #[must_use]
     pub fn default_dir() -> Option<PathBuf> {
@@ -44,6 +45,8 @@ pub enum SlideTextError {
     TooLong,
     #[error("slide text holds a control character other than a newline or tab")]
     ControlCharacter,
+    #[error("slide text holds an invisible character that reorders or hides words: U+{0:04X}")]
+    InvisibleFormatting(u32),
 }
 
 impl SlideText {
@@ -66,8 +69,18 @@ impl TryFrom<String> for SlideText {
         {
             return Err(SlideTextError::ControlCharacter);
         }
+        if let Some(c) = text.chars().find(|&c| hides_or_reorders(c)) {
+            return Err(SlideTextError::InvisibleFormatting(u32::from(c)));
+        }
         Ok(Self(text))
     }
+}
+
+fn hides_or_reorders(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}' | '\u{2028}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+    )
 }
 
 impl From<SlideText> for String {
@@ -85,7 +98,7 @@ impl JsonSchema for SlideText {
         json_schema!({
             "type": "string",
             "maxLength": SLIDE_TEXT_MAX_CHARS,
-            "description": "Slide words. Newlines and tabs are the only control characters allowed."
+            "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates, line separators and zero-width spaces are refused."
         })
     }
 }
@@ -94,7 +107,7 @@ impl JsonSchema for SlideText {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     ShowText { text: SlideText },
-    Clear,
+    Clear {},
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

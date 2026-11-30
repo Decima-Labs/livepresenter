@@ -28,7 +28,7 @@
     "Command": {
       "$defs": {
         "SlideText": {
-          "description": "Slide words. Newlines and tabs are the only control characters allowed.",
+          "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates, line separators and zero-width spaces are refused.",
           "maxLength": 2000,
           "type": "string"
         }
@@ -162,7 +162,7 @@
           ]
         },
         "SlideText": {
-          "description": "Slide words. Newlines and tabs are the only control characters allowed.",
+          "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates, line separators and zero-width spaces are refused.",
           "maxLength": 2000,
           "type": "string"
         }
