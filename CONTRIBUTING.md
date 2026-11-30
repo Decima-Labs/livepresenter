@@ -7,7 +7,7 @@ This file is the one place that says how to change the app. Each rule below is e
 macOS with Apple Silicon is the supported development machine for now.
 
 ```sh
-brew install rustup gitleaks cargo-deny cargo-audit zizmor actionlint sccache
+brew install rustup gitleaks cargo-deny cargo-audit sccache
 scripts/setup.sh        # turns on the commit and push hooks
 ```
 
@@ -23,12 +23,12 @@ scripts/setup.sh        # turns on the commit and push hooks
 
 ### The rules the hooks check
 
-`scripts/check/repo_rules.py` runs on every commit and in CI. It refuses:
+`scripts/check/repo_rules.py` runs on every commit and in `pre-pr.sh`. It refuses:
 
 - `unsafe` code outside `crates/decklink-sys`. Every other crate root starts with `#![forbid(unsafe_code)]` and sets `[lints] workspace = true`.
 - Unit tests and `tests/` folders. Behaviour is proven by verification loops (below).
 - `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`. How-to belongs here, enforced by a check.
-- Workflows that use an action not pinned to a full commit SHA, use `pull_request_target`, lack a top-level `permissions: {}`, grant `write-all` or `read-all`, or run on anything except a GitHub-hosted runner. Write each `uses:` and `runs-on:` on a line of its own so the check can read it.
+- Anything in `.github/workflows/`. The repo has no CI jobs and no runners: every check runs on a Mac, in `scripts/pre-pr.sh`.
 - Scripts and hooks that aren't executable.
 
 The commit hook also runs gitleaks on the staged changes. A secret is refused before it reaches history.
@@ -41,7 +41,7 @@ A change is proven by driving the real build on made-up data and keeping the evi
 | --- | --- |
 | `text-slide.sh` | Launches the engine on a scratch home, then uses the CLI to show text. It reads the audience frame back as a PNG and checks the words are lit and centred, and that clear blanks it. It checks that unauthenticated, cross-site, oversize and malformed requests are refused, and that shutdown cleans up |
 | `app-window.sh` | Launches the operator app and checks it stays up, puts a window on screen and logs no errors |
-| `repo-rules.sh` | Copies the repo to a scratch folder and plants each broken rule above, including a fake secret. Each must be refused by the commit hook |
+| `repo-rules.sh` | Copies the repo to a scratch folder and plants each broken rule above, including a fake secret and a workflow. Each must be refused by the commit hook |
 
 `scripts/verify/map.tsv` maps changed paths to the loops they need. A new feature brings a loop, or a new step in an existing one, and a map line. Before you rely on a loop, break the code it covers and watch the loop fail.
 
@@ -56,7 +56,6 @@ It needs a clean tree and checks exactly what you committed. It runs:
 - the repo rules, then gitleaks over your commits;
 - rustfmt, then clippy and a build of only the crates you changed and the crates that depend on them;
 - `cargo deny` and `cargo audit` when dependencies change;
-- actionlint and zizmor when workflows change;
 - the schema drift check when the API changes;
 - the loops `map.tsv` names.
 
@@ -70,19 +69,30 @@ cargo run -q -p livepresenter-cli -- schema > schema/api.schema.json
 
 ## Land it
 
-Open a pull request against `main`. CI runs:
+There is no CI. GitHub runs no jobs for this repo; it only keeps Dependabot, secret scanning with push protection, and CodeQL's default setup. Everything else runs on a maintainer's Mac.
 
-- lints and the build on GitHub-hosted runners;
-- the repo-rules loop, gitleaks, CodeQL and the supply-chain checks;
-- the text-slide and app-window loops, but only after merge to `main`.
-
-Pull requests from outside contributors need a maintainer's review, and their workflows need a maintainer's approval before they run. Maintainers merge with a merge commit:
+Open a pull request against `main`. A maintainer merges it with a merge commit once `pre-pr.sh` has passed on its head:
 
 ```sh
-gh pr merge --merge --match-head-commit <sha>
+gh pr merge --merge --admin --match-head-commit <sha>
 ```
 
-A red `main` gets the merge that broke it reverted at once. Re-run the failing job once first so a flake reverts nothing.
+### Outside contributors
+
+A pull request from outside the maintainers is checked on a maintainer's Mac before it merges, usually by the maintainer's agent:
+
+1. Read the whole diff before running anything. Building runs code: `build.rs`, proc macros, new dependencies, `scripts/` and `.githooks/` all execute on the machine. A change to any of them gets a line-by-line read, and a new dependency gets its source and its owners checked.
+2. Fetch the head into a throwaway worktree: `git fetch origin pull/<n>/head:pr-<n>`, then `git worktree add ../pr-<n> pr-<n>`.
+3. Run `scripts/pre-pr.sh` there.
+4. Merge with the head commit you checked, then remove the worktree.
+
+### After every merge, and nightly
+
+```sh
+scripts/main-run.sh
+```
+
+It checks `origin/main` in a throwaway worktree with `pre-pr.sh --all`: every lint, the whole build, `cargo deny`, `cargo audit`, gitleaks over all history and every loop. It keeps logs in `evidence/main-run/<commit>/` and appends one line to `evidence/main-run/history.log`. A red run is retried once so a flake reverts nothing. If it's still red, the script prints the `git revert` for the merge that broke `main`: revert it at once through a PR, then re-land the change with its fix.
 
 ## Dependencies
 

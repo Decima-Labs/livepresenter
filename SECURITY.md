@@ -16,6 +16,6 @@ Until 1.0, only the latest release and `main` get security fixes.
 - Requests whose Host header isn't the engine's own loopback address are refused, which stops DNS rebinding. Requests with an Origin header are refused, so a web page can't drive the engine.
 - Request bodies are capped at 64 KiB, slide text at 2,000 characters with no control characters, and unknown fields or commands are rejected.
 - Only `crates/decklink-sys` may contain `unsafe` code; every other crate has `#![forbid(unsafe_code)]`, enforced by `scripts/check/repo_rules.py`.
-- Dependencies are checked by `cargo deny` (licences, sources, advisories) and `cargo audit`. CI actions are pinned to commit SHAs, and workflows get a read-only token unless a job needs more.
+- Dependencies are checked by `cargo deny` (licences, sources, advisories) and `cargo audit`. The repository runs no CI jobs and has no runners: every check runs on a maintainer's Mac before merge, and again on `main` after it.
 
 Anyone who can run code as the same user on the same machine can read the token. That is outside this model.

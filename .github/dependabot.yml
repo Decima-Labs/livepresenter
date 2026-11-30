@@ -9,12 +9,3 @@ updates:
         patterns: ["*"]
     cooldown:
       default-days: 7
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-    groups:
-      actions:
-        patterns: ["*"]
-    cooldown:
-      default-days: 7
