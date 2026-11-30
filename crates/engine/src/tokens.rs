@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,7 +22,13 @@ pub struct Caller {
 pub struct Tokens {
     path: PathBuf,
     local_hash: String,
-    stored: Mutex<BTreeMap<String, TokenInfo>>,
+    store: Mutex<Store>,
+}
+
+#[derive(Debug, Clone)]
+struct Store {
+    tokens: BTreeMap<String, TokenInfo>,
+    on_disk: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -52,32 +58,32 @@ pub enum RevokeError {
     Local,
     #[error("no token has the id {0}")]
     Unknown(String),
-    #[error(transparent)]
-    Save(#[from] anyhow::Error),
+    #[error("the token is revoked until the engine restarts, but the token file couldn't be saved")]
+    Unsaved(#[source] anyhow::Error),
 }
 
 impl Tokens {
     pub fn open(path: PathBuf, local_token: &str) -> Result<Self> {
-        let stored = match std::fs::read(&path) {
-            Ok(bytes) => {
-                let file: TokensFile = serde_json::from_slice(&bytes).with_context(|| {
-                    format!(
-                        "{} isn't a valid token file; move it aside to start with no minted tokens",
-                        path.display()
-                    )
-                })?;
-                file.tokens
-                    .into_iter()
-                    .map(|token| (token.sha256, token.info))
-                    .collect()
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        let on_disk = read_if_present(&path)?;
+        let tokens = match &on_disk {
+            Some(bytes) => load(bytes).with_context(|| {
+                format!(
+                    "{} isn't a valid token file; move it aside to start with no minted tokens",
+                    path.display()
+                )
+            })?,
+            None => BTreeMap::new(),
         };
+        if on_disk.is_some() {
+            make_private(&path)?;
+        }
         Ok(Self {
             path,
-            local_hash: digest(local_token),
-            stored: Mutex::new(stored),
+            local_hash: digest_bytes(local_token.as_bytes()),
+            store: Mutex::new(Store {
+                tokens,
+                on_disk: on_disk.as_deref().map(digest_bytes),
+            }),
         })
     }
 
@@ -85,7 +91,7 @@ impl Tokens {
         let presented = std::str::from_utf8(authorization)
             .ok()?
             .strip_prefix("Bearer ")?;
-        let hash = digest(presented);
+        let hash = digest_bytes(presented.as_bytes());
         if hash == self.local_hash {
             return Some(Caller {
                 id: LOCAL_ID.to_owned(),
@@ -94,21 +100,21 @@ impl Tokens {
                 },
             });
         }
-        self.lock().get(&hash).map(|info| Caller {
+        self.lock().tokens.get(&hash).map(|info| Caller {
             id: info.id.clone(),
             grant: info.grant.clone(),
         })
     }
 
     pub fn list(&self) -> TokenList {
-        let mut tokens: Vec<TokenInfo> = self.lock().values().cloned().collect();
+        let mut tokens: Vec<TokenInfo> = self.lock().tokens.values().cloned().collect();
         tokens.sort_by_key(|info| (info.created_unix, info.id.clone()));
         TokenList { tokens }
     }
 
     pub fn mint(&self, new: NewToken) -> Result<MintedToken, MintError> {
-        let mut stored = self.lock();
-        if stored.len() >= MAX_TOKENS {
+        let mut store = self.lock();
+        if store.tokens.len() >= MAX_TOKENS {
             return Err(MintError::Full);
         }
         let prefix = match new.grant.kind() {
@@ -125,10 +131,11 @@ impl Tokens {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |age| age.as_secs()),
         };
-        let mut next = stored.clone();
-        next.insert(digest(&token), info.clone());
-        self.save(&next)?;
-        *stored = next;
+        let mut next = store.clone();
+        next.tokens
+            .insert(digest_bytes(token.as_bytes()), info.clone());
+        self.save(&mut next)?;
+        *store = next;
         Ok(MintedToken { token, info })
     }
 
@@ -137,21 +144,30 @@ impl Tokens {
             return Err(RevokeError::Local);
         }
         {
-            let mut stored = self.lock();
-            let mut next = stored.clone();
-            next.retain(|_, info| info.id != id);
-            if next.len() == stored.len() {
+            let mut store = self.lock();
+            let before = store.tokens.len();
+            store.tokens.retain(|_, info| info.id != id);
+            if store.tokens.len() == before {
                 return Err(RevokeError::Unknown(id.to_owned()));
             }
-            self.save(&next)?;
-            *stored = next;
+            let mut next = store.clone();
+            self.save(&mut next).map_err(RevokeError::Unsaved)?;
+            *store = next;
         }
         Ok(self.list())
     }
 
-    fn save(&self, stored: &BTreeMap<String, TokenInfo>) -> Result<()> {
+    fn save(&self, store: &mut Store) -> Result<()> {
+        let now_on_disk = read_if_present(&self.path)?.as_deref().map(digest_bytes);
+        if now_on_disk != store.on_disk {
+            bail!(
+                "{} changed since the engine read it; restart the engine to load it",
+                self.path.display()
+            );
+        }
         let file = TokensFile {
-            tokens: stored
+            tokens: store
+                .tokens
                 .iter()
                 .map(|(sha256, info)| Stored {
                     sha256: sha256.clone(),
@@ -159,16 +175,82 @@ impl Tokens {
                 })
                 .collect(),
         };
-        crate::home::write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
+        let bytes = serde_json::to_vec_pretty(&file)?;
+        crate::home::write_private(&self.path, &bytes)?;
+        store.on_disk = Some(digest_bytes(&bytes));
+        Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, TokenInfo>> {
-        self.stored.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-fn digest(token: &str) -> String {
-    hex(&Sha256::digest(token.as_bytes()))
+fn load(bytes: &[u8]) -> Result<BTreeMap<String, TokenInfo>> {
+    let file: TokensFile = serde_json::from_slice(bytes)?;
+    if file.tokens.len() > MAX_TOKENS {
+        bail!(
+            "it holds {} tokens; an engine keeps at most {MAX_TOKENS}",
+            file.tokens.len()
+        );
+    }
+    let mut ids = BTreeSet::new();
+    let mut tokens = BTreeMap::new();
+    for Stored { sha256, info } in file.tokens {
+        if !is_lower_hex(&sha256, 64) {
+            bail!(
+                "{} has a sha256 that isn't 64 lowercase hex digits",
+                info.id
+            );
+        }
+        if !info
+            .id
+            .strip_prefix("tok_")
+            .is_some_and(|rest| is_lower_hex(rest, 12))
+        {
+            bail!("{:?} isn't an id the engine mints", info.id);
+        }
+        if !ids.insert(info.id.clone()) {
+            bail!("the id {} appears twice", info.id);
+        }
+        if tokens.insert(sha256, info).is_some() {
+            bail!("two tokens share one sha256");
+        }
+    }
+    Ok(tokens)
+}
+
+fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+fn make_private(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .with_context(|| format!("reading {}", path.display()))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .with_context(|| format!("making {} private to you", path.display()))?;
+            tracing::warn!(path = %path.display(), was = format!("{:o}", mode & 0o777), "made the token file private to you");
+        }
+    }
+    Ok(())
+}
+
+fn is_lower_hex(text: &str, len: usize) -> bool {
+    text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn digest_bytes(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
 }
 
 fn random_hex(bytes: usize) -> Result<String> {

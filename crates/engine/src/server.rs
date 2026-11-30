@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::Router;
-use axum::extract::rejection::JsonRejection;
+use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{DefaultBodyLimit, Extension, Path, Request};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
@@ -187,6 +187,12 @@ async fn serve(
     }
     let router = router
         .fallback(|| async { problem(ProblemCode::NotFound, "no route has this path") })
+        .method_not_allowed_fallback(|| async {
+            problem(
+                ProblemCode::MethodNotAllowed,
+                ProblemCode::MethodNotAllowed.title(),
+            )
+        })
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(axum::middleware::from_fn_with_state(shared.clone(), guard))
         .with_state(shared);
@@ -296,6 +302,20 @@ fn problem(code: ProblemCode, detail: &str) -> Response {
         header::HeaderValue::from_static(Problem::CONTENT_TYPE),
     );
     response
+}
+
+fn object_body<T: serde::de::DeserializeOwned>(
+    body: Result<Json<serde_json::Value>, JsonRejection>,
+) -> Result<T, Box<Response>> {
+    let Json(body) = body.map_err(|rejection| Box::new(rejected(&rejection)))?;
+    if !body.is_object() {
+        return Err(Box::new(problem(
+            ProblemCode::InvalidRequest,
+            "the body must be a JSON object",
+        )));
+    }
+    serde_json::from_value(body)
+        .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
 }
 
 fn rejected(rejection: &JsonRejection) -> Response {
@@ -415,11 +435,11 @@ async fn arm_status(axum::extract::State(shared): axum::extract::State<Shared>) 
 async fn arm_open(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
-    body: Result<Json<ArmRequest>, JsonRejection>,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Response {
-    let request = match body {
-        Ok(Json(request)) => request,
-        Err(rejection) => return rejected(&rejection),
+    let request: ArmRequest = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
     };
     if !(1..=livepresenter_api::auth::AI_ARM_MAX_SECONDS).contains(&request.seconds) {
         return problem(
@@ -458,12 +478,18 @@ async fn tokens(axum::extract::State(shared): axum::extract::State<Shared>) -> J
 async fn token_new(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
-    body: Result<Json<NewToken>, JsonRejection>,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Response {
-    let new = match body {
-        Ok(Json(new)) => new,
-        Err(rejection) => return rejected(&rejection),
+    let new: NewToken = match object_body(body) {
+        Ok(new) => new,
+        Err(response) => return *response,
     };
+    if new.grant.scopes().is_empty() {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "a token needs at least one scope",
+        );
+    }
     match shared.tokens.mint(new) {
         Ok(minted) => {
             tracing::warn!(by = caller.id, token = minted.info.id, "minted a token");
@@ -480,18 +506,33 @@ async fn token_new(
 async fn token_revoke(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
-    Path(id): Path<String>,
+    id: Result<Path<String>, PathRejection>,
 ) -> Response {
-    match shared.tokens.revoke(&id) {
-        Ok(list) => {
-            tracing::warn!(by = caller.id, token = id, "revoked a token");
-            Json(list).into_response()
+    let Ok(Path(id)) = id else {
+        return problem(ProblemCode::NotFound, "no token has that id");
+    };
+    let revoked = shared.tokens.revoke(&id);
+    if matches!(revoked, Ok(_) | Err(RevokeError::Unsaved(_))) {
+        tracing::warn!(by = caller.id, token = id, "revoked a token");
+        let mut arm = shared.arm.lock().unwrap_or_else(PoisonError::into_inner);
+        if arm.as_ref().is_some_and(|open| open.by == id) {
+            *arm = None;
+            tracing::warn!(
+                token = id,
+                "AI may no longer run the screens: the token that let it was revoked"
+            );
         }
+    }
+    match revoked {
+        Ok(list) => Json(list).into_response(),
         Err(error @ RevokeError::Local) => problem(ProblemCode::InvalidRequest, &error.to_string()),
         Err(error @ RevokeError::Unknown(_)) => problem(ProblemCode::NotFound, &error.to_string()),
-        Err(RevokeError::Save(error)) => {
-            tracing::error!(%error, "couldn't save the token file");
-            problem(ProblemCode::TokenStoreFailed, "see the engine log")
+        Err(error @ RevokeError::Unsaved(_)) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't save the token file");
+            problem(
+                ProblemCode::TokenStoreFailed,
+                "the token is revoked now, but the token file couldn't be saved, so it comes back when the engine restarts; see the engine log",
+            )
         }
     }
 }

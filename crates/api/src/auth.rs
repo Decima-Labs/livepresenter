@@ -76,6 +76,8 @@ impl Grant {
 
 pub const TOKEN_NAME_MAX_CHARS: usize = 64;
 
+const INVISIBLE_LETTERS: [char; 4] = ['\u{115F}', '\u{1160}', '\u{3164}', '\u{FFA0}'];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct TokenName(String);
@@ -103,10 +105,10 @@ impl TryFrom<String> for TokenName {
         if count == 0 || count > TOKEN_NAME_MAX_CHARS || name.trim() != name {
             return Err(TokenNameError::Length);
         }
-        if !name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '\'' | '-'))
-        {
+        if !name.chars().all(|c| {
+            (c.is_alphanumeric() && !INVISIBLE_LETTERS.contains(&c))
+                || matches!(c, ' ' | '.' | '_' | '\'' | '-')
+        }) {
             return Err(TokenNameError::Character);
         }
         Ok(Self(name))
@@ -129,7 +131,7 @@ impl JsonSchema for TokenName {
             "type": "string",
             "minLength": 1,
             "maxLength": TOKEN_NAME_MAX_CHARS,
-            "pattern": "^[\\p{L}\\p{N}._' -]+$",
+            "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N}._' -]+(?<! )$",
             "description": "Who holds the token, such as \"Worship leader's phone\""
         })
     }

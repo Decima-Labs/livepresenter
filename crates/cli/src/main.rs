@@ -123,7 +123,21 @@ fn main() -> ExitCode {
     }
 }
 
+#[derive(Debug)]
+struct MalformedToken;
+
+impl std::fmt::Display for MalformedToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("that token holds characters a LivePresenter token never has; copy it again")
+    }
+}
+
+impl std::error::Error for MalformedToken {}
+
 fn exit_code(error: &anyhow::Error) -> u8 {
+    if error.is::<MalformedToken>() {
+        return 5;
+    }
     match error.downcast_ref::<ClientError>() {
         Some(ClientError::Refused { code, status, .. }) => match code {
             Some(
@@ -144,6 +158,9 @@ fn exit_code(error: &anyhow::Error) -> u8 {
 }
 
 fn client(home: Option<PathBuf>, token: Option<&str>) -> Result<Client> {
+    if token.is_some_and(|token| !token.bytes().all(|b| b.is_ascii_graphic())) {
+        return Err(MalformedToken.into());
+    }
     let home = match home {
         Some(home) => home,
         None => livepresenter_api::home::default_dir()

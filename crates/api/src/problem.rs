@@ -17,6 +17,7 @@ pub enum ProblemCode {
     UnsupportedMediaType,
     BodyTooLarge,
     NotFound,
+    MethodNotAllowed,
     RendererTimeout,
     ShuttingDown,
     FrameFailed,
@@ -34,6 +35,7 @@ impl ProblemCode {
             | Self::ForeignHost
             | Self::BrowserRequest => 403,
             Self::NotFound => 404,
+            Self::MethodNotAllowed => 405,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest => 422,
@@ -58,6 +60,7 @@ impl ProblemCode {
             Self::UnsupportedMediaType => "The body must be application/json",
             Self::BodyTooLarge => "The body is larger than the engine accepts",
             Self::NotFound => "No such route",
+            Self::MethodNotAllowed => "This route doesn't take that method",
             Self::RendererTimeout => "The renderer didn't answer in time; nothing was changed",
             Self::ShuttingDown => "The engine is shutting down",
             Self::FrameFailed => "The frame couldn't be captured",

@@ -13,7 +13,7 @@ Until 1.0, only the latest release and `main` get security fixes.
 ## What the app defends
 
 - The engine's API listens on 127.0.0.1 only. Every request except `/v1/health` needs the bearer token the engine writes to its home folder (mode 0600, new on each start).
-- Every token holds scopes, and every route and command needs one. The local token holds `admin`. Minted tokens are human, device or agent tokens. Only their SHA-256 hashes are stored, in `tokens.json` (mode 0600), and a revoked token stops working at once.
+- Every token holds scopes, and every route and command needs one. The local token holds `admin`. Minted tokens are human, device or agent tokens. Only their SHA-256 hashes are stored, in `tokens.json` (mode 0600), and a revoked token stops working at once, even when the file can't be saved, and so does any AI window it opened. The engine refuses to start on a token file it can't fully trust, tightens one others could read to 0600, and won't overwrite one edited while it runs.
 - An agent token can never hold `outputs:admin` or `admin`: the type has no such scopes. Even with `live:control`, an agent can run the screens only while a person's token has opened a time-boxed AI window. That window ends by itself, and a restart ends it too. Agent and device tokens can't open the window.
 - Requests whose Host header isn't the engine's own loopback address are refused, which stops DNS rebinding. Requests with an Origin header are refused, so a web page can't drive the engine.
 - Request bodies are capped at 64 KiB, slide text at 2,000 characters with no control characters, and unknown fields or commands are rejected.

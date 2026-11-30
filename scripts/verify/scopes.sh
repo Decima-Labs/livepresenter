@@ -1,6 +1,6 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/verify/scopes.sh [--bin <dir>]: launches the built engine on a scratch home, mints human, device and agent tokens through the CLI, and proves every scope, the people-only routes and the AI arm hold"
+usage="usage: scripts/verify/scopes.sh [--bin <dir>]: launches the built engine on a scratch home, mints human, device and agent tokens through the CLI, and proves every scope, the people-only routes, the AI arm and the token file hold"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -120,6 +120,15 @@ status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"Rogue","grant":{"kin
 status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"bad\u0000name","grant":{"kind":"human","scopes":["live:view"]}}')"
 [ "$status" = 422 ] && ok "a token name with a control character is refused (422)" || fail "a control-character name got HTTP $status"
 
+status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"Empty","grant":{"kind":"human","scopes":[]}}')"
+[ "$status" = 422 ] && ok "a token with no scopes is refused (422)" || fail "an empty scope set got HTTP $status"
+status="$(raw "$local_token" POST /v1/auth/tokens '["Rogue",{"kind":"human","scopes":["admin"]}]')"
+[ "$status" = 422 ] && ok "a mint body that isn't a JSON object is refused (422)" || fail "an array mint body got HTTP $status"
+status="$(raw "$local_token" POST /v1/auth/tokens "{\"name\":\"$(printf '\xe3\x85\xa4')\",\"grant\":{\"kind\":\"human\",\"scopes\":[\"live:view\"]}}")"
+[ "$status" = 422 ] && ok "a name made of an invisible Hangul filler is refused (422)" || fail "an invisible name got HTTP $status"
+lp malformed-token --token "$(printf 'lp_hum_abc\nX-Extra: 1')" tokens list
+[ $? = 5 ] && grep -q "copy it again" "$evidence/malformed-token.err" && ok "a token with a line break exits 5 and says to copy it again" || fail "a malformed --token: $(head -c 300 "$evidence/malformed-token.err")"
+
 perms="$(stat -f '%Lp' "$home/tokens.json" 2>/dev/null || stat -c '%a' "$home/tokens.json")"
 [ "$perms" = 600 ] && ok "tokens.json is 600" || fail "tokens.json is $perms"
 if grep -qF -e "$cue_token" -e "$live_token" -e "$device_token" "$home/tokens.json"; then fail "tokens.json holds a token secret"; else ok "tokens.json holds hashes, not secrets"; fi
@@ -140,6 +149,14 @@ status="$(raw "$local_token" POST /v1/live/ai-arm '{"seconds":0}')"
 [ "$status" = 422 ] && ok "an arm of 0 seconds is refused (422)" || fail "0-second arm got HTTP $status"
 status="$(raw "$local_token" POST /v1/live/ai-arm '{"seconds":14401}')"
 [ "$status" = 422 ] && ok "an arm over 4 hours is refused (422)" || fail "over-long arm got HTTP $status"
+status="$(raw "$local_token" POST /v1/live/ai-arm '[60]')"
+[ "$status" = 422 ] && ok "an arm body that isn't a JSON object is refused (422)" || fail "an array arm body got HTTP $status"
+status="$(raw "$local_token" PUT /v1/live/ai-arm '{"seconds":60}')"
+[ "$status" = 405 ] && [ "$(raw_code)" = method_not_allowed ] && ok "a method a route doesn't take is a 405 problem" || fail "PUT ai-arm got HTTP $status $(raw_code)"
+status="$(raw "$local_token" DELETE /v1/auth/tokens/%ff)"
+[ "$status" = 404 ] && [ "$(raw_code)" = not_found ] && ok "a revoke id that isn't UTF-8 is a 404 problem" || fail "DELETE %ff got HTTP $status $(raw_code)"
+lp arm-status-unarmed mcp arm-status
+[ "$(field "$evidence/arm-status-unarmed.out" armed)" = False ] && ok "none of those opened the arm" || fail "arm reads $(cat "$evidence/arm-status-unarmed.out")"
 
 expect_exit 0 arm "a person arms AI for 3 seconds" mcp arm --seconds 3
 [ "$(field "$evidence/arm.out" armed)" = True ] && [ "$(field "$evidence/arm.out" by)" = local ] && ok "the arm says who opened it" || fail "arm reads $(cat "$evidence/arm.out")"
@@ -160,6 +177,25 @@ expect_refusal ai_not_armed live-disarmed "disarm takes effect at once" --token 
 
 expect_exit 0 device-show "a device token with live:control needs no arm" --token "$device_token" live clear
 
+expect_exit 0 mint-volunteer "mint a person's token that can run the screens" tokens new "Booth volunteer" --kind human --scope live:control --scope live:view
+volunteer_token="$(field "$evidence/mint-volunteer.out" token)"
+volunteer_id="$(field "$evidence/mint-volunteer.out" info id)"
+expect_exit 0 volunteer-arm "the volunteer arms AI" --token "$volunteer_token" mcp arm --minutes 30
+expect_exit 0 volunteer-revoke "revoke the volunteer while their arm is open" tokens revoke "$volunteer_id"
+lp volunteer-arm-after mcp arm-status
+[ "$(field "$evidence/volunteer-arm-after.out" armed)" = False ] && ok "revoking a person closes the arm they opened" || fail "arm after revoking its owner reads $(cat "$evidence/volunteer-arm-after.out")"
+expect_refusal ai_not_armed volunteer-agent "the agent stops at once" --token "$live_token" live clear
+
+expect_exit 0 mint-lost "mint a phone that gets lost" tokens new "Lost phone" --kind device --scope live:view
+lost_token="$(field "$evidence/mint-lost.out" token)"
+lost_id="$(field "$evidence/mint-lost.out" info id)"
+mkdir "$home/tokens.partial"
+lp revoke-unsaved tokens revoke "$lost_id"
+[ $? = 1 ] && grep -q "(token_store_failed)" "$evidence/revoke-unsaved.err" && ok "a revoke that can't be saved says so" || fail "unsaved revoke: $(head -c 300 "$evidence/revoke-unsaved.err")"
+status="$(raw "$lost_token" GET /v1/live)"
+[ "$status" = 401 ] && ok "the token dies at once even though the file couldn't be saved" || fail "an unsaved revoke left the token alive (HTTP $status)"
+rmdir "$home/tokens.partial"
+
 expect_exit 1 revoke-local "the local token can't be revoked" tokens revoke local
 expect_exit 3 revoke-unknown "revoking an unknown id is not found" tokens revoke tok_nope
 expect_exit 0 revoke "revoke the cue agent" tokens revoke "$cue_id"
@@ -178,12 +214,47 @@ python3 -I -c 'import json,sys; ids=[t["id"] for t in json.load(open(sys.argv[1]
 lp restarted-arm --token "$live_token" mcp arm-status
 [ "$(field "$evidence/restarted-arm.out" armed)" = False ] && ok "the arm is gone after a restart" || fail "arm after restart reads $(cat "$evidence/restarted-arm.out")"
 
+cp "$home/tokens.json" "$evidence/tokens-before-hand-edit.json"
+printf '{"tokens":[]}' > "$home/tokens.json"
+lp mint-after-edit tokens new "After hand edit" --kind device --scope live:view
+[ $? = 1 ] && grep -q "(token_store_failed)" "$evidence/mint-after-edit.err" && grep -q "changed since the engine read it" "$evidence/engine.log" && ok "the engine won't overwrite a token file edited under it" || fail "mint after a hand edit: $(head -c 300 "$evidence/mint-after-edit.err")"
+[ "$(cat "$home/tokens.json")" = '{"tokens":[]}' ] && ok "the hand edit is kept" || fail "the hand-edited file was overwritten"
+cp "$evidence/tokens-before-hand-edit.json" "$home/tokens.json"
+
 stop_engine
+chmod 644 "$home/tokens.json"
+if start_engine; then ok "the engine starts on a token file others could read"; else fail "engine didn't start on a 644 token file"; fi
+perms="$(stat -f '%Lp' "$home/tokens.json" 2>/dev/null || stat -c '%a' "$home/tokens.json")"
+[ "$perms" = 600 ] && grep -q "made the token file private to you" "$evidence/engine.log" && ok "the engine makes it 600 and says so" || fail "tokens.json is $perms after start"
+stop_engine
+
+refuse_file() {
+  local name="$1" what="$2" script="$3"
+  python3 -I -c "$script" "$evidence/tokens-before-hand-edit.json" "$home/tokens.json"
+  "$engine" --home "$home" >> "$evidence/engine.log" 2> "$evidence/$name.err" &
+  local pid=$! i
+  for i in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid"; wait "$pid" 2>/dev/null
+    fail "$what: the engine started on it"
+    return
+  fi
+  wait "$pid"
+  if [ $? != 0 ] && grep -q "isn't a valid token file" "$evidence/$name.err"; then ok "$what stops the engine with a fix"; else fail "$what: $(tail -c 300 "$evidence/$name.err")"; fi
+}
+read_tokens='import json,sys; f=json.load(open(sys.argv[1])); t=f["tokens"]; '
+write_tokens='; json.dump(f, open(sys.argv[2],"w"))'
+refuse_file dup-hash "two tokens sharing one hash" "${read_tokens}t.append(dict(sha256=t[0][\"sha256\"], info=dict(t[0][\"info\"], id=\"tok_aaaaaaaaaaaa\", grant=dict(kind=\"human\", scopes=[\"admin\"]))))${write_tokens}"
+refuse_file dup-id "two tokens sharing one id" "${read_tokens}t.append(dict(sha256=\"b\"*64, info=t[0][\"info\"]))${write_tokens}"
+refuse_file local-id "a stored token with the id local" "${read_tokens}t[0][\"info\"][\"id\"]=\"local\"${write_tokens}"
+refuse_file empty-id "a stored token with an empty id" "${read_tokens}t[0][\"info\"][\"id\"]=\"\"${write_tokens}"
+refuse_file bad-hash "a sha256 that isn't hex" "${read_tokens}t[0][\"sha256\"]=\"not-a-hash\"${write_tokens}"
+refuse_file too-many "a file over the 256-token cap" "${read_tokens}f[\"tokens\"]=[dict(sha256=format(i,\"064x\"), info=dict(t[0][\"info\"], id=\"tok_\"+format(i,\"012x\"))) for i in range(257)]${write_tokens}"
 printf 'not json' > "$home/tokens.json"
 "$engine" --home "$home" >> "$evidence/engine.log" 2> "$evidence/corrupt.err"
 if [ $? != 0 ] && grep -q "isn't a valid token file" "$evidence/corrupt.err"; then ok "a damaged token file stops the engine with a fix"; else fail "a damaged token file: $(tail -c 300 "$evidence/corrupt.err")"; fi
 
-if grep -qF -e "$cue_token" -e "$live_token" -e "$device_token" -e "$local_token" "$evidence/engine.log"; then fail "the engine log holds a token secret"; else ok "the engine log holds no token secret"; fi
+if grep -qF -e "$cue_token" -e "$live_token" -e "$device_token" -e "$local_token" -e "$volunteer_token" -e "$lost_token" "$evidence/engine.log"; then fail "the engine log holds a token secret"; else ok "the engine log holds no token secret"; fi
 
 if [ "$failures" -eq 0 ]; then
   note "scopes: passed; evidence in ${evidence#"$root"/}"

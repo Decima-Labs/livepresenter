@@ -293,6 +293,7 @@
           "unsupported_media_type",
           "body_too_large",
           "not_found",
+          "method_not_allowed",
           "renderer_timeout",
           "shutting_down",
           "frame_failed",
@@ -386,7 +387,7 @@
         "description": "Who holds the token, such as \"Worship leader's phone\"",
         "maxLength": 64,
         "minLength": 1,
-        "pattern": "^[\\p{L}\\p{N}._' -]+$",
+        "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N}._' -]+(?<! )$",
         "type": "string"
       }
     },
