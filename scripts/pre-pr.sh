@@ -1,14 +1,20 @@
 #!/bin/bash
 set -euo pipefail
-usage="usage: scripts/pre-pr.sh: proves the committed change on this branch (lints, a build of what changed, its loops), then lets git push it"
-[ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
+usage="usage: scripts/pre-pr.sh [--all]: proves the committed change on this branch (lints, a build of what changed, its loops), then lets git push it; --all checks every file, as scripts/main-run.sh does"
+all=false
+case "$*" in
+  "") ;;
+  --all) all=true ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
 [ "$(git config core.hooksPath || true)" = ".githooks" ] || { echo "pre-pr: run scripts/setup.sh first so the commit and push hooks are on" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "pre-pr: commit or stash every change first; the check proves exactly what will be pushed" >&2; exit 1; }
 
-if git rev-parse -q --verify origin/main >/dev/null; then base="$(git merge-base HEAD origin/main)"
+if "$all"; then base="$(git hash-object -t tree /dev/null)"
+elif git rev-parse -q --verify origin/main >/dev/null; then base="$(git merge-base HEAD origin/main)"
 elif git rev-parse -q --verify main >/dev/null && [ "$(git rev-parse main)" != "$(git rev-parse HEAD)" ]; then base="$(git merge-base HEAD main)"
 else base="$(git hash-object -t tree /dev/null)"
 fi
@@ -67,10 +73,6 @@ fi
 if touches 'Cargo\.(toml|lock)$|^deny\.toml$'; then
   step "cargo deny" cargo deny --locked check
   step "cargo audit" cargo audit --deny warnings
-fi
-if touches '^\.github/'; then
-  step "actionlint" actionlint
-  step "zizmor" zizmor --offline --min-severity low .github/workflows
 fi
 if touches '^crates/api/|^schema/'; then
   schema_now() { cargo run -q --locked -p livepresenter-cli -- schema | diff -u schema/api.schema.json - >&2 || { echo "pre-pr: schema/api.schema.json is stale; regenerate it with: cargo run -q -p livepresenter-cli -- schema > schema/api.schema.json" >&2; return 1; }; }

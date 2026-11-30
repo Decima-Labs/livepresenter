@@ -18,12 +18,11 @@ gh api -X PUT "repos/$repo/actions/permissions/workflow" --silent \
   -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
 gh api -X PUT "repos/$repo/actions/permissions" --silent \
   -F enabled=true -f allowed_actions=selected -F sha_pinning_required=true
-patterns="$(grep -hoE 'uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' .github/workflows/*.yml | awk '{print $2}' | sort -u | grep -v '^github/' | sed 's|$|@*|')"
-args=(-F github_owned_allowed=true -F verified_allowed=false)
-while IFS= read -r pattern; do args+=(-f "patterns_allowed[]=$pattern"); done <<<"$patterns"
-gh api -X PUT "repos/$repo/actions/permissions/selected-actions" --silent "${args[@]}"
+gh api -X PUT "repos/$repo/actions/permissions/selected-actions" --silent \
+  -F github_owned_allowed=true -F verified_allowed=false
 gh api -X PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" --silent \
   -f approval_policy=all_external_contributors
+gh api -X PATCH "repos/$repo/code-scanning/default-setup" --silent -f state=configured -f query_suite=extended
 
 existing="$(gh api "repos/$repo/rulesets" --jq '.[] | select(.name == "main") | .id')"
 if [ -n "$existing" ]; then

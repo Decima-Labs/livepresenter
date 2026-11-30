@@ -48,14 +48,8 @@ plant() {
 
 token="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 36)"
 
-plant "unpinned action" "pin actions/checkout@v4" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4'
-plant "self-hosted runner" "isn't a GitHub-hosted runner" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: true'
-plant "pull_request_target" "pull_request_target runs fork code" ".github/workflows/planted.yml" $'name: planted\non:\n  pull_request_target:\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
-plant "workflow without permissions" "start with a top-level" ".github/workflows/planted.yml" $'name: planted\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
-plant "runs-on as a list" "on a line of its own" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on:\n      - self-hosted\n    steps:\n      - run: true'
-plant "job as a flow map" "on a line of its own" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs: {a: {runs-on: self-hosted, steps: [{uses: evil/act@main}]}}'
-plant "write-all job token" "name each permission scope" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions: write-all\n    steps:\n      - run: true'
-plant "write-all top-level token" "start with a top-level" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: write-all\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
+plant "workflow" "no GitHub Actions workflows" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
+plant "workflow as yaml" "no GitHub Actions workflows" ".github/workflows/planted.yaml" $'on: pull_request\njobs: {a: {runs-on: self-hosted, steps: [{run: "true"}]}}'
 plant "unsafe split over lines" "unsafe code outside" "crates/cli/src/main.rs" $'fn planted() {\n    unsafe\n    { std::hint::unreachable_unchecked() }\n}'
 plant "unsafe in engine" "unsafe code outside" "crates/engine/src/render.rs" 'fn planted() { unsafe { std::hint::unreachable_unchecked() } }'
 plant "unit test" "no unit tests" "crates/api/src/lib.rs" $'#[test]\nfn planted() {}'

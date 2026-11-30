@@ -11,10 +11,6 @@ import tomllib
 ROOT = pathlib.Path.cwd()
 UNSAFE_CRATE = "decklink-sys"
 AGENT_FILES = {"CLAUDE.md", "AGENTS.md", "GEMINI.md"}
-HOSTED_RUNNERS = re.compile(
-    r"^(ubuntu-(latest|2[2-9]\.04)(-arm)?|macos-(latest|1[4-9]|2\d)(-large|-xlarge)?|windows-(latest|20\d\d)(-arm)?)$"
-)
-PINNED = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 
 
 def tracked() -> list[pathlib.Path]:
@@ -70,34 +66,11 @@ def no_tests(files: list[pathlib.Path], problems: list[str]) -> None:
                     problems.append(f"{rel(path)}:{number}: no unit tests; prove behaviour with a loop in scripts/verify/ (see CONTRIBUTING.md)")
 
 
-def workflows(files: list[pathlib.Path], problems: list[str]) -> None:
+def no_workflows(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
-        if not rel(path).startswith(".github/workflows/") or path.suffix not in {".yml", ".yaml"}:
-            continue
-        text = path.read_text()
-        name = rel(path)
-        if not re.search(r"^permissions:\s*\{\}\s*(#.*)?$", text, re.MULTILINE):
-            problems.append(f"{name}: start with a top-level `permissions: {{}}` and grant each job only the scopes it needs")
-        if re.search(r"^\s*pull_request_target\s*:|on:\s*\[?[^\n]*pull_request_target", text, re.MULTILINE):
-            problems.append(f"{name}: pull_request_target runs fork code with a write token; use pull_request")
-        for number, line in enumerate(text.splitlines(), 1):
-            code = re.sub(r"\s#.*$", "", line)
-            if re.search(r"\bpermissions\s*:\s*['\"]?(write-all|read-all)\b", code):
-                problems.append(f"{name}:{number}: name each permission scope instead of {code.split(':', 1)[1].strip()}")
-            uses = re.match(r"^\s*(-\s+)?uses:\s+(['\"]?)([^\s'\"#]+)\2\s*$", code)
-            if uses:
-                if not uses.group(3).startswith("./") and not PINNED.match(uses.group(3)):
-                    problems.append(f"{name}:{number}: pin {uses.group(3)} to a full 40-character commit SHA, with the tag in a comment")
-            elif re.search(r"\buses\s*:", code):
-                problems.append(f"{name}:{number}: write `uses: owner/action@<sha>` on a line of its own so the pin check can read it")
-            runs_on = re.match(r"^\s*runs-on:\s+(['\"]?)([\w.-]+)\1\s*$", code)
-            if runs_on:
-                if not HOSTED_RUNNERS.match(runs_on.group(2)):
-                    problems.append(f"{name}:{number}: runs-on {runs_on.group(2)} isn't a GitHub-hosted runner; a public repo runs "
-                                    "only on GitHub-hosted runners, never self-hosted ones")
-            elif re.search(r"\bruns-on\s*:", code):
-                problems.append(f"{name}:{number}: write `runs-on: <one GitHub-hosted label>` on a line of its own, with no list, "
-                                "map or expression, so the runner check can read it")
+        if rel(path).startswith(".github/workflows/"):
+            problems.append(f"{rel(path)}: no GitHub Actions workflows; every check runs on a Mac. Add the check to "
+                            "scripts/pre-pr.sh, which scripts/main-run.sh also runs after each merge and nightly")
 
 
 def executables(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -110,7 +83,7 @@ def executables(files: list[pathlib.Path], problems: list[str]) -> None:
 def main() -> int:
     files = tracked()
     problems: list[str] = []
-    for check in (unsafe_code, no_agent_files, no_tests, workflows, executables):
+    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, executables):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
