@@ -1,0 +1,316 @@
+//! A layout made ready to draw: its shapes and pictures as pictures placed on the canvas, and boxes
+//! of words in the theme's style unless a box says otherwise.
+
+use anyhow::Result;
+use glyphon::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, TextArea, TextBounds};
+use livepresenter_api::layouts::{BoxStyle, Content, Fit, Frame, Layout, ShapeKind};
+use livepresenter_api::library::MediaId;
+use livepresenter_api::theme::{Align, FontFamily, LINE_SPACING, Position, Rgb, TextStyle};
+
+use super::{MONOSPACE, Picture, SANS, SERIF, canvas_height, canvas_width, f32_from, text_height};
+
+/// An ellipse is drawn from a mask at most this many pixels across, smoothed as it is scaled up.
+const MASK_MOST: u32 = 512;
+/// A picture is kept at no more than twice its box's size on the canvas, so a 4K output stays
+/// sharp while 32 boxes of 4K stills don't each hold a full-size copy.
+const PICTURE_SCALE_MOST: f32 = 2.0;
+
+/// A layout with each shape and picture it places ready to draw, in item order.
+#[derive(Debug)]
+pub struct Placed {
+    pub layout: Layout,
+    pub(super) drawn: Vec<(Picture, [f32; 4])>,
+}
+
+impl Placed {
+    /// Reads each picture the layout places with `read`. One that can't be read leaves its box
+    /// empty, as when its media was deleted after the layout was saved.
+    pub fn new(layout: Layout, mut read: impl FnMut(&MediaId) -> Result<Picture>) -> Self {
+        let drawn = layout
+            .items
+            .items()
+            .iter()
+            .filter_map(|item| match &item.content {
+                Content::Words { .. } | Content::Text { .. } => None,
+                Content::Shape {
+                    shape,
+                    fill,
+                    opacity,
+                } => Some(shaped(*shape, *fill, opacity.percent(), item.frame)),
+                Content::Media { media, fit } => match read(media) {
+                    Ok(picture) => Some(fitted_in(picture, *fit, item.frame)),
+                    Err(error) => {
+                        tracing::warn!(
+                            %media,
+                            error = format!("{error:#}"),
+                            "a layout's picture couldn't be read, so its box is empty"
+                        );
+                        None
+                    }
+                },
+            })
+            .collect();
+        Self { layout, drawn }
+    }
+}
+
+/// Words laid out in a box on the canvas: its left, top, width and height.
+pub(super) struct TextBox {
+    buffer: Buffer,
+    rect: [f32; 4],
+    color: Rgb,
+    position: Position,
+}
+
+impl std::fmt::Debug for TextBox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextBox")
+            .field("rect", &self.rect)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TextBox {
+    pub(super) fn new(fs: &mut FontSystem) -> Self {
+        Self {
+            buffer: Buffer::new(fs, Metrics::new(16.0, 20.0)),
+            rect: [0.0; 4],
+            color: Rgb([0, 0, 0]),
+            position: Position::Middle,
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.buffer
+            .set_text("", &Attrs::new(), Shaping::Advanced, None);
+    }
+
+    pub(super) fn lay_out(
+        &mut self,
+        fs: &mut FontSystem,
+        text: &str,
+        theme: &TextStyle,
+        over: &BoxStyle,
+        rect: [f32; 4],
+    ) {
+        let [_, _, width, height] = rect;
+        let size = f32::from(over.size.unwrap_or(theme.size).get());
+        self.rect = rect;
+        self.color = over.color.unwrap_or(theme.color);
+        self.position = over.position.unwrap_or(theme.position);
+        self.buffer
+            .set_metrics(Metrics::new(size, size * LINE_SPACING));
+        self.buffer
+            .set_size(Some(width.max(size)), Some(height.max(size * LINE_SPACING)));
+        let family = Family::Name(match over.font.unwrap_or(theme.font) {
+            FontFamily::Sans => SANS,
+            FontFamily::Serif => SERIF,
+            FontFamily::Monospace => MONOSPACE,
+        });
+        let align = match over.align.unwrap_or(theme.align) {
+            Align::Left => glyphon::cosmic_text::Align::Left,
+            Align::Center => glyphon::cosmic_text::Align::Center,
+            Align::Right => glyphon::cosmic_text::Align::Right,
+        };
+        self.buffer.set_text(
+            text,
+            &Attrs::new().family(family),
+            Shaping::Advanced,
+            Some(align),
+        );
+        self.buffer.shape_until_scroll(fs, false);
+    }
+
+    pub(super) fn area(&self, scale: f32, width: u32, height: u32) -> TextArea<'_> {
+        let [left, top, _, room] = self.rect;
+        let shown = text_height(&self.buffer);
+        let top = match self.position {
+            Position::Top => top,
+            Position::Middle => top + (room - shown) / 2.0,
+            Position::Bottom => top + room - shown,
+        };
+        let Rgb([red, green, blue]) = self.color;
+        TextArea {
+            buffer: &self.buffer,
+            left: left * scale,
+            top: top * scale,
+            scale,
+            bounds: TextBounds {
+                left: 0,
+                top: 0,
+                right: i32::try_from(width).unwrap_or(i32::MAX),
+                bottom: i32::try_from(height).unwrap_or(i32::MAX),
+            },
+            default_color: Color::rgb(red, green, blue),
+            custom_glyphs: &[],
+        }
+    }
+}
+
+/// A frame's left, top, width and height on the canvas.
+pub(super) fn rect(frame: Frame) -> [f32; 4] {
+    [
+        f32::from(frame.x),
+        f32::from(frame.y),
+        f32::from(frame.width),
+        f32::from(frame.height),
+    ]
+}
+
+/// A box on the canvas as left, top, right and bottom edges in clip space.
+fn clip([left, top, width, height]: [f32; 4]) -> [f32; 4] {
+    let across = |x: f32| x / canvas_width() * 2.0 - 1.0;
+    let down = |y: f32| 1.0 - y / canvas_height() * 2.0;
+    [
+        across(left),
+        down(top),
+        across(left + width),
+        down(top + height),
+    ]
+}
+
+fn shaped(
+    shape: ShapeKind,
+    Rgb([red, green, blue]): Rgb,
+    percent: u8,
+    frame: Frame,
+) -> (Picture, [f32; 4]) {
+    let alpha = f32::from(percent) * 255.0 / 100.0;
+    let picture = match shape {
+        ShapeKind::Rectangle => Picture {
+            width: 1,
+            height: 1,
+            rgba: vec![red, green, blue, channel(alpha)],
+        },
+        ShapeKind::Ellipse => {
+            let long = u32::from(frame.width.max(frame.height));
+            let side = |length: u16| (u32::from(length) * MASK_MOST.min(long) / long.max(1)).max(1);
+            let (width, height) = (side(frame.width), side(frame.height));
+            let soft = f32_from(width.min(height)) / 2.0;
+            let mut rgba = Vec::new();
+            for y in 0..height {
+                let down = (f32_from(y) + 0.5) / f32_from(height) * 2.0 - 1.0;
+                for x in 0..width {
+                    let across = (f32_from(x) + 0.5) / f32_from(width) * 2.0 - 1.0;
+                    let inside = 1.0 - across.hypot(down);
+                    let cover = (inside * soft + 0.5).clamp(0.0, 1.0);
+                    rgba.extend([red, green, blue, channel(cover * alpha)]);
+                }
+            }
+            Picture {
+                width,
+                height,
+                rgba,
+            }
+        }
+    };
+    (picture, clip(rect(frame)))
+}
+
+/// A picture placed in its box: the whole of it inside the box, or cropped to fill it.
+fn fitted_in(picture: Picture, fit: Fit, frame: Frame) -> (Picture, [f32; 4]) {
+    let [left, top, width, height] = rect(frame);
+    match fit {
+        Fit::Fit => {
+            let scale = (width / f32_from(picture.width)).min(height / f32_from(picture.height));
+            let (shown_width, shown_height) = (
+                f32_from(picture.width) * scale,
+                f32_from(picture.height) * scale,
+            );
+            let place = [
+                left + (width - shown_width) / 2.0,
+                top + (height - shown_height) / 2.0,
+                shown_width,
+                shown_height,
+            ];
+            (shrunk(picture, shown_width, shown_height), clip(place))
+        }
+        Fit::Fill => (
+            shrunk(cropped(&picture, frame), width, height),
+            clip(rect(frame)),
+        ),
+    }
+}
+
+/// The middle of `picture` with the frame's shape.
+fn cropped(picture: &Picture, frame: Frame) -> Picture {
+    let (picture_width, picture_height) = (u64::from(picture.width), u64::from(picture.height));
+    let (frame_width, frame_height) = (u64::from(frame.width), u64::from(frame.height));
+    let (width, height) = if picture_width * frame_height > picture_height * frame_width {
+        (
+            (picture_height * frame_width / frame_height).max(1),
+            picture_height,
+        )
+    } else {
+        (
+            picture_width,
+            (picture_width * frame_height / frame_width).max(1),
+        )
+    };
+    let (from_x, from_y) = ((picture_width - width) / 2, (picture_height - height) / 2);
+    let mut rgba = Vec::new();
+    for row in from_y..from_y + height {
+        let start = usize::try_from((row * picture_width + from_x) * 4).unwrap_or(usize::MAX);
+        let length = usize::try_from(width * 4).unwrap_or(0);
+        rgba.extend_from_slice(
+            picture
+                .rgba
+                .get(start..start.saturating_add(length))
+                .unwrap_or_default(),
+        );
+    }
+    Picture {
+        width: u32::try_from(width).unwrap_or(1),
+        height: u32::try_from(height).unwrap_or(1),
+        rgba,
+    }
+}
+
+/// `picture` averaged down by a whole step to no more than twice `width` by `height`.
+fn shrunk(picture: Picture, width: f32, height: f32) -> Picture {
+    let step = (f32_from(picture.width) / (width * PICTURE_SCALE_MOST))
+        .min(f32_from(picture.height) / (height * PICTURE_SCALE_MOST))
+        .floor();
+    let step = whole(step);
+    if step < 2 {
+        return picture;
+    }
+    let (to_width, to_height) = (picture.width / step, picture.height / step);
+    let row = usize::try_from(picture.width).unwrap_or(0) * 4;
+    let block = usize::try_from(step).unwrap_or(1);
+    let mut rgba = Vec::new();
+    for y in 0..usize::try_from(to_height).unwrap_or(0) {
+        for x in 0..usize::try_from(to_width).unwrap_or(0) {
+            let mut sum = [0_u32; 4];
+            for below in 0..block {
+                let start = (y * block + below) * row + x * block * 4;
+                let pixels = picture
+                    .rgba
+                    .get(start..start + block * 4)
+                    .unwrap_or_default();
+                for pixel in pixels.chunks_exact(4) {
+                    for (total, value) in sum.iter_mut().zip(pixel) {
+                        *total += u32::from(*value);
+                    }
+                }
+            }
+            let count = step * step;
+            rgba.extend(sum.map(|total| u8::try_from(total / count).unwrap_or(u8::MAX)));
+        }
+    }
+    Picture {
+        width: to_width,
+        height: to_height,
+        rgba,
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn channel(value: f32) -> u8 {
+    value.round().clamp(0.0, 255.0) as u8
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn whole(value: f32) -> u32 {
+    value.clamp(0.0, 65_536.0) as u32
+}

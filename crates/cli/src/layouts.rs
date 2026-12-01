@@ -1,9 +1,13 @@
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::layouts::Layout;
+use std::path::PathBuf;
+
+use livepresenter_api::SlideText;
+use livepresenter_api::layouts::{Layout, LayoutPreview};
 use livepresenter_api::library::LayoutId;
 use livepresenter_api::problem::json_fault;
+use livepresenter_api::theme::ThemeId;
 
 #[derive(Debug, Subcommand)]
 pub enum LayoutAction {
@@ -17,6 +21,18 @@ pub enum LayoutAction {
     Update,
     /// Delete a layout
     Delete { id: String },
+    /// Draw the layout read from standard input as a PNG, without saving it or changing what is
+    /// live
+    Preview {
+        #[arg(long)]
+        out: PathBuf,
+        /// The theme the words are shown in; see `livepresenter theme list`
+        #[arg(long)]
+        theme: Option<String>,
+        /// The words to put in the layout's words box
+        #[arg(long)]
+        text: Option<String>,
+    },
 }
 
 pub fn run(action: LayoutAction, client: &Client) -> Result<String> {
@@ -29,6 +45,14 @@ pub fn run(action: LayoutAction, client: &Client) -> Result<String> {
         LayoutAction::Update => serde_json::to_string(&client.layout_update(&read()?)?)?,
         LayoutAction::Delete { id } => {
             serde_json::to_string(&client.layout_delete(&LayoutId::try_from(id)?)?)?
+        }
+        LayoutAction::Preview { out, theme, text } => {
+            let preview = LayoutPreview {
+                layout: read()?,
+                theme: theme.map(ThemeId::try_from).transpose()?,
+                text: text.map(SlideText::try_from).transpose()?,
+            };
+            crate::saved(&out, &client.layout_preview(&preview)?)?
         }
     })
 }

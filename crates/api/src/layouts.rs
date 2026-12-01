@@ -11,19 +11,34 @@ use serde_json::{Map, Value, json};
 use crate::SlideText;
 use crate::library::{Label, LayoutId, MediaId};
 use crate::routes;
-use crate::theme::{Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, FontSize, Position, Rgb};
+use crate::theme::{
+    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, FontSize, Position, Rgb, ThemeId,
+};
 
 pub const LAYOUTS_MAX: usize = 100;
 pub const LAYOUT_ITEMS_MAX: usize = 32;
 
-/// Things placed on a slide, drawn in order over the theme's background, so a later item covers
-/// an earlier one.
+/// Things placed on a slide over the theme's background. Shapes and pictures are drawn in order,
+/// so a later one covers an earlier one, and words and text are drawn over all of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
     pub id: LayoutId,
     pub name: Label,
     pub items: Items,
+}
+
+/// A layout drawn as the audience would see it, without saving it or changing what is live.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutPreview {
+    pub layout: Layout,
+    /// The theme the words are shown in; left out, the plain theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeId>,
+    /// The words to put in the layout's words box; left out, a sample line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<SlideText>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -302,5 +317,20 @@ pub(crate) fn add_paths(
             "put": with(operation("layout_update", "library:write", "update", "Replace a layout; the id in the body must be the one in the path", "The layout as stored"), &[("requestBody", &body), ("parameters", &id)]),
             "delete": with(operation("layout_delete", "library:write", "delete", "Delete a layout", "The layout that was deleted"), &[("parameters", &id)]),
         }),
+    );
+    let preview = generator.subschema_for::<LayoutPreview>().to_value();
+    paths.insert(
+        routes::LAYOUT_PREVIEW.into(),
+        json!({ "post": {
+            "operationId": "layout_preview",
+            "summary": "Draw a layout as the audience would see it, without saving it or changing what is live",
+            "x-scope": "library:read",
+            "x-cli": "layout preview",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": preview } } },
+            "responses": {
+                "200": { "description": "The drawn slide", "content": { "image/png": { "schema": { "type": "string", "contentMediaType": "image/png" } } } },
+                "default": problems,
+            },
+        }}),
     );
 }
