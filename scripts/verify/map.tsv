@@ -109,3 +109,4 @@
 ^crates/(engine|api|cli)/	layout-draw.sh
 ^Cargo\.(toml|lock)$	layout-draw.sh
 ^scripts/(verify/(layout-draw\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	layout-draw.sh
+^scripts/(release|notarized|verify/signing)\.sh$	signing.sh
