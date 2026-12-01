@@ -1,13 +1,13 @@
 #!/bin/bash
 loop=app-video
-usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the back-to-start button stops it at its first frame, and the program picture moves while it plays"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item .t").map(t=>t.textContent),cueEmpty:($("#cueEmpty")||{hidden:true}).hidden?"":text("#cueEmptyHead"),meta:text("#cueMeta"),player:!($("#player")||{hidden:true}).hidden,cards:!($("#cueSlides")||{hidden:true}).hidden,pp:($("#ppBtn")||{getAttribute:()=>""}).getAttribute("aria-label"),ppDisabled:($("#ppBtn")||{}).disabled,rewindDisabled:($("#rewindBtn")||{}).disabled,tc:text("#tcE"),state:text("#vidState"),whatson:$("#whatson").textContent,program:($("#program img.frame")||{src:""}).src.slice(-48)}'
+usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the program picture moves while it plays, the scrubber and Back 10 seconds move it, the remaining time counts down, and Loop or Stop at end sets what happens at its end"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item .t").map(t=>t.textContent),cueEmpty:($("#cueEmpty")||{hidden:true}).hidden?"":text("#cueEmptyHead"),meta:text("#cueMeta"),player:!($("#player")||{hidden:true}).hidden,cards:!($("#cueSlides")||{hidden:true}).hidden,pp:($("#ppBtn")||{getAttribute:()=>""}).getAttribute("aria-label"),ppDisabled:($("#ppBtn")||{}).disabled,rewindDisabled:($("#rewindBtn")||{}).disabled,tc:text("#tcE"),state:text("#vidState"),rem:text("#tcR"),scrubOff:($("#scrub")||{getAttribute:()=>""}).getAttribute("aria-disabled"),loop:($("#player [data-loop=\"1\"]")||{getAttribute:()=>""}).getAttribute("aria-pressed"),whatson:$("#whatson").textContent,program:($("#program img.frame")||{src:""}).src.slice(-48)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 files="$scratch/files"
 mkdir -p "$files"
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=12" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4" || { note "couldn't make test media"; exit 2; }
+"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=30" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4" || { note "couldn't make test media"; exit 2; }
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
 "$cli" media import "$files/clip.mp4" --id clip --name "Harbour clip" > /dev/null 2>> "$log" || fail "importing the video"
 
@@ -40,12 +40,35 @@ ask resumed 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Pause",5000);await n
 [ "$(status 's["video"]["playing"]')" = true ] && [ "$(position)" -gt "$held" ] \
   && ok "Play carries on from where it was held" || fail "carrying on: held $held, now $(position)"
 
-ask stopped 'd.$("#rewindBtn").click();await d.until(s=>s.pp==="Play"&&s.tc==="0:00",5000)'
-[ "$(status 's["video"]')" = '{"playing": false, "position_ms": 0}' ] && [ "$(ui stopped state)" = "Paused on the audience screens" ] && [ "$(ui stopped rewindDisabled)" = False ] \
-  && ok "back to the start stops the video at its first frame, still on screen" || fail "stopping: engine $(status 's.get("video")'), app $(cat "$evidence/stopped.json")"
+[ "$(ui resumed scrubOff)" = false ] && [ "$(ui picked scrubOff)" = true ] && [ "$(ui picked rem)" = "-0:30" ] \
+  && ok "the scrubber is live only while the video is on screen, and the player shows the video's 30 seconds still to run" || fail "the scrubber and remaining time: picked $(cat "$evidence/picked.json"), playing $(cat "$evidence/resumed.json")"
+
+ask scrubbed 'const r=d.$("#scrub").getBoundingClientRect(),o={clientX:r.left+r.width*0.75,clientY:r.top+r.height/2,pointerId:7,bubbles:true};d.$("#scrub").dispatchEvent(new PointerEvent("pointerdown",o));d.$("#scrub").dispatchEvent(new PointerEvent("pointerup",o));await d.until(s=>s.tc>="0:22"&&s.tc<="0:24",5000)'
+at="$(position)"
+[ "$at" -ge 22000 ] && [ "$at" -le 25000 ] && [ "$(status 's["video"]["playing"]')" = true ] \
+  && ok "dragging the scrubber to three quarters moves the video there and it keeps playing: engine at $at ms, remaining $(ui scrubbed rem)" \
+  || fail "scrubbing: engine at $at, app $(cat "$evidence/scrubbed.json")"
+
+ask back 'd.$("#rewindBtn").click();await d.until(s=>s.tc>="0:12"&&s.tc<="0:15",5000)'
+back="$(position)"
+[ "$back" -ge 12000 ] && [ "$back" -le 16000 ] && [ "$(status 's["video"]["playing"]')" = true ] \
+  && ok "Back 10 seconds goes back ten seconds from $at ms to $back ms" || fail "back 10 seconds: from $at to $back, app $(cat "$evidence/back.json")"
+
+ask keyed 'd.$("#scrub").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}));await d.until(s=>s.tc>="0:08"&&s.tc<="0:11",5000)'
+keyed="$(position)"
+[ "$keyed" -ge 8000 ] && [ "$keyed" -lt "$back" ] && [ "$(status 's["live"]["type"]')" = '"cue"' ] \
+  && ok "Left arrow on the scrubber goes back five seconds, to $keyed ms, and stays on this video" || fail "the arrow key: from $back to $keyed, app $(cat "$evidence/keyed.json")"
+
+ask looped 'd.$("#player [data-loop=\"1\"]").click();await d.until(s=>s.loop==="true",5000)'
+[ "$(status 's["video"].get("looping", False)')" = true ] \
+  && ok "Loop makes the engine loop the video" || fail "loop: engine $(status 's.get("video")'), app $(cat "$evidence/looped.json")"
+
+ask unlooped 'd.$("#player [data-loop=\"0\"]").click();await d.until(s=>s.loop==="false",5000)'
+[ "$(status 's["video"].get("looping", False)')" = false ] \
+  && ok "Stop at end turns looping off again" || fail "stop at end: engine $(status 's.get("video")'), app $(cat "$evidence/unlooped.json")"
 
 ask cleared 'd.$("#clearAll").click();await d.until(s=>s.state.startsWith("Not on screen"),5000)'
-[ "$(status 's["live"]["type"]')" = '"nothing"' ] && [ "$(ui cleared rewindDisabled)" = True ] && [ "$(ui cleared pp)" = Play ] \
+[ "$(status 's["live"]["type"]')" = '"nothing"' ] && [ "$(ui cleared rewindDisabled)" = True ] && [ "$(ui cleared pp)" = Play ] && [ "$(ui cleared scrubOff)" = true ] \
   && ok "after Clear all the player shows the video is off screen again" || fail "after clearing: $(cat "$evidence/cleared.json")"
 
 finish

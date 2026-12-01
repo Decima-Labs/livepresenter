@@ -2,6 +2,7 @@
 
 const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
 const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
 const LIBRARY_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
@@ -588,9 +589,42 @@ function renderPlayer() {
   $("#ppPlay").toggleAttribute("hidden", playing);
   $("#ppPause").toggleAttribute("hidden", !playing);
   $("#rewindBtn").disabled = !up || app.sending || !live;
-  $("#tcE").textContent = clockText(live ? Math.floor((app.video?.position_ms ?? 0) / 1000) : 0);
+  const length = videoLength();
+  const at = Math.min(length ?? Infinity, scrubbing ?? (live ? app.video?.position_ms ?? 0 : 0));
+  const scrub = $("#scrub");
+  scrub.setAttribute("aria-disabled", String(!up || !live || !length));
+  scrub.setAttribute("aria-valuemax", String(length ?? 0));
+  scrub.setAttribute("aria-valuenow", String(Math.round(at)));
+  const share = length ? `${(at / length) * 100}%` : "0%";
+  $("#scrubFill").style.width = share;
+  $("#scrubKnob").style.left = share;
+  $("#tcE").textContent = clockText(Math.floor(at / 1000));
+  $("#tcR").textContent = length ? `-${clockText(Math.ceil((length - at) / 1000))}` : "";
+  const looping = !!app.video?.looping;
+  $$("#player [data-loop]").forEach((button) => {
+    button.setAttribute("aria-pressed", String((button.dataset.loop === "1") === looping));
+    button.disabled = !up || app.sending;
+  });
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
+}
+
+let scrubbing = null;
+
+function videoLength() {
+  const id = app.pick.cue?.media;
+  return app.library.media?.list?.find((item) => item.id === id)?.duration_ms ?? null;
+}
+
+function seekTo(ms) {
+  const length = videoLength();
+  if ($("#scrub").getAttribute("aria-disabled") === "true" || app.sending || !length) return;
+  send({ area: "live", type: "seek", position_ms: Math.round(Math.min(length, Math.max(0, ms))) });
+}
+
+function scrubAt(event) {
+  const rail = $("#scrub").getBoundingClientRect();
+  return (Math.min(1, Math.max(0, (event.clientX - rail.left) / rail.width))) * (videoLength() ?? 0);
 }
 
 async function playPause() {
@@ -826,7 +860,35 @@ $("#ref").addEventListener("input", () => {
 });
 $("#clearAll").addEventListener("click", clearAll);
 $("#ppBtn").addEventListener("click", playPause);
-$("#rewindBtn").addEventListener("click", () => { if (!$("#rewindBtn").disabled) send({ area: "live", type: "stop" }); });
+$("#rewindBtn").addEventListener("click", () => {
+  if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, (app.video?.position_ms ?? 0) - 10000) });
+});
+$("#scrub").addEventListener("pointerdown", (event) => {
+  if ($("#scrub").getAttribute("aria-disabled") === "true") return;
+  try { $("#scrub").setPointerCapture(event.pointerId); } catch { /* a synthetic pointer can't be captured, and the drag still works without it */ }
+  scrubbing = scrubAt(event);
+  renderPlayer();
+});
+$("#scrub").addEventListener("pointermove", (event) => {
+  if (scrubbing === null) return;
+  scrubbing = scrubAt(event);
+  renderPlayer();
+});
+$("#scrub").addEventListener("pointerup", (event) => {
+  if (scrubbing === null) return;
+  scrubbing = null;
+  seekTo(scrubAt(event));
+});
+$("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
+$("#scrub").addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+  event.preventDefault();
+  event.stopPropagation();
+  seekTo((app.video?.position_ms ?? 0) + (event.key === "ArrowRight" ? 5000 : -5000));
+});
+$$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
+  if (!button.disabled) send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
+}));
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") clearAll();

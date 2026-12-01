@@ -47,9 +47,14 @@
         <div class="player" id="player" hidden>
           <div class="transport">
             <button class="play" type="button" id="ppBtn" aria-label="Play"><svg class="i fill" viewBox="0 0 24 24" id="ppPlay"><path d="M7 4.5v15l13-7.5z"/></svg><svg class="i fill" viewBox="0 0 24 24" id="ppPause" hidden><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
-            <button class="iconbtn" type="button" id="rewindBtn" aria-label="Stop and go back to the start"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button>
+            <button class="iconbtn" type="button" id="rewindBtn" aria-label="Back 10 seconds"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button>
             <span class="tc" id="tcE">0:00</span>
+            <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true"><div class="rail"><div class="fill" id="scrubFill"></div></div><div class="knob" id="scrubKnob"></div></div>
+            <span class="tc rem" id="tcR">-0:00</span>
+          </div>
+          <div class="ploptions">
             <span class="grow small" id="vidState"></span>
+            <div class="seg-ctl" role="group" aria-label="When it ends"><button type="button" data-loop="1" aria-pressed="false">Loop</button><button type="button" data-loop="0" aria-pressed="true">Stop at end</button></div>
           </div>
         </div>
         <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span></div>
