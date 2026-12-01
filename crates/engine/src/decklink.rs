@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -8,10 +10,14 @@ use livepresenter_api::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
     DeckLinkReport, DeckLinkStatus, Duplex, PixelFormat, VideoConnection,
 };
-use livepresenter_decklink_sys::{Connection, Endpoint, EnumerateError, LoadError, Mode, Shim};
+use livepresenter_decklink_sys::{
+    Connection, Endpoint, EnumerateError, LoadError, Mode, OutputError, Shim,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
+use winit::event_loop::EventLoopProxy;
 
+use crate::app::UserEvent;
 use crate::home::{parse_own_file, replace_own_file};
 use crate::tokens::{digest_bytes, read_if_present};
 
@@ -36,6 +42,24 @@ const PREFERRED: [PixelFormat; 4] = [
 #[derive(Debug)]
 pub struct DeckLink {
     requests: SyncSender<Request>,
+    feed: Arc<Feed>,
+}
+
+/// What the renderer hands the audience output: the size to draw at while one is running, and
+/// the newest frame, which replaces one the output hasn't taken yet so a slow card never makes
+/// frames queue up.
+#[derive(Debug)]
+pub struct Feed {
+    size: AtomicU64,
+    latest: Mutex<Option<Frame>>,
+    wake: SyncSender<Request>,
+}
+
+#[derive(Debug)]
+pub struct Frame {
+    pub bgra: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Debug)]
@@ -46,6 +70,7 @@ enum Request {
         Option<DeckLinkAudienceChoice>,
         oneshot::Sender<Result<DeckLinkStatus, Refusal>>,
     ),
+    Frame,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -74,13 +99,22 @@ struct Chosen {
     format: PixelFormat,
 }
 
+#[derive(Debug)]
+struct Running {
+    output: u64,
+    width: u32,
+    height: u32,
+}
+
 struct Worker {
     shim: Result<Shim, String>,
     path: PathBuf,
     on_disk: Option<String>,
     audience: Option<Chosen>,
-    running: Option<u64>,
+    running: Option<Running>,
     problem: Option<String>,
+    feed: Arc<Feed>,
+    proxy: EventLoopProxy<UserEvent>,
 }
 
 /// A choice an output offers now, with what the shim needs to start it.
@@ -95,7 +129,7 @@ struct Offered {
 impl DeckLink {
     /// # Errors
     /// The settings file can't be read, or isn't one this engine wrote.
-    pub fn start(path: PathBuf) -> Result<Self> {
+    pub fn start(path: PathBuf, proxy: EventLoopProxy<UserEvent>) -> Result<Self> {
         let move_aside = || {
             format!(
                 "{} isn't a valid DeckLink settings file; move it aside to start with no output",
@@ -108,6 +142,11 @@ impl DeckLink {
             None => Saved::default(),
         };
         let (requests, waiting) = sync_channel(MOST_WAITING);
+        let feed = Arc::new(Feed {
+            size: AtomicU64::new(0),
+            latest: Mutex::new(None),
+            wake: requests.clone(),
+        });
         let worker = Worker {
             shim: Err(OFF.into()),
             path,
@@ -115,6 +154,8 @@ impl DeckLink {
             audience: saved.audience,
             running: None,
             problem: None,
+            feed: Arc::clone(&feed),
+            proxy,
         };
         let started = std::thread::Builder::new()
             .name("decklink".into())
@@ -122,7 +163,11 @@ impl DeckLink {
         if let Err(error) = started {
             tracing::warn!(%error, "DeckLink output is off: no thread to run the shim on");
         }
-        Ok(Self { requests })
+        Ok(Self { requests, feed })
+    }
+
+    pub fn feed(&self) -> Arc<Feed> {
+        Arc::clone(&self.feed)
     }
 
     pub async fn report(&self) -> DeckLinkReport {
@@ -170,6 +215,37 @@ impl DeckLink {
     }
 }
 
+impl Feed {
+    /// The size to draw the audience screen at for the output, while one is running.
+    pub fn size(&self) -> Option<(u32, u32)> {
+        let packed = self.size.load(Ordering::Acquire);
+        let width = u32::try_from(packed >> 32).ok()?;
+        let height = u32::try_from(packed & u64::from(u32::MAX)).ok()?;
+        (packed != 0).then_some((width, height))
+    }
+
+    pub fn send(&self, frame: Frame) {
+        let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
+        if latest.replace(frame).is_none() && self.wake.try_send(Request::Frame).is_err() {
+            latest.take();
+        }
+    }
+
+    fn set_size(&self, size: Option<(u32, u32)>) {
+        let packed = size.map_or(0, |(width, height)| {
+            (u64::from(width) << 32) | u64::from(height)
+        });
+        self.size.store(packed, Ordering::Release);
+    }
+
+    fn take(&self) -> Option<Frame> {
+        self.latest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
 fn load(bytes: &[u8]) -> Result<Saved> {
     let saved: Saved = parse_own_file(bytes)?;
     if let Some(chosen) = &saved.audience {
@@ -202,7 +278,7 @@ fn unavailable(why: String) -> DeckLinkReport {
 }
 
 /// Answers every caller still waiting for a list with one enumeration, so callers who gave up
-/// don't each cost a call into the shim.
+/// don't each cost a call into the shim, and sends only the newest frame each time round.
 fn serve(mut worker: Worker, requests: &Receiver<Request>) {
     worker.shim = load_shim();
     worker.bring_up();
@@ -221,8 +297,10 @@ fn serve(mut worker: Worker, requests: &Receiver<Request>) {
                         let _ = reply.send(worker.choose(choice));
                     }
                 }
+                Request::Frame => {}
             }
         }
+        worker.send_frame();
         lists.retain(|reply| !reply.is_closed());
         if lists.is_empty() {
             continue;
@@ -380,17 +458,26 @@ impl Worker {
             offered.format,
         )
         .map_err(|error| Refusal::Failed(error.to_string()))?;
-        self.running = Some(offered.output);
+        let (width, height) = (offered.mode.width, offered.mode.height);
+        self.running = Some(Running {
+            output: offered.output,
+            width,
+            height,
+        });
         self.problem = None;
+        self.feed.set_size(Some((width, height)));
+        let _ = self.proxy.send_event(UserEvent::DeckLinkStarted);
         Ok(())
     }
 
     fn halt(&mut self) {
+        self.feed.set_size(None);
+        self.feed.take();
         let Some(running) = self.running.take() else {
             return;
         };
         if let Ok(shim) = &mut self.shim
-            && let Err(error) = shim.stop(running)
+            && let Err(error) = shim.stop(running.output)
         {
             tracing::warn!(%error, "couldn't stop the DeckLink audience output");
         }
@@ -411,6 +498,31 @@ impl Worker {
                 );
                 Err(Refusal::Store("see the engine log".into()))
             }
+        }
+    }
+
+    fn send_frame(&mut self) {
+        let Some(frame) = self.feed.take() else {
+            return;
+        };
+        let (Some(running), Ok(shim)) = (&self.running, &mut self.shim) else {
+            return;
+        };
+        if (frame.width, frame.height) != (running.width, running.height) {
+            return;
+        }
+        let sent = shim.frame(
+            running.output,
+            &frame.bgra,
+            frame.width,
+            frame.height,
+            frame.width.saturating_mul(4),
+        );
+        if let Err(error @ (OutputError::Gone | OutputError::Failed(_))) = sent {
+            tracing::warn!(%error, "the DeckLink audience output stopped");
+            self.problem = Some(error.to_string());
+            self.running = None;
+            self.feed.set_size(None);
         }
     }
 }

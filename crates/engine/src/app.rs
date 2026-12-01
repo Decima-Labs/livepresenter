@@ -16,6 +16,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
+use crate::decklink::{Feed, Frame};
 use crate::render::{Picture, Renderer};
 use crate::timers::{Clocks, Outcome};
 
@@ -40,6 +41,8 @@ pub enum UserEvent {
     VideoEnded(u64),
     /// Captures the audience screen, or the stage screen showing the view given.
     Frame(Option<StageView>, oneshot::Sender<Result<Vec<u8>, String>>),
+    /// A DeckLink output started or changed size and wants a frame now.
+    DeckLinkStarted,
     Shutdown,
     Fail(anyhow::Error),
 }
@@ -91,6 +94,7 @@ pub struct App {
     clocks: Clocks,
     failure: Option<anyhow::Error>,
     video: Arc<AtomicU64>,
+    decklink: Arc<Feed>,
 }
 
 #[derive(Debug)]
@@ -100,7 +104,12 @@ struct Screen {
 }
 
 impl App {
-    pub fn new(ready: oneshot::Sender<()>, audience_window: bool, video: Arc<AtomicU64>) -> Self {
+    pub fn new(
+        ready: oneshot::Sender<()>,
+        audience_window: bool,
+        video: Arc<AtomicU64>,
+        decklink: Arc<Feed>,
+    ) -> Self {
         Self {
             ready: Some(ready),
             audience_window,
@@ -109,6 +118,7 @@ impl App {
             clocks: Clocks::default(),
             failure: None,
             video,
+            decklink,
         }
     }
 
@@ -142,7 +152,7 @@ impl App {
         self.state.live = live;
         if let Some(screen) = &mut self.screen {
             screen.renderer.set_live(&self.state.live, look, picture);
-            screen.redraw();
+            screen.redraw(&self.decklink);
         }
     }
 
@@ -151,14 +161,14 @@ impl App {
         if let Some(screen) = &mut self.screen {
             let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
             screen.renderer.set_message(text);
-            screen.redraw();
+            screen.redraw(&self.decklink);
         }
     }
 
     fn show_picture(&mut self, picture: &Picture) {
         if let Some(screen) = &mut self.screen {
             screen.renderer.show_picture(picture);
-            screen.redraw();
+            screen.redraw(&self.decklink);
         }
     }
 
@@ -178,9 +188,21 @@ impl App {
 }
 
 impl Screen {
-    fn redraw(&self) {
+    /// Draws the change in the window, if there is one, and on the DeckLink output, if one runs.
+    fn redraw(&mut self, decklink: &Feed) {
         if let Some(window) = &self.window {
             window.request_redraw();
+        }
+        let Some((width, height)) = decklink.size() else {
+            return;
+        };
+        match self.renderer.capture_bgra(width, height) {
+            Ok(bgra) => decklink.send(Frame {
+                bgra,
+                width,
+                height,
+            }),
+            Err(error) => tracing::warn!(%error, "couldn't draw a frame for DeckLink"),
         }
     }
 }
@@ -197,6 +219,9 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         tracing::info!(window = self.audience_window, "audience screen ready");
+        if let Some(screen) = &mut self.screen {
+            screen.redraw(&self.decklink);
+        }
         if let Some(ready) = self.ready.take() {
             let _ = ready.send(());
         }
@@ -292,6 +317,11 @@ impl ApplicationHandler<UserEvent> for App {
                     None => Err("the audience screen isn't open".to_owned()),
                 };
                 let _ = reply.send(frame);
+            }
+            UserEvent::DeckLinkStarted => {
+                if let Some(screen) = &mut self.screen {
+                    screen.redraw(&self.decklink);
+                }
             }
             UserEvent::Shutdown => event_loop.exit(),
             UserEvent::Fail(error) => {

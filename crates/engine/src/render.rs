@@ -333,12 +333,31 @@ impl Renderer {
 
     /// Captures the audience screen, or the stage screen showing `stage`.
     pub fn capture_png(&mut self, stage: Option<&StageView>) -> Result<Vec<u8>> {
+        let (pixels, bgra) = self.render_offscreen(CANVAS_WIDTH, CANVAS_HEIGHT, stage)?;
+        let rgba = if bgra { swap_red_blue(pixels) } else { pixels };
+        encode_png(&rgba, CANVAS_WIDTH, CANVAS_HEIGHT)
+    }
+
+    /// The audience screen drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
+    pub fn capture_bgra(&mut self, width: u32, height: u32) -> Result<Vec<u8>> {
+        let (pixels, bgra) = self.render_offscreen(width, height, None)?;
+        Ok(if bgra { pixels } else { swap_red_blue(pixels) })
+    }
+
+    /// Draws the audience screen, or the stage screen showing `stage`, offscreen and reads the
+    /// pixels back in the texture's own order, saying whether that is BGRA rather than RGBA.
+    fn render_offscreen(
+        &mut self,
+        width: u32,
+        height: u32,
+        stage: Option<&StageView>,
+    ) -> Result<(Vec<u8>, bool)> {
         let format = self.format;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("audience capture"),
             size: wgpu::Extent3d {
-                width: CANVAS_WIDTH,
-                height: CANVAS_HEIGHT,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -351,14 +370,14 @@ impl Renderer {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         match stage {
             Some(stage) => self.draw_stage(&view, stage)?,
-            None => self.draw(&view, CANVAS_WIDTH, CANVAS_HEIGHT)?,
+            None => self.draw(&view, width, height)?,
         }
 
-        let row_bytes = CANVAS_WIDTH * 4;
+        let row_bytes = width * 4;
         let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("audience readback"),
-            size: u64::from(padded_row_bytes) * u64::from(CANVAS_HEIGHT),
+            size: u64::from(padded_row_bytes) * u64::from(height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -372,7 +391,7 @@ impl Renderer {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded_row_bytes),
-                    rows_per_image: Some(CANVAS_HEIGHT),
+                    rows_per_image: Some(height),
                 },
             },
             texture.size(),
@@ -398,25 +417,13 @@ impl Renderer {
             format,
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
         );
-        let mut rgba = Vec::with_capacity((row_bytes * CANVAS_HEIGHT) as usize);
+        let mut pixels = Vec::with_capacity(row_bytes as usize * height as usize);
         for row in padded.chunks_exact(padded_row_bytes as usize) {
-            for pixel in row
-                .get(..row_bytes as usize)
-                .unwrap_or_default()
-                .chunks_exact(4)
-            {
-                if let [a, b, c, alpha] = *pixel {
-                    if bgra {
-                        rgba.extend_from_slice(&[c, b, a, alpha]);
-                    } else {
-                        rgba.extend_from_slice(&[a, b, c, alpha]);
-                    }
-                }
-            }
+            pixels.extend_from_slice(row.get(..row_bytes as usize).unwrap_or_default());
         }
         drop(padded);
         readback.unmap();
-        encode_png(&rgba, CANVAS_WIDTH, CANVAS_HEIGHT)
+        Ok((pixels, bgra))
     }
 
     fn draw(&mut self, view: &wgpu::TextureView, width: u32, height: u32) -> Result<()> {
@@ -912,4 +919,11 @@ pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>
         .and_then(|mut writer| writer.write_image_data(rgba))
         .context("encoding the frame as PNG")?;
     Ok(png_bytes)
+}
+
+fn swap_red_blue(mut pixels: Vec<u8>) -> Vec<u8> {
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    pixels
 }
