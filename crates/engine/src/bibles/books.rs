@@ -101,3 +101,20 @@ pub fn name(book: Book) -> &'static str {
         .find(|info| info.book == book)
         .map_or("", |info| info.name)
 }
+
+/// USFM's `\id` codes, in canon order.
+const USFM_CODES: [&str; 66] = [
+    "GEN", "EXO", "LEV", "NUM", "DEU", "JOS", "JDG", "RUT", "1SA", "2SA", "1KI", "2KI", "1CH",
+    "2CH", "EZR", "NEH", "EST", "JOB", "PSA", "PRO", "ECC", "SNG", "ISA", "JER", "LAM", "EZK",
+    "DAN", "HOS", "JOL", "AMO", "OBA", "JON", "MIC", "NAM", "HAB", "ZEP", "HAG", "ZEC", "MAL",
+    "MAT", "MRK", "LUK", "JHN", "ACT", "ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH",
+    "2TH", "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE", "2PE", "1JN", "2JN", "3JN", "JUD",
+    "REV",
+];
+
+pub fn by_usfm(code: &str) -> Option<Book> {
+    let at = USFM_CODES
+        .iter()
+        .position(|usfm| usfm.eq_ignore_ascii_case(code))?;
+    CANON.get(at).map(|info| info.book)
+}

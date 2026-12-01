@@ -44,6 +44,10 @@ pub enum ProblemCode {
     MediaUnreadable,
     MediaToolsMissing,
     MediaStoreFailed,
+    BibleFileRejected,
+    BibleExists,
+    BibleLibraryFull,
+    BibleStoreFailed,
 }
 
 impl ProblemCode {
@@ -73,16 +77,19 @@ impl ProblemCode {
             | Self::PlaylistExists
             | Self::PlaylistLibraryFull
             | Self::MediaExists
-            | Self::MediaFull => 409,
+            | Self::MediaFull
+            | Self::BibleExists
+            | Self::BibleLibraryFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
-            Self::InvalidRequest | Self::MediaUnreadable => 422,
+            Self::InvalidRequest | Self::MediaUnreadable | Self::BibleFileRejected => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
             | Self::SongStoreFailed
             | Self::PlaylistStoreFailed
-            | Self::MediaStoreFailed => 500,
+            | Self::MediaStoreFailed
+            | Self::BibleStoreFailed => 500,
             Self::ShuttingDown | Self::MediaToolsMissing => 503,
             Self::RendererTimeout => 504,
         }
@@ -134,6 +141,12 @@ impl ProblemCode {
             Self::MediaUnreadable => "The file isn't a video or image LivePresenter can read",
             Self::MediaToolsMissing => "This engine has no LGPL FFmpeg to read media with",
             Self::MediaStoreFailed => "The media library couldn't be saved; nothing was changed",
+            Self::BibleFileRejected => "The file isn't a Bible translation this engine reads",
+            Self::BibleExists => "A translation already has that id; nothing was changed",
+            Self::BibleLibraryFull => {
+                "There are as many translations as there can be; delete one first"
+            }
+            Self::BibleStoreFailed => "The translation couldn't be saved; nothing was changed",
         }
     }
 }

@@ -7,6 +7,7 @@ use ureq::{Body, RequestBuilder};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::bible::{BibleImport, BibleImported};
 use crate::library::{
     BibleList, Cue, Label, MediaId, MediaList, MediaSummary, Playlist, PlaylistId, PlaylistList,
     SlideList, SongId, SongList,
@@ -274,6 +275,23 @@ impl Client {
 
     pub fn bibles(&self) -> Result<BibleList, ClientError> {
         self.get_json(routes::BIBLES)
+    }
+
+    pub fn bible_import(
+        &self,
+        about: &BibleImport,
+        file: &[u8],
+    ) -> Result<BibleImported, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.post(format!("{}{}", self.base, routes::BIBLES)))
+                .query("id", about.id.to_string())
+                .query("name", about.name.as_str())
+                .query("license", about.license.as_str())
+                .content_type("application/octet-stream")
+                .send(file)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn media(&self) -> Result<MediaList, ClientError> {

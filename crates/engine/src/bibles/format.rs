@@ -54,6 +54,10 @@ pub enum FormatError {
     Trailing,
     #[error("it holds no verses")]
     Empty,
+    #[error(
+        "a book is over {BOOK_MAX_BYTES} bytes of text, or the whole translation over 4 MiB compressed"
+    )]
+    TooLarge,
 }
 
 /// One translation's words: for each book of the canon it holds, its chapters, each a list of
@@ -92,12 +96,128 @@ impl Text {
     pub fn verse_count(&self) -> usize {
         self.verses().count()
     }
+
+    pub fn book_count(&self) -> usize {
+        self.books.iter().flatten().count()
+    }
+
+    /// Adds one verse. Its words are cleaned of runs of spaces; a verse given twice is an error.
+    pub fn insert(
+        &mut self,
+        book: Book,
+        chapter: u16,
+        verse: u16,
+        words: &str,
+    ) -> Result<(), InsertError> {
+        if !(1..=VERSE_NUMBER_MAX).contains(&chapter) || !(1..=VERSE_NUMBER_MAX).contains(&verse) {
+            return Err(InsertError::Number);
+        }
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        if words.is_empty() {
+            return Ok(());
+        }
+        if !verse_ok(&words) {
+            return Err(InsertError::Verse);
+        }
+        if self.books.len() < CANON.len() {
+            self.books.resize(CANON.len(), None);
+        }
+        let Some(chapters) = self.books.get_mut(books::index(book)) else {
+            return Err(InsertError::Number);
+        };
+        let chapters = chapters.get_or_insert_with(Vec::new);
+        let (chapter, verse) = (usize::from(chapter), usize::from(verse));
+        if chapters.len() < chapter {
+            chapters.resize(chapter, Vec::new());
+        }
+        let Some(verses) = chapters.get_mut(chapter - 1) else {
+            return Err(InsertError::Number);
+        };
+        if verses.len() < verse {
+            verses.resize(verse, Box::from(""));
+        }
+        match verses.get_mut(verse - 1) {
+            Some(slot) if slot.is_empty() => {
+                *slot = words.into();
+                Ok(())
+            }
+            _ => Err(InsertError::Repeated),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum InsertError {
+    #[error("a chapter or verse number is outside 1 to {VERSE_NUMBER_MAX}")]
+    Number,
+    #[error(
+        "a verse is over {VERSE_MAX_CHARS} characters or holds a control or invisible character"
+    )]
+    Verse,
+    #[error("a verse appears twice")]
+    Repeated,
 }
 
 fn verse_ok(words: &str) -> bool {
     words.chars().count() <= VERSE_MAX_CHARS
         && !words.contains(['\n', '\t', '\r'])
         && SlideText::try_from(words.to_owned()).is_ok()
+}
+
+pub fn encode(summary: &BibleSummary, text: &Text) -> Result<Vec<u8>, FormatError> {
+    let header = serde_json::to_vec(summary).map_err(|_| FormatError::Header)?;
+    let present: Vec<_> = text
+        .books
+        .iter()
+        .enumerate()
+        .filter_map(|(at, chapters)| chapters.as_ref().map(|c| (at, c)))
+        .collect();
+    if present.is_empty() {
+        return Err(FormatError::Empty);
+    }
+    let mut out = MAGIC.to_vec();
+    out.extend_from_slice(
+        &u32::try_from(header.len())
+            .map_err(|_| FormatError::Header)?
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(&header);
+    out.push(u8::try_from(present.len()).map_err(|_| FormatError::UnknownBook)?);
+    let mut streams = Vec::new();
+    for (at, chapters) in present {
+        let counts: Vec<String> = chapters
+            .iter()
+            .map(|v| v.len().max(1).to_string())
+            .collect();
+        let mut plain = counts.join(" ");
+        for verses in chapters {
+            if verses.is_empty() {
+                plain.push('\n');
+            }
+            for verse in verses {
+                plain.push('\n');
+                plain.push_str(verse);
+            }
+        }
+        if plain.len() > BOOK_MAX_BYTES {
+            return Err(FormatError::TooLarge);
+        }
+        let stream = miniz_oxide::deflate::compress_to_vec_zlib(plain.as_bytes(), 9);
+        out.push(u8::try_from(at).map_err(|_| FormatError::UnknownBook)?);
+        out.extend_from_slice(
+            &u32::try_from(stream.len())
+                .map_err(|_| FormatError::Stream)?
+                .to_le_bytes(),
+        );
+        streams.push(stream);
+    }
+    for stream in streams {
+        out.extend_from_slice(&stream);
+    }
+    if out.len() as u64 > crate::tokens::STORE_MAX_BYTES {
+        return Err(FormatError::TooLarge);
+    }
+    Ok(out)
 }
 
 fn header(bytes: &[u8]) -> Result<(BibleSummary, &[u8]), FormatError> {
