@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use crate::auth::{AiArm, ArmRequest, Me, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
 use crate::problem::Problem;
-use crate::{API_VERSION, Command, Health, PRODUCT_NAME, State, routes};
+use crate::{API_VERSION, Command, DeckLinkReport, Health, PRODUCT_NAME, State, routes};
 
 #[must_use]
 pub fn document() -> Value {
@@ -69,6 +69,7 @@ pub fn document() -> Value {
     );
     add_commands(&mut paths, &mut generator, &state_ok);
     add_auth(&mut paths, &mut generator, &problems);
+    add_devices(&mut paths, &mut generator, &problems);
     paths.insert(
         routes::AUDIENCE_FRAME.into(),
         json!({ "get": {
@@ -202,6 +203,22 @@ fn add_auth(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pro
             "x-cli": "tokens revoke",
             "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
             "responses": ok("The tokens left", generator.subschema_for::<TokenList>().to_value()),
+        }}),
+    );
+}
+
+fn add_devices(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, problems: &Value) {
+    paths.insert(
+        routes::DECKLINK.into(),
+        json!({ "get": {
+            "operationId": "decklink_devices",
+            "summary": "List the DeckLink cards and their outputs, or say why none can be used",
+            "x-scope": "live:view",
+            "x-cli": "output decklink list",
+            "responses": {
+                "200": { "description": "The cards", "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkReport>().to_value() } } },
+                "default": problems,
+            },
         }}),
     );
 }

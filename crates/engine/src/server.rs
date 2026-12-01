@@ -21,6 +21,7 @@ use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Ticket, UserEvent};
+use crate::decklink::DeckLink;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
@@ -31,6 +32,7 @@ pub struct Config {
     pub port: u16,
     pub tokens: Tokens,
     pub engine_file: PathBuf,
+    pub decklink: DeckLink,
 }
 
 #[derive(Debug)]
@@ -59,6 +61,7 @@ struct Shared {
     arm: Arc<Mutex<Option<Arm>>>,
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
+    decklink: Arc<DeckLink>,
 }
 
 pub fn spawn(
@@ -87,6 +90,7 @@ pub fn spawn(
         arm: Arc::default(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
+        decklink: Arc::new(config.decklink),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -167,6 +171,10 @@ async fn serve(
         )
         .route(routes::ME, guarded(Access::AnyToken, get(me)))
         .route(
+            routes::DECKLINK,
+            guarded(Access::Scope(Scope::LiveView), get(decklink)),
+        )
+        .route(
             routes::TOKENS,
             guarded(Access::Scope(Scope::Admin), get(tokens).post(token_new)),
         )
@@ -241,6 +249,19 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
             next.run(request).await
         },
     ))
+}
+
+async fn decklink(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
+    match tokio::task::spawn_blocking(move || shared.decklink.report()).await {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "listing the DeckLink cards panicked");
+            problem(
+                ProblemCode::DeviceFailed,
+                "listing the DeckLink cards failed",
+            )
+        }
+    }
 }
 
 fn scope_missing(caller: &Caller, scope: Scope) -> Response {

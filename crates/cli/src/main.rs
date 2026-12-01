@@ -44,6 +44,9 @@ enum Action {
     /// The tokens this engine accepts
     #[command(subcommand)]
     Tokens(TokensAction),
+    /// The outputs the engine can drive
+    #[command(subcommand)]
+    Output(OutputAction),
     /// Whether the engine is up
     Health,
     /// Run any command written as JSON, read from standard input when not given
@@ -91,6 +94,19 @@ enum McpAction {
         #[arg(long)]
         allow_live: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum OutputAction {
+    /// Blackmagic DeckLink cards
+    #[command(subcommand)]
+    Decklink(DeckLinkAction),
+}
+
+#[derive(Debug, Subcommand)]
+enum DeckLinkAction {
+    /// List the cards and their outputs, or say why none can be used
+    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -295,6 +311,9 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
+        Action::Output(OutputAction::Decklink(DeckLinkAction::List)) => {
+            serde_json::to_string(&client.decklink()?)?
+        }
         Action::Run { json } => {
             let json = match json {
                 Some(json) => json,

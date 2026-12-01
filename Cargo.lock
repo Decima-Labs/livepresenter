@@ -2507,6 +2507,10 @@ dependencies = [
 [[package]]
 name = "livepresenter-decklink-sys"
 version = "0.1.0"
+dependencies = [
+ "libloading 0.9.1",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "livepresenter-engine"
@@ -2518,6 +2522,7 @@ dependencies = [
  "getrandom 0.3.4",
  "glyphon",
  "livepresenter-api",
+ "livepresenter-decklink-sys",
  "png",
  "pollster",
  "serde",
