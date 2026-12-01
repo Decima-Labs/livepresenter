@@ -25,6 +25,9 @@ const HEADER_MAX_BYTES: usize = 4 * 1024;
 pub const BOOK_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// Far longer than the longest verse in the canon, Esther 8:9, in any translation.
 pub const VERSE_MAX_CHARS: usize = 1500;
+/// The most verses, counting the ones a translation leaves out, that one translation holds: a
+/// whole canon is about 31,100, and every verse is kept in memory.
+pub const VERSES_MAX: usize = 40_000;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FormatError {
@@ -42,7 +45,7 @@ pub enum FormatError {
     Stream,
     #[error("a book's text isn't UTF-8")]
     Encoding,
-    #[error("a book's verse counts are missing or out of range")]
+    #[error("a book's verse counts are missing or out of range, or add up to over {VERSES_MAX}")]
     Counts,
     #[error("a book has more or fewer verses than its counts say")]
     VerseCount,
@@ -65,6 +68,7 @@ pub enum FormatError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Text {
     books: Vec<Option<Vec<Vec<Box<str>>>>>,
+    slots: usize,
 }
 
 impl Text {
@@ -101,13 +105,15 @@ impl Text {
         self.books.iter().flatten().count()
     }
 
-    /// Adds one verse. Its words are cleaned of runs of spaces; a verse given twice is an error.
+    /// Adds one verse. Its words are cleaned of runs of spaces; a verse given twice is an error,
+    /// except a later part of one, such as 3b, which `part` adds after the words it has.
     pub fn insert(
         &mut self,
         book: Book,
         chapter: u16,
         verse: u16,
         words: &str,
+        part: bool,
     ) -> Result<(), InsertError> {
         if !(1..=VERSE_NUMBER_MAX).contains(&chapter) || !(1..=VERSE_NUMBER_MAX).contains(&verse) {
             return Err(InsertError::Number);
@@ -134,11 +140,23 @@ impl Text {
             return Err(InsertError::Number);
         };
         if verses.len() < verse {
+            self.slots += verse - verses.len();
+            if self.slots > VERSES_MAX {
+                return Err(InsertError::TooMany);
+            }
             verses.resize(verse, Box::from(""));
         }
         match verses.get_mut(verse - 1) {
             Some(slot) if slot.is_empty() => {
                 *slot = words.into();
+                Ok(())
+            }
+            Some(slot) if part => {
+                let joined = format!("{slot} {words}");
+                if !verse_ok(&joined) {
+                    return Err(InsertError::Verse);
+                }
+                *slot = joined.into();
                 Ok(())
             }
             _ => Err(InsertError::Repeated),
@@ -156,6 +174,8 @@ pub enum InsertError {
     Verse,
     #[error("a verse appears twice")]
     Repeated,
+    #[error("the translation is over {VERSES_MAX} verses")]
+    TooMany,
 }
 
 fn verse_ok(words: &str) -> bool {
@@ -263,6 +283,7 @@ pub fn decode(bytes: &[u8]) -> Result<(BibleSummary, Text), FormatError> {
     }
     let mut text = Text {
         books: vec![None; CANON.len()],
+        slots: 0,
     };
     for (at, length) in table {
         let stream = reader.get(..length).ok_or(FormatError::Truncated)?;
@@ -270,8 +291,13 @@ pub fn decode(bytes: &[u8]) -> Result<(BibleSummary, Text), FormatError> {
         let plain = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stream, BOOK_MAX_BYTES)
             .map_err(|_| FormatError::Stream)?;
         let plain = String::from_utf8(plain).map_err(|_| FormatError::Encoding)?;
+        let chapters = book(&plain)?;
+        text.slots += chapters.iter().map(Vec::len).sum::<usize>();
+        if text.slots > VERSES_MAX {
+            return Err(FormatError::Counts);
+        }
         if let Some(slot) = text.books.get_mut(at) {
-            *slot = Some(book(&plain)?);
+            *slot = Some(chapters);
         }
     }
     if !reader.is_empty() {

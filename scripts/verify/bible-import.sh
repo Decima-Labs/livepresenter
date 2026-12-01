@@ -82,20 +82,22 @@ import made "$files/good.usfm" > "$evidence/import.json" 2> "$evidence/import.er
   || fail "import: $(head -c 300 "$evidence/import.json") $(head -c 300 "$evidence/import.err")"
 
 verses() {
-  python3 -I - "$cli" "$make" "$1" <<'PY'
+  python3 -I - "$cli" "$make" "$1" "${2:-made}" "${3:-WANT}" "${4:-John}" <<'PY'
 import json, runpy, subprocess, sys
-cli, make, out = sys.argv[1:]
-want = runpy.run_path(make, run_name="loop")["WANT"]
+cli, make, out, bible, name, book = sys.argv[1:]
+want = runpy.run_path(make, run_name="loop")[name]
 problems = []
+def slides(chapter, verse):
+    cue = {"kind": "scripture", "bible": bible, "passage": {"book": book, "chapter": chapter, "verses": {"first": verse, "last": verse}}}
+    return subprocess.run([cli, "library", "slides", json.dumps(cue)], capture_output=True, text=True)
 for (chapter, verse), text in want.items():
-    cue = {"kind": "scripture", "bible": "made", "passage": {"book": "John", "chapter": chapter, "verses": {"first": verse, "last": verse}}}
-    run = subprocess.run([cli, "library", "slides", json.dumps(cue)], capture_output=True, text=True)
+    run = slides(chapter, verse)
     got = run.stdout and json.loads(run.stdout)["slides"]
-    if got != [{"kind": "text", "theme": "bible-verse", "text": f"{text}\n\nJohn {chapter}:{verse} MADE"}]:
+    if got != [{"kind": "text", "theme": "bible-verse", "text": f"{text}\n\n{book} {chapter}:{verse} {bible.upper()}"}]:
         problems.append(f"{chapter}:{verse} {got or run.stderr[:200]}")
-cue = {"kind": "scripture", "bible": "made", "passage": {"book": "John", "chapter": 1, "verses": {"first": 5, "last": 5}}}
-if subprocess.run([cli, "library", "slides", json.dumps(cue)], capture_output=True).returncode != 3:
-    problems.append("1:5, joined into 1:4, should be missing")
+missing = {"WANT": (1, 5), "EDGES_WANT": (1, 3)}[name]
+if slides(*missing).returncode != 3:
+    problems.append(f"{missing} should be missing")
 open(out, "w").write(json.dumps(problems))
 print("same" if not problems else json.dumps(problems)[:600])
 PY
@@ -123,6 +125,9 @@ refuse twice "line 4: a verse appears twice" "a verse given twice"
 refuse long-verse "line 3: a verse is over 1500 characters" "a verse over 1500 characters"
 refuse no-canon "no verses of the 66-book canon" "a file with no book of the canon"
 refuse bare-backslash "line 3: a backslash starts no marker" "a backslash starting no marker"
+refuse unclosed-later "line 3: a footnote, cross reference or figure never closes" "a footnote left open across later verses"
+refuse glued-word "line 3: a chapter or verse number" "words glued to a verse number"
+refuse too-many-verses "over 40000 verses" "a translation of 60,000 tiny verses"
 refuse huge-book "a book is over 2097152 bytes of text" "a book of 2.4 MB of text"
 
 port="$(field "$home/engine.json" port)"
@@ -138,7 +143,7 @@ raw_refused() {
   if [ "$code" = "$want_code" ] && grep -qF -- "$want" "$evidence/raw-$n.json" && grep -qF '"code":' "$evidence/raw-$n.json" && ! grep -qF QUOTEME "$evidence/raw-$n.json"; then ok "$what: $code"; else fail "$what: $code $(head -c 300 "$evidence/raw-$n.json")"; fi
 }
 raw_refused license 422 "license" "an import without a licence" "id=raw&name=Raw"
-raw_refused unknown 422 "unknown field" "an import with an unknown query field" "id=raw&name=Raw&license=x&evil=1"
+raw_refused unknown 422 "nothing else" "an import with an unknown query field, not quoted back" "id=raw&name=Raw&license=x&QUOTEME%1B%5B31m%E2%80%AE=1"
 raw_refused upper 422 "lowercase" "an id with capitals" "id=RAW&name=Raw&license=x"
 raw_refused traversal 422 "lowercase" "an id that climbs out of the folder" "id=..%2Fescape&name=Raw&license=x"
 raw_refused bidi 422 "invisible" "a name with a bidi override" "id=raw&name=Evil%E2%80%AEQUOTEME&license=x"
@@ -162,16 +167,39 @@ wait "$b"; code_b=$?
 [ "$(printf '%s\n' "$code_a" "$code_b" | sort | tr '\n' ' ')" = "0 4 " ] && [ "$(ls "$home/bibles" | tr '\n' ' ')" = "made.lpb race.lpb " ] \
   && ok "two imports of one id at once: one lands, the other exits 4, one file" || fail "race: exits $code_a $code_b, files $(ls -a "$home/bibles" | tr '\n' ' ')"
 
+python3 -I "$make" "$files/edges.usfm" edges
+import edges "$files/edges.usfm" > "$evidence/import-edges.json" 2> "$evidence/import-edges.err" || fail "edges: $(head -c 300 "$evidence/import-edges.err")"
+check="$(verses "$evidence/verses-edges.json" edges EDGES_WANT Mark)"
+[ "$check" = same ] && ok "notes glued to a verse number, an empty verse, a plain bar, verse parts, a tab after \\v, a sidebar, more invisible characters, a lowercase book code and CR line endings all read right" || fail "edges: $check"
+
+quick() {
+  local kind="$1" what="$2" start took
+  python3 -I "$make" "$files/$kind.usfm" "$kind"
+  start="$(python3 -I -c 'import time; print(time.time())')"
+  import "quick-$kind" "$files/$kind.usfm" > "$evidence/quick-$kind.out" 2> "$evidence/quick-$kind.err"
+  took="$(python3 -I -c 'import sys, time; print(round(time.time() - float(sys.argv[1]), 1))' "$start")"
+  python3 -I -c 'import sys; sys.exit(float(sys.argv[1]) > 5)' "$took" && grep -qF '"verses":1' "$evidence/quick-$kind.out" \
+    && ok "$what is read in ${took}s" || fail "$what took ${took}s: $(head -c 200 "$evidence/quick-$kind.out" "$evidence/quick-$kind.err")"
+}
+quick headings-line "a 2 MiB line of headings"
+quick notes-run "a 2 MiB run of nested notes"
+
 stop_engine
 start_engine && ok "the engine restarts with the imported translations" || fail "restart: $(tail -c 300 "$evidence/engine.log")"
 check="$(verses "$evidence/verses-restart.json")"
 [ "$check" = same ] && ok "after a restart each verse still opens the same" || fail "after restart: $check"
 
-for n in $(seq 3 50); do
+for n in $(seq 6 50); do
   python3 -I "$make" "$files/tiny.usfm" "tiny-$n"
   import "fill-$n" "$files/tiny.usfm" > /dev/null 2>> "$evidence/fill.err" || fail "filling the library: translation $n was refused"
 done
 expect full 4 "(bible_library_full)" "the 51st translation exits 4, bible_library_full" bible import --id one-more --name "One more" --license x "$files/tiny.usfm"
+port="$(field "$home/engine.json" port)"; token="$(cat "$home/api-token")"
+start="$(python3 -I -c 'import time; print(time.time())')"
+code="$(raw full-slow "id=one-more&name=M&license=x" "$files/headings-line.usfm")"
+took="$(python3 -I -c 'import sys, time; print(round(time.time() - float(sys.argv[1]), 1))' "$start")"
+[ "$code" = 409 ] && python3 -I -c 'import sys; sys.exit(float(sys.argv[1]) > 2)' "$took" \
+  && ok "a full library refuses a slow file in ${took}s, before reading it" || fail "a full library took ${took}s to answer $code"
 [ "$(ls "$home/bibles" | wc -l | tr -d ' ')" = 50 ] && ok "the library keeps 50 translations" || fail "files: $(ls "$home/bibles" | wc -l)"
 
 if [ "$failures" -eq 0 ]; then

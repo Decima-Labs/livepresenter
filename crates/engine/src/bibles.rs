@@ -137,6 +137,21 @@ impl Bibles {
         slides::slides(id, passage, verses).ok_or(Missing::Passage)
     }
 
+    /// Whether a translation called `id` could be added now, asked before reading its file.
+    ///
+    /// # Errors
+    /// The id is taken or the library is full.
+    pub fn room_for(&self, id: &BibleId) -> Result<(), StoreError> {
+        let store = self.lock();
+        if store.contains_key(id) {
+            return Err(StoreError::Exists(id.to_string()));
+        }
+        if store.len() >= IMPORTED_MAX {
+            return Err(StoreError::Full);
+        }
+        Ok(())
+    }
+
     /// Reads a translation from a file other Bible software writes, and keeps it.
     ///
     /// # Errors
