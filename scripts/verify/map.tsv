@@ -31,3 +31,6 @@
 ^crates/(engine|api|cli|mcp)/	songs.sh
 ^Cargo\.(toml|lock)$	songs.sh
 ^scripts/verify/(songs\.sh|png_stats\.py)$	songs.sh
+^crates/(app|api|engine|cli)/	app-live.sh
+^Cargo\.(toml|lock)$	app-live.sh
+^scripts/verify/(app-live\.sh|windows\.swift)$	app-live.sh

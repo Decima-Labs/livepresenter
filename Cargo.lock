@@ -2502,6 +2502,7 @@ name = "livepresenter-app"
 version = "0.1.0"
 dependencies = [
  "livepresenter-api",
+ "serde",
  "tauri",
  "tauri-build",
 ]
