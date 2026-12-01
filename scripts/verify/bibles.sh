@@ -20,7 +20,8 @@ done
 
 evidence="$root/evidence/bibles/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/bibles-home.XXXXXX")"
+tmp="${TMPDIR:-/tmp}"
+home="$(mktemp -d "${tmp%/}/bibles-home.XXXXXX")"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_CACHES
 bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
 export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"

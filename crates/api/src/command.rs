@@ -6,6 +6,7 @@ use crate::SlideText;
 use crate::library::Cue;
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
+use crate::screens::{self, ClearStageNote, Freeze, SetLook, StageNote, Unfreeze};
 use crate::theme::ThemeId;
 use crate::timers::TimerRef;
 
@@ -67,6 +68,11 @@ pub enum LiveCmd {
     StopTimer(TimerRef),
     ResetTimer(TimerRef),
     RunMacro(MacroRef),
+    Freeze(Freeze),
+    Unfreeze(Unfreeze),
+    SetLook(SetLook),
+    StageNote(StageNote),
+    ClearStageNote(ClearStageNote),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -148,6 +154,11 @@ impl Kind {
     #[must_use]
     pub fn operation(self) -> Operation {
         match self {
+            Self::Live(LiveKind::Freeze) => screens::FREEZE,
+            Self::Live(LiveKind::Unfreeze) => screens::UNFREEZE,
+            Self::Live(LiveKind::SetLook) => screens::SET_LOOK,
+            Self::Live(LiveKind::StageNote) => screens::STAGE_NOTE,
+            Self::Live(LiveKind::ClearStageNote) => screens::CLEAR_STAGE_NOTE,
             Self::Live(LiveKind::ShowText) => Operation {
                 id: "live_show_text",
                 path: "/v1/live/show-text",
@@ -255,6 +266,11 @@ impl Kind {
                 LiveKind::StopTimer => LiveCmd::StopTimer(serde_json::from_str(body)?),
                 LiveKind::ResetTimer => LiveCmd::ResetTimer(serde_json::from_str(body)?),
                 LiveKind::RunMacro => LiveCmd::RunMacro(serde_json::from_str(body)?),
+                LiveKind::Freeze => LiveCmd::Freeze(serde_json::from_str(body)?),
+                LiveKind::Unfreeze => LiveCmd::Unfreeze(serde_json::from_str(body)?),
+                LiveKind::SetLook => LiveCmd::SetLook(serde_json::from_str(body)?),
+                LiveKind::StageNote => LiveCmd::StageNote(serde_json::from_str(body)?),
+                LiveKind::ClearStageNote => LiveCmd::ClearStageNote(serde_json::from_str(body)?),
             }),
         })
     }
@@ -274,6 +290,11 @@ impl Kind {
                 generator.subschema_for::<TimerRef>()
             }
             Self::Live(LiveKind::RunMacro) => generator.subschema_for::<MacroRef>(),
+            Self::Live(LiveKind::Freeze) => generator.subschema_for::<Freeze>(),
+            Self::Live(LiveKind::Unfreeze) => generator.subschema_for::<Unfreeze>(),
+            Self::Live(LiveKind::SetLook) => generator.subschema_for::<SetLook>(),
+            Self::Live(LiveKind::StageNote) => generator.subschema_for::<StageNote>(),
+            Self::Live(LiveKind::ClearStageNote) => generator.subschema_for::<ClearStageNote>(),
         }
     }
 }

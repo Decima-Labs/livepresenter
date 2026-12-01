@@ -2,7 +2,6 @@
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -11,7 +10,7 @@ use livepresenter_api::stage::{StageQuery, StageView};
 use livepresenter_api::{Live, ProblemCode, Scope, SlideText, routes};
 
 use super::{Access, Shared, ask, cue_slides, guarded, problem};
-use crate::app::UserEvent;
+use crate::app::{Shot, UserEvent};
 
 type Asked = Result<Query<StageQuery>, QueryRejection>;
 
@@ -39,18 +38,7 @@ async fn frame(State(shared): State<Shared>, asked: Asked) -> Response {
         Ok(view) => view,
         Err(response) => return response,
     };
-    match ask(&shared.proxy, None, |reply| {
-        UserEvent::Frame(Some(view), reply)
-    })
-    .await
-    {
-        Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
-        Ok(Err(message)) => {
-            tracing::error!(error = message, "stage frame capture failed");
-            problem(ProblemCode::FrameFailed, "see the engine log")
-        }
-        Err(response) => response,
-    }
+    super::frame(&shared, Shot::Stage(view)).await
 }
 
 async fn view(shared: &Shared, asked: Asked) -> Result<StageView, Response> {
@@ -90,6 +78,8 @@ async fn view(shared: &Shared, asked: Asked) -> Result<StageView, Response> {
         next,
         timer,
         clock,
+        shows: state.screens.look.stage,
+        note: state.screens.note,
     })
 }
 

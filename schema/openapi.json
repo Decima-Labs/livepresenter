@@ -340,6 +340,10 @@
         "description": "Takes the message down, leaving what is live under it.",
         "type": "object"
       },
+      "ClearStageNote": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "ClockTime": {
         "description": "A time of day on a 24-hour clock, such as 09:45",
         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -550,6 +554,104 @@
                 "required": [
                   "type",
                   "macro"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Holds the audience and stream screens on the frame they show now.",
+                "properties": {
+                  "type": {
+                    "const": "freeze",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Lets the audience and stream screens show what is live again.",
+                "properties": {
+                  "type": {
+                    "const": "unfreeze",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Changes part of the look; a screen left out keeps what it shows.",
+                "properties": {
+                  "audience": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Layers"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stage": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/StageShows"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stream": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Layers"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": {
+                    "const": "set_look",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts a note on the stage screen for the people on stage, such as \"wrap up in 5\".",
+                "properties": {
+                  "text": {
+                    "$ref": "#/components/schemas/NoteText"
+                  },
+                  "type": {
+                    "const": "stage_note",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "clear_stage_note",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
                 ],
                 "type": "object"
               }
@@ -909,6 +1011,11 @@
         "minimum": 16,
         "type": "integer"
       },
+      "Freeze": {
+        "additionalProperties": false,
+        "description": "Holds the audience and stream screens on the frame they show now.",
+        "type": "object"
+      },
       "Grant": {
         "oneOf": [
           {
@@ -1000,6 +1107,30 @@
         "minLength": 1,
         "type": "string"
       },
+      "Layers": {
+        "additionalProperties": false,
+        "description": "Which parts of what is live a screen draws.",
+        "properties": {
+          "media": {
+            "description": "Pictures and video.",
+            "type": "boolean"
+          },
+          "message": {
+            "description": "The message band.",
+            "type": "boolean"
+          },
+          "slide": {
+            "description": "The words of a slide, on its theme's background.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slide",
+          "media",
+          "message"
+        ],
+        "type": "object"
+      },
       "Live": {
         "oneOf": [
           {
@@ -1065,6 +1196,27 @@
             "type": "object"
           }
         ]
+      },
+      "Look": {
+        "additionalProperties": false,
+        "description": "What each screen shows.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/Layers"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/StageShows"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/Layers"
+          }
+        },
+        "required": [
+          "audience",
+          "stream",
+          "stage"
+        ],
+        "type": "object"
       },
       "Macro": {
         "additionalProperties": false,
@@ -1287,6 +1439,12 @@
           "grant"
         ],
         "type": "object"
+      },
+      "NoteText": {
+        "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters, other invisible format characters and runs of variation selectors and joiners are refused.",
+        "maxLength": 2000,
+        "minLength": 1,
+        "type": "string"
       },
       "Number": {
         "maximum": 200,
@@ -1570,6 +1728,35 @@
         ],
         "type": "string"
       },
+      "Screens": {
+        "additionalProperties": false,
+        "description": "How the screens stand now.",
+        "properties": {
+          "frozen": {
+            "default": false,
+            "description": "Whether the audience and stream screens are held on the frame they showed when frozen.",
+            "type": "boolean"
+          },
+          "look": {
+            "$ref": "#/components/schemas/Look"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The note for the stage; absent when there is none."
+          }
+        },
+        "required": [
+          "look"
+        ],
+        "type": "object"
+      },
       "Section": {
         "additionalProperties": false,
         "description": "One part of a song. A blank line in its words starts a new slide.",
@@ -1591,6 +1778,43 @@
         "description": "A part of a song, such as verse-1, chorus or bridge",
         "pattern": "^[a-z0-9][a-z0-9-]{0,23}$",
         "type": "string"
+      },
+      "SetLook": {
+        "additionalProperties": false,
+        "description": "Changes part of the look; a screen left out keeps what it shows.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Layers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageShows"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Layers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
       },
       "ShowCue": {
         "additionalProperties": false,
@@ -1948,6 +2172,44 @@
         ],
         "type": "object"
       },
+      "StageNote": {
+        "additionalProperties": false,
+        "description": "Puts a note on the stage screen for the people on stage, such as \"wrap up in 5\".",
+        "properties": {
+          "text": {
+            "$ref": "#/components/schemas/NoteText"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "StageShows": {
+        "description": "What the stage screen shows.",
+        "oneOf": [
+          {
+            "const": "slides",
+            "description": "The live words, the next slide's, a timer and the clock.",
+            "type": "string"
+          },
+          {
+            "const": "notes",
+            "description": "The note for the stage, a timer and the clock.",
+            "type": "string"
+          },
+          {
+            "const": "audience",
+            "description": "The same picture as the audience screen.",
+            "type": "string"
+          },
+          {
+            "const": "blank",
+            "description": "Nothing.",
+            "type": "string"
+          }
+        ]
+      },
       "StageView": {
         "additionalProperties": false,
         "description": "What the stage screen shows now.",
@@ -1977,6 +2239,22 @@
               }
             ],
             "description": "The words of the live cue's next slide; absent at its last slide or when it has none."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The note for the stage, drawn in place of the words while it shows notes."
+          },
+          "shows": {
+            "$ref": "#/components/schemas/StageShows",
+            "default": "slides",
+            "description": "What the stage screen's look has it show."
           },
           "timer": {
             "anyOf": [
@@ -2011,6 +2289,10 @@
               }
             ],
             "description": "The message shown over what is live; present only while one is up."
+          },
+          "screens": {
+            "$ref": "#/components/schemas/Screens",
+            "description": "What each screen shows, whether they are frozen and the note for the stage; absent while\nevery screen shows everything, unfrozen, with no note."
           },
           "timers": {
             "description": "The timers that have been started, as the stage shows them; present only while one is.",
@@ -2312,6 +2594,11 @@
         "minLength": 1,
         "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N}._' -]+(?<! )$",
         "type": "string"
+      },
+      "Unfreeze": {
+        "additionalProperties": false,
+        "description": "Lets the audience and stream screens show what is live again.",
+        "type": "object"
       },
       "UsageList": {
         "additionalProperties": false,
@@ -4552,6 +4839,86 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/clear-stage-note": {
+      "post": {
+        "operationId": "live_clear_stage_note",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearStageNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the note off the stage screen",
+        "x-cli": "stage clear-note",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/freeze": {
+      "post": {
+        "operationId": "live_freeze",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Freeze"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Hold the audience and stream screens on the frame they show, while the stage follows what goes live",
+        "x-cli": "live freeze",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/pause": {
       "post": {
         "operationId": "live_pause",
@@ -4712,6 +5079,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/set-look": {
+      "post": {
+        "operationId": "live_set_look",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose what the audience, stream and stage screens show; a screen left out keeps what it shows",
+        "x-cli": "live look",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/show-cue": {
       "post": {
         "operationId": "live_show_cue",
@@ -4832,6 +5239,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/stage-note": {
+      "post": {
+        "operationId": "live_stage_note",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a note on the stage screen for the people on stage; the stage shows it while its look is notes",
+        "x-cli": "stage note",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/start-timer": {
       "post": {
         "operationId": "live_start_timer",
@@ -4949,6 +5396,46 @@
         },
         "summary": "Hold a countdown or count-up where it is; a time-of-day timer can't be held",
         "x-cli": "timer stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/unfreeze": {
+      "post": {
+        "operationId": "live_unfreeze",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Unfreeze"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Let the audience and stream screens show what is live again",
+        "x-cli": "live unfreeze",
         "x-scope": "live:control"
       }
     },
@@ -5092,6 +5579,37 @@
         },
         "summary": "Capture the stage screen as it looks now",
         "x-cli": "stage frame",
+        "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/stream/frame.png": {
+      "get": {
+        "operationId": "stream_frame",
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The frame"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Capture the stream screen as it looks now",
+        "x-cli": "frame --screen stream",
         "x-scope": "live:view"
       }
     }

@@ -88,3 +88,6 @@
 ^crates/(engine|api|cli|mcp)/	macros.sh
 ^Cargo\.(toml|lock)$	macros.sh
 ^scripts/verify/macros\.sh$	macros.sh
+^crates/(engine|api|cli|mcp)/	screens.sh
+^Cargo\.(toml|lock)$	screens.sh
+^scripts/(verify/(screens\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	screens.sh

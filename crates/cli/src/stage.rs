@@ -4,6 +4,8 @@ use anyhow::Result;
 use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::TimerId;
+use livepresenter_api::screens::{ClearStageNote, NoteText, StageNote};
+use livepresenter_api::{Command, LiveCmd};
 
 #[derive(Debug, Subcommand)]
 pub enum StageAction {
@@ -21,6 +23,10 @@ pub enum StageAction {
         #[arg(long)]
         timer: Option<String>,
     },
+    /// Put a note on the stage screen; it shows while the stage's look is notes
+    Note { text: String },
+    /// Take the note off the stage screen
+    ClearNote,
 }
 
 pub fn run(action: StageAction, client: &Client) -> Result<String> {
@@ -30,6 +36,15 @@ pub fn run(action: StageAction, client: &Client) -> Result<String> {
         }
         StageAction::Frame { out, timer } => {
             crate::saved(&out, &client.stage_frame(timer_id(timer)?.as_ref())?)?
+        }
+        StageAction::Note { text } => {
+            let text = NoteText::try_from(text)?;
+            let command = Command::Live(LiveCmd::StageNote(StageNote { text }));
+            serde_json::to_string(&client.send(&command)?)?
+        }
+        StageAction::ClearNote => {
+            let command = Command::Live(LiveCmd::ClearStageNote(ClearStageNote {}));
+            serde_json::to_string(&client.send(&command)?)?
         }
     })
 }

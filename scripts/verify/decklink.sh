@@ -338,6 +338,18 @@ if start_engine audience "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards
 
   "$cli" live show "Welcome home" > /dev/null 2>> "$log"
   got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * lit whole")" && ok "words put live reach the card ($got)" || fail "words on the card: $got"
+  "$cli" live look --audience none > /dev/null 2>> "$log"
+  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * dark whole")" && ok "the card follows the audience look: showing none it goes dark ($got)" || fail "the card with the audience showing none: $got"
+  "$cli" live look --audience slide,media,message > /dev/null 2>> "$log"
+  "$cli" live freeze > /dev/null 2>> "$log"
+  "$cli" live clear > /dev/null 2>> "$log"
+  sleep 0.5
+  got="$(frame_stats "$eight")"
+  [[ "$got" == "1920 1080 Hp59 1 4 "*" lit whole" ]] && ok "frozen, the card keeps the words after they are cleared ($got)" || fail "the frozen card: $got"
+  "$cli" live unfreeze > /dev/null 2>> "$log"
+  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * dark whole")" && ok "and goes dark once unfrozen ($got)" || fail "the card after unfreezing: $got"
+  "$cli" live show "Welcome home" > /dev/null 2>> "$log"
+  wait_frame "$eight" "1920 1080 Hp59 1 4 * lit whole" > /dev/null || fail "the words didn't come back to the card"
 
   audience uhd set --output "$eight" --connection optical_sdi --mode 4k25 --format yuv_10bit
   [ "$(status_is uhd "$running_4k")" = same ] && ok "switching the same output to 2160p25 on optical SDI in 10-bit YUV says it's running" || fail "set 4k25: $(head -c 300 "$evidence/uhd.out") $(head -c 300 "$evidence/uhd.err")"
