@@ -125,11 +125,9 @@ fn main() -> ExitCode {
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())
             .map(Some)
             .map_err(anyhow::Error::from),
-        Action::Mcp(McpAction::Serve) => client(cli.home, cli.token.as_deref())
-            .and_then(|client| mcp_serve(&client).map(|()| None)),
+        Action::Mcp(McpAction::Serve) => mcp_serve(cli.home, cli.token.as_deref()).map(|()| None),
         Action::Mcp(McpAction::Install { name, allow_live }) => {
-            client(cli.home.clone(), cli.token.as_deref())
-                .and_then(|client| mcp_install(&client, cli.home, name, allow_live).map(Some))
+            mcp_install(cli.home, cli.token.as_deref(), name, allow_live).map(|()| None)
         }
         action => {
             client(cli.home, cli.token.as_deref()).and_then(|client| run(action, &client).map(Some))
@@ -170,20 +168,28 @@ impl std::fmt::Display for NotAnAgent {
 
 impl std::error::Error for NotAnAgent {}
 
-fn mcp_serve(client: &Client) -> Result<()> {
-    if client.me()?.grant.kind() != TokenKind::Agent {
+fn mcp_serve(home: Option<PathBuf>, token: Option<&str>) -> Result<()> {
+    let home = home_dir(home, token)?;
+    if Client::from_home(&home, token)?.me()?.grant.kind() != TokenKind::Agent {
         return Err(NotAnAgent.into());
     }
-    livepresenter_mcp::serve(client, std::io::stdin().lock(), std::io::stdout().lock())
-        .context("talking to the assistant")
+    livepresenter_mcp::serve(
+        || Client::from_home(&home, token),
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+    )
+    .context("talking to the assistant")
 }
 
 fn mcp_install(
-    client: &Client,
     home: Option<PathBuf>,
+    token: Option<&str>,
     name: String,
     allow_live: bool,
-) -> Result<String> {
+) -> Result<()> {
+    let explicit_home = home.is_some();
+    let home = std::path::absolute(home_dir(home, token)?)?;
+    let client = Client::from_home(&home, token)?;
     let mut scopes = ["library:read", "library:write", "live:view", "live:cue"]
         .map(String::from)
         .to_vec();
@@ -197,8 +203,18 @@ fn mcp_install(
     let program = std::env::current_exe().context("finding this program's own path")?;
     let mut env = serde_json::Map::new();
     env.insert("LIVEPRESENTER_TOKEN".into(), minted.token.into());
-    if let Some(home) = home {
+    if explicit_home {
         env.insert("LIVEPRESENTER_HOME".into(), serde_json::json!(home));
+    }
+    let settings = serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": { "livepresenter": { "command": program, "args": ["mcp", "serve"], "env": env } }
+    }))?;
+    let mut stdout = std::io::stdout().lock();
+    if let Err(failure) = writeln!(stdout, "{settings}").and_then(|()| stdout.flush()) {
+        client
+            .revoke(&minted.info.id)
+            .context("revoking the token whose settings couldn't be printed")?;
+        return Err(failure).context("printing the settings, so the token was revoked");
     }
     let _ = writeln!(
         std::io::stderr().lock(),
@@ -206,9 +222,7 @@ fn mcp_install(
         minted.info.id,
         minted.info.id
     );
-    Ok(serde_json::to_string_pretty(&serde_json::json!({
-        "mcpServers": { "livepresenter": { "command": program, "args": ["mcp", "serve"], "env": env } }
-    }))?)
+    Ok(())
 }
 
 fn exit_code(error: &anyhow::Error) -> u8 {
@@ -228,22 +242,28 @@ fn exit_code(error: &anyhow::Error) -> u8 {
             _ => 1,
         },
         Some(
-            ClientError::NotRunning { .. } | ClientError::Stale { .. } | ClientError::Transport(_),
+            ClientError::NotRunning { .. }
+            | ClientError::Stale { .. }
+            | ClientError::Unanswered
+            | ClientError::Transport(_),
         ) => 6,
         _ => 1,
     }
 }
 
 fn client(home: Option<PathBuf>, token: Option<&str>) -> Result<Client> {
+    Ok(Client::from_home(&home_dir(home, token)?, token)?)
+}
+
+fn home_dir(home: Option<PathBuf>, token: Option<&str>) -> Result<PathBuf> {
     if token.is_some_and(|token| !token.bytes().all(|b| b.is_ascii_graphic())) {
         return Err(MalformedToken.into());
     }
-    let home = match home {
-        Some(home) => home,
+    match home {
+        Some(home) => Ok(home),
         None => livepresenter_api::home::default_dir()
-            .context("no data folder on this system; pass --home")?,
-    };
-    Ok(Client::from_home(&home, token)?)
+            .context("no data folder on this system; pass --home"),
+    }
 }
 
 fn run(action: Action, client: &Client) -> Result<String> {

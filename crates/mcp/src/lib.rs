@@ -3,12 +3,14 @@
 //! on standard input and output. Its tools are projections of the API: one per `Command` kind,
 //! plus the reads an assistant needs to see what is live.
 
+use std::fmt;
 use std::io::{self, BufRead, Read, Write};
 
 use base64::Engine as _;
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::{Kind, PRODUCT_NAME, Scope};
 use schemars::generate::SchemaSettings;
+use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
 
 pub const MAX_MESSAGE_BYTES: u64 = 1 << 20;
@@ -102,29 +104,44 @@ impl Tool {
 }
 
 /// Answers each message on `input` until it ends. A bad message gets a JSON-RPC error and the
-/// server reads on; only an I/O error stops it early.
+/// server reads on; only an I/O error stops it early. Each tool call asks `connect` for a fresh
+/// client, so a restarted engine is found where it now listens and a dead one's port is never
+/// trusted.
 ///
 /// # Errors
 /// Reading `input` or writing `output` failed.
-pub fn serve(client: &Client, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+pub fn serve(
+    connect: impl Fn() -> Result<Client, ClientError>,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> io::Result<()> {
     loop {
         let mut line = Vec::new();
         let read = input
             .by_ref()
-            .take(MAX_MESSAGE_BYTES + 1)
+            .take(MAX_MESSAGE_BYTES + 2)
             .read_until(b'\n', &mut line)?;
         if read == 0 {
             return Ok(());
         }
-        let reply = if line.len() as u64 > MAX_MESSAGE_BYTES && line.last() != Some(&b'\n') {
-            skip_line(&mut input)?;
+        let ended = line.last() == Some(&b'\n');
+        if ended {
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+        }
+        let reply = if line.len() as u64 > MAX_MESSAGE_BYTES {
+            if !ended {
+                skip_line(&mut input)?;
+            }
             Some(error(
                 &Value::Null,
                 INVALID_REQUEST,
                 "a message is at most 1 MiB",
             ))
         } else {
-            answer(client, &line)
+            answer(&connect, &line)
         };
         if let Some(reply) = reply {
             serde_json::to_writer(&mut output, &reply)?;
@@ -149,12 +166,19 @@ fn skip_line(input: &mut impl BufRead) -> io::Result<()> {
     }
 }
 
-fn answer(client: &Client, line: &[u8]) -> Option<Value> {
+fn answer(connect: &impl Fn() -> Result<Client, ClientError>, line: &[u8]) -> Option<Value> {
     if line.trim_ascii().is_empty() {
         return None;
     }
-    let Ok(message) = serde_json::from_slice::<Value>(line) else {
-        return Some(error(&Value::Null, PARSE_ERROR, "that line isn't JSON"));
+    let message = match parse_strict(line) {
+        Ok(message) => message,
+        Err(failure) => {
+            return Some(error(
+                &Value::Null,
+                PARSE_ERROR,
+                &format!("that line isn't JSON with each key once: {failure}"),
+            ));
+        }
     };
     let Some(message) = message.as_object() else {
         return Some(error(
@@ -163,15 +187,37 @@ fn answer(client: &Client, line: &[u8]) -> Option<Value> {
             "send one JSON-RPC object a line; batches aren't accepted",
         ));
     };
-    let method = message.get("method").and_then(Value::as_str)?;
-    let id = message.get("id")?;
-    if !(id.is_string() || id.is_i64() || id.is_u64()) {
+    let id = match message.get("id") {
+        None => None,
+        Some(id) if id.is_string() || id.is_i64() || id.is_u64() => Some(id),
+        Some(_) => {
+            return Some(error(
+                &Value::Null,
+                INVALID_REQUEST,
+                "a request id is a string or an integer",
+            ));
+        }
+    };
+    let reply_id = id.unwrap_or(&Value::Null);
+    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Some(error(
-            &Value::Null,
+            reply_id,
             INVALID_REQUEST,
-            "a request id is a string or an integer",
+            "every message carries \"jsonrpc\": \"2.0\"",
         ));
     }
+    let method = match message.get("method") {
+        Some(Value::String(method)) => method.as_str(),
+        None if message.contains_key("result") || message.contains_key("error") => return None,
+        _ => {
+            return Some(error(
+                reply_id,
+                INVALID_REQUEST,
+                "a request names its method as a string",
+            ));
+        }
+    };
+    let id = id?;
     let empty = Map::new();
     let params = match message.get("params") {
         None => &empty,
@@ -185,7 +231,7 @@ fn answer(client: &Client, line: &[u8]) -> Option<Value> {
             id,
             json!({ "tools": Tool::all().into_iter().map(Tool::describe).collect::<Vec<_>>() }),
         ),
-        "tools/call" => match call(client, params) {
+        "tools/call" => match call(connect, params) {
             Ok(result) => success(id, result),
             Err(message) => error(id, INVALID_PARAMS, &message),
         },
@@ -211,7 +257,10 @@ fn initialize(params: &Map<String, Value>) -> Value {
     })
 }
 
-fn call(client: &Client, params: &Map<String, Value>) -> Result<Value, String> {
+fn call(
+    connect: &impl Fn() -> Result<Client, ClientError>,
+    params: &Map<String, Value>,
+) -> Result<Value, String> {
     let name = params
         .get("name")
         .and_then(Value::as_str)
@@ -221,6 +270,10 @@ fn call(client: &Client, params: &Map<String, Value>) -> Result<Value, String> {
         None | Some(Value::Null) => Value::Object(Map::new()),
         Some(arguments @ Value::Object(_)) => arguments.clone(),
         Some(_) => return Err("arguments is an object".into()),
+    };
+    let client = match connect() {
+        Ok(client) => client,
+        Err(failure) => return Ok(refused(&failure.to_string())),
     };
     Ok(match tool {
         Tool::Read(reading) => {
@@ -271,4 +324,80 @@ fn success(id: &Value, result: Value) -> Value {
 
 fn error(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn parse_strict(line: &[u8]) -> Result<Value, serde_json::Error> {
+    let mut deserializer = serde_json::Deserializer::from_slice(line);
+    let value = Strict.deserialize(&mut deserializer)?;
+    deserializer.end()?;
+    Ok(value)
+}
+
+/// Builds a `Value` but refuses a repeated key, where `serde_json::Value` lets the last copy
+/// win: a check and the engine must never read two different messages from one line.
+#[derive(Clone, Copy)]
+struct Strict;
+
+impl<'de> DeserializeSeed<'de> for Strict {
+    type Value = Value;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Strict {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E: de::Error>(self, v: bool) -> Result<Value, E> {
+        Ok(Value::Bool(v))
+    }
+
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Value, E> {
+        Ok(Value::from(v))
+    }
+
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Value, E> {
+        Ok(Value::from(v))
+    }
+
+    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Value, E> {
+        Ok(Value::from(v))
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Value, E> {
+        Ok(Value::String(v.to_owned()))
+    }
+
+    fn visit_string<E: de::Error>(self, v: String) -> Result<Value, E> {
+        Ok(Value::String(v))
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element_seed(self)? {
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut object = Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if object.contains_key(&key) {
+                return Err(de::Error::custom(format!("the key {key:?} appears twice")));
+            }
+            let value = map.next_value_seed(self)?;
+            object.insert(key, value);
+        }
+        Ok(Value::Object(object))
+    }
 }

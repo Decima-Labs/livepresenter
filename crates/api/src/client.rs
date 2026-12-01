@@ -43,8 +43,21 @@ pub enum ClientError {
         code: Option<ProblemCode>,
         detail: String,
     },
+    #[error(
+        "the engine didn't answer within 10 seconds, so the request may or may not have taken effect; read the live status before trying again"
+    )]
+    Unanswered,
     #[error("couldn't reach the engine: {0}")]
-    Transport(#[from] ureq::Error),
+    Transport(ureq::Error),
+}
+
+impl From<ureq::Error> for ClientError {
+    fn from(error: ureq::Error) -> Self {
+        match error {
+            ureq::Error::Timeout(_) => Self::Unanswered,
+            error => Self::Transport(error),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -89,6 +102,7 @@ impl Client {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(10)))
             .http_status_as_error(false)
+            .proxy(None)
             .build()
             .into();
         Self {

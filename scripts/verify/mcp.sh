@@ -19,7 +19,8 @@ done
 
 evidence="$root/evidence/mcp/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/mcp-home.XXXXXX")"
+scratch="${TMPDIR:-/tmp}"
+home="$(mktemp -d "${scratch%/}/mcp-home.XXXXXX")"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -171,6 +172,114 @@ python3 -I -c 'import sys; sys.stdout.write("{\"pad\":\"" + "x" * (1 << 20) + "\
 check "a message over 1 MiB is refused" "$evidence/huge.out" null 'r["error"]["code"] == -32600 and "1 MiB" in r["error"]["message"]'
 check "and the server reads on to the next message" "$evidence/huge.out" 1 'r["result"] == {}'
 rm -f "$evidence/huge.in"
+
+python3 -I -c '
+import sys
+head = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"pad\":\""
+msg = head + "x" * ((1 << 20) - len(head) - 2) + "\"}"
+sys.stdout.write(msg + "\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n")' > "$evidence/mib.in"
+"$cli" mcp serve --token "$live_token" < "$evidence/mib.in" > "$evidence/mib.out" 2> "$evidence/mib.err"
+check "a message of exactly 1 MiB ending in CRLF is answered" "$evidence/mib.out" 1 'r["result"] == {}'
+rm -f "$evidence/mib.in"
+
+session edges "$live_token" \
+  '{"jsonrpc":"2.0","id":1,"method":5}' \
+  '{"jsonrpc":"2.0","id":2}' \
+  '{"jsonrpc":"1.0","id":3,"method":"ping"}' \
+  '{"id":4,"method":"ping"}' \
+  '{"jsonrpc":"2.0","id":99,"result":{}}' \
+  '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"live_status","name":"live_show_text","arguments":{"text":"Smuggled"}}}' \
+  '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"live_show_text","arguments":{"text":"Shown","text":"Smuggled"}}}' \
+  "$(call 7 live_status)"
+out="$evidence/edges.out"
+check "a request whose method isn't a string gets invalid request with its id" "$out" 1 'r["error"]["code"] == -32600'
+check "a request with no method gets invalid request with its id" "$out" 2 'r["error"]["code"] == -32600'
+check "a message that isn't JSON-RPC 2.0 is refused" "$out" 3 'r["error"]["code"] == -32600'
+check "a message with no jsonrpc member is refused" "$out" 4 'r["error"]["code"] == -32600'
+python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]; dup=[r for r in rs if r.get("error",{}).get("code")==-32700 and "appears twice" in r["error"]["message"]]; sys.exit(0 if len(dup)==2 and not any(r.get("id") in (5,6,99) for r in rs) else 1)' "$out" && ok "a repeated key is a parse error, so no check reads one message and the engine another" || fail "repeated keys weren't refused: $(cat "$out")"
+check "the smuggled show changed nothing" "$out" 7 'json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "nothing"}'
+
+(cd "$(dirname "$home")" && "$cli" --home "./$(basename "$home")" mcp install --name "Relative assistant" > "$home/install-relative.json" 2>>"$log")
+python3 -I -c 'import json,os,sys; h=json.load(open(sys.argv[1]))["mcpServers"]["livepresenter"]["env"]["LIVEPRESENTER_HOME"]; print(h); sys.exit(0 if os.path.isabs(h) and os.path.realpath(h) == os.path.realpath(sys.argv[2]) else 1)' "$home/install-relative.json" "$home" > "$evidence/relative-home.txt" 2>&1 && ok "install given a relative --home prints it absolute, so the assistant finds it from any folder" || fail "install printed LIVEPRESENTER_HOME $(cat "$evidence/relative-home.txt")"
+
+token_count() { "$cli" tokens list 2>>"$log" | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["tokens"]))'; }
+before="$(token_count)"
+python3 -I -c '
+import subprocess, sys
+p = subprocess.Popen([sys.argv[1], "mcp", "install", "--name", "Lost assistant"], stdout=subprocess.PIPE, stderr=open(sys.argv[2], "w"))
+p.stdout.close()
+sys.exit(p.wait())' "$cli" "$evidence/install-closed.err"
+code=$?
+after="$(token_count)"
+[ "$code" != 0 ] && [ "$before" = "$after" ] && ok "install that can't print its settings exits $code and revokes the token it minted" || fail "install with stdout closed exited $code; tokens went from $before to $after"
+
+python3 -I -c '
+import socket, sys
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(8)
+open(sys.argv[1] + ".tmp", "w").write(str(s.getsockname()[1]))
+__import__("os").rename(sys.argv[1] + ".tmp", sys.argv[1])
+while True:
+    c, _ = s.accept()
+    with open(sys.argv[2], "a") as seen:
+        seen.write(c.recv(200).decode(errors="replace").splitlines()[0] + "\n")
+    c.close()' "$home/proxy.port" "$evidence/proxy-seen.txt" 2>/dev/null &
+proxy_pid=$!
+for _ in $(seq 1 50); do [ -f "$home/proxy.port" ] && break; sleep 0.1; done
+proxy="http://127.0.0.1:$(cat "$home/proxy.port")"
+HTTP_PROXY="$proxy" http_proxy="$proxy" ALL_PROXY="$proxy" all_proxy="$proxy" "$cli" live status > /dev/null 2>>"$log"
+code=$?
+HTTP_PROXY="$proxy" ALL_PROXY="$proxy" "$cli" mcp serve --token "$live_token" <<< "$(call 1 live_status)" > "$evidence/proxied.out" 2>>"$log"
+kill "$proxy_pid" 2>/dev/null; wait "$proxy_pid" 2>/dev/null
+if [ "$code" = 0 ] && [ ! -s "$evidence/proxy-seen.txt" ]; then
+  check "with a proxy in the environment the tokens still go straight to the engine" "$evidence/proxied.out" 1 'r["result"].get("isError") is not True'
+else
+  fail "with HTTP_PROXY set, live status exited $code and the proxy saw: $(cat "$evidence/proxy-seen.txt" 2>/dev/null)"
+fi
+
+fake="$(mktemp -d "${scratch%/}/mcp-fake.XXXXXX")"
+python3 -I -c '
+import fcntl, json, os, socket, sys, time
+home = sys.argv[1]
+lock = open(os.path.join(home, "engine.lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(8)
+json.dump({"port": s.getsockname()[1], "pid": os.getpid()}, open(os.path.join(home, "engine.json.tmp"), "w"))
+os.rename(os.path.join(home, "engine.json.tmp"), os.path.join(home, "engine.json"))
+held = []
+while True:
+    held.append(s.accept()[0])' "$fake" 2>/dev/null &
+hung_pid=$!
+for _ in $(seq 1 50); do [ -f "$fake/engine.json" ] && break; sleep 0.1; done
+"$cli" --home "$fake" --token lp_loop live clear > /dev/null 2> "$evidence/hung.err"
+code=$?
+kill "$hung_pid" 2>/dev/null; wait "$hung_pid" 2>/dev/null
+rm -rf "${fake:?}"
+[ "$code" = 6 ] && grep -q "may or may not have taken effect" "$evidence/hung.err" && ok "an engine that never answers is reported as an unknown outcome to check, exit 6" || fail "a hung engine gave exit $code: $(cat "$evidence/hung.err")"
+
+rm -f "$home/restart.in"
+mkfifo "$home/restart.in"
+"$cli" mcp serve --token "$live_token" < "$home/restart.in" > "$evidence/restart.out" 2> "$evidence/restart.err" &
+serve_pid=$!
+exec 3> "$home/restart.in"
+replies() { python3 -I -c 'import sys; print(sum(1 for l in open(sys.argv[1]) if l.strip()))' "$evidence/restart.out"; }
+await_replies() { for _ in $(seq 1 100); do [ "$(replies)" -ge "$1" ] && return; sleep 0.1; done; }
+call 1 live_status >&3; echo >&3
+await_replies 1
+old_port="$(field "$home/engine.json" port)"
+kill "$engine_pid"; wait "$engine_pid" 2>/dev/null
+call 2 live_status >&3; echo >&3
+await_replies 2
+"$engine" --home "$home" >> "$evidence/engine.log" 2>&1 3>&- &
+engine_pid=$!
+for _ in $(seq 1 150); do
+  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
+  sleep 0.1
+done
+call 3 live_status >&3; echo >&3
+exec 3>&-
+wait "$serve_pid"
+note "the engine moved from port $old_port to $(field "$home/engine.json" port)"
+check "with the engine stopped, a call says no engine is running" "$evidence/restart.out" 2 'r["result"].get("isError") is True and "no engine is running" in r["result"]["content"][0]["text"]'
+check "after the engine restarts, the same session finds it where it now listens" "$evidence/restart.out" 3 'r["result"].get("isError") is not True and "live" in json.loads(r["result"]["content"][0]["text"])'
 
 live_id="$(field "$evidence/me-live.json" id)"
 "$cli" tokens revoke "$live_id" > /dev/null 2>>"$log"
