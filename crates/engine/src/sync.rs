@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
 use livepresenter_api::sync::{LIBRARY_FOLDER, SyncCreated, SyncStatus};
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
+use rustix::fs::{AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -34,12 +34,10 @@ pub struct Sharing {
     state: Mutex<State>,
 }
 
+/// Never prints the key.
 impl std::fmt::Debug for Sharing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Sharing")
-            .field("path", &self.path)
-            .field("status", &self.status())
-            .finish_non_exhaustive()
+        write!(f, "Sharing({})", self.path.display())
     }
 }
 
@@ -122,8 +120,7 @@ impl Sharing {
         if let Some(joined) = &state.joined {
             return Err(Refusal::On(joined.library.clone()));
         }
-        let folder = existing_folder(folder)?;
-        let parent = open_folder(&folder)?;
+        let (folder, parent) = open_folder(folder)?;
         match rustix::fs::mkdirat(&parent, LIBRARY_FOLDER, Mode::from_raw_mode(0o755)) {
             Ok(()) => {}
             Err(Errno::EXIST) => {
@@ -179,8 +176,8 @@ impl Sharing {
             return Err(Refusal::On(joined.library.clone()));
         }
         let key = key_from_code(typed)?;
-        let folder = existing_folder(folder)?;
-        let header = read_header(&open_library(&open_folder(&folder)?)?)?;
+        let (folder, parent) = open_folder(folder)?;
+        let header = read_header(&open_library(&parent)?)?;
         let mut mac = keyed(&key);
         mac.update(CHECK_LABEL);
         mac.update(header.library.as_bytes());
@@ -271,29 +268,19 @@ impl Joined {
     }
 }
 
-/// The folder as an absolute path with no links left in it, so the library stays where it was
-/// made even if a link along the way is later pointed elsewhere.
-fn existing_folder(folder: &str) -> Result<PathBuf, Refusal> {
-    let given = Path::new(folder);
-    if !given.is_absolute() {
+/// The folder with no links left in its path, so the library stays where it was made even if a
+/// link along the way is later pointed elsewhere, and a handle to it.
+fn open_folder(folder: &str) -> Result<(PathBuf, OwnedFd), Refusal> {
+    let missing = || Refusal::Folder("that folder doesn't exist on this Mac".into());
+    if !Path::new(folder).is_absolute() {
         return Err(Refusal::Folder(
             "the folder must be an absolute path".into(),
         ));
     }
-    let resolved = fs::canonicalize(given)
-        .ok()
-        .filter(|path| path.is_dir())
-        .ok_or_else(|| Refusal::Folder("that folder doesn't exist on this Mac".into()))?;
-    Ok(resolved)
-}
-
-fn open_folder(folder: &Path) -> Result<OwnedFd, Refusal> {
-    rustix::fs::open(
-        folder,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|error| Refusal::Folder(format!("couldn't open {}: {error}", folder.display())))
+    let resolved = fs::canonicalize(folder).map_err(|_| missing())?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let handle = rustix::fs::open(&resolved, flags, Mode::empty()).map_err(|_| missing())?;
+    Ok((resolved, handle))
 }
 
 /// Everything in the library's folder is reached through this handle, never by path, so a link or
@@ -342,19 +329,8 @@ fn write_header(library: &OwnedFd, header: &Header) -> Result<()> {
         file.write_all(&bytes).and_then(|()| file.sync_all())
     })
     .and_then(|()| {
-        match rustix::fs::renameat_with(
-            library,
-            unfinished.as_str(),
-            library,
-            HEADER_FILE,
-            RenameFlags::NOREPLACE,
-        ) {
-            Err(Errno::NOTSUP) => {
-                rustix::fs::renameat(library, unfinished.as_str(), library, HEADER_FILE)
-            }
-            other => other,
-        }
-        .map_err(std::io::Error::from)
+        rustix::fs::renameat(library, unfinished.as_str(), library, HEADER_FILE)
+            .map_err(std::io::Error::from)
     });
     if let Err(error) = written {
         let _ = rustix::fs::unlinkat(library, unfinished.as_str(), AtFlags::empty());
