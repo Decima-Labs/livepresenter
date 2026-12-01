@@ -116,12 +116,7 @@ impl Sharing {
             ),
             None => None,
         };
-        let memory = pass::Memory::load(&memory_path).with_context(|| {
-            format!(
-                "{} isn't a valid sync state file; move it aside and the next pass rebuilds it",
-                memory_path.display()
-            )
-        })?;
+        let memory = pass::Memory::load_or_rebuild(&memory_path);
         let report = Report {
             library: memory.library().to_owned(),
             last: None,

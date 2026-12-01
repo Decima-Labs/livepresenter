@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song at once the edit synced last wins on both, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, that a restart pushes nothing again, and that sync status, on the CLI and through MCP, names each item two engines changed at once with whose edit was kept, and no conflict for one-sided or identical edits"
+usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song at once the edit synced last wins on both, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, that a restart pushes nothing again, and that sync status, on the CLI and through MCP, names each item two engines changed at once with whose edit was kept, and no conflict for one-sided or identical edits; and against a folder anyone can write to: that files planted at an engine's next record names don't block it, that 10,000 junk files can't keep a change out, that 22,000 copies of real records are read once and keep the state small, that an engine whose sync state is damaged starts and takes newer edits rather than writing its old copies over them, and that two engines started from one copied home settle on one edit"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -29,6 +29,8 @@ log="$evidence/steps.log"
 failures=0
 pid_a=""
 pid_b=""
+pid_d=""
+home_d=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
@@ -40,7 +42,9 @@ stop() {
 cleanup() {
   stop "$pid_a"
   stop "$pid_b"
+  stop "$pid_d"
   rm -rf "${home_a:?}" "${home_b:?}" "${shared:?}" "${files:?}"
+  [ -z "$home_d" ] || rm -rf "${home_d:?}"
 }
 trap cleanup EXIT
 
@@ -81,11 +85,12 @@ items="$shared/LivePresenter Library/items"
 records() { find "$items" -type f -name '*.lpsync' 2>/dev/null | sort; }
 # The records written since the list in $1.
 written_since() { records | comm -13 "$1" -; }
-title() { LIVEPRESENTER_HOME="$1" "$cli" song show harbour-lights 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["title"])' 2>/dev/null; }
+title() { LIVEPRESENTER_HOME="$1" "$cli" song show "${2:-harbour-lights}" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["title"])' 2>/dev/null; }
 mode() { stat -f %Lp "$1" 2>/dev/null || echo none; }
 # conflicts <home>: how many conflicts sync status lists, then the newest's kind, title, kept and dropped.
 conflicts() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["conflicts"]; print(len(c), *([c[0][k] for k in ("kind","title","kept","dropped")] if c else []))'; }
 song_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
+tide_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v.update(id="tide", title=sys.argv[2]); json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/tide-$1.json"; }
 
 pid_a="$(start_engine a "$home_a")" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
 pid_b="$(start_engine b "$home_b")" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
@@ -231,6 +236,71 @@ expect "$home_b" copies-b 0 "$(passed 0 0 0)" "on both engines" sync now
 stop "$pid_a"
 pid_a="$(start_engine a-again "$home_a")" && ok "engine A restarts" || fail "engine A didn't restart; $(tail -c 300 "$evidence/engine-a-again.log")"
 expect "$home_a" restarted 0 "$(passed 0 0 0)" "after a restart a pass writes nothing again" sync now
+
+for n in $(seq 1 200); do
+  [ -e "$song_dir/$device_a-$n.lpsync" ] || { printf squat > "$song_dir/$device_a-$n.lpsync" && echo "$song_dir/$device_a-$n.lpsync"; }
+done > "$files/squatters"
+song_as squat "Harbour Lights (past the squatters)"
+on "$home_a" song update "$files/song-squat.json"
+expect "$home_a" squatted 0 '"pushed":1' "files planted at the names engine A would give its next records don't stop it writing its edit" sync now
+on "$home_b" sync now
+[ "$(title "$home_b")" = "Harbour Lights (past the squatters)" ] && ok "and engine B takes it" || fail "past the squatters engine B has '$(title "$home_b")'"
+
+stuffed="$items/00000000000000000000000000000000"
+mkdir -p "$stuffed"
+python3 -I -c 'import sys; [open(f"{sys.argv[1]}/{n:05d}.lpsync", "w").write("junk") for n in range(10000)]' "$stuffed"
+song_as stuffed "Harbour Lights (through the junk)"
+on "$home_a" song update "$files/song-stuffed.json"
+on "$home_a" sync now
+on "$home_b" sync now
+on "$home_b" sync now
+[ "$(title "$home_b")" = "Harbour Lights (through the junk)" ] && ok "10,000 junk files sorted ahead of every item hold a change back one pass, not for good" || fail "behind the junk engine B has '$(title "$home_b")'"
+expect "$home_b" junk-read 0 "$(passed 0 0 0)" "and junk already read isn't read again" sync now
+
+python3 -I -c '
+import os, sys
+for source, folder in zip(sys.argv[1::2], sys.argv[2::2]):
+    data = open(source, "rb").read()
+    for n in range(11000):
+        open(os.path.join(folder, f"{n:05d}-" + "c" * 220 + ".lpsync"), "wb").write(data)' "$latest" "$song_dir" "$theme_made" "$theme_dir"
+for _ in 1 2 3; do on "$home_b" sync now; done
+expect "$home_b" copies-read 0 "$(passed 0 0 0)" "22,000 long-named copies of real records are each read once" sync now
+size="$(stat -f %z "$home_b/sync-state.json")"
+[ "$size" -lt 1048576 ] && ok "and the sync state stays small ($size bytes)" || fail "after the copies sync-state.json is $size bytes"
+rm -rf "${stuffed:?}"
+find "$song_dir" "$theme_dir" -name '*-cccccccccc*.lpsync' -delete
+while IFS= read -r squatter; do rm -f "${squatter:?}"; done < "$files/squatters"
+
+if [[ "$device_a" > "$device_b" ]]; then high=a home_high="$home_a" home_low="$home_b"; else high=b home_high="$home_b" home_low="$home_a"; fi
+tide_as 1 "Tide"
+tide_as 2 "Tide, rewritten"
+on "$home_high" song add "$files/tide-1.json"
+on "$home_high" sync now
+on "$home_low" sync now
+on "$home_low" song update "$files/tide-2.json"
+on "$home_low" sync now
+if [ "$high" = a ]; then stop "$pid_a"; else stop "$pid_b"; fi
+printf '{"library": damaged' > "$home_high/sync-state.json"
+if [ "$high" = a ]; then pid_a="$(start_engine a-damaged "$home_a")"; else pid_b="$(start_engine b-damaged "$home_b")"; fi
+started=$?
+[ "$started" = 0 ] && [ -f "$home_high/sync-state.json.damaged" ] && ok "an engine whose sync state file is damaged starts, moving the file aside" || fail "with a damaged sync state engine $high started $started; $(tail -c 300 "$evidence/engine-$high-damaged.log")"
+on "$home_high" sync now
+on "$home_low" sync now
+[ "$(title "$home_high" tide)" = "Tide, rewritten" ] && [ "$(title "$home_low" tide)" = "Tide, rewritten" ] \
+  && ok "and its rebuilt state takes the other engine's newer edit rather than writing its old copy over it" || fail "after the rebuild engine $high has '$(title "$home_high" tide)', the other '$(title "$home_low" tide)'"
+
+home_d="$(mktemp -d "${TMPDIR:-/tmp}/records-home-d.XXXXXX")"
+cp -R "$home_b/." "$home_d/"
+rm -f "$home_d/engine.json"
+pid_d="$(start_engine d "$home_d")" && ok "engine D starts from a copy of engine B's home, device id and all" || fail "engine D never started; $(tail -c 300 "$evidence/engine-d.log")"
+tide_as b "Tide from B"
+tide_as d "Tide from D"
+on "$home_b" song update "$files/tide-b.json"
+on "$home_d" song update "$files/tide-d.json"
+for home in "$home_b" "$home_d" "$home_a" "$home_b" "$home_d"; do on "$home" sync now; done
+twins="$(title "$home_a" tide); $(title "$home_b" tide); $(title "$home_d" tide)"
+[[ "$twins" == "Tide from B; Tide from B; Tide from B" || "$twins" == "Tide from D; Tide from D; Tide from D" ]] \
+  && ok "two engines sharing one device id each edit a song, and all three engines settle on one of the edits" || fail "with twin device ids A, B and D have: $twins"
 
 expect "$home_b" leave 0 '{"state":"off"}' "engine B leaves" sync leave
 expect "$home_b" now-after-leave 4 "(sync_off)" "and sync now then says it shares nothing (exit 4)" sync now
