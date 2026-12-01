@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, deleting, keeping the library across a restart, opening a presentation as its pages, and a broken media file stopping the engine"
+usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -32,6 +32,7 @@ export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
+hfs_mount=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
@@ -40,7 +41,7 @@ stop_engine() {
   if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
   engine_pid=""
 }
-cleanup() { stop_engine; rm -rf "${scratch:?}"; }
+cleanup() { stop_engine; [ -n "$hfs_mount" ] && hdiutil detach -quiet -force "$hfs_mount"; rm -rf "${scratch:?}"; }
 trap cleanup EXIT
 
 {
@@ -63,6 +64,11 @@ start_engine() {
   exit 1
 }
 
+# The colour at the middle of a picture's top or bottom quarter as six hex digits.
+band() {
+  local y; [ "$2" = top ] && y='ih/4' || y='ih*3/4'
+  "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$1" -vf "crop=2:2:(iw-2)/2:$y,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p
+}
 # The colour of a picture's centre as six hex digits.
 centre() {
   "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$1" -vf "crop=2:2:(iw-2)/2:(ih-2)/2,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p
@@ -78,6 +84,18 @@ make -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.avi"
 printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n' > "$files/list.m3u8"
 printf 'not a picture\n' > "$files/notes.txt"
 cp "$files/green.mp4" "$files/green-no-extension"
+make -f lavfi -i color=c=0xFF0000:s=64x64:d=1:r=1 -f lavfi -i color=c=0x0000FF:s=16384x4096:d=1:r=1 -map 0 -map 1 -c:v:0 mpeg4 -c:v:1 png "$files/two.mkv"
+make -f lavfi -i "color=c=0xFF0000:s=1280x720:d=1:r=10[a];color=c=0x0000FF:s=640x720:d=1:r=10[b];[a][b]overlay=0:0" -c:v mpeg4 "$files/landscape.mp4"
+make -display_rotation 90 -i "$files/landscape.mp4" -c copy "$files/turned.mp4"
+make -f lavfi -i "color=c=0xFF0000:s=1280x720[a];color=c=0x0000FF:s=640x720[b];[a][b]overlay=0:0" -frames:v 1 "$files/landscape.jpg"
+python3 -I - "$files/landscape.jpg" "$files/turned.jpg" <<'PY' || { note "couldn't add EXIF orientation"; exit 2; }
+import struct, sys
+jpeg = open(sys.argv[1], 'rb').read()
+ifd = b'MM\x00\x2a\x00\x00\x00\x08' + struct.pack('>H', 1) + struct.pack('>HHIHH', 0x0112, 3, 1, 6, 0) + b'\x00\x00\x00\x00'
+app1 = b'\xff\xe1' + struct.pack('>H', len(ifd) + 8) + b'Exif\x00\x00' + ifd
+open(sys.argv[2], 'wb').write(jpeg[:2] + app1 + jpeg[2:])
+PY
+head -c 100000 /dev/urandom > "$files/noise"
 
 start_engine "$home" "$ffmpeg_cache/bin" engine
 
@@ -159,6 +177,34 @@ start_engine "$home" "$ffmpeg_cache/bin" engine-restart
 "$cli" media list > "$evidence/list-restart.json" 2>> "$log"
 [ "$(python3 -I -c 'import json,sys; print(",".join(m["id"] for m in json.load(open(sys.argv[1]))["media"]))' "$evidence/list-restart.json")" = "green,wide" ] \
   && ok "the library is the same after a restart" || fail "after a restart: $(head -c 300 "$evidence/list-restart.json")"
+
+import two.mkv two && [ "$(size "$home/media/two/page-0.png")" = 64x64 ] && near "$(centre "$home/media/two/page-0.png")" ff0000 \
+  && ok "a file with a 16384-wide second stream is kept from its first stream, the one checked" || fail "two streams: $(head -c 300 "$evidence/import-two.err") size $(size "$home/media/two/page-0.png" 2>&1) centre $(centre "$home/media/two/page-0.png" 2>&1)"
+page="$home/media/turned/page-0.png"
+import turned.mp4 turned && [ "$(size "$page")" = 720x1280 ] && near "$(band "$page" top)" ff0000 && near "$(band "$page" bottom)" 0000ff \
+  && ok "a phone video turned a quarter is kept upright as a 720x1280 page" || fail "a turned video: $(head -c 300 "$evidence/import-turned.err") size $(size "$page" 2>&1) top $(band "$page" top 2>&1) bottom $(band "$page" bottom 2>&1)"
+page="$home/media/photo/page-0.png"
+import turned.jpg photo && [ "$(size "$page")" = 720x1280 ] && near "$(band "$page" top)" 0000ff && near "$(band "$page" bottom)" ff0000 \
+  && ok "a photo with an EXIF quarter turn is kept upright as a 720x1280 page" || fail "a turned photo: $(head -c 300 "$evidence/import-photo.err") size $(size "$page" 2>&1) top $(band "$page" top 2>&1) bottom $(band "$page" bottom 2>&1)"
+
+port="$(field "$home/engine.json" port)"; token="$(cat "$home/api-token")"
+for name in '%20' '%C2%A0' '%E3%80%80'; do
+  code="$(post blank --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/blank?name=$name")"
+  [ "$code" = 422 ] && [ ! -e "$home/media/blank" ] && ok "a name of only the space $name is refused: 422" || fail "a blank name $name: $code $(head -c 300 "$evidence/post-blank.json")"
+done
+
+slow=()
+for n in 1 2 3 4; do
+  curl -s -o /dev/null --limit-rate 100 -H "Authorization: Bearer $token" -H 'Content-Type: application/octet-stream' -H 'Transfer-Encoding: chunked' --data-binary @"$files/noise" "http://127.0.0.1:$port/v1/library/media/slow$n?name=Slow" &
+  slow+=($!)
+done
+sleep 1
+code="$(post busy --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/busy?name=Busy")"
+[ "$code" = 503 ] && grep -qF media_busy "$evidence/post-busy.json" && ok "a fifth upload while four crawl in is refused at once: 503 media_busy" || fail "a fifth upload: $code $(head -c 300 "$evidence/post-busy.json")"
+kill "${slow[0]}"; wait "${slow[0]}" 2>/dev/null; sleep 0.5
+code="$(post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast")"
+[ "$code" = 200 ] && [ -f "$home/media/fast/page-0.png" ] && ok "an import goes through while slow uploads are still arriving" || fail "an import beside slow uploads: $code $(head -c 300 "$evidence/post-fast.json")"
+kill "${slow[@]:1}" 2>/dev/null; wait "${slow[@]:1}" 2>/dev/null
 stop_engine
 
 gpl="$scratch/gpl-ffmpeg"
@@ -173,6 +219,17 @@ code=$?
 grep -qF "(media_tools_missing)" "$evidence/gpl.err" && grep -qF -- "--enable-gpl" "$evidence/gpl.err" && [ ! -e "$scratch/gpl-home/media/red" ] \
   && ok "an FFmpeg built with --enable-gpl is refused: media_tools_missing, naming the part" || fail "a GPL FFmpeg: exit $code $(head -c 300 "$evidence/gpl.err")"
 stop_engine
+mixed="$scratch/mixed-ffmpeg"
+mkdir -p "$mixed"
+ln -s "$ffmpeg" "$mixed/ffmpeg"
+printf '#!/bin/sh\ncase "$2" in -L) echo "GNU General Public License";; esac\n' > "$mixed/ffprobe"
+chmod +x "$mixed/ffprobe"
+start_engine "$scratch/mixed-home" "$mixed" engine-mixed
+"$cli" --home "$scratch/mixed-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/mixed.err"
+code=$?
+grep -qF "(media_tools_missing)" "$evidence/mixed.err" && grep -qF "ffprobe isn't licensed under the LGPL" "$evidence/mixed.err" && [ ! -e "$scratch/mixed-home/media/red" ] \
+  && ok "the LGPL ffmpeg beside a GPL ffprobe is refused: media_tools_missing, naming ffprobe" || fail "a GPL ffprobe: exit $code $(head -c 300 "$evidence/mixed.err")"
+stop_engine
 start_engine "$scratch/bare-home" "$scratch/nowhere" engine-bare
 "$cli" --home "$scratch/bare-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/bare.err"
 code=$?
@@ -180,6 +237,19 @@ code=$?
 grep -qF "(media_tools_missing)" "$evidence/bare.err" && [ "$(field "$evidence/bare-list.json" media)" = "[]" ] \
   && ok "with no FFmpeg the engine stays up, lists media, and refuses imports as media_tools_missing" || fail "no FFmpeg: exit $code $(head -c 300 "$evidence/bare.err")"
 stop_engine
+
+hdiutil create -quiet -size 20m -fs HFS+ -volname media-loop "$scratch/hfs.dmg" && mkdir -p "$scratch/hfs" && hdiutil attach -quiet -nobrowse -mountpoint "$scratch/hfs" "$scratch/hfs.dmg" && hfs_mount="$scratch/hfs"
+if [ -n "$hfs_mount" ]; then
+  start_engine "$hfs_mount/home" "$ffmpeg_cache/bin" engine-hfs
+  "$cli" --home "$hfs_mount/home" media import "$files/red.png" --id one > /dev/null 2> "$evidence/hfs.err" \
+    && "$cli" --home "$hfs_mount/home" media import "$files/red.png" --id two > /dev/null 2>> "$evidence/hfs.err" \
+    && "$cli" --home "$hfs_mount/home" media delete one > /dev/null 2>> "$evidence/hfs.err" \
+    && [ "$(python3 -I -c 'import json,sys; print(",".join(m["id"] for m in json.load(open(sys.argv[1]))["media"]))' "$hfs_mount/home/media.json")" = two ] \
+    && ok "on an HFS+ drive, a second import and a delete save the library" || fail "an HFS+ home: $(head -c 300 "$evidence/hfs.err")"
+  stop_engine
+else
+  fail "couldn't make an HFS+ disk image to test on"
+fi
 
 # library <home> <media.json body>: a home holding a media file and a folder for each item.
 library() {
@@ -226,6 +296,8 @@ broken many-pages "{\"media\":[$(item a Secret image 2)]}" "an image with two pa
 broken folder-gone "{\"media\":[$(item a Secret image 1)]}" "an item whose folder is gone" a
 broken climbing "{\"media\":[$(item ../tokens Secret image 1)]}" "an id that climbs out of the media folder"
 broken not-json "Secret {" "a file that isn't JSON"
+broken pages-max "{\"media\":[$(item a Secret presentation 4294967295)]}" "a presentation claiming four billion pages"
+broken no-size "{\"media\":[{\"id\":\"a\",\"name\":\"Secret\",\"kind\":\"image\",\"pages\":1,\"width\":0,\"height\":0}]}" "an item whose pages have no size"
 
 if [ "$failures" -eq 0 ]; then
   note "media: passed; evidence in ${evidence#"$root"/}"

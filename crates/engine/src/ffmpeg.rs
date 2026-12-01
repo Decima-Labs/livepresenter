@@ -26,7 +26,7 @@ pub const VIDEO_CODECS: [&str; 8] = [
     "mpeg4",
     "mpeg2video",
 ];
-/// Wider or taller than 8K is refused before any decoder allocates for it.
+/// Wider or taller than 8K is refused before any frame is decoded.
 pub const MAX_SIDE: u32 = 8192;
 const MAX_PIXELS: &str = "67108864";
 const PROBE_WITHIN: Duration = Duration::from_secs(20);
@@ -80,32 +80,51 @@ impl Tools {
 
     /// Refuses a build with GPL, LGPL 3 or non-free parts: LivePresenter may ship only LGPL 2.1.
     fn lgpl_only(&self) -> Result<()> {
-        let licence = text(&self.ffmpeg, &["-hide_banner", "-L"])?;
-        let buildconf = text(&self.ffmpeg, &["-hide_banner", "-buildconf"])?;
-        if !licence
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .contains("GNU Lesser General Public License")
-        {
-            bail!(
-                "{} isn't licensed under the LGPL; use LivePresenter's own FFmpeg build",
-                self.ffmpeg.display()
-            );
-        }
-        for part in ["--enable-gpl", "--enable-nonfree", "--enable-version3"] {
-            if buildconf.contains(part) {
-                bail!(
-                    "{} was built with {part}, so LivePresenter can't use it; use LivePresenter's own LGPL build",
-                    self.ffmpeg.display()
-                );
-            }
+        for program in [&self.ffmpeg, &self.ffprobe] {
+            lgpl_program(program)?;
         }
         Ok(())
     }
 
-    /// What `file` holds: its container, the codec of its first video stream and its size.
+    /// What `file` holds: its container, the codec of its first video stream and its size as
+    /// shown, so a phone's portrait video or photo is tall rather than squashed.
     pub fn probe(&self, file: &Path) -> Result<Probe> {
+        let mut probe = self.probe_streams(file)?;
+        if self.quarter_turned(file)? {
+            std::mem::swap(&mut probe.width, &mut probe.height);
+        }
+        Ok(probe)
+    }
+
+    /// Whether the first frame is shown turned a quarter, from the video's display matrix or a
+    /// photo's EXIF orientation, which FFmpeg applies when it decodes.
+    fn quarter_turned(&self, file: &Path) -> Result<bool> {
+        let mut command = quiet(&self.ffprobe);
+        command.args(["-loglevel", "error"]).args(input_options());
+        command.args([
+            "-select_streams",
+            "v:0",
+            "-read_intervals",
+            "%+#1",
+            "-show_entries",
+            "frame_side_data=rotation",
+            "-of",
+            "json",
+        ]);
+        command.arg(file_url(file)?);
+        let json = run(command, PROBE_WITHIN, PROBE_MAX_BYTES)?;
+        let report: FrameReport =
+            serde_json::from_slice(&json).context("ffprobe's report wasn't readable")?;
+        Ok(report
+            .frames
+            .iter()
+            .take(1)
+            .flat_map(|frame| &frame.side_data_list)
+            .filter_map(|side| side.rotation)
+            .any(|degrees| degrees.rem_euclid(180) == 90))
+    }
+
+    fn probe_streams(&self, file: &Path) -> Result<Probe> {
         let mut command = quiet(&self.ffprobe);
         command.args(["-loglevel", "error"]).args(input_options());
         command.args([
@@ -150,7 +169,7 @@ impl Tools {
             .args(input_options())
             .arg("-i")
             .arg(file_url(file)?)
-            .args(["-frames:v", "1", "-vf"])
+            .args(["-map", "0:v:0", "-frames:v", "1", "-vf"])
             .arg(format!("scale={width}:{height}:flags=lanczos,format=rgba"))
             .args(["-f", "rawvideo", "pipe:1"]);
         let size = u64::from(width) * u64::from(height) * 4;
@@ -160,6 +179,32 @@ impl Tools {
         }
         Ok(rgba)
     }
+}
+
+/// Refuses a program with GPL, LGPL 3 or non-free parts: LivePresenter may ship only LGPL 2.1.
+fn lgpl_program(program: &Path) -> Result<()> {
+    let licence = text(program, &["-hide_banner", "-L"])?;
+    let buildconf = text(program, &["-hide_banner", "-buildconf"])?;
+    if !licence
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .contains("GNU Lesser General Public License")
+    {
+        bail!(
+            "{} isn't licensed under the LGPL; use LivePresenter's own FFmpeg build",
+            program.display()
+        );
+    }
+    for part in ["--enable-gpl", "--enable-nonfree", "--enable-version3"] {
+        if buildconf.contains(part) {
+            bail!(
+                "{} was built with {part}, so LivePresenter can't use it; use LivePresenter's own LGPL build",
+                program.display()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn text(program: &Path, args: &[&str]) -> Result<String> {
@@ -185,6 +230,23 @@ struct Stream {
     height: Option<u32>,
     avg_frame_rate: Option<String>,
     nb_frames: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FrameReport {
+    #[serde(default)]
+    frames: Vec<Frame>,
+}
+
+#[derive(Deserialize)]
+struct Frame {
+    #[serde(default)]
+    side_data_list: Vec<SideData>,
+}
+
+#[derive(Deserialize)]
+struct SideData {
+    rotation: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]

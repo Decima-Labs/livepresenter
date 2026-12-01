@@ -305,6 +305,7 @@ impl TryFrom<String> for Label {
         let one_line = !label.contains(['\n', '\t']);
         if (1..=LABEL_MAX_CHARS).contains(&count)
             && one_line
+            && !label.trim().is_empty()
             && SlideText::try_from(label.clone()).is_ok()
         {
             Ok(Self(label))
@@ -408,6 +409,8 @@ pub struct MediaSummary {
 pub const MEDIA_FILE_MAX_BYTES: u64 = 4 << 30;
 /// The most items the media library holds.
 pub const MEDIA_ITEMS_MAX: usize = 1000;
+/// The most pages one media item, such as a presentation, holds.
+pub const MEDIA_PAGES_MAX: u32 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

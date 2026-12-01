@@ -923,7 +923,8 @@
           "bible_file_rejected",
           "bible_exists",
           "bible_library_full",
-          "bible_store_failed"
+          "bible_store_failed",
+          "media_busy"
         ],
         "type": "string"
       },
