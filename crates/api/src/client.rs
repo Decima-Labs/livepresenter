@@ -8,16 +8,17 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::bible::{BibleImport, BibleImported};
-use crate::library::MessageId;
 use crate::library::{
     BibleId, BibleList, BibleSummary, Cue, Label, MediaId, MediaList, MediaSummary, Playlist,
     PlaylistId, PlaylistList, SlideList, SongId, SongList,
 };
+use crate::library::{MessageId, TimerId};
 use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistMove};
 use crate::propresenter::ProImport;
 use crate::songs::Song;
 use crate::songselect::SongImport;
+use crate::timers::{Timer, TimerList};
 use crate::{
     AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
     ProblemCode, State, TokenList, home, routes,
@@ -277,6 +278,28 @@ impl Client {
 
     pub fn message_delete(&self, id: &MessageId) -> Result<Message, ClientError> {
         self.delete_json(&routes::MESSAGE.replace("{id}", &id.to_string()))
+    }
+
+    pub fn timers(&self) -> Result<TimerList, ClientError> {
+        self.get_json(routes::TIMERS)
+    }
+
+    pub fn timer_add(&self, timer: &Timer) -> Result<Timer, ClientError> {
+        self.post_json(routes::TIMERS, timer)
+    }
+
+    pub fn timer_update(&self, timer: &Timer) -> Result<Timer, ClientError> {
+        let path = routes::TIMER.replace("{id}", &timer.id.to_string());
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{path}", self.base)))
+                .send_json(timer)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn timer_delete(&self, id: &TimerId) -> Result<Timer, ClientError> {
+        self.delete_json(&routes::TIMER.replace("{id}", &id.to_string()))
     }
 
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {

@@ -13,6 +13,7 @@ mod server;
 mod shelf;
 mod songs;
 mod themes;
+mod timers;
 mod tokens;
 mod video;
 mod zip;
@@ -87,6 +88,7 @@ fn main() -> Result<()> {
             bibles: bibles::Bibles::open(&home.dir().join(bibles::DIR))?,
             media: media::Media::open(home.dir())?,
             messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
+            timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             engine_file: home.engine_file(),
             decklink: decklink::DeckLink::start(),
             player,

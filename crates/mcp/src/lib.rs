@@ -35,6 +35,7 @@ enum Reading {
     DeckLinkDevices,
     Themes,
     Messages,
+    Timers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,7 @@ impl Tool {
             Reading::DeckLinkDevices,
             Reading::Themes,
             Reading::Messages,
+            Reading::Timers,
         ]
         .into_iter()
         .map(Self::Read)
@@ -71,6 +73,7 @@ impl Tool {
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
             Self::Read(Reading::Themes) => "themes",
             Self::Read(Reading::Messages) => "messages",
+            Self::Read(Reading::Timers) => "timers",
             Self::Command(kind) => kind.operation().id,
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
@@ -96,6 +99,9 @@ impl Tool {
             Self::Read(Reading::AudienceFrame) => read("See the audience screen as a PNG image"),
             Self::Read(Reading::DeckLinkDevices) => read(
                 "List the Blackmagic DeckLink cards and their outputs, or say why none can be used",
+            ),
+            Self::Read(Reading::Timers) => read(
+                "List the stored timers the stage can show: countdowns, count-ups and countdowns to a time of day, each started with live_start_timer",
             ),
             Self::Read(Reading::Messages) => read(
                 "List the stored messages, such as a page for a child's parent, with each blank in braces that live_show_message fills in",
@@ -319,6 +325,7 @@ fn call(
                 Reading::DeckLinkDevices => as_text(client.decklink()),
                 Reading::Themes => as_text(client.themes()),
                 Reading::Messages => as_text(client.messages()),
+                Reading::Timers => as_text(client.timers()),
                 Reading::AudienceFrame => match client.audience_frame() {
                     Ok(png) => json!({ "content": [{
                         "type": "image",

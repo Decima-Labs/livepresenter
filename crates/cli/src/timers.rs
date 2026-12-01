@@ -1,0 +1,96 @@
+use anyhow::{Result, bail};
+use clap::{ArgGroup, Args, Subcommand};
+use livepresenter_api::client::Client;
+use livepresenter_api::library::{Label, TimerId};
+use livepresenter_api::timers::{ClockTime, CountdownSeconds, Timer, TimerKind, TimerRef};
+use livepresenter_api::{Command, LiveCmd};
+
+#[derive(Debug, Subcommand)]
+pub enum TimerAction {
+    /// List the stored timers as JSON
+    List,
+    /// Store a timer, such as `timer add main "Main" --countdown 5:00`
+    Add(TimerArgs),
+    /// Replace a stored timer's name and setting; a started one keeps its old setting until reset
+    Update(TimerArgs),
+    /// Delete a stored timer; a started one stays on the stage until reset
+    Delete { id: String },
+    /// Start a timer, or carry a stopped one on from where it was
+    Start { id: String },
+    /// Hold a countdown or count-up where it is
+    Stop { id: String },
+    /// Stop a timer and put it back to its start; a time-of-day timer is taken away
+    Reset { id: String },
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("kind").required(true)))]
+pub struct TimerArgs {
+    id: String,
+    name: String,
+    /// Count down from this long, as seconds, M:SS or H:MM:SS
+    #[arg(long, value_name = "LENGTH", group = "kind")]
+    countdown: Option<String>,
+    /// Count up from zero
+    #[arg(long, group = "kind")]
+    count_up: bool,
+    /// Count down to this time of day, as HH:MM on a 24-hour clock
+    #[arg(long, value_name = "HH:MM", group = "kind")]
+    at: Option<String>,
+}
+
+pub fn run(action: TimerAction, client: &Client) -> Result<String> {
+    let live = |command: fn(TimerRef) -> LiveCmd, id: String| -> Result<String> {
+        let command = command(TimerRef {
+            timer: TimerId::try_from(id)?,
+        });
+        Ok(serde_json::to_string(
+            &client.send(&Command::Live(command))?,
+        )?)
+    };
+    Ok(match action {
+        TimerAction::List => serde_json::to_string(&client.timers()?)?,
+        TimerAction::Add(args) => serde_json::to_string(&client.timer_add(&timer(args)?)?)?,
+        TimerAction::Update(args) => serde_json::to_string(&client.timer_update(&timer(args)?)?)?,
+        TimerAction::Delete { id } => {
+            serde_json::to_string(&client.timer_delete(&TimerId::try_from(id)?)?)?
+        }
+        TimerAction::Start { id } => live(LiveCmd::StartTimer, id)?,
+        TimerAction::Stop { id } => live(LiveCmd::StopTimer, id)?,
+        TimerAction::Reset { id } => live(LiveCmd::ResetTimer, id)?,
+    })
+}
+
+fn timer(args: TimerArgs) -> Result<Timer> {
+    let kind = match (args.countdown, args.count_up, args.at) {
+        (Some(length), false, None) => TimerKind::Countdown {
+            seconds: CountdownSeconds::try_from(seconds_of(&length)?)?,
+        },
+        (None, true, None) => TimerKind::CountUp {},
+        (None, false, Some(at)) => TimerKind::TimeOfDay {
+            at: ClockTime::try_from(at)?,
+        },
+        _ => bail!("give one of --countdown, --count-up or --at"),
+    };
+    Ok(Timer {
+        id: TimerId::try_from(args.id)?,
+        name: Label::try_from(args.name)?,
+        kind,
+    })
+}
+
+/// Seconds from `90`, `1:30` or `1:01:30`.
+fn seconds_of(length: &str) -> Result<u32> {
+    let parts: Vec<&str> = length.split(':').collect();
+    let mut total = Some(0u32).filter(|_| parts.len() <= 3);
+    for (index, part) in parts.iter().enumerate() {
+        let value = part
+            .parse::<u32>()
+            .ok()
+            .filter(|value| index == 0 || (part.len() == 2 && *value < 60));
+        total = total
+            .zip(value)
+            .and_then(|(total, value)| total.checked_mul(60)?.checked_add(value));
+    }
+    total.ok_or_else(|| anyhow::anyhow!("a countdown is seconds, M:SS or H:MM:SS"))
+}

@@ -1,9 +1,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
+use std::time::Instant;
+
 use anyhow::Result;
-use livepresenter_api::library::Slide;
+use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
+use livepresenter_api::timers::Timer;
 use livepresenter_api::{Live, Playback, State, Theme};
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
@@ -13,6 +16,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
 use crate::render::{Picture, Renderer};
+use crate::timers::{Clocks, Outcome};
 
 #[derive(Debug)]
 pub enum UserEvent {
@@ -28,12 +32,21 @@ pub enum UserEvent {
     Playback(bool, Rewind, oneshot::Sender<State>),
     /// Puts a message over what is live, or takes it down.
     Message(Option<ShownMessage>, Ticket, oneshot::Sender<State>),
+    /// Starts, stops or resets a timer on the stage.
+    Timer(TimerOp, Ticket, oneshot::Sender<(Outcome, State)>),
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64),
     VideoEnded(u64),
     Frame(oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
     Fail(anyhow::Error),
+}
+
+#[derive(Debug)]
+pub enum TimerOp {
+    Start(Timer),
+    Stop(TimerId),
+    Reset(TimerId),
 }
 
 /// Whether playback goes back to the start of the video, showing its first frame when it could
@@ -73,6 +86,7 @@ pub struct App {
     audience_window: bool,
     screen: Option<Screen>,
     state: State,
+    clocks: Clocks,
     failure: Option<anyhow::Error>,
     video: Arc<AtomicU64>,
 }
@@ -90,6 +104,7 @@ impl App {
             audience_window,
             screen: None,
             state: State::default(),
+            clocks: Clocks::default(),
             failure: None,
             video,
         }
@@ -142,6 +157,16 @@ impl App {
         if let Some(screen) = &mut self.screen {
             screen.renderer.show_picture(picture);
             screen.redraw();
+        }
+    }
+
+    /// The state with each started timer read now.
+    fn snapshot(&self) -> State {
+        State {
+            timers: self
+                .clocks
+                .readings(Instant::now(), &jiff::ZonedDateTime::now()),
+            ..self.state.clone()
         }
     }
 
@@ -201,7 +226,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Show(live, look, picture, ticket, reply) => {
                 if ticket.take() {
                     self.apply(live, look.as_ref(), picture.as_ref());
-                    let _ = reply.send(self.state.clone());
+                    let _ = reply.send(self.snapshot());
                 } else {
                     tracing::warn!("skipped a command its caller had already given up on");
                 }
@@ -209,11 +234,25 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Message(shown, ticket, reply) => {
                 if ticket.take() {
                     self.set_message(shown);
-                    let _ = reply.send(self.state.clone());
+                    let _ = reply.send(self.snapshot());
+                }
+            }
+            UserEvent::Timer(op, ticket, reply) => {
+                if ticket.take() {
+                    let now = Instant::now();
+                    let outcome = match op {
+                        TimerOp::Start(timer) => {
+                            self.clocks.start(timer, now);
+                            Outcome::Done
+                        }
+                        TimerOp::Stop(id) => self.clocks.stop(&id, now),
+                        TimerOp::Reset(id) => self.clocks.reset(&id),
+                    };
+                    let _ = reply.send((outcome, self.snapshot()));
                 }
             }
             UserEvent::State(reply) => {
-                let _ = reply.send(self.state.clone());
+                let _ = reply.send(self.snapshot());
             }
             UserEvent::Playback(playing, rewind, reply) => {
                 if let Some(video) = &mut self.state.video {
@@ -225,7 +264,7 @@ impl ApplicationHandler<UserEvent> for App {
                         }
                     }
                 }
-                let _ = reply.send(self.state.clone());
+                let _ = reply.send(self.snapshot());
             }
             UserEvent::VideoFrame(session, picture, position_ms) => {
                 if self.on_screen(session) {

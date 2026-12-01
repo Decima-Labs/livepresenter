@@ -6,6 +6,7 @@ use crate::SlideText;
 use crate::library::Cue;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::theme::ThemeId;
+use crate::timers::TimerRef;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -61,6 +62,9 @@ pub enum LiveCmd {
     Stop(Stop),
     ShowMessage(ShowMessage),
     ClearMessage(ClearMessage),
+    StartTimer(TimerRef),
+    StopTimer(TimerRef),
+    ResetTimer(TimerRef),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -198,6 +202,27 @@ impl Kind {
                 cli: "message clear",
                 summary: "Take the message off the audience screens, leaving what is live under it",
             },
+            Self::Live(LiveKind::StartTimer) => Operation {
+                id: "live_start_timer",
+                path: "/v1/live/start-timer",
+                scope: Scope::LiveControl,
+                cli: "timer start",
+                summary: "Start a stored timer on the stage, or carry a stopped one on from where it was",
+            },
+            Self::Live(LiveKind::StopTimer) => Operation {
+                id: "live_stop_timer",
+                path: "/v1/live/stop-timer",
+                scope: Scope::LiveControl,
+                cli: "timer stop",
+                summary: "Hold a countdown or count-up where it is; a time-of-day timer can't be held",
+            },
+            Self::Live(LiveKind::ResetTimer) => Operation {
+                id: "live_reset_timer",
+                path: "/v1/live/reset-timer",
+                scope: Scope::LiveControl,
+                cli: "timer reset",
+                summary: "Stop a timer and put it back to its start; a time-of-day timer is taken off the stage",
+            },
         }
     }
 
@@ -217,6 +242,9 @@ impl Kind {
                 LiveKind::Stop => LiveCmd::Stop(serde_json::from_str(body)?),
                 LiveKind::ShowMessage => LiveCmd::ShowMessage(serde_json::from_str(body)?),
                 LiveKind::ClearMessage => LiveCmd::ClearMessage(serde_json::from_str(body)?),
+                LiveKind::StartTimer => LiveCmd::StartTimer(serde_json::from_str(body)?),
+                LiveKind::StopTimer => LiveCmd::StopTimer(serde_json::from_str(body)?),
+                LiveKind::ResetTimer => LiveCmd::ResetTimer(serde_json::from_str(body)?),
             }),
         })
     }
@@ -232,6 +260,9 @@ impl Kind {
             Self::Live(LiveKind::Stop) => generator.subschema_for::<Stop>(),
             Self::Live(LiveKind::ShowMessage) => generator.subschema_for::<ShowMessage>(),
             Self::Live(LiveKind::ClearMessage) => generator.subschema_for::<ClearMessage>(),
+            Self::Live(LiveKind::StartTimer | LiveKind::StopTimer | LiveKind::ResetTimer) => {
+                generator.subschema_for::<TimerRef>()
+            }
         }
     }
 }

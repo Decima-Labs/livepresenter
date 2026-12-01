@@ -70,3 +70,6 @@
 ^crates/(engine|api|cli)/	media-pptx.sh
 ^Cargo\.(toml|lock)$	media-pptx.sh
 ^scripts/(verify/(media-pptx\.sh|make_pptx\.py)|lgpl-ffmpeg\.sh)$	media-pptx.sh
+^crates/(engine|api|cli|mcp)/	timers.sh
+^Cargo\.(toml|lock)$	timers.sh
+^scripts/verify/timers\.sh$	timers.sh
