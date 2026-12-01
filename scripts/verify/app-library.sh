@@ -56,7 +56,7 @@ want='["1Lanterns on the harbour wall", "2Tide is turning, hear the call", "3Bri
 [ "$(ui song title)" = "Harbour Lights" ] && [ "$(ui song slides)" = "$want" ] \
   && ok "picking the song opens its five slides in arrangement order" || fail "the song's slides: $(ui song title) $(ui song slides)"
 
-ask song-live 'd.$$("#cueSlides .card")[2].click();await d.until(s=>s.live===2&&s.onair==="LIVE",5000)'
+ask song-live 'd.$$("#cueSlides .card")[2].click();await d.until(s=>s.live===2&&s.onair==="LIVE"&&s.nextUp!=="",5000)'
 "$cli" live status > "$evidence/after-song.json" 2>> "$log"
 [ "$(field "$evidence/after-song.json" live type)" = cue ] && [ "$(field "$evidence/after-song.json" live cue)" = '{"kind": "song", "song": "harbour-lights"}' ] && [ "$(field "$evidence/after-song.json" live index)" = 2 ] \
   && ok "clicking the third slide sent live cue: the engine shows Harbour Lights slide 3" \
