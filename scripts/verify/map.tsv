@@ -37,6 +37,9 @@
 ^crates/(app|api|engine|cli)/	app-library.sh
 ^Cargo\.(toml|lock)$	app-library.sh
 ^scripts/(verify/(app-library\.sh|app_drive\.sh|make_bible\.py|windows\.swift)|lgpl-ffmpeg\.sh)$	app-library.sh
+^crates/(app|api|engine|cli)/	app-controls.sh
+^Cargo\.(toml|lock)$	app-controls.sh
+^scripts/verify/(app-controls\.sh|app_drive\.sh|windows\.swift)$	app-controls.sh
 ^crates/(engine|api|cli|mcp)/	playlists.sh
 ^Cargo\.(toml|lock)$	playlists.sh
 ^scripts/verify/playlists\.sh$	playlists.sh
