@@ -19,11 +19,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
-use crate::tokens::{digest_bytes, read_if_present};
+use crate::render::Picture;
+use crate::tokens::{digest_bytes, read_if_present, read_own_file};
 
 /// A page is never stored larger than the canvas's largest output, 4K UHD.
 pub const PAGE_MAX_WIDTH: u32 = 3840;
 pub const PAGE_MAX_HEIGHT: u32 = 2160;
+/// A page's PNG is never larger than its pixels stored with no compression at all.
+const PAGE_FILE_MAX_BYTES: u64 = 40 * 1024 * 1024;
 const SOURCE: &str = "source";
 const STAGING_PREFIX: &str = ".import-";
 
@@ -153,6 +156,27 @@ impl Media {
                 })
                 .collect(),
         })
+    }
+
+    /// Reads and decodes one page the engine wrote, refusing one whose size or format isn't
+    /// what the media file says, so a changed file can't make the engine allocate more.
+    pub fn page(&self, id: &MediaId, page: u32) -> Result<Picture> {
+        let (width, height) = {
+            let store = self.lock();
+            let item = store
+                .items
+                .get(id)
+                .with_context(|| format!("{id} isn't in the media library"))?;
+            if page >= item.pages {
+                bail!("{id} has {} pages", item.pages);
+            }
+            (item.width, item.height)
+        };
+        let path = self.folder(id).join(page_file(page));
+        let bytes = read_own_file(&path, PAGE_FILE_MAX_BYTES)?
+            .with_context(|| format!("{} is missing", path.display()))?;
+        decode_page(&bytes, width, height)
+            .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
     }
 
     /// Refuses an import that can't be kept, before its file is sent.
@@ -367,6 +391,32 @@ fn summary(item: &Item) -> MediaSummary {
         name: item.name.clone(),
         kind: item.kind,
     }
+}
+
+fn decode_page(bytes: &[u8], width: u32, height: u32) -> Result<Picture> {
+    let size = usize::try_from(u64::from(width) * u64::from(height) * 4)?;
+    let limits = png::Limits {
+        bytes: size + 1024 * 1024,
+    };
+    let mut decoder = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), limits);
+    decoder.set_transformations(png::Transformations::IDENTITY);
+    let mut reader = decoder.read_info()?;
+    let info = reader.info();
+    if (info.width, info.height) != (width, height)
+        || info.color_type != png::ColorType::Rgba
+        || info.bit_depth != png::BitDepth::Eight
+        || info.interlaced
+        || info.animation_control.is_some()
+    {
+        bail!("it isn't a {width} by {height} RGBA picture");
+    }
+    let mut rgba = vec![0; size];
+    reader.next_frame(&mut rgba)?;
+    Ok(Picture {
+        width,
+        height,
+        rgba,
+    })
 }
 
 fn page_file(page: u32) -> String {

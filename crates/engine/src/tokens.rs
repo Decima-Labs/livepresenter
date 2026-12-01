@@ -221,6 +221,11 @@ pub(crate) const STORE_MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Reads one of the engine's own files: never through a symlink, never a FIFO or device that
 /// could block the engine, and never more than it could have written.
 pub(crate) fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
+    read_own_file(path, STORE_MAX_BYTES)
+}
+
+/// As `read_if_present`, for a file the engine writes larger than its settings files.
+pub(crate) fn read_own_file(path: &Path, most: u64) -> Result<Option<Vec<u8>>> {
     use std::io::Read;
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -250,14 +255,14 @@ pub(crate) fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
         );
     }
     let mut bytes = Vec::new();
-    file.take(STORE_MAX_BYTES + 1)
+    file.take(most + 1)
         .read_to_end(&mut bytes)
         .with_context(|| format!("reading {}", path.display()))?;
-    if bytes.len() as u64 > STORE_MAX_BYTES {
+    if bytes.len() as u64 > most {
         bail!(
             "{} is over {} MiB, far more than the engine writes",
             path.display(),
-            STORE_MAX_BYTES / 1024 / 1024
+            most / 1024 / 1024
         );
     }
     Ok(Some(bytes))

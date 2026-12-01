@@ -39,6 +39,23 @@ pub struct Renderer {
     text_color: Rgb,
     position: Position,
     margin: f32,
+    pages: PageDrawing,
+    page: Option<wgpu::BindGroup>,
+}
+
+/// A still picture to show full screen, as RGBA with 8 bits a channel.
+#[derive(Debug)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+struct PageDrawing {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    place: wgpu::Buffer,
 }
 
 struct WindowTarget {
@@ -121,6 +138,7 @@ impl Renderer {
         let glyphs =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let words = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        let pages = PageDrawing::new(&device, format);
         Ok(Self {
             device,
             queue,
@@ -136,11 +154,15 @@ impl Renderer {
             text_color: BLANK,
             position: Position::Middle,
             margin: 0.0,
+            pages,
+            page: None,
         })
     }
 
-    /// Lays out what is live in its theme. With nothing live, or no theme, the screen is black.
-    pub fn set_live(&mut self, live: &Live, look: Option<&Theme>) {
+    /// Lays out what is live in its theme, or `picture` fitted to the screen on black. With
+    /// nothing live, or no theme, the screen is black.
+    pub fn set_live(&mut self, live: &Live, look: Option<&Theme>, picture: Option<&Picture>) {
+        self.page = picture.map(|picture| self.pages.upload(&self.device, &self.queue, picture));
         let text = match live {
             Live::Text { text, .. }
             | Live::Cue {
@@ -358,6 +380,11 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
+            if let Some(page) = &self.page {
+                pass.set_pipeline(&self.pages.pipeline);
+                pass.set_bind_group(0, page, &[]);
+                pass.draw(0..4, 0..1);
+            }
             self.glyphs
                 .render(&self.atlas, &self.viewport, &mut pass)
                 .context("drawing the slide text")?;
@@ -366,6 +393,165 @@ impl Renderer {
         self.atlas.trim();
         Ok(())
     }
+}
+
+impl PageDrawing {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("page shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("page.wgsl").into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("page layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(PLACE_BYTES),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("page pipeline layout"),
+            bind_group_layouts: &[Some(&layout)],
+            ..Default::default()
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("page pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::default(),
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            cache: None,
+            multiview_mask: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("page sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let place = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("page place"),
+            size: PLACE_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            pipeline,
+            layout,
+            sampler,
+            place,
+        }
+    }
+
+    fn upload(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        picture: &Picture,
+    ) -> wgpu::BindGroup {
+        let size = wgpu::Extent3d {
+            width: picture.width,
+            height: picture.height,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("page"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            &picture.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(picture.width * 4),
+                rows_per_image: Some(picture.height),
+            },
+            size,
+        );
+        let place: Vec<u8> = fitted(picture.width, picture.height)
+            .iter()
+            .flat_map(|edge| edge.to_ne_bytes())
+            .collect();
+        queue.write_buffer(&self.place, 0, &place);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("page"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.place.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
+}
+
+const PLACE_BYTES: u64 = 16;
+
+/// The left, top, right and bottom edges, in clip space, of a picture as large as the canvas
+/// holds it with its shape kept.
+fn fitted(width: u32, height: u32) -> [f32; 4] {
+    let scale = (canvas_width() / f32_from(width)).min(canvas_height() / f32_from(height));
+    let across = f32_from(width) * scale / canvas_width();
+    let down = f32_from(height) * scale / canvas_height();
+    [-across, down, across, -down]
 }
 
 /// The system's fonts stay loaded so words in a script the bundled fonts lack still show.
