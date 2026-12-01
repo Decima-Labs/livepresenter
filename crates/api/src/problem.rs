@@ -240,9 +240,7 @@ impl ProblemCode {
             Self::MacroStopped => "The macro stopped part way; the commands before it stay done",
             Self::LayoutNotFound => "No layout has that id",
             Self::LayoutExists => "A layout already has that id; nothing was changed",
-            Self::LayoutLibraryFull => {
-                "There are as many layouts as there can be; delete one first"
-            }
+            Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
             Self::DecklinkChoiceRefused => {
                 "No DeckLink output offers that connection, mode and format; nothing was changed"
