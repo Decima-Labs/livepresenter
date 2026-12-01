@@ -36,5 +36,10 @@ pub fn drive_report(line: String) -> Result<(), String> {
         .append(true)
         .open(path)
         .map_err(|error| error.to_string())?;
-    writeln!(file, "{}", line.replace('\n', " ")).map_err(|error| error.to_string())
+    writeln!(
+        file,
+        "{}",
+        line.replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ")
+    )
+    .map_err(|error| error.to_string())
 }

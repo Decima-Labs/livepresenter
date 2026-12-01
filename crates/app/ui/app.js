@@ -3,6 +3,7 @@
 const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
 const $ = (selector) => document.querySelector(selector);
 const POLL_MS = 1000;
+const THEMES_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
 const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" };
 const CANVAS_PX_PER_CQW = 19.2;
@@ -13,6 +14,12 @@ const app = {
   themeId: null,
   live: null,
   sending: false,
+  polling: false,
+  themesLoading: false,
+  themesFault: null,
+  pollsSinceThemes: 0,
+  // Bumped by every send, so a poll that started before it can't overwrite its answer.
+  epoch: 0,
 };
 
 function el(tag, props = {}, ...children) {
@@ -73,6 +80,7 @@ function renderLink() {
     up: ["", "Connected", "Engine: connected"],
     down: ["off", "Engine not running", "Engine: not running. Start it with livepresenterd"],
     refused: ["fail", "Engine refused this app", "Engine: refused the token"],
+    badToken: ["fail", "Token isn't valid", "Engine: LIVEPRESENTER_TOKEN isn't a valid token"],
     lost: ["fail", "Can't reach the engine", "Engine: not answering"],
   };
   const [dot, chip, foot] = states[app.link];
@@ -94,6 +102,7 @@ function renderThemes() {
     return button;
   }));
   $("#themesEmpty").hidden = app.themes.length > 0;
+  $("#themesWhy").textContent = app.themesFault ? faultText(app.themesFault) : "They appear once the engine answers.";
 }
 
 function renderLive() {
@@ -126,6 +135,7 @@ function showError(message) {
 function linkFrom(fault) {
   switch (fault?.kind) {
     case "not_running": case "no_home": return "down";
+    case "bad_token": return "badToken";
     case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "up";
     default: return "lost";
   }
@@ -136,34 +146,60 @@ function faultText(fault) {
   return fault?.detail ?? "The engine couldn't be reached.";
 }
 
+// Themes are their own request, so a token without library:read still runs the screens.
 async function loadThemes() {
-  const list = await invoke("themes");
-  app.themes = list.themes;
-  if (!themeById(app.themeId)) app.themeId = app.themes[0]?.id ?? null;
+  if (app.themesLoading) return;
+  app.themesLoading = true;
+  app.pollsSinceThemes = 0;
+  try {
+    app.themes = (await invoke("themes")).themes;
+    app.themesFault = null;
+    if (!themeById(app.themeId)) app.themeId = app.themes[0]?.id ?? null;
+  } catch (fault) {
+    app.themesFault = fault;
+  } finally {
+    app.themesLoading = false;
+  }
   renderThemes();
+  renderLive();
+}
+
+function themesStale(was) {
+  const shown = describeLive(app.live);
+  return was !== "up" || app.pollsSinceThemes >= THEMES_EVERY_POLLS || (shown?.theme && !themeById(shown.theme));
 }
 
 async function poll() {
+  if (app.polling) return;
+  app.polling = true;
+  const epoch = app.epoch;
+  const was = app.link;
   try {
     const state = await invoke("live");
-    const was = app.link;
+    if (epoch !== app.epoch) return;
     app.link = "up";
     app.live = state.live;
-    if (was !== "up") await loadThemes();
   } catch (fault) {
+    if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
     app.live = null;
+  } finally {
+    app.polling = false;
   }
+  app.pollsSinceThemes += 1;
   renderLink();
   renderLive();
+  if (app.link === "up" && themesStale(was)) loadThemes();
 }
 
 async function send(command) {
   app.sending = true;
+  app.epoch += 1;
   renderButtons();
   showError(null);
   try {
     const state = await invoke("send", { command });
+    app.epoch += 1;
     app.live = state.live;
   } catch (fault) {
     showError(faultText(fault));
