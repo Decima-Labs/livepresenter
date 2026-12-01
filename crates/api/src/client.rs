@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 use crate::bible::{BibleImport, BibleImported};
 use crate::library::MessageId;
 use crate::library::{
-    BibleList, Cue, Label, MediaId, MediaList, MediaSummary, Playlist, PlaylistId, PlaylistList,
-    SlideList, SongId, SongList,
+    BibleId, BibleList, BibleSummary, Cue, Label, MediaId, MediaList, MediaSummary, Playlist,
+    PlaylistId, PlaylistList, SlideList, SongId, SongList,
 };
 use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistMove};
@@ -327,6 +327,10 @@ impl Client {
 
     pub fn bibles(&self) -> Result<BibleList, ClientError> {
         self.get_json(routes::BIBLES)
+    }
+
+    pub fn bible_delete(&self, id: &BibleId) -> Result<BibleSummary, ClientError> {
+        self.delete_json(&routes::BIBLE.replace("{id}", &id.to_string()))
     }
 
     pub fn bible_import(

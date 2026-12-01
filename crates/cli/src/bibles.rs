@@ -25,6 +25,8 @@ pub enum BibleAction {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+    /// Delete a translation
+    Delete { id: String },
 }
 
 pub fn run(action: BibleAction, client: &Client) -> Result<String> {
@@ -42,6 +44,9 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 license: Label::try_from(license)?,
             };
             serde_json::to_string(&client.bible_import(&about, &read_files(&files)?)?)?
+        }
+        BibleAction::Delete { id } => {
+            serde_json::to_string(&client.bible_delete(&BibleId::try_from(id)?)?)?
         }
     })
 }

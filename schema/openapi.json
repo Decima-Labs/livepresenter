@@ -2065,6 +2065,46 @@
         "x-scope": "library:write"
       }
     },
+    "/v1/library/bibles/{id}": {
+      "delete": {
+        "operationId": "bible_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BibleId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BibleSummary"
+                }
+              }
+            },
+            "description": "The translation that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a translation",
+        "x-cli": "bible delete",
+        "x-scope": "library:write"
+      }
+    },
     "/v1/library/imports/propresenter": {
       "post": {
         "operationId": "song_import_pro",

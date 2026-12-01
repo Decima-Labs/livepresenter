@@ -41,6 +41,17 @@ def box(x, y, w, h, colour):
     )
 
 
+def words(text, size=8000):
+    """A shape with no fill holding one centred, bold, green run, centred top to bottom."""
+    return (
+        '<p:sp><p:nvSpPr><p:cNvPr id="4" name="words"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+        f"<p:spPr>{xfrm(200, 200, 1500, 300)}</p:spPr>"
+        '<p:txBody><a:bodyPr anchor="ctr"/><a:p><a:pPr algn="ctr"/>'
+        f'<a:r><a:rPr sz="{size}" b="1"><a:solidFill><a:srgbClr val="00A000"/></a:solidFill></a:rPr>'
+        f"<a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>"
+    )
+
+
 def good():
     blue = '<p:bg><p:bgPr><a:solidFill><a:srgbClr val="1E3A8A"/></a:solidFill></p:bgPr></p:bg>'
     title = '<p:ph type="title"/>'
@@ -65,13 +76,14 @@ def good():
         "_rels/.rels": rels(("r1", "officeDocument", "ppt/presentation.xml", "")),
         "ppt/presentation.xml": (
             f'<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
-            '<p:sldIdLst><p:sldId id="256" r:id="s1"/><p:sldId id="257" r:id="s2"/><p:sldId id="258" r:id="s3"/></p:sldIdLst>'
+            '<p:sldIdLst><p:sldId id="256" r:id="s1"/><p:sldId id="257" r:id="s2"/><p:sldId id="258" r:id="s3"/><p:sldId id="259" r:id="s4"/></p:sldIdLst>'
             '<p:sldSz cx="12192000" cy="6858000"/></p:presentation>'
         ),
         "ppt/_rels/presentation.xml.rels": rels(
             ("s1", "slide", "slides/slide1.xml", ""),
             ("s2", "slide", "slides/slide2.xml", ""),
             ("s3", "slide", "/ppt/slides/slide3.xml", ""),
+            ("s4", "slide", "slides/slide4.xml", ""),
         ),
         "ppt/slides/slide1.xml": slide("", blue),
         "ppt/slides/_rels/slide1.xml.rels": rels(
@@ -81,6 +93,7 @@ def good():
         "ppt/slides/_rels/slide2.xml.rels": rels(layout_rel),
         "ppt/slides/slide3.xml": slide(placed),
         "ppt/slides/_rels/slide3.xml.rels": rels(layout_rel),
+        "ppt/slides/slide4.xml": slide(words("LIVE WORDS")),
         "ppt/slideLayouts/slideLayout1.xml": layout,
         "ppt/slideLayouts/_rels/slideLayout1.xml.rels": rels(
             ("rM", "slideMaster", "../slideMasters/slideMaster1.xml", "")
@@ -177,6 +190,9 @@ def main():
             f'<?xml version="1.0"?><!DOCTYPE p:sld [{laughs}]>'
             + parts["ppt/slides/slide1.xml"].split("?>", 1)[1].replace("<p:spTree>", "<p:spTree>&l9;")
         )
+        write(parts, out)
+    elif kind == "wordy":
+        parts["ppt/slides/slide4.xml"] = slide(words("W " * 15_000, 100))
         write(parts, out)
     elif kind == "not-a-deck":
         parts["_rels/.rels"] = rels(("r1", "officeDocument", "word/document.xml", ""))

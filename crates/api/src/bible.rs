@@ -73,4 +73,15 @@ pub(crate) fn add_paths(
             }),
         );
     }
+    paths.insert(
+        routes::BIBLE.into(),
+        json!({ "delete": {
+            "operationId": "bible_delete",
+            "summary": "Delete a translation",
+            "x-scope": "library:write",
+            "x-cli": "bible delete",
+            "parameters": [{ "name": "id", "in": "path", "required": true, "schema": generator.subschema_for::<BibleId>().to_value() }],
+            "responses": ok("The translation that was deleted", generator.subschema_for::<BibleSummary>().to_value()),
+        }}),
+    );
 }
