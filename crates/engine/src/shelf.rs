@@ -133,6 +133,41 @@ impl<T: Shelved> Shelf<T> {
         Ok(deleted)
     }
 
+    /// Puts in or takes out what another engine synced, only if the item is still as this engine
+    /// last synced it (`expected`), so an edit made here meanwhile is never lost.
+    pub fn replace_synced(
+        &self,
+        id: &str,
+        expected: Option<&str>,
+        new: Option<T>,
+    ) -> Result<(), StoreError> {
+        let mut store = self.lock();
+        let held = store
+            .items
+            .values()
+            .find(|item| item.id().to_string() == id);
+        if held.map(digest_of).as_deref() != expected {
+            return Err(StoreError::Exists(format!("{id} changed here meanwhile")));
+        }
+        let mut items = store.items.clone();
+        if let Some(gone) = held.map(Shelved::id) {
+            items.remove(&gone);
+        }
+        if let Some(item) = new {
+            if item.id().to_string() != id {
+                return Err(StoreError::Invalid(format!("it names another {}", T::NOUN)));
+            }
+            if let Some(fault) = item.fault() {
+                return Err(StoreError::Invalid(fault));
+            }
+            if items.len() >= T::MAX {
+                return Err(full::<T>());
+            }
+            items.insert(item.id(), item);
+        }
+        self.save(&mut store, items)
+    }
+
     fn put(&self, store: &mut Store<T>, item: T) -> Result<T, StoreError> {
         if let Some(fault) = item.fault() {
             return Err(StoreError::Invalid(fault));
@@ -160,6 +195,12 @@ impl<T: Shelved> Shelf<T> {
     fn lock(&self) -> MutexGuard<'_, Store<T>> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The same on every engine for the same item, so sync can tell whether it changed.
+pub fn digest_of<T: Serialize>(item: &T) -> String {
+    let value = serde_json::to_value(item).unwrap_or_default();
+    digest_bytes(value.to_string().as_bytes())
 }
 
 fn unknown<T: Shelved>(id: &T::Id) -> StoreError {
