@@ -30,15 +30,28 @@ if ! "$dry_run"; then
   grep -q "^[^ ]* $sha green$" evidence/main-run/history.log 2>/dev/null || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
 fi
 
+keychain="${LIVEPRESENTER_SIGN_KEYCHAIN:-$HOME/Library/Keychains/livepresenter-signing.keychain-db}"
+[ -f "$keychain" ] || fail "no keychain at $keychain; set LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds the Developer ID Application certificate"
+password_file="${LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE:-$HOME/.config/livepresenter-signing/keychain-password}"
+if [ -f "$password_file" ]; then
+  [ "$(stat -f %Lp "$password_file")" = 600 ] || fail "$password_file must be readable by you alone: chmod 600 it"
+  security unlock-keychain -p "$(cat "$password_file")" "$keychain" || fail "couldn't unlock $keychain with the password in $password_file"
+fi
 identity="${LIVEPRESENTER_SIGN_IDENTITY:-}"
 if [ -z "$identity" ]; then
-  identity="$(security find-identity -v -p codesigning | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "(Developer ID Application: [^"]+)"$/\1/p' | sort -u)"
-  [ "$(grep -c . <<<"$identity")" = 1 ] || fail "found $(grep -c . <<<"$identity") Developer ID Application identities; set LIVEPRESENTER_SIGN_IDENTITY to the one to sign with"
+  identity="$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "(Developer ID Application: [^"]+)"$/\1/p' | sort -u)"
+  [ "$(grep -c . <<<"$identity")" = 1 ] || fail "found $(grep -c . <<<"$identity") Developer ID Application identities; set LIVEPRESENTER_SIGN_IDENTITY to the one to sign with, or LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds it; searched $keychain"
 fi
+notary_needs="set ASC_KEY_PATH (an App Store Connect API key .p8), ASC_KEY_ID and ASC_ISSUER_ID, or NOTARY_PROFILE (a profile saved with xcrun notarytool store-credentials)"
 if [ -n "${ASC_KEY_PATH:-}" ]; then
   notary=(--key "$ASC_KEY_PATH" --key-id "${ASC_KEY_ID:?set ASC_KEY_ID with ASC_KEY_PATH}" --issuer "${ASC_ISSUER_ID:?set ASC_ISSUER_ID with ASC_KEY_PATH}")
+elif [ -n "${NOTARY_PROFILE:-}" ]; then
+  notary=(--keychain-profile "$NOTARY_PROFILE")
+elif "$dry_run"; then
+  notary=()
+  step "no notarization credentials, so this dry run signs but doesn't notarize; to notarize, $notary_needs"
 else
-  notary=(--keychain-profile "${NOTARY_PROFILE:?set NOTARY_PROFILE to a notarytool keychain profile (xcrun notarytool store-credentials), or ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID}")
+  fail "a release must be notarized: $notary_needs"
 fi
 
 out="$root/dist/$version"
@@ -118,13 +131,14 @@ done
 step "signing with $identity"
 for binary in "$app/Contents/MacOS/"*; do
   [ "$(basename "$binary")" = livepresenter-app ] && continue
-  codesign --force --sign "$identity" --options runtime --timestamp "$binary"
+  codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$binary"
 done
-codesign --force --sign "$identity" --options runtime --timestamp "$app"
+codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$app"
 codesign --verify --deep --strict "$app"
 
 notarize() {
   local target="$1" submission="$1" result="$work/notary-$(basename "$1").json"
+  [ "${#notary[@]}" -gt 0 ] || return 0
   if [ -d "$target" ]; then
     submission="$work/$(basename "$target" .app).zip"
     ditto -c -k --keepParent "$target" "$submission"
@@ -145,19 +159,28 @@ mkdir -p "$work/image"
 ditto "$app" "$work/image/LivePresenter.app"
 ln -s /Applications "$work/image/Applications"
 hdiutil create -quiet -volname "LivePresenter $version" -srcfolder "$work/image" -format UDZO -fs APFS "$dmg"
-codesign --force --sign "$identity" --timestamp "$dmg"
+codesign --force --sign "$identity" --keychain "$keychain" --timestamp "$dmg"
 notarize "$dmg"
 cp "$source_tarball" "$out/"
 
 step "checking the shipped disk image as a user's Mac would"
-spctl --assess --type open --context context:primary-signature -v "$dmg" 2>&1 | grep -q "source=Notarized Developer ID" || fail "Gatekeeper doesn't accept the disk image as notarized"
+decima='anchor apple generic and certificate leaf[subject.OU] = "262X2S8YKN"'
+if [ "${#notary[@]}" -gt 0 ]; then
+  spctl --assess --type open --context context:primary-signature -v "$dmg" 2>&1 | grep -q "source=Notarized Developer ID" || fail "Gatekeeper doesn't accept the disk image as notarized"
+else
+  codesign --verify --strict -R="$decima" "$dmg" || fail "the disk image isn't signed by Decima's Developer ID"
+fi
 mount="$work/mount"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$dmg"
 shipped="$work/shipped/LivePresenter.app"
 mkdir -p "$work/shipped"
 ditto "$mount/LivePresenter.app" "$shipped"
 hdiutil detach -quiet "$mount"
-spctl --assess --type execute -v "$shipped" 2>&1 | grep -q "source=Notarized Developer ID" || fail "Gatekeeper doesn't accept the app as notarized"
+if [ "${#notary[@]}" -gt 0 ]; then
+  spctl --assess --type execute -v "$shipped" 2>&1 | grep -q "source=Notarized Developer ID" || fail "Gatekeeper doesn't accept the app as notarized"
+else
+  codesign --verify --deep --strict -R="$decima" "$shipped" || fail "the shipped app isn't signed by Decima's Developer ID"
+fi
 "$shipped/Contents/MacOS/ffmpeg" -hide_banner -version | head -1 >&2
 "$shipped/Contents/MacOS/livepresenter" --version >&2
 scripts/verify/text-slide.sh --bin "$shipped/Contents/MacOS" || fail "the shipped engine and CLI failed the text-slide loop"
@@ -179,7 +202,9 @@ Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Appli
 
 FFmpeg $ffmpeg_version is included under the LGPL; its source is attached as \`ffmpeg-$ffmpeg_version.tar.xz\`. Built from ${sha:0:9}.
 NOTES
-step "built, signed and notarized dist/$version: $(cd "$out" && ls | tr '\n' ' ')"
+done_as="signed and notarized"
+[ ${#notary[@]} -gt 0 ] || done_as="signed, not notarized,"
+step "built, $done_as dist/$version: $(cd "$out" && ls | tr '\n' ' ')"
 
 if "$dry_run"; then
   step "dry run: published nothing"
