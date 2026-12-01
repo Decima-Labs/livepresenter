@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that a jump in a video's timestamps doesn't balloon its decoder, that a pipe swapped in for a video's original is refused at once, that stop still works on a video deleted while it played, and that play, pause and stop refuse a body that isn't a JSON object"
+usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that the media list gives its length, that seek moves it to a point held or playing, that with loop on it starts again at its end, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that a jump in a video's timestamps doesn't balloon its decoder, that a pipe swapped in for a video's original is refused at once, that stop still works on a video deleted while it played, and that play, pause and stop refuse a body that isn't a JSON object"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -125,6 +125,39 @@ sleep 0.3
 shot end
 [ "$(video end playing)" = False ] && [ "$(video end position_ms)" -gt 7500 ] && [ "$(red end)" -gt 200 ] && [ -z "$(decoders)" ] \
   && ok "a video played to its end stops on its last frame" || fail "the end: red $(red end), status $(cat "$evidence/status-end.json"), decoders $(decoders)"
+
+"$cli" media list > "$evidence/media-list.json" 2>> "$log"
+length="$(python3 -I -c 'import json,sys; print([m for m in json.load(open(sys.argv[1]))["media"] if m["id"] == "ramp"][0].get("duration_ms", -1))' "$evidence/media-list.json" 2>/dev/null)"
+[ "${length:-0}" -ge 7900 ] && [ "$length" -le 8100 ] && ok "the media list says how long the video runs ($length ms)" || fail "the video's length: $length, list $(head -c 300 "$evidence/media-list.json")"
+
+"$cli" live seek 4000 > /dev/null 2> "$evidence/seek-held.err"
+sleep 0.5
+shot seek-held-1 && status seek-held
+sleep 0.6
+shot seek-held-2
+[ "$(video seek-held playing)" = False ] && [ "$(video seek-held position_ms)" = 4000 ] && [ "$(red seek-held-1)" -ge 105 ] && [ "$(red seek-held-1)" -le 135 ] && [ "$(red seek-held-2)" = "$(red seek-held-1)" ] \
+  && ok "seek on a stopped video shows that point's frame and holds it (red $(red seek-held-1))" || fail "seek while held: red $(red seek-held-1) then $(red seek-held-2), status $(cat "$evidence/status-seek-held.json") $(head -c 300 "$evidence/seek-held.err")"
+
+"$cli" live play > /dev/null 2>> "$log"
+sleep 0.6
+shot seek-on && status seek-on
+[ "$(video seek-on playing)" = True ] && [ "$(video seek-on position_ms)" -gt 4000 ] && [ "$(red seek-on)" -gt "$(red seek-held-2)" ] \
+  && ok "play after a seek carries on from that point" || fail "play after seek: red $(red seek-on), status $(cat "$evidence/status-seek-on.json")"
+
+"$cli" live seek 2500 > /dev/null 2> "$evidence/seek-playing.err"
+sleep 0.5
+shot seek-back && status seek-back
+[ "$(video seek-back playing)" = True ] && [ "$(video seek-back position_ms)" -ge 2500 ] && [ "$(video seek-back position_ms)" -lt 3800 ] && [ "$(red seek-back)" -ge 75 ] && [ "$(red seek-back)" -le 120 ] \
+  && ok "seek on a playing video plays on from the new point (red $(red seek-back))" || fail "seek while playing: red $(red seek-back), status $(cat "$evidence/status-seek-back.json") $(head -c 300 "$evidence/seek-playing.err")"
+
+"$cli" live loop on > "$evidence/loop-on.json" 2> "$evidence/loop-on.err"
+"$cli" live seek 7200 > /dev/null 2>> "$log"
+sleep 2
+status looped
+[ "$(field "$evidence/loop-on.json" video looping 2>/dev/null)" = True ] && [ "$(video looped playing)" = True ] && [ "$(video looped looping)" = True ] && [ "$(video looped position_ms)" -lt 2000 ] && [ -n "$(decoders)" ] \
+  && ok "with loop on, a video that ends starts again from its first frame" || fail "looping: $(cat "$evidence/loop-on.json") $(head -c 300 "$evidence/loop-on.err"), status $(cat "$evidence/status-looped.json")"
+"$cli" live loop off > /dev/null 2>> "$log"
+"$cli" live stop > /dev/null 2>> "$log"
 
 "$cli" live play > /dev/null 2>> "$log"
 sleep 0.5

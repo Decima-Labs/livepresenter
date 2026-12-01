@@ -5,7 +5,7 @@
 
 use std::io::Read;
 use std::process::{Child, ChildStdout};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -16,10 +16,15 @@ use livepresenter_api::library::MediaId;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
+use crate::media::ImportError;
 use crate::render::Picture;
 
 /// A decoder that goes this long without a frame while playing is stuck, and is stopped.
 const STALL: Duration = Duration::from_secs(10);
+
+/// Starts decoding the live video from a point in it; called again each time a looping video
+/// ends.
+pub type Starter = Arc<dyn Fn(Duration) -> Result<Stream, ImportError> + Send + Sync>;
 
 /// A video being decoded: FFmpeg writes `width` x `height` RGBA frames, one every `period`.
 #[derive(Debug)]
@@ -36,12 +41,14 @@ pub struct Player {
     now: Mutex<Option<Playing>>,
     sessions: AtomicU64,
     on_screen: Arc<AtomicU64>,
+    looping: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
 struct Playing {
     session: u64,
     media: MediaId,
+    paused: bool,
     control: Sender<Control>,
     child: Arc<Mutex<Child>>,
     thread: JoinHandle<()>,
@@ -60,7 +67,13 @@ impl Player {
             now: Mutex::default(),
             sessions: AtomicU64::new(0),
             on_screen: Arc::default(),
+            looping: Arc::default(),
         }
+    }
+
+    /// Whether a video starts again when it ends.
+    pub fn looping(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.looping)
     }
 
     /// The session whose frames the screen shows; 0 for none.
@@ -69,50 +82,88 @@ impl Player {
     }
 
     /// Plays on `media` if it's paused part way, else starts it from its first frame. Its session.
-    /// The player isn't held while the video starts, so a stop meanwhile is never kept waiting and
-    /// wins: the start is undone.
-    pub fn play(
-        &self,
-        media: &MediaId,
-        start: impl FnOnce() -> Result<Stream, crate::media::ImportError>,
-    ) -> Result<u64, crate::media::ImportError> {
-        let session = {
+    pub fn play(&self, media: &MediaId, start: Starter) -> Result<u64, ImportError> {
+        {
             let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(playing) = now.as_ref()
+            if let Some(playing) = now.as_mut()
                 && playing.media == *media
                 && !playing.thread.is_finished()
                 && playing.control.send(Control::Play).is_ok()
             {
+                playing.paused = false;
                 return Ok(playing.session);
             }
+        }
+        self.begin(media, Duration::ZERO, false, start)
+    }
+
+    /// Starts `media` again `at` a point in it, playing on if it was playing, else holding that
+    /// frame. Whether it plays.
+    pub fn seek(&self, media: &MediaId, at: Duration, start: Starter) -> Result<bool, ImportError> {
+        let playing = {
+            let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+            now.as_ref().is_some_and(|playing| {
+                playing.media == *media && !playing.paused && !playing.thread.is_finished()
+            })
+        };
+        self.begin(media, at, !playing, start)?;
+        Ok(playing)
+    }
+
+    /// Starts a new session of `media` from `at`, held on its first frame if `hold`. The player
+    /// isn't held while the video starts, so a stop meanwhile is never kept waiting and wins: the
+    /// start is undone.
+    fn begin(
+        &self,
+        media: &MediaId,
+        at: Duration,
+        hold: bool,
+        start: Starter,
+    ) -> Result<u64, ImportError> {
+        let session = {
+            let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
             self.on_screen.store(0, Ordering::Release);
             if let Some(old) = now.take() {
                 old.end();
             }
             self.sessions.fetch_add(1, Ordering::AcqRel) + 1
         };
-        let mut stream = start()?;
+        let mut stream = start(at)?;
         let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         if self.sessions.load(Ordering::Acquire) != session {
             let _ = stream.child.kill();
             let _ = stream.child.wait();
-            return Err(crate::media::ImportError::Unreadable(
+            return Err(ImportError::Unreadable(
                 "the video was stopped before it started".into(),
             ));
         }
         self.on_screen.store(session, Ordering::Release);
-        let playing = Self::spawn(stream, media, session, self.proxy.clone()).map_err(|error| {
-            self.on_screen.store(0, Ordering::Release);
-            crate::media::ImportError::Save(error)
-        })?;
+        let shown = Shown {
+            session,
+            width: stream.width,
+            height: stream.height,
+            period: stream.period,
+            offset: at,
+            hold,
+        };
+        let restart = Restart {
+            start,
+            looping: Arc::clone(&self.looping),
+        };
+        let playing =
+            Self::spawn(stream, media, shown, restart, self.proxy.clone()).map_err(|error| {
+                self.on_screen.store(0, Ordering::Release);
+                ImportError::Save(error)
+            })?;
         *now = Some(playing);
         Ok(session)
     }
 
     /// Holds the video on its frame. The paused session, if a video is playing.
     pub fn pause(&self) -> Option<u64> {
-        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
-        let playing = now.as_ref()?;
+        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        let playing = now.as_mut()?;
+        playing.paused = true;
         let _ = playing.control.send(Control::Pause);
         Some(playing.session)
     }
@@ -130,26 +181,18 @@ impl Player {
     fn spawn(
         mut stream: Stream,
         media: &MediaId,
-        session: u64,
+        shown: Shown,
+        restart: Restart,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<Playing> {
+        let session = shown.session;
         let stdout = stream.child.stdout.take();
         let child = Arc::new(Mutex::new(stream.child));
-        let playing = Self::start(
-            stdout,
-            Shown {
-                session,
-                width: stream.width,
-                height: stream.height,
-                period: stream.period,
-            },
-            Arc::clone(&child),
-            proxy,
-        );
-        match playing {
+        match Self::start(stdout, shown, restart, Arc::clone(&child), proxy) {
             Ok((control, thread)) => Ok(Playing {
                 session,
                 media: media.clone(),
+                paused: false,
                 control,
                 child,
                 thread,
@@ -165,22 +208,27 @@ impl Player {
 
     fn start(
         stdout: Option<ChildStdout>,
-        shown: Shown,
+        mut shown: Shown,
+        restart: Restart,
         decoder: Arc<Mutex<Child>>,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<(Sender<Control>, JoinHandle<()>)> {
-        let stdout = stdout.ok_or_else(|| anyhow!("FFmpeg has no output to read"))?;
-        let frame_bytes = usize::try_from(u64::from(shown.width) * u64::from(shown.height) * 4)?;
-        let (frames_tx, frames) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("video-read".into())
-            .spawn(move || read_frames(stdout, frame_bytes, &frames_tx))
-            .context("starting the video reader")?;
+        let mut frames = read(stdout, &shown)?;
         let (control, controls) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("video".into())
             .spawn(move || {
-                shown.play_out(&frames, &controls, &proxy);
+                while shown.play_out(&frames, &controls, &proxy) == Ended::AtItsEnd
+                    && restart.looping.load(Ordering::Acquire)
+                {
+                    match restart.again(&decoder, &mut shown) {
+                        Ok(next) => frames = next,
+                        Err(error) => {
+                            tracing::warn!("couldn't start the video again: {error:#}");
+                            break;
+                        }
+                    }
+                }
                 let mut child = decoder.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = child.kill();
                 let _ = child.wait();
@@ -189,6 +237,41 @@ impl Player {
             .context("starting the video")?;
         Ok((control, thread))
     }
+}
+
+/// How a looping video starts again from its first frame when it ends.
+struct Restart {
+    start: Starter,
+    looping: Arc<AtomicBool>,
+}
+
+impl Restart {
+    /// Swaps the ended decoder for a new one from the start, so stopping the player ends it.
+    fn again(&self, decoder: &Mutex<Child>, shown: &mut Shown) -> Result<Receiver<Vec<u8>>> {
+        let mut stream = (self.start)(Duration::ZERO).map_err(|error| anyhow!("{error}"))?;
+        let stdout = stream.child.stdout.take();
+        {
+            let mut child = decoder.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = child.kill();
+            let _ = child.wait();
+            *child = stream.child;
+        }
+        shown.offset = Duration::ZERO;
+        shown.hold = false;
+        read(stdout, shown)
+    }
+}
+
+/// Reads the decoder's frames on a thread of their own, one waiting at most.
+fn read(stdout: Option<ChildStdout>, shown: &Shown) -> Result<Receiver<Vec<u8>>> {
+    let stdout = stdout.ok_or_else(|| anyhow!("FFmpeg has no output to read"))?;
+    let frame_bytes = usize::try_from(u64::from(shown.width) * u64::from(shown.height) * 4)?;
+    let (frames_tx, frames) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("video-read".into())
+        .spawn(move || read_frames(stdout, frame_bytes, &frames_tx))
+        .context("starting the video reader")?;
+    Ok(frames)
 }
 
 impl Playing {
@@ -203,6 +286,16 @@ struct Shown {
     width: u32,
     height: u32,
     period: Duration,
+    /// Where in the video the first frame is.
+    offset: Duration,
+    /// Holds the first frame rather than playing on.
+    hold: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    AtItsEnd,
+    Otherwise,
 }
 
 impl Shown {
@@ -213,9 +306,10 @@ impl Shown {
         frames: &Receiver<Vec<u8>>,
         controls: &Receiver<Control>,
         proxy: &EventLoopProxy<UserEvent>,
-    ) {
+    ) -> Ended {
         let mut shown: u32 = 0;
         let mut playing = true;
+        let mut hold = self.hold;
         let (mut since, mut from) = (Instant::now(), 0);
         loop {
             let control = if playing {
@@ -231,10 +325,10 @@ impl Shown {
                     (since, from) = (Instant::now(), shown);
                 }
                 Ok(Control::Play) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) => return Ended::Otherwise,
                 Err(RecvTimeoutError::Timeout) => match frames.recv_timeout(STALL) {
                     Ok(rgba) => {
-                        let position = self.period * shown;
+                        let position = self.offset + self.period * shown;
                         let picture = Picture {
                             width: self.width,
                             height: self.height,
@@ -245,15 +339,16 @@ impl Shown {
                             .send_event(UserEvent::VideoFrame(self.session, picture, at))
                             .is_err()
                         {
-                            return;
+                            return Ended::Otherwise;
                         }
                         shown = shown.saturating_add(1);
+                        playing &= !std::mem::take(&mut hold);
                     }
                     Err(RecvTimeoutError::Timeout) => {
                         tracing::warn!("FFmpeg stopped sending video frames; stopped it");
-                        return;
+                        return Ended::Otherwise;
                     }
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Disconnected) => return Ended::AtItsEnd,
                 },
             }
         }

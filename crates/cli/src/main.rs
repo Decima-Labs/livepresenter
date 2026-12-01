@@ -22,8 +22,8 @@ use livepresenter_api::library::{Label, MediaId};
 use livepresenter_api::screens::{Freeze, Unfreeze};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
-    Clear, Command, Grant, LiveCmd, NewToken, Pause, Play, ProblemCode, ShowCue, ShowText,
-    SlideText, Stop, ThemeFile, ThemeFileFormat, ThemeId, TokenKind, TokenName,
+    Clear, Command, Grant, LiveCmd, NewToken, Pause, Play, ProblemCode, Seek, SetLoop, ShowCue,
+    ShowText, SlideText, Stop, ThemeFile, ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
 
 #[derive(Debug, Parser)]
@@ -164,8 +164,24 @@ enum LiveAction {
     Unfreeze,
     /// Choose what the audience, stream and stage screens show
     Look(screens::LookArgs),
+    /// Move the video on the audience screens to a point in it
+    Seek {
+        /// How far into the video, in milliseconds
+        position_ms: u64,
+    },
+    /// Say whether videos start again when they end, rather than stopping
+    Loop {
+        #[arg(value_enum)]
+        switch: Switch,
+    },
     /// Print what is live
     Status,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Switch {
+    On,
+    Off,
 }
 
 #[derive(Debug, Subcommand)]
@@ -451,12 +467,18 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
         | LiveAction::Play
         | LiveAction::Pause
         | LiveAction::Stop
+        | LiveAction::Seek { .. }
+        | LiveAction::Loop { .. }
         | LiveAction::Freeze
         | LiveAction::Unfreeze) => {
             let command = Command::Live(match action {
                 LiveAction::Play => LiveCmd::Play(Play {}),
                 LiveAction::Pause => LiveCmd::Pause(Pause {}),
                 LiveAction::Stop => LiveCmd::Stop(Stop {}),
+                LiveAction::Seek { position_ms } => LiveCmd::Seek(Seek { position_ms }),
+                LiveAction::Loop { switch } => LiveCmd::SetLoop(SetLoop {
+                    on: matches!(switch, Switch::On),
+                }),
                 LiveAction::Freeze => LiveCmd::Freeze(Freeze {}),
                 LiveAction::Unfreeze => LiveCmd::Unfreeze(Unfreeze {}),
                 _ => LiveCmd::Clear(Clear {}),
