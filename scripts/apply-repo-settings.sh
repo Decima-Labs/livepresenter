@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-usage="usage: scripts/apply-repo-settings.sh <owner/repo>: applies the repository's security settings and the main-branch ruleset; safe to run again"
+usage="usage: scripts/apply-repo-settings.sh <owner/repo>: applies the repository's security settings and the main-branch rulesets; safe to run again"
 [ "$#" -eq 1 ] || { echo "$usage" >&2; exit 2; }
 repo="$1"
 [[ "$repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "$usage" >&2; exit 2; }
@@ -24,12 +24,14 @@ gh api -X PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" --s
   -f approval_policy=all_external_contributors
 gh api -X PATCH "repos/$repo/code-scanning/default-setup" --silent -f state=configured -f query_suite=extended
 
-existing="$(gh api "repos/$repo/rulesets" --jq '.[] | select(.name == "main") | .id')"
-if [ -n "$existing" ]; then
-  gh api -X PUT "repos/$repo/rulesets/$existing" --silent --input .github/rulesets/main.json
-else
-  gh api -X POST "repos/$repo/rulesets" --silent --input .github/rulesets/main.json
-fi
+for name in main pre-pr; do
+  existing="$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$name\") | .id")"
+  if [ -n "$existing" ]; then
+    gh api -X PUT "repos/$repo/rulesets/$existing" --silent --input ".github/rulesets/$name.json"
+  else
+    gh api -X POST "repos/$repo/rulesets" --silent --input ".github/rulesets/$name.json"
+  fi
+done
 
 gh api "repos/$repo" --jq '{merge_commit: .allow_merge_commit, squash: .allow_squash_merge, secret_scanning: .security_and_analysis.secret_scanning.status, push_protection: .security_and_analysis.secret_scanning_push_protection.status}'
 gh api "repos/$repo/actions/permissions/workflow"
