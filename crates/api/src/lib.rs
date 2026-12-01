@@ -63,6 +63,8 @@ pub mod routes {
     pub const USAGE: &str = "/v1/library/usage";
     pub const BIBLES: &str = "/v1/library/bibles";
     pub const BIBLE: &str = "/v1/library/bibles/{id}";
+    pub const BIBLE_LOOKUP: &str = "/v1/library/bibles/{id}/lookup";
+    pub const BIBLE_SEARCH: &str = "/v1/library/bibles/{id}/search";
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
     pub const SLIDES: &str = "/v1/library/slides";

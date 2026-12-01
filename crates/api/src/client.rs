@@ -7,7 +7,7 @@ use ureq::{Body, RequestBuilder};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::bible::{BibleImport, BibleImported};
+use crate::bible::{BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch, BibleVerses};
 use crate::library::{
     BibleId, BibleList, BibleSummary, Cue, Label, MediaId, MediaList, MediaSummary, Playlist,
     PlaylistId, PlaylistList, SlideList, SongId, SongList,
@@ -350,6 +350,28 @@ impl Client {
 
     pub fn bibles(&self) -> Result<BibleList, ClientError> {
         self.get_json(routes::BIBLES)
+    }
+
+    pub fn bible_lookup(
+        &self,
+        id: &BibleId,
+        lookup: &BibleLookup,
+    ) -> Result<BibleVerses, ClientError> {
+        self.post_json(
+            &routes::BIBLE_LOOKUP.replace("{id}", &id.to_string()),
+            lookup,
+        )
+    }
+
+    pub fn bible_search(
+        &self,
+        id: &BibleId,
+        search: &BibleSearch,
+    ) -> Result<BibleHits, ClientError> {
+        self.post_json(
+            &routes::BIBLE_SEARCH.replace("{id}", &id.to_string()),
+            search,
+        )
     }
 
     pub fn bible_delete(&self, id: &BibleId) -> Result<BibleSummary, ClientError> {

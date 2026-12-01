@@ -4,6 +4,8 @@
 mod books;
 mod format;
 mod import;
+mod reference;
+mod search;
 mod slides;
 mod usfm;
 mod xml;
@@ -13,8 +15,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail};
-use livepresenter_api::bible::{BibleImport, BibleImported};
-use livepresenter_api::library::{BibleId, BibleList, BibleSummary, Passage, Slide};
+use livepresenter_api::bible::{
+    BibleHit, BibleHits, BibleImport, BibleImported, BibleVerse, BibleVerses,
+};
+use livepresenter_api::library::{
+    BibleId, BibleList, BibleSummary, Number, Passage, Slide, Verses,
+};
 
 use crate::tokens::read_if_present;
 use format::Text;
@@ -41,6 +47,19 @@ struct Entry {
 pub enum Missing {
     Bible,
     Passage,
+}
+
+/// Why a lookup or search found nothing to answer with.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FindError {
+    #[error("no translation is called {0}; see livepresenter bible list")]
+    Bible(BibleId),
+    #[error("{0} has no {1}")]
+    Passage(BibleId, String),
+    #[error(transparent)]
+    Reference(#[from] reference::ReferenceError),
+    #[error(transparent)]
+    Search(#[from] search::SearchError),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -138,6 +157,83 @@ impl Bibles {
             .chapter(passage.book, passage.chapter.get())
             .ok_or(Missing::Passage)?;
         slides::slides(id, passage, verses).ok_or(Missing::Passage)
+    }
+
+    fn text(&self, id: &BibleId) -> Result<Arc<Text>, FindError> {
+        self.lock()
+            .get(id)
+            .map(|entry| Arc::clone(&entry.text))
+            .ok_or_else(|| FindError::Bible(id.clone()))
+    }
+
+    /// The verses a reference such as "John 3:16-18" names.
+    ///
+    /// # Errors
+    /// There is no such translation, the reference can't be read, or the translation lacks the
+    /// passage.
+    pub fn lookup(&self, id: &BibleId, written: &str) -> Result<BibleVerses, FindError> {
+        let passage = reference::parse(written)?;
+        let text = self.text(id)?;
+        let missing = || FindError::Passage(id.clone(), reference::write(&passage));
+        let chapter = text
+            .chapter(passage.book, passage.chapter.get())
+            .ok_or_else(missing)?;
+        let (first, last) = match passage.verses {
+            Some(Verses { first, last }) => (first.get(), last.get()),
+            None => (1, u16::try_from(chapter.len()).unwrap_or(u16::MAX)),
+        };
+        let verses: Vec<BibleVerse> = (first..=last)
+            .filter_map(|n| {
+                let words = chapter.get(usize::from(n).checked_sub(1)?)?;
+                Some(BibleVerse {
+                    verse: Number::try_from(n).ok()?,
+                    text: words.to_string(),
+                })
+                .filter(|verse| !verse.text.is_empty())
+            })
+            .collect();
+        if usize::from(last) > chapter.len() || verses.is_empty() {
+            return Err(missing());
+        }
+        Ok(BibleVerses {
+            bible: id.clone(),
+            reference: reference::write(&passage),
+            passage,
+            verses,
+        })
+    }
+
+    /// The verses, in canon order, that have every one of `words`.
+    ///
+    /// # Errors
+    /// There is no such translation, or no words or too many to look for.
+    pub fn search(&self, id: &BibleId, words: &str, limit: u16) -> Result<BibleHits, FindError> {
+        let text = self.text(id)?;
+        let (found, more) = search::search(&text, words, usize::from(limit))?;
+        let hits = found
+            .into_iter()
+            .filter_map(|hit| {
+                let verse = Number::try_from(hit.verse).ok()?;
+                let passage = Passage {
+                    book: hit.book,
+                    chapter: Number::try_from(hit.chapter).ok()?,
+                    verses: Some(Verses {
+                        first: verse,
+                        last: verse,
+                    }),
+                };
+                Some(BibleHit {
+                    reference: reference::write(&passage),
+                    passage,
+                    text: hit.text.to_owned(),
+                })
+            })
+            .collect();
+        Ok(BibleHits {
+            bible: id.clone(),
+            hits,
+            more,
+        })
     }
 
     /// Whether a translation called `id` could be added now, asked before reading its file.

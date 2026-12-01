@@ -58,6 +58,52 @@
         ],
         "type": "object"
       },
+      "BibleHit": {
+        "additionalProperties": false,
+        "properties": {
+          "passage": {
+            "$ref": "#/components/schemas/Passage"
+          },
+          "reference": {
+            "description": "Such as \"John 3:16\".",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "passage",
+          "text"
+        ],
+        "type": "object"
+      },
+      "BibleHits": {
+        "additionalProperties": false,
+        "description": "The verses that have every word, in canon order.",
+        "properties": {
+          "bible": {
+            "$ref": "#/components/schemas/BibleId"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/BibleHit"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "More verses have every word than the limit let through.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bible",
+          "hits",
+          "more"
+        ],
+        "type": "object"
+      },
       "BibleId": {
         "description": "The id of a Bible translation, such as kjv",
         "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
@@ -109,6 +155,44 @@
         ],
         "type": "object"
       },
+      "BibleLookup": {
+        "additionalProperties": false,
+        "description": "A reference to look up, sent to `POST /v1/library/bibles/{id}/lookup`.",
+        "properties": {
+          "reference": {
+            "$ref": "#/components/schemas/Label",
+            "description": "Verses in one chapter, such as \"John 3:16-18\", \"1 Cor 13\", \"Ps 23:1\" or \"Jude 3\"."
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "type": "object"
+      },
+      "BibleSearch": {
+        "additionalProperties": false,
+        "description": "Words to look for, sent to `POST /v1/library/bibles/{id}/search`.",
+        "properties": {
+          "limit": {
+            "description": "How many verses to answer with, 1 to 200; 50 unless given.",
+            "format": "uint16",
+            "maximum": 200,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "words": {
+            "$ref": "#/components/schemas/Label",
+            "description": "Up to 8 words a verse must all have, in any order and any case. Each matches a word\nthat starts with it, so \"love\" finds \"loved\" and \"loveth\"."
+          }
+        },
+        "required": [
+          "words"
+        ],
+        "type": "object"
+      },
       "BibleSummary": {
         "additionalProperties": false,
         "properties": {
@@ -127,6 +211,51 @@
           "id",
           "name",
           "license"
+        ],
+        "type": "object"
+      },
+      "BibleVerse": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "verse": {
+            "$ref": "#/components/schemas/Number"
+          }
+        },
+        "required": [
+          "verse",
+          "text"
+        ],
+        "type": "object"
+      },
+      "BibleVerses": {
+        "additionalProperties": false,
+        "description": "The verses a reference names, and the passage that cues them.",
+        "properties": {
+          "bible": {
+            "$ref": "#/components/schemas/BibleId"
+          },
+          "passage": {
+            "$ref": "#/components/schemas/Passage"
+          },
+          "reference": {
+            "description": "The reference written out in full, such as \"John 3:16-18\".",
+            "type": "string"
+          },
+          "verses": {
+            "items": {
+              "$ref": "#/components/schemas/BibleVerse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "bible",
+          "reference",
+          "passage",
+          "verses"
         ],
         "type": "object"
       },
@@ -2318,6 +2447,106 @@
         "summary": "Delete a translation",
         "x-cli": "bible delete",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/library/bibles/{id}/lookup": {
+      "post": {
+        "operationId": "bible_lookup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BibleId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BibleLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BibleVerses"
+                }
+              }
+            },
+            "description": "The verses"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read the verses a reference such as John 3:16-18 names, with the passage that cues them",
+        "x-cli": "bible lookup",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/bibles/{id}/search": {
+      "post": {
+        "operationId": "bible_search",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BibleId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BibleSearch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BibleHits"
+                }
+              }
+            },
+            "description": "The verses found"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Find the verses that have every one of some words, in canon order",
+        "x-cli": "bible search",
+        "x-scope": "library:read"
       }
     },
     "/v1/library/imports/propresenter": {

@@ -3,6 +3,7 @@
 //! on standard input and output. Its tools are projections of the API: one per `Command` kind,
 //! plus the reads an assistant needs to see what is live.
 
+mod bibles;
 mod playlists;
 mod songs;
 
@@ -44,6 +45,7 @@ enum Tool {
     Command(Kind),
     Song(songs::SongTool),
     Playlist(playlists::PlaylistTool),
+    Bible(bibles::BibleTool),
 }
 
 impl Tool {
@@ -62,6 +64,7 @@ impl Tool {
         .chain(Kind::all().into_iter().map(Self::Command))
         .chain(songs::SongTool::ALL.into_iter().map(Self::Song))
         .chain(playlists::PlaylistTool::ALL.into_iter().map(Self::Playlist))
+        .chain(bibles::BibleTool::ALL.into_iter().map(Self::Bible))
         .collect()
     }
 
@@ -77,6 +80,7 @@ impl Tool {
             Self::Command(kind) => kind.operation().id,
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
+            Self::Bible(tool) => tool.name(),
         }
     }
 
@@ -92,6 +96,7 @@ impl Tool {
         match self {
             Self::Song(tool) => tool.describe(),
             Self::Playlist(tool) => tool.describe(),
+            Self::Bible(tool) => tool.describe(),
             Self::Read(Reading::LiveStatus) => read("Read what is on the audience screens now"),
             Self::Read(Reading::AiArmStatus) => read(
                 "Say whether a person has let AI run the screens, and for how many more seconds",
@@ -345,6 +350,7 @@ fn call(
         },
         Tool::Song(tool) => tool.call(&client, &arguments),
         Tool::Playlist(tool) => tool.call(&client, &arguments),
+        Tool::Bible(tool) => tool.call(&client, &arguments),
     })
 }
 
