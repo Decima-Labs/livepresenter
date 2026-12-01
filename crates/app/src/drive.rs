@@ -1,0 +1,40 @@
+//! How the verify loops drive the real UI without a window. Debug builds only, so a shipped app
+//! never runs script it didn't bundle: each line written to the file `LIVEPRESENTER_APP_DRIVE`
+//! names (a FIFO) runs in the web view, and `drive_report` appends what the script saw to
+//! `LIVEPRESENTER_APP_DRIVE_OUT`.
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "tauri hands commands their arguments by value"
+)]
+
+use std::io::{BufRead, BufReader, Write};
+
+pub const SCRIPT_ENV: &str = "LIVEPRESENTER_APP_DRIVE";
+pub const REPORT_ENV: &str = "LIVEPRESENTER_APP_DRIVE_OUT";
+
+pub fn start(window: tauri::WebviewWindow) {
+    let Some(path) = std::env::var_os(SCRIPT_ENV) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let Ok(file) = std::fs::File::open(path) else {
+            return;
+        };
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            if window.eval(&line).is_err() {
+                return;
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub fn drive_report(line: String) -> Result<(), String> {
+    let path = std::env::var_os(REPORT_ENV).ok_or("no report file")?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    writeln!(file, "{}", line.replace('\n', " ")).map_err(|error| error.to_string())
+}

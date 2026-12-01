@@ -18,7 +18,8 @@ path = "src/main.rs"
 tauri-build = { version = "2", default-features = false, features = ["config-json"] }
 
 [dependencies]
-livepresenter-api = { workspace = true }
+livepresenter-api = { workspace = true, features = ["client"] }
+serde.workspace = true
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "compression"] }
 
 [lints]

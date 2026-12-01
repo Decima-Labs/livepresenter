@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! The operator's window. For now it only shows the product name; it will drive the engine
-//! through the API in `crates/api`.
+//! The operator's window. It drives the engine only through the public API in `crates/api`.
+
+#[cfg(debug_assertions)]
+mod drive;
+mod engine;
 
 fn main() -> Result<(), tauri::Error> {
     #[expect(
@@ -9,7 +12,21 @@ fn main() -> Result<(), tauri::Error> {
         reason = "tauri's generated context calls process::exit"
     )]
     let context = tauri::generate_context!();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().manage(engine::Engine::from_env());
+    #[cfg(debug_assertions)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        engine::live,
+        engine::send,
+        engine::themes,
+        drive::drive_report
+    ]);
+    #[cfg(not(debug_assertions))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        engine::live,
+        engine::send,
+        engine::themes
+    ]);
+    builder
         .setup(|app| {
             let headless = std::env::var_os(livepresenter_api::HEADLESS_ENV)
                 .is_some_and(|value| !value.is_empty() && value != "0");
@@ -23,6 +40,8 @@ fn main() -> Result<(), tauri::Error> {
                 if !headless {
                     window.show()?;
                 }
+                #[cfg(debug_assertions)]
+                drive::start(window);
             }
             Ok(())
         })
