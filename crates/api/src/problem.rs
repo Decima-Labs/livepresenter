@@ -59,6 +59,7 @@ pub enum ProblemCode {
     TimerLibraryFull,
     TimerStoreFailed,
     TimerCantHold,
+    BibleBusy,
 }
 
 impl ProblemCode {
@@ -111,7 +112,7 @@ impl ProblemCode {
             | Self::BibleStoreFailed
             | Self::MessageStoreFailed
             | Self::TimerStoreFailed => 500,
-            Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy => 503,
+            Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy | Self::BibleBusy => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -185,6 +186,7 @@ impl ProblemCode {
             Self::TimerCantHold => {
                 "A time-of-day timer counts to its time and can't be held; reset it to take it away"
             }
+            Self::BibleBusy => "Another translation is being imported; try again once it finishes",
         }
     }
 }

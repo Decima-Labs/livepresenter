@@ -1166,7 +1166,8 @@
           "timer_exists",
           "timer_library_full",
           "timer_store_failed",
-          "timer_cant_hold"
+          "timer_cant_hold",
+          "bible_busy"
         ],
         "type": "string"
       },

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
+usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -66,7 +66,7 @@ inked() {
 }
 colours() { local n="$1" out=""; shift; while [ "$#" -gt 1 ]; do out="$out $1,$2=$(at "$evidence/frame-$n.png" "$1" "$2")"; shift 2; done; echo "$out"; }
 
-for kind in good bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes padded deep-groups playlist-picture placeholders pictures not-a-deck; do
+for kind in good bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes deep-xml padded deep-groups playlist-picture placeholders pictures not-a-deck; do
   python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx" || { note "couldn't generate the $kind deck"; exit 2; }
 done
 
@@ -163,6 +163,7 @@ refused wordy "a deck with a slide of 30000 characters"
 refused fills "a deck whose slide is covered by 100 full-page boxes"
 refused crowded "a deck with a slide of 10001 shapes"
 refused attributes "a deck with an element of 300 attributes"
+refused deep-xml "a deck whose package links nest 1000 elements deep"
 refused padded "a deck whose slide has a megabyte of junk after its deflated end"
 refused deep-groups "a deck with groups nested nine deep"
 refused not-a-deck "a zip holding a Word document"
