@@ -24,6 +24,9 @@ const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuterono
   + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
   .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
 
+const ALL_LAYERS = { slide: true, media: true, message: true };
+const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage: "slides" }, frozen: false };
+
 const app = {
   link: "looking",
   themes: [],
@@ -54,7 +57,10 @@ const app = {
   frame: null,
   stageFor: "",
   stage: null,
+  wordsFor: "",
+  words: null,
   video: null,
+  screens: PLAIN_SCREENS,
   // The message over the screens and the started timers, as the last state read them.
   message: null,
   timers: [],
@@ -122,7 +128,11 @@ function describeLive(live) {
 
 // The frame changes with what's live and with the message over it.
 function liveKey() {
-  return JSON.stringify([app.live, app.message?.text ?? null]);
+  return JSON.stringify([app.live, app.message?.text ?? null, app.screens]);
+}
+
+function wordsCleared() {
+  return !app.screens.look.audience.slide;
 }
 
 // A playing video changes the frame every poll, so its picture is fetched again each time.
@@ -381,8 +391,9 @@ function renderThemes() {
 function renderLive() {
   const shown = describeLive(app.live);
   const known = app.live !== null;
-  $("#onair").textContent = !known ? "UNKNOWN" : shown ? "LIVE" : "CLEAR";
-  $("#onair").className = `onair${shown ? "" : " off"}`;
+  const frozen = known && app.screens.frozen;
+  $("#onair").textContent = !known ? "UNKNOWN" : frozen ? "FROZEN" : shown ? "LIVE" : "CLEAR";
+  $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
   $("#program").className = `program${shown ? "" : " clear"}`;
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   if (!unchanged("program", liveKey(), frame)) {
@@ -391,8 +402,10 @@ function renderLive() {
     $("#program").replaceChildren(picture);
   }
   const theme = shown && themeById(shown.theme);
-  $("#whatson").replaceChildren(...(shown
-    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : ""]
+  $("#whatson").replaceChildren(...(frozen
+    ? [el("b", {}, "Frozen."), " Screens hold the last picture. Turn Freeze off to send changes."]
+    : shown
+    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   renderButtons();
@@ -401,6 +414,24 @@ function renderLive() {
   renderTimers();
   renderPageFill();
   renderStage();
+  renderWordsMini();
+}
+
+function renderScreenControls() {
+  const ready = app.link === "up" && !app.sending && app.live !== null;
+  $("#clearWords").textContent = wordsCleared() ? "Words back" : "Clear words";
+  $("#clearWords").disabled = !ready;
+  $("#freezeTog").setAttribute("aria-pressed", String(app.screens.frozen));
+  $("#freezeTog").disabled = !ready;
+  $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
+  $("#allTog").disabled = !ready;
+}
+
+function toggleWords() {
+  if ($("#clearWords").disabled) return;
+  const slide = wordsCleared();
+  const { audience, stream } = app.screens.look;
+  send({ area: "live", type: "set_look", audience: { ...audience, slide }, stream: { ...stream, slide } });
 }
 
 function renderMessage() {
@@ -557,6 +588,7 @@ function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
   $("#clearAll").disabled = !up || app.sending || !describeLive(app.live);
+  renderScreenControls();
   const cue = liveCue();
   const count = app.liveSlides?.length;
   const last = count !== undefined && cue && cue.index >= count - 1;
@@ -675,6 +707,28 @@ async function loadStage(key) {
   renderStage();
 }
 
+async function loadWords(key) {
+  let url;
+  try {
+    url = await pngUrl("stream_frame");
+  } catch {
+    if (app.wordsFor === key) app.wordsFor = "";
+    return;
+  }
+  if (app.wordsFor !== key) return;
+  app.words = url;
+  renderWordsMini();
+}
+
+function renderWordsMini() {
+  const url = app.link === "up" ? app.words : null;
+  if (unchanged("words", url)) return;
+  const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
+  if (url) picture.append(el("img", { className: "frame", src: url, alt: "" }));
+  $("#miniWords").replaceChildren(picture);
+  $("#miniWords").dataset.state = url ? "shown" : "none";
+}
+
 function renderStage() {
   const url = app.link === "up" ? app.stage : null;
   if (unchanged("stage", url)) return;
@@ -702,6 +756,10 @@ function followLive() {
   if (app.stageFor !== stageKey()) {
     app.stageFor = stageKey();
     loadStage(app.stageFor);
+  }
+  if (app.wordsFor !== frameKey()) {
+    app.wordsFor = frameKey();
+    loadWords(app.wordsFor);
   }
   const key = frameKey();
   if (describeLive(app.live) && app.frameFor !== key) {
@@ -770,6 +828,7 @@ function took(state) {
   app.message = state?.message ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
+  app.screens = { ...PLAIN_SCREENS, ...state?.screens };
 }
 
 async function poll() {
@@ -859,6 +918,13 @@ $("#ref").addEventListener("input", () => {
   loadSlides(app.pick.cue);
 });
 $("#clearAll").addEventListener("click", clearAll);
+$("#clearWords").addEventListener("click", toggleWords);
+$("#freezeTog").addEventListener("click", () => {
+  if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
+});
+$("#allTog").addEventListener("click", () => {
+  if (!$("#allTog").disabled) send({ area: "live", type: "set_look", stage: app.screens.look.stage === "audience" ? "slides" : "audience" });
+});
 $("#ppBtn").addEventListener("click", playPause);
 $("#rewindBtn").addEventListener("click", () => {
   if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, (app.video?.position_ms ?? 0) - 10000) });
