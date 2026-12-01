@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, starts the audience output on a chosen output, mode and format, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and checks the frames the fake card gets, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -334,11 +334,14 @@ if start_engine audience "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards
 
   audience hd set --output "$eight" --connection sdi --mode Hp59
   [ "$(status_is hd "$running_hd")" = same ] && ok "choosing 1080p59.94 on SDI with no format picks the card's 8-bit BGRA and says it's running" || fail "set Hp59: $(head -c 300 "$evidence/hd.out") $(head -c 300 "$evidence/hd.err")"
-  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 *")" && ok "the card is started at 1920x1080 in Hp59 on SDI in BGRA ($got)" || fail "the card's start: $got"
+  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * dark whole")" && ok "the card gets whole 1920x1080 BGRA frames on SDI, black with nothing live ($got)" || fail "the first frame: $got"
+
+  "$cli" live show "Welcome home" > /dev/null 2>> "$log"
+  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * lit whole")" && ok "words put live reach the card ($got)" || fail "words on the card: $got"
 
   audience uhd set --output "$eight" --connection optical_sdi --mode 4k25 --format yuv_10bit
   [ "$(status_is uhd "$running_4k")" = same ] && ok "switching the same output to 2160p25 on optical SDI in 10-bit YUV says it's running" || fail "set 4k25: $(head -c 300 "$evidence/uhd.out") $(head -c 300 "$evidence/uhd.err")"
-  got="$(wait_frame "$eight" "3840 2160 4k25 4 2 *")" && ok "the card is restarted at 3840x2160 on optical SDI in 10-bit YUV ($got)" || fail "the 4K start: $got"
+  got="$(wait_frame "$eight" "3840 2160 4k25 4 2 * lit whole")" && ok "the card now gets 3840x2160 frames of the same words on optical SDI ($got)" || fail "the 4K frame: $got"
 
   refused unknown-id "an output id no card has" --output 00000000000000ff --connection sdi --mode Hp59
   refused not-hex "an output id that isn't hex" --output ../../../../etc/x --connection sdi --mode Hp59
@@ -391,10 +394,10 @@ else
 fi
 
 if start_engine audience-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
-  got="$(wait_frame "$eight" "3840 2160 4k25 4 2 *")" && ok "after a restart the kept choice goes out again on its own ($got)" || fail "after a restart: $got"
+  got="$(wait_frame "$eight" "3840 2160 4k25 4 2 * dark whole")" && ok "after a restart the kept choice goes out again on its own ($got)" || fail "after a restart: $got"
   audience yuv set --output "$yuv" --connection hdmi --mode Hp59
   [ "$(status_is yuv "$running_yuv")" = same ] && ok "with no format on a YUV-only card the engine picks its 10-bit YUV" || fail "set on the YUV card: $(head -c 300 "$evidence/yuv.out") $(head -c 300 "$evidence/yuv.err")"
-  got="$(wait_frame "$yuv" "1920 1080 Hp59 2 2 *")" && [ ! -e "$frames/$eight.frame" ] && ok "the YUV card is started on HDMI and the 8K output was stopped ($got)" || fail "moving to the YUV card: $got, 8K frame $(frame_stats "$eight")"
+  got="$(wait_frame "$yuv" "1920 1080 Hp59 2 2 * dark whole")" && [ ! -e "$frames/$eight.frame" ] && ok "the YUV card gets frames on HDMI and the 8K output was stopped ($got)" || fail "moving to the YUV card: $got, 8K frame $(frame_stats "$eight")"
   stop_engine
   rm -f "${frames:?}/$yuv.frame"
 else
