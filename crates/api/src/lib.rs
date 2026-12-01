@@ -7,6 +7,7 @@ pub mod auth;
 pub mod client;
 pub mod command;
 pub mod devices;
+pub mod library;
 pub mod openapi;
 pub mod problem;
 pub mod theme;
@@ -17,7 +18,7 @@ pub use auth::{
     AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo, TokenKind,
     TokenList, TokenName,
 };
-pub use command::{Clear, Command, Kind, LiveCmd, Scope, ShowText};
+pub use command::{Clear, Command, Kind, LiveCmd, Scope, ShowCue, ShowText};
 pub use devices::{DeckLinkCard, DeckLinkOutput, DeckLinkReport, Duplex, VideoConnection};
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -42,6 +43,11 @@ pub mod routes {
     pub const DECKLINK: &str = "/v1/devices/decklink";
     pub const THEMES: &str = "/v1/library/themes";
     pub const THEME: &str = "/v1/library/themes/{id}";
+    pub const SONGS: &str = "/v1/library/songs";
+    pub const PLAYLISTS: &str = "/v1/library/playlists";
+    pub const BIBLES: &str = "/v1/library/bibles";
+    pub const MEDIA: &str = "/v1/library/media";
+    pub const SLIDES: &str = "/v1/library/slides";
 }
 
 pub mod home {
@@ -137,6 +143,12 @@ pub enum Live {
     Text {
         text: SlideText,
         theme: ThemeId,
+    },
+    /// One slide of a song, passage or media item.
+    Cue {
+        cue: library::Cue,
+        index: u32,
+        slide: library::Slide,
     },
 }
 

@@ -7,6 +7,7 @@ use ureq::{Body, RequestBuilder};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
 use crate::{
     AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
     ProblemCode, State, TokenList, home, routes,
@@ -187,6 +188,26 @@ impl Client {
 
     pub fn theme_delete(&self, id: &crate::ThemeId) -> Result<crate::Theme, ClientError> {
         self.delete_json(&routes::THEME.replace("{id}", id.as_str()))
+    }
+
+    pub fn songs(&self) -> Result<SongList, ClientError> {
+        self.get_json(routes::SONGS)
+    }
+
+    pub fn playlists(&self) -> Result<PlaylistList, ClientError> {
+        self.get_json(routes::PLAYLISTS)
+    }
+
+    pub fn bibles(&self) -> Result<BibleList, ClientError> {
+        self.get_json(routes::BIBLES)
+    }
+
+    pub fn media(&self) -> Result<MediaList, ClientError> {
+        self.get_json(routes::MEDIA)
+    }
+
+    pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {
+        self.post_json(routes::SLIDES, cue)
     }
 
     pub fn me(&self) -> Result<Me, ClientError> {

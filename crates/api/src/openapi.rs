@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 
 use crate::auth::{AiArm, ArmRequest, Me, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
+use crate::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
 use crate::problem::Problem;
 use crate::{
     API_VERSION, Command, DeckLinkReport, Health, PRODUCT_NAME, State, Theme, ThemeList, routes,
@@ -261,6 +262,7 @@ fn add_resources(
             },
         }),
     );
+    add_library(paths, generator, problems);
     paths.insert(
         routes::DECKLINK.into(),
         json!({ "get": {
@@ -272,6 +274,68 @@ fn add_resources(
                 "200": { "description": "The cards", "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkReport>().to_value() } } },
                 "default": problems,
             },
+        }}),
+    );
+}
+
+fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, problems: &Value) {
+    let ok = |description: &str, schema: Value| {
+        json!({
+            "200": { "description": description, "content": { "application/json": { "schema": schema } } },
+            "default": problems,
+        })
+    };
+    let lists = [
+        (
+            routes::SONGS,
+            "songs",
+            "List the songs in the library",
+            "song list",
+            generator.subschema_for::<SongList>(),
+        ),
+        (
+            routes::PLAYLISTS,
+            "playlists",
+            "List the playlists, each a service's running order",
+            "playlist list",
+            generator.subschema_for::<PlaylistList>(),
+        ),
+        (
+            routes::BIBLES,
+            "bibles",
+            "List the Bible translations",
+            "bible list",
+            generator.subschema_for::<BibleList>(),
+        ),
+        (
+            routes::MEDIA,
+            "media",
+            "List the videos, images and presentations",
+            "media list",
+            generator.subschema_for::<MediaList>(),
+        ),
+    ];
+    for (path, id, summary, cli, schema) in lists {
+        paths.insert(
+            path.into(),
+            json!({ "get": {
+                "operationId": id,
+                "summary": summary,
+                "x-scope": "library:read",
+                "x-cli": cli,
+                "responses": ok(summary.trim_start_matches("List "), schema.to_value()),
+            }}),
+        );
+    }
+    paths.insert(
+        routes::SLIDES.into(),
+        json!({ "post": {
+            "operationId": "slides",
+            "summary": "Say what slides a song, Bible passage or media item opens as, in order",
+            "x-scope": "library:read",
+            "x-cli": "library slides",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<Cue>().to_value() } } },
+            "responses": ok("The slides", generator.subschema_for::<SlideList>().to_value()),
         }}),
     );
 }

@@ -13,16 +13,20 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
-use livepresenter_api::LiveCmd;
+use livepresenter_api::library::{Cue, Slide, SlideList};
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
+use livepresenter_api::{Live, LiveCmd};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Ticket, UserEvent};
+use crate::bibles::{Bibles, Missing};
 use crate::decklink::DeckLink;
+use crate::media::Media;
+use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 
@@ -66,6 +70,9 @@ struct Shared {
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
     themes: Arc<Themes>,
+    songs: Arc<Songs>,
+    bibles: Arc<Bibles>,
+    media: Arc<Media>,
 }
 
 pub fn spawn(
@@ -96,6 +103,9 @@ pub fn spawn(
         openapi: livepresenter_api::openapi::document().to_string().into(),
         decklink: Arc::new(config.decklink),
         themes: Arc::new(config.themes),
+        songs: Arc::default(),
+        bibles: Arc::default(),
+        media: Arc::default(),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -216,6 +226,7 @@ fn router(shared: Shared) -> Router {
                 axum::routing::delete(token_revoke),
             ),
         );
+    router = library_routes(router);
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -236,6 +247,29 @@ fn router(shared: Shared) -> Router {
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(axum::middleware::from_fn_with_state(shared.clone(), guard))
         .with_state(shared)
+}
+
+fn library_routes(router: Router<Shared>) -> Router<Shared> {
+    type Lib = axum::extract::State<Shared>;
+    let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
+    router
+        .route(
+            routes::SONGS,
+            read(get(|s: Lib| async move { Json(s.songs.list()) })),
+        )
+        .route(
+            routes::PLAYLISTS,
+            read(get(|s: Lib| async move { Json(s.songs.playlists()) })),
+        )
+        .route(
+            routes::BIBLES,
+            read(get(|s: Lib| async move { Json(s.bibles.list()) })),
+        )
+        .route(
+            routes::MEDIA,
+            read(get(|s: Lib| async move { Json(s.media.list()) })),
+        )
+        .route(routes::SLIDES, read(post(slides)))
 }
 
 #[derive(Debug)]
@@ -372,6 +406,53 @@ fn find_theme(shared: &Shared, id: &ThemeId) -> Result<Theme, Box<Response>> {
             ),
         ))
     })
+}
+
+async fn slides(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    let cue: Cue = match object_body(body) {
+        Ok(cue) => cue,
+        Err(response) => return *response,
+    };
+    match cue_slides(&shared, &cue) {
+        Ok(slides) => Json(SlideList { slides }).into_response(),
+        Err(response) => *response,
+    }
+}
+
+fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
+    let (code, detail) = match cue {
+        Cue::Song { song } => match shared.songs.slides(song) {
+            Some(slides) => return Ok(slides),
+            None => (
+                ProblemCode::SongNotFound,
+                format!("no song is called {song}; see livepresenter song list"),
+            ),
+        },
+        Cue::Scripture { bible, passage } => match shared.bibles.slides(bible, passage) {
+            Ok(slides) => return Ok(slides),
+            Err(Missing::Bible) => (
+                ProblemCode::BibleNotFound,
+                format!("no translation is called {bible}; see livepresenter bible list"),
+            ),
+            Err(Missing::Passage) => (
+                ProblemCode::PassageNotFound,
+                format!("{bible} has no such passage"),
+            ),
+        },
+        Cue::Media { media } => match shared.media.slides(media) {
+            Some(slides) => return Ok(slides),
+            None => (
+                ProblemCode::MediaNotFound,
+                format!(
+                    "nothing in the media library is called {media}; see livepresenter media list"
+                ),
+            ),
+        },
+    };
+    Err(Box::new(problem(code, &detail)))
 }
 
 async fn decklink(
@@ -534,21 +615,52 @@ async fn run(
         token = caller.id,
         "command received"
     );
-    let look = match &command {
-        Command::Live(LiveCmd::ShowText(show)) => {
-            let id = show.theme.clone().unwrap_or_else(ThemeId::plain);
-            match find_theme(&shared, &id) {
-                Ok(theme) => Some(theme),
-                Err(response) => return *response,
-            }
-        }
-        Command::Live(LiveCmd::Clear(_)) => None,
+    let (live, look) = match resolve(&shared, command) {
+        Ok(shown) => shown,
+        Err(response) => return *response,
     };
     let ticket = Ticket::default();
-    let event = |reply| UserEvent::Command(command, look, ticket.clone(), reply);
+    let event = |reply| UserEvent::Show(live, look, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
+    }
+}
+
+/// What a command puts on the screens, with the theme its words are shown in.
+fn resolve(shared: &Shared, command: Command) -> Result<(Live, Option<Theme>), Box<Response>> {
+    match command {
+        Command::Live(LiveCmd::ShowText(show)) => {
+            let theme = find_theme(shared, &show.theme.unwrap_or_else(ThemeId::plain))?;
+            let live = Live::Text {
+                text: show.text,
+                theme: theme.id.clone(),
+            };
+            Ok((live, Some(theme)))
+        }
+        Command::Live(LiveCmd::ShowCue(show)) => {
+            let slides = cue_slides(shared, &show.cue)?;
+            let Some(slide) = usize::try_from(show.slide).ok().and_then(|i| slides.get(i)) else {
+                return Err(Box::new(problem(
+                    ProblemCode::SlideNotFound,
+                    &format!(
+                        "the cue has {} slides, counted from 0; see livepresenter library slides",
+                        slides.len()
+                    ),
+                )));
+            };
+            let look = match slide {
+                Slide::Text { theme, .. } => Some(find_theme(shared, theme)?),
+                Slide::Page { .. } | Slide::Video { .. } => None,
+            };
+            let live = Live::Cue {
+                cue: show.cue,
+                index: show.slide,
+                slide: slide.clone(),
+            };
+            Ok((live, look))
+        }
+        Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None)),
     }
 }
 

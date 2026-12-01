@@ -1,0 +1,410 @@
+//! What the operator can put on the screens besides typed words: songs, Bible passages and
+//! media. Each area owns its store and routes; this module is the contract between them, the
+//! engine's live path and the operator app.
+
+use std::borrow::Cow;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Serialize};
+
+use crate::SlideText;
+use crate::theme::ThemeId;
+
+pub const LIBRARY_ID_MAX_CHARS: usize = 64;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum LibraryError {
+    #[error(
+        "an id is 1 to {LIBRARY_ID_MAX_CHARS} lowercase letters, digits and dashes, starting with a letter or digit"
+    )]
+    Id,
+    #[error("a chapter or verse number is 1 to 200")]
+    Number,
+    #[error("a passage's last verse can't come before its first")]
+    VerseOrder,
+}
+
+macro_rules! library_id {
+    ($name:ident, $what:literal, $example:literal) => {
+        #[doc = concat!("The id of ", $what, ", such as ", $example)]
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $name(String);
+
+        impl TryFrom<String> for $name {
+            type Error = LibraryError;
+
+            fn try_from(id: String) -> Result<Self, LibraryError> {
+                if is_library_id(&id) {
+                    Ok(Self(id))
+                } else {
+                    Err(LibraryError::Id)
+                }
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(id: $name) -> Self {
+                id.0
+            }
+        }
+
+        impl JsonSchema for $name {
+            fn schema_name() -> Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                json_schema!({
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                    "description": concat!("The id of ", $what, ", such as ", $example),
+                })
+            }
+        }
+    };
+}
+
+library_id!(SongId, "a song in the library", "amazing-grace");
+library_id!(PlaylistId, "a playlist", "sunday-0900");
+library_id!(BibleId, "a Bible translation", "kjv");
+library_id!(MediaId, "a video, image or presentation", "welcome-loop");
+
+fn is_library_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && id.len() <= LIBRARY_ID_MAX_CHARS
+}
+
+/// The 66 books of the Protestant canon, by their OSIS ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum Book {
+    Gen,
+    Exod,
+    Lev,
+    Num,
+    Deut,
+    Josh,
+    Judg,
+    Ruth,
+    #[serde(rename = "1Sam")]
+    Sam1,
+    #[serde(rename = "2Sam")]
+    Sam2,
+    #[serde(rename = "1Kgs")]
+    Kgs1,
+    #[serde(rename = "2Kgs")]
+    Kgs2,
+    #[serde(rename = "1Chr")]
+    Chr1,
+    #[serde(rename = "2Chr")]
+    Chr2,
+    Ezra,
+    Neh,
+    Esth,
+    Job,
+    Ps,
+    Prov,
+    Eccl,
+    Song,
+    Isa,
+    Jer,
+    Lam,
+    Ezek,
+    Dan,
+    Hos,
+    Joel,
+    Amos,
+    Obad,
+    Jonah,
+    Mic,
+    Nah,
+    Hab,
+    Zeph,
+    Hag,
+    Zech,
+    Mal,
+    Matt,
+    Mark,
+    Luke,
+    John,
+    Acts,
+    Rom,
+    #[serde(rename = "1Cor")]
+    Cor1,
+    #[serde(rename = "2Cor")]
+    Cor2,
+    Gal,
+    Eph,
+    Phil,
+    Col,
+    #[serde(rename = "1Thess")]
+    Thess1,
+    #[serde(rename = "2Thess")]
+    Thess2,
+    #[serde(rename = "1Tim")]
+    Tim1,
+    #[serde(rename = "2Tim")]
+    Tim2,
+    Titus,
+    Phlm,
+    Heb,
+    Jas,
+    #[serde(rename = "1Pet")]
+    Pet1,
+    #[serde(rename = "2Pet")]
+    Pet2,
+    #[serde(rename = "1John")]
+    John1,
+    #[serde(rename = "2John")]
+    John2,
+    #[serde(rename = "3John")]
+    John3,
+    Jude,
+    Rev,
+}
+
+pub const VERSE_NUMBER_MAX: u16 = 200;
+
+/// A chapter or verse number: 1 to 200, which covers every chapter and verse in the canon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct Number(u16);
+
+impl Number {
+    #[must_use]
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u16> for Number {
+    type Error = LibraryError;
+
+    fn try_from(n: u16) -> Result<Self, LibraryError> {
+        if (1..=VERSE_NUMBER_MAX).contains(&n) {
+            Ok(Self(n))
+        } else {
+            Err(LibraryError::Number)
+        }
+    }
+}
+
+impl From<Number> for u16 {
+    fn from(n: Number) -> Self {
+        n.0
+    }
+}
+
+impl JsonSchema for Number {
+    fn schema_name() -> Cow<'static, str> {
+        "Number".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "integer", "minimum": 1, "maximum": VERSE_NUMBER_MAX })
+    }
+}
+
+/// Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, try_from = "PassageFields")]
+pub struct Passage {
+    pub book: Book,
+    pub chapter: Number,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verses: Option<Verses>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Verses {
+    pub first: Number,
+    pub last: Number,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "Passage")]
+struct PassageFields {
+    book: Book,
+    chapter: Number,
+    #[serde(default)]
+    verses: Option<Verses>,
+}
+
+impl TryFrom<PassageFields> for Passage {
+    type Error = LibraryError;
+
+    fn try_from(fields: PassageFields) -> Result<Self, LibraryError> {
+        if fields.verses.is_some_and(|v| v.last < v.first) {
+            return Err(LibraryError::VerseOrder);
+        }
+        Ok(Self {
+            book: fields.book,
+            chapter: fields.chapter,
+            verses: fields.verses,
+        })
+    }
+}
+
+/// Something the operator can cue: it opens as one or more slides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Cue {
+    Song { song: SongId },
+    Scripture { bible: BibleId, passage: Passage },
+    Media { media: MediaId },
+}
+
+/// One slide of a cue, as the audience screens show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Slide {
+    Text {
+        text: SlideText,
+        theme: ThemeId,
+    },
+    /// A still page of media, such as one slide of an imported presentation.
+    Page {
+        media: MediaId,
+        page: u32,
+    },
+    Video {
+        media: MediaId,
+    },
+}
+
+pub const LABEL_MAX_CHARS: usize = 200;
+
+/// A one-line name shown to the operator, such as a song's title or a translation's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Label(String);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error(
+    "a name is 1 to {LABEL_MAX_CHARS} characters on one line, with no control or invisible characters"
+)]
+pub struct LabelError;
+
+impl TryFrom<String> for Label {
+    type Error = LabelError;
+
+    fn try_from(label: String) -> Result<Self, LabelError> {
+        let count = label.chars().count();
+        let one_line = !label.contains(['\n', '\t']);
+        if (1..=LABEL_MAX_CHARS).contains(&count)
+            && one_line
+            && SlideText::try_from(label.clone()).is_ok()
+        {
+            Ok(Self(label))
+        } else {
+            Err(LabelError)
+        }
+    }
+}
+
+impl From<Label> for String {
+    fn from(label: Label) -> Self {
+        label.0
+    }
+}
+
+impl JsonSchema for Label {
+    fn schema_name() -> Cow<'static, str> {
+        "Label".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": LABEL_MAX_CHARS,
+            "description": "A one-line name, with no control characters, bidi overrides or zero-width spaces",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SongSummary {
+    pub id: SongId,
+    pub title: Label,
+    /// The song's CCLI number, which the usage report names it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ccli: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SongList {
+    pub songs: Vec<SongSummary>,
+}
+
+/// A service's running order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Playlist {
+    pub id: PlaylistId,
+    pub name: Label,
+    pub items: Vec<Cue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistList {
+    pub playlists: Vec<Playlist>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BibleSummary {
+    pub id: BibleId,
+    pub name: Label,
+    /// Who may copy it, such as "Public domain".
+    pub license: Label,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BibleList {
+    pub bibles: Vec<BibleSummary>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Video,
+    Image,
+    Presentation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaSummary {
+    pub id: MediaId,
+    pub name: Label,
+    pub kind: MediaKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaList {
+    pub media: Vec<MediaSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlideList {
+    pub slides: Vec<Slide>,
+}

@@ -6,6 +6,7 @@ use glyphon::{
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
 use livepresenter_api::Live;
+use livepresenter_api::library::Slide;
 use livepresenter_api::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, LINE_SPACING, Position, Rgb, Theme,
 };
@@ -140,7 +141,15 @@ impl Renderer {
 
     /// Lays out what is live in its theme. With nothing live, or no theme, the screen is black.
     pub fn set_live(&mut self, live: &Live, look: Option<&Theme>) {
-        let (Live::Text { text, .. }, Some(look)) = (live, look) else {
+        let text = match live {
+            Live::Text { text, .. }
+            | Live::Cue {
+                slide: Slide::Text { text, .. },
+                ..
+            } => Some(text),
+            Live::Cue { .. } | Live::Nothing => None,
+        };
+        let (Some(text), Some(look)) = (text, look) else {
             self.background = BLANK;
             self.words
                 .set_text("", &Attrs::new(), Shaping::Advanced, None);
