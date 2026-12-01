@@ -66,7 +66,7 @@ cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p l
 read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "the LGPL FFmpeg isn't ready; scripts/lgpl-ffmpeg.sh says why"
 [ -n "$cache" ] || fail "scripts/lgpl-ffmpeg.sh named no FFmpeg"
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
-bibles="$(scripts/bundled-bibles.sh --bin target/release)" || fail "the bundled Bible translations aren't ready; scripts/bundled-bibles.sh says why"
+bibles="$(scripts/bundled-bibles.sh --bin target/release --out "$work/bibles")" || fail "the bundled Bible translations aren't ready; scripts/bundled-bibles.sh says why"
 
 step "assembling LivePresenter.app"
 app="$work/LivePresenter.app"
