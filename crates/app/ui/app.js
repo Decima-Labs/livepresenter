@@ -1088,7 +1088,8 @@ async function send(command) {
 function showWords() {
   const text = $("#words").value.trim();
   if (!text || $("#showBtn").disabled) return;
-  send({ area: "live", type: "show_text", text, ...(app.themeId ? { theme: app.themeId } : {}) });
+  const layout = $("#layoutPick").value;
+  send({ area: "live", type: "show_text", text, ...(app.themeId ? { theme: app.themeId } : {}), ...(layout ? { layout } : {}) });
 }
 
 function clearAll() {

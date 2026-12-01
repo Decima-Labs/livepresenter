@@ -155,7 +155,7 @@ impl Engine {
     }
 
     /// A fresh client each call, so the app finds an engine that started or restarted after it.
-    fn client(&self) -> Result<Client, Fault> {
+    pub(crate) fn client(&self) -> Result<Client, Fault> {
         let home = self.home.as_deref().ok_or(Fault::NoHome)?;
         let token = match &self.token {
             Token::Local => None,

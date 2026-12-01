@@ -1,0 +1,88 @@
+#!/bin/bash
+loop=app-layouts
+usage="usage: scripts/verify/app-layouts.sh [--bin <dir>]: starts the engine on a scratch home with a picture in its media and the operator app headless against it, then drives the Layouts sheet: it builds a layout of the slide's words, a shape and the picture, drags and sizes boxes, reads the colour where the shape sits in the engine's preview, saves it, shows words live in it from the words pane, changes and saves it again, refuses a hostile name without quoting it, and deletes it"
+snap='const i=$("#layPreview");let px="";if(i&&i.naturalWidth&&window.__probe){const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const k=i.naturalWidth/1920;px=[...g.getImageData(Math.round(window.__probe[0]*k),Math.round(window.__probe[1]*k),1,1).data.slice(0,3)].map(v=>v.toString(16).padStart(2,"0")).join("")}const err=$("#layErr"),perr=$("#layPrevErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,open:!!($("#sheetLayouts")||{}).open,ids:$$("#layList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#layCanvas .lbox").length,draft:typeof lay!=="undefined"&&lay.draft?JSON.stringify(lay.draft):"",drawn:(i&&i.dataset.drawn)||"",px,err:err&&!err.hidden?err.textContent:"",prevErr:perr&&!perr.hidden?perr.textContent:"",pick:$("#layoutPick")?[...$("#layoutPick").options].map(o=>o.value).join(","):"missing"}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+python3 -I - "$scratch/red.png" <<'PY'
+import struct, sys, zlib
+width, height = 640, 360
+raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))
+chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+PY
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
+"$cli" media import "$scratch/red.png" --id red > "$evidence/import-red.out" 2>> "$log" && ok "a picture is in the media library for the layout" || fail "importing the picture: $(tail -c 300 "$log")"
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+# colour <png> <x> <y>: the colour at that point as rrggbb.
+colour() {
+  python3 -I -B - "$root/scripts/verify" "$@" 2>> "$log" <<'PY' || echo none
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+width, height, rows = decode(open(sys.argv[2], "rb").read())
+x, y = int(sys.argv[3]), int(sys.argv[4])
+print(bytes(rows[y][x * 4:x * 4 + 3]).hex())
+PY
+}
+near() { python3 -I -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(0 if len(a) == len(b) == 3 and all(abs(p - q) <= 40 for p, q in zip(a, b)) else 1)' "$1" "$2"; }
+stored() { "$cli" layout show "$1" 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1])))' "$2"; }
+# drag <box index> <grip|box> <dx> <dy>: a pointer drag in screen pixels on that box or its corner.
+drag() {
+  printf '{const b=d.$$("#layCanvas .lbox")[%s];const t=%s;const r=t.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const p=(on,type,cx,cy)=>on.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,clientX:cx,clientY:cy}));const c=d.$("#layCanvas");p(t,"pointerdown",x,y);p(c,"pointermove",x+%s,y+%s);p(c,"pointerup",x+%s,y+%s);}' \
+    "$1" "$([ "$2" = grip ] && echo 'b.querySelector(".grip")' || echo b)" "$3" "$4" "$3" "$4"
+}
+# set <selector in the panel> <value>: sets a control in the chosen box's panel and sends change.
+set_control() { printf '{const c=d.$("#layPanel %s");c.value=%s;c.dispatchEvent(new Event("input",{bubbles:true}));c.dispatchEvent(new Event("change",{bubbles:true}));}' "$1" "$2"; }
+fresh='const was=d.snap("").drawn;await d.until(s=>s.drawn!==was&&s.drawn!=="",6000);'
+
+ask opened 'await d.until(s=>s.link==="up",8000);d.$("#layoutsBtn").click();await d.until(s=>s.open&&s.boxes===1&&s.drawn!=="",8000)'
+[ "$(ui opened open)" = True ] && [ "$(ui opened ids)" = "" ] && [ "$(ui opened boxes)" = 1 ] && [ -z "$(ui opened prevErr)" ] \
+  && ok "the Layouts sheet opens on a new layout holding the slide's words, with the engine's preview drawn" || fail "opening the Layouts sheet: $(cat "$evidence/opened.json")"
+
+ask built 'd.type("#layName","Welcome card");d.$("#layAddShape").click();'"$(set_control '[data-key=\"fill\"]' '"#00ff00"')$(set_control '[data-key=\"opacity\"]' 100)"'d.$("#layAddMedia").click();'"$fresh"
+[ "$(ui built boxes)" = 3 ] && [ -z "$(ui built err)" ] && ok "Add puts a shape and the picture on the slide, and the panel sets the shape's fill and opacity" || fail "building the layout: $(cat "$evidence/built.json")"
+
+ask moved "$(drag 1 box 0 -60)$(drag 2 grip -40 -20)$fresh"
+python3 -I - "$evidence/moved.json" "$evidence/built.json" <<'PY' > "$evidence/moved.txt" 2>&1 && ok "dragging a box moves it and dragging its corner sizes it, both on the canvas: $(cat "$evidence/moved.txt")" || fail "dragging boxes: $(cat "$evidence/moved.txt")"
+import json, sys
+after = json.loads(json.load(open(sys.argv[1]))["draft"])["items"]
+before = json.loads(json.load(open(sys.argv[2]))["draft"])["items"]
+shape, picture = after[1]["frame"], after[2]["frame"]
+was_shape, was_picture = before[1]["frame"], before[2]["frame"]
+print(f"shape y {was_shape['y']} -> {shape['y']}, picture {was_picture['width']}x{was_picture['height']} -> {picture['width']}x{picture['height']}")
+sys.exit(0 if shape["y"] < was_shape["y"] and shape["x"] == was_shape["x"] and picture["width"] < was_picture["width"] and picture["height"] < was_picture["height"] and picture["x"] == was_picture["x"] else 1)
+PY
+shape_y="$(python3 -I -c 'import json,sys; print(json.loads(json.load(open(sys.argv[1]))["draft"])["items"][1]["frame"]["y"])' "$evidence/moved.json" 2>/dev/null)"
+
+ask previewed 'window.__probe=[960,'"$((${shape_y:-600} + 100))"'];await d.until(s=>s.px!=="",3000)'
+near "$(ui previewed px)" 00ff00 && ok "the engine's preview draws the shape green where the editor put it" || fail "the preview at the shape: $(ui previewed px) $(ui previewed prevErr)"
+ask probe-picture 'const f=JSON.parse(d.snap("").draft).items[2].frame;window.__probe=[f.x+f.width/2,f.y+f.height/2];await d.until(s=>s.px!=="",3000)'
+near "$(ui probe-picture px)" ff0000 && ok "the preview draws the red picture in its box" || fail "the preview at the picture: $(ui probe-picture px)"
+
+ask saved 'd.$("#laySave").click();await d.until(s=>s.ids==="welcome-card",5000)'
+[ "$(ui saved ids)" = welcome-card ] && [ "$(stored welcome-card '[i["content"]["kind"] for i in l["items"]] + [l["items"][1]["content"]["fill"], l["items"][1]["frame"]["y"], l["name"]]')" = "[\"words\", \"shape\", \"media\", \"#00ff00\", ${shape_y:-0}, \"Welcome card\"]" ] \
+  && ok "Save stores the layout in the engine as the editor shows it" || fail "saving: app $(cat "$evidence/saved.json"), engine $("$cli" layout list 2>&1 | head -c 400)"
+[[ ",$(ui saved pick)," == *",welcome-card,"* ]] && ok "the words pane's layout list offers the saved layout" || fail "the words pane's layouts: $(ui saved pick)"
+
+ask shown 'd.$("#sheetLayouts").close();d.$("#layoutPick").value="welcome-card";d.type("#words","Welcome to church");await d.until(s=>!d.$("#showBtn").disabled,3000);d.$("#showBtn").click();await d.until(s=>s.onair==="LIVE",5000)'
+"$cli" live status > "$evidence/status-shown.json" 2>> "$log"
+"$cli" frame --out "$evidence/frame-shown.png" > /dev/null 2>> "$log"
+[ "$(field "$evidence/status-shown.json" live layout)" = welcome-card ] && near "$(colour "$evidence/frame-shown.png" 960 $((${shape_y:-600} + 100)))" 00ff00 \
+  && ok "Show now with the layout picked puts the words live in it, and the audience screen draws its shape" || fail "showing in the layout: $(head -c 300 "$evidence/status-shown.json") at the shape $(colour "$evidence/frame-shown.png" 960 $((${shape_y:-600} + 100)))"
+
+ask changed 'd.$("#layoutsBtn").click();await d.until(s=>s.open&&s.ids==="welcome-card"&&s.boxes===3,5000);d.$$("#layCanvas .lbox")[1].dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerId:2}));d.$("#layCanvas").dispatchEvent(new PointerEvent("pointerup",{bubbles:true,pointerId:2}));'"$(set_control '[data-key=\"fill\"]' '"#0000ff"')"'d.$("#laySave").click();await d.until(s=>!d.$("#laySave").disabled&&s.err==="",5000)'
+[ "$(stored welcome-card 'l["items"][1]["content"]["fill"]')" = '"#0000ff"' ] && [ "$("$cli" layout list 2>> "$log" | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["layouts"]))')" = 1 ] \
+  && ok "a stored layout opens in the editor, and Save replaces it rather than adding a second" || fail "changing the layout: app $(cat "$evidence/changed.json"), engine $(stored welcome-card 'l["items"][1]')"
+
+ask hostile 'd.$("#layNew").click();d.type("#layName","Bad‮SENTINEL");await d.until(s=>!d.$("#laySave").disabled,3000);d.$("#laySave").click();await d.until(s=>s.err!=="",5000)'
+[ -n "$(ui hostile err)" ] && [[ "$(ui hostile err)" != *SENTINEL* ]] && [ "$(ui hostile ids)" = welcome-card ] \
+  && ok "a name with a right-to-left override is refused in the sheet without quoting it: $(ui hostile err)" || fail "the hostile name: $(cat "$evidence/hostile.json")"
+
+ask deleted 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden,3000);d.$("#layDelete").click();await d.until(s=>s.ids==="",5000)'
+[ "$("$cli" layout list 2>> "$log")" = '{"layouts":[]}' ] && [ "$(ui deleted pick)" = "" ] \
+  && ok "Delete removes the layout from the engine and from the words pane's list" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $("$cli" layout list 2>&1 | head -c 300)"
+
+finish

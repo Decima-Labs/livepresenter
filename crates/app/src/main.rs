@@ -5,6 +5,7 @@
 #[cfg(debug_assertions)]
 mod drive;
 mod engine;
+mod layouts;
 
 fn main() -> Result<(), tauri::Error> {
     #[expect(
@@ -35,7 +36,11 @@ fn main() -> Result<(), tauri::Error> {
         engine::media_file_chunk,
         engine::song_replace,
         engine::import_limits,
-        drive::drive_report
+        drive::drive_report,
+        layouts::layouts,
+        layouts::layout_save,
+        layouts::layout_delete,
+        layouts::layout_preview
     ]);
     #[cfg(not(debug_assertions))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -58,7 +63,11 @@ fn main() -> Result<(), tauri::Error> {
         engine::media_file_import,
         engine::media_file_chunk,
         engine::song_replace,
-        engine::import_limits
+        engine::import_limits,
+        layouts::layouts,
+        layouts::layout_save,
+        layouts::layout_delete,
+        layouts::layout_preview
     ]);
     builder
         .setup(|app| {
