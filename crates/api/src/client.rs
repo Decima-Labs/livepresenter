@@ -283,6 +283,16 @@ impl Client {
         self.post_json(routes::THEMES, theme)
     }
 
+    pub fn theme_update(&self, theme: &crate::Theme) -> Result<crate::Theme, ClientError> {
+        let path = routes::THEME.replace("{id}", theme.id.as_str());
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{path}", self.base)))
+                .send_json(theme)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn theme_delete(&self, id: &crate::ThemeId) -> Result<crate::Theme, ClientError> {
         self.delete_json(&routes::THEME.replace("{id}", id.as_str()))
     }

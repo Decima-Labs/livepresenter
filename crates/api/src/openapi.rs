@@ -255,6 +255,15 @@ fn add_resources(
                 "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
                 "responses": ok("The theme", generator.subschema_for::<Theme>().to_value()),
             },
+            "put": {
+                "operationId": "theme_update",
+                "summary": "Replace an imported theme; the id in the body must be the one in the path, and the starter themes can't be replaced",
+                "x-scope": "library:write",
+                "x-cli": "theme update",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<Theme>().to_value() } } },
+                "responses": ok("The theme as stored", generator.subschema_for::<Theme>().to_value()),
+            },
             "delete": {
                 "operationId": "theme_delete",
                 "summary": "Delete an imported theme; the starter themes can't be deleted",
