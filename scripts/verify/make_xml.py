@@ -57,6 +57,26 @@ WANT = {
     (2, 1): "Second chapter.",
 }
 
+PASS = f"""<osis><osisText><div type="book" osisID="John">
+<chapter osisID="John.1">
+<lg><l>Poetry outside any verse</l><l>{MARKER}</l></lg>
+<verse osisID="John.1.1"><l>Glued</l><l>words.</l></verse>
+<verse osisID="John.1.2!a">Part one</verse><verse osisID="John.1.2!b">part two.</verse>
+<verse sID="John.1.3" osisID="John.1.3"/>Before a heading.<title><verse eID="John.1.3"/>A heading {MARKER}</title>Stray {MARKER}
+<verse sID="John.1.4" osisID="John.1.4"/>Never closed.
+</chapter>
+<chapter osisID="John.2">Between chapters {MARKER}<verse osisID="John.2.1">Next chapter.</verse></chapter>
+</div></osisText></osis>
+"""
+
+PASS_WANT = {
+    (1, 1): "Glued words.",
+    (1, 2): "Part one part two.",
+    (1, 3): "Before a heading.",
+    (1, 4): "Never closed.",
+    (2, 1): "Next chapter.",
+}
+
 
 def osis(verses):
     return f'<osis><osisText><div type="book">{verses}</div></osisText></osis>\n'
@@ -114,6 +134,24 @@ def hostile(kind):
                 chapters = "".join(f'<CHAPTER cnumber="{c}">' + "".join(f'<VERS vnumber="{v}">a</VERS>' for v in range(1, 201)) + "</CHAPTER>" for c in range(1, 101))
                 books.append(f'<BIBLEBOOK bnumber="{book}">{chapters}</BIBLEBOOK>')
             return f"<XMLBIBLE>{''.join(books)}</XMLBIBLE>\n"
+        case "after-chapter":
+            return f'<XMLBIBLE><BIBLEBOOK bnumber="43"><CHAPTER cnumber="1"><VERS vnumber="1">Kept.</VERS></CHAPTER><VERS vnumber="2">{MARKER}</VERS></BIBLEBOOK></XMLBIBLE>\n'
+        case "after-book":
+            return f'<XMLBIBLE><BIBLEBOOK bnumber="43"><CHAPTER cnumber="1"><VERS vnumber="1">Kept.</VERS></CHAPTER></BIBLEBOOK><CHAPTER cnumber="2"><VERS vnumber="1">{MARKER}</VERS></CHAPTER></XMLBIBLE>\n'
+        case "empty-chapters":
+            chapters = "".join(f'<CHAPTER cnumber="{c}"><VERS vnumber="200">a</VERS></CHAPTER>' for c in (198, 199, 200))
+            books = "".join(f'<BIBLEBOOK bnumber="{b}">{chapters}</BIBLEBOOK>' for b in range(1, 67))
+            return f"<XMLBIBLE>{books}</XMLBIBLE>\n"
+        case "trailing-words":
+            return osis('<verse osisID="John.1.1">x</verse>') + f"{MARKER} words\n"
+        case "empty-root":
+            return "<osis/>\n" + osis(f'<verse osisID="John.1.1">{MARKER}</verse>')
+        case "blank-lead":
+            return "\n\n\n" + osis(f'<verse osisID="John.1.1">&{MARKER};</verse>')
+        case "late-bom":
+            return "\n\n\ufeff" + osis('<verse osisID="John.1.1">A late mark.</verse>')
+        case "one-huge-verse":
+            return zefania(f'<VERS vnumber="1">{"word " * 6_000_000}{MARKER}</VERS>')
         case "skipped-flood":
             chapters = "".join(f'<CHAPTER cnumber="{c}">' + f'<VERS vnumber="1">{MARKER}</VERS>' * 2000 + "</CHAPTER>" for c in range(1, 201))
             return f'<XMLBIBLE><BIBLEBOOK bnumber="67">{chapters}</BIBLEBOOK><BIBLEBOOK bnumber="43"><CHAPTER cnumber="1"><VERS vnumber="1">Kept.</VERS></CHAPTER></BIBLEBOOK></XMLBIBLE>\n'
@@ -122,7 +160,7 @@ def hostile(kind):
 
 def main():
     out, kind = sys.argv[1], sys.argv[2]
-    data = {"osis": OSIS, "zefania": ZEFANIA}.get(kind) or hostile(kind)
+    data = {"osis": OSIS, "zefania": ZEFANIA, "pass": PASS}.get(kind) or hostile(kind)
     with open(out, "w", encoding="utf-8") as file:
         file.write(data)
 

@@ -1099,7 +1099,8 @@
           "message_not_found",
           "message_exists",
           "message_library_full",
-          "message_store_failed"
+          "message_store_failed",
+          "bible_busy"
         ],
         "type": "string"
       },

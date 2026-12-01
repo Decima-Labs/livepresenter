@@ -20,7 +20,8 @@ use crate::bibles::StoreError;
 use crate::tokens::Caller;
 
 /// One import at a time: each holds up to 32 MiB and a core while it parses, and the engine
-/// is also putting slides on screen.
+/// is also putting slides on screen. Another is refused rather than queued, so a client sending
+/// slowly holds up nobody past its own deadline.
 static IMPORTS: Semaphore = Semaphore::const_new(1);
 
 /// How long one upload may hold the import turn, so a client sending slowly can't hold it for
@@ -58,8 +59,11 @@ async fn import(
             "the query is id, name and license and nothing else: an id of 1 to 64 lowercase letters, digits and dashes, and a name and licence of 1 to 200 characters on one line, with no control or invisible characters",
         );
     };
-    let Ok(_turn) = IMPORTS.acquire().await else {
-        return problem(ProblemCode::BibleStoreFailed, "see the engine log");
+    let Ok(_turn) = IMPORTS.try_acquire() else {
+        return problem(
+            ProblemCode::BibleBusy,
+            "one translation is imported at a time; try again once the other finishes",
+        );
     };
     let room = shared.bibles.room_for(&query.id);
     let read = tokio::time::timeout(

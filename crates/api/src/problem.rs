@@ -54,6 +54,7 @@ pub enum ProblemCode {
     MessageExists,
     MessageLibraryFull,
     MessageStoreFailed,
+    BibleBusy,
 }
 
 impl ProblemCode {
@@ -101,7 +102,7 @@ impl ProblemCode {
             | Self::MediaStoreFailed
             | Self::BibleStoreFailed
             | Self::MessageStoreFailed => 500,
-            Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy => 503,
+            Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy | Self::BibleBusy => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -168,6 +169,7 @@ impl ProblemCode {
                 "There are as many messages as there can be; delete one first"
             }
             Self::MessageStoreFailed => "The messages couldn't be saved; nothing was changed",
+            Self::BibleBusy => "Another translation is being imported; try again once it finishes",
         }
     }
 }

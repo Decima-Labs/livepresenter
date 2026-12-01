@@ -118,7 +118,17 @@ impl Text {
         if !(1..=VERSE_NUMBER_MAX).contains(&chapter) || !(1..=VERSE_NUMBER_MAX).contains(&verse) {
             return Err(InsertError::Number);
         }
-        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut joined = String::new();
+        for word in words.split_whitespace() {
+            if !joined.is_empty() {
+                joined.push(' ');
+            }
+            joined.push_str(word);
+            if joined.len() > 4 * VERSE_MAX_CHARS {
+                return Err(InsertError::Verse);
+            }
+        }
+        let words = joined;
         if words.is_empty() {
             return Ok(());
         }
@@ -133,14 +143,19 @@ impl Text {
         };
         let chapters = chapters.get_or_insert_with(Vec::new);
         let (chapter, verse) = (usize::from(chapter), usize::from(verse));
+        // A chapter without verses is stored as one empty verse, so it counts as one.
         if chapters.len() < chapter {
+            self.slots += chapter - chapters.len();
+            if self.slots > VERSES_MAX {
+                return Err(InsertError::TooMany);
+            }
             chapters.resize(chapter, Vec::new());
         }
         let Some(verses) = chapters.get_mut(chapter - 1) else {
             return Err(InsertError::Number);
         };
         if verses.len() < verse {
-            self.slots += verse - verses.len();
+            self.slots += verse - verses.len().max(1);
             if self.slots > VERSES_MAX {
                 return Err(InsertError::TooMany);
             }

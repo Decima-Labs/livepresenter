@@ -44,6 +44,8 @@ struct Verse {
     book: Book,
     chapter: u16,
     number: u16,
+    /// A part of a verse split as `!a`, `!b`, which adds to any words the verse has.
+    part: bool,
     at: u64,
 }
 
@@ -59,6 +61,7 @@ struct Read<'s> {
     holder: Option<usize>,
     /// Zefania's book, or `None` inside a book outside the canon.
     book: Option<Book>,
+    in_book: bool,
     chapter: u16,
     verse: Option<Verse>,
     words: String,
@@ -76,6 +79,7 @@ pub fn parse(source: &str) -> Result<Parsed, ImportError> {
         aside: None,
         holder: None,
         book: None,
+        in_book: false,
         chapter: 0,
         verse: None,
         words: String::new(),
@@ -91,9 +95,10 @@ pub fn parse(source: &str) -> Result<Parsed, ImportError> {
             Event::DocType(_) => return Err(read.fault(at, Fault::Doctype)),
             Event::Start(tag) => read.open(&tag, at, false)?,
             Event::Empty(tag) => read.open(&tag, at, true)?,
-            Event::End(_) => read.close()?,
-            Event::Text(text) => read.add(&text.xml10_content()),
-            Event::CData(text) => read.add(&text.xml10_content()),
+            Event::End(tag) => read.close(tag.local_name().into_inner())?,
+            Event::Text(text) => read.text(&text.xml10_content(), at)?,
+            Event::CData(text) => read.text(&text.xml10_content(), at)?,
+            Event::GeneralRef(_) if read.done => return Err(read.fault(at, Fault::SecondRoot)),
             Event::GeneralRef(entity) => {
                 let resolved = if entity.is_char_ref() {
                     entity.resolve_char_ref().ok().flatten()
@@ -130,6 +135,7 @@ impl Read<'_> {
                 _ if name.eq_ignore_ascii_case("xmlbible") => Dialect::Zefania,
                 _ => return Err(ImportError::Format),
             });
+            self.done = empty;
         }
         let depth = self.depth + usize::from(!empty);
         if depth > DEPTH_MAX {
@@ -137,6 +143,9 @@ impl Read<'_> {
         }
         self.depth = depth;
         if self.aside.is_some() {
+            if empty && name == "verse" && self.dialect == Some(Dialect::Osis) {
+                self.osis(tag, name, at, empty)?;
+            }
             return Ok(());
         }
         let aside = match self.dialect {
@@ -150,12 +159,28 @@ impl Read<'_> {
         Ok(())
     }
 
-    fn close(&mut self) -> Result<(), ImportError> {
+    fn close(&mut self, name: &str) -> Result<(), ImportError> {
         if self.aside == Some(self.depth) {
             self.aside = None;
-        } else if self.aside.is_none() && self.holder == Some(self.depth) {
-            self.holder = None;
-            self.flush()?;
+        } else if self.aside.is_none() {
+            if self.holder == Some(self.depth) {
+                self.holder = None;
+                self.flush()?;
+            }
+            match self.dialect {
+                Some(Dialect::Osis) if name == "chapter" => self.flush()?,
+                Some(Dialect::Osis) if OSIS_BREAKS.contains(&name) => self.add(" "),
+                Some(Dialect::Zefania) if name.eq_ignore_ascii_case("chapter") => {
+                    self.flush()?;
+                    self.chapter = 0;
+                }
+                Some(Dialect::Zefania) if name.eq_ignore_ascii_case("biblebook") => {
+                    self.flush()?;
+                    self.in_book = false;
+                    self.chapter = 0;
+                }
+                _ => {}
+            }
         }
         self.depth = self.depth.saturating_sub(1);
         if self.depth == 0 {
@@ -190,6 +215,10 @@ impl Read<'_> {
                 }
                 Ok(false)
             }
+            "chapter" => {
+                self.flush()?;
+                Ok(false)
+            }
             _ if OSIS_BREAKS.contains(&name) => {
                 self.add(" ");
                 Ok(false)
@@ -202,7 +231,9 @@ impl Read<'_> {
     fn osis_verse(&mut self, id: &str, at: u64) -> Result<Option<Verse>, ImportError> {
         let first = id.split_whitespace().next().unwrap_or_default();
         let first = first.rsplit_once(':').map_or(first, |(_, id)| id);
-        let first = first.split_once('!').map_or(first, |(id, _)| id);
+        let (first, part) = first
+            .split_once('!')
+            .map_or((first, false), |(id, _)| (id, true));
         let mut parts = first.split('.');
         let (Some(code), Some(chapter), Some(verse), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -219,6 +250,7 @@ impl Read<'_> {
             book,
             chapter,
             number,
+            part,
             at,
         }))
     }
@@ -239,6 +271,7 @@ impl Read<'_> {
                     .parse::<u16>()
                     .map_err(|_| self.fault(at, Fault::Reference))?;
                 self.book = books::by_number(number);
+                self.in_book = true;
                 self.chapter = 0;
                 if self.book.is_none() {
                     self.skip_book(&number.to_string(), at)?;
@@ -253,13 +286,14 @@ impl Read<'_> {
                 self.flush()?;
                 let number = self.attribute(tag, "vnumber", at)?.unwrap_or_default();
                 let number = self.number(&number, at)?;
-                if self.chapter == 0 {
+                if self.chapter == 0 || !self.in_book {
                     return Err(self.fault(at, Fault::NoChapter));
                 }
                 self.verse = self.book.map(|book| Verse {
                     book,
                     chapter: self.chapter,
                     number,
+                    part: false,
                     at,
                 });
                 if !empty {
@@ -307,6 +341,15 @@ impl Read<'_> {
         Ok(())
     }
 
+    /// Adds text, which after the root element ends must be only white space.
+    fn text(&mut self, text: &str, at: u64) -> Result<(), ImportError> {
+        if self.done && !text.trim().is_empty() {
+            return Err(self.fault(at, Fault::SecondRoot));
+        }
+        self.add(text);
+        Ok(())
+    }
+
     fn add(&mut self, words: &str) {
         if self.aside.is_none() && self.verse.is_some() {
             clean_into(&mut self.words, words);
@@ -320,7 +363,7 @@ impl Read<'_> {
         };
         self.parsed
             .text
-            .insert(verse.book, verse.chapter, verse.number, &words, false)
+            .insert(verse.book, verse.chapter, verse.number, &words, verse.part)
             .map_err(|error| self.fault(verse.at, Fault::Verse(error)))
     }
 
