@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home and proves the card list through the CLI and MCP, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do

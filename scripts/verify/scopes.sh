@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/scopes.sh [--bin <dir>]: launches the built engine on a scratch home, mints human, device and agent tokens through the CLI, and proves every scope, the people-only routes, the AI arm and the token file hold"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do

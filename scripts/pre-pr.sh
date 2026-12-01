@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/pre-pr.sh [--all]: proves the committed change on this branch (lints, a build of what changed, its loops), then lets git push it; --all checks every file, as scripts/main-run.sh does"
 all=false
 case "$*" in

@@ -12,6 +12,8 @@ use winit::window::Window;
 const CANVAS_WIDTH: u32 = 1920;
 const CANVAS_HEIGHT: u32 = 1080;
 const LINE_SPACING: f32 = 1.25;
+/// What a Mac's window surface offers first, so headless frames match windowed ones.
+const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const BLANK: Rgb = Rgb([0, 0, 0]);
 const SANS: &str = "Mona Sans";
 const SERIF: &str = "Source Serif 4";
@@ -25,8 +27,8 @@ const FONTS: [&[u8]; 3] = [
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    surface: wgpu::Surface<'static>,
-    surface_config: wgpu::SurfaceConfiguration,
+    format: wgpu::TextureFormat,
+    window: Option<WindowTarget>,
     font_system: FontSystem,
     swash_cache: SwashCache,
     viewport: Viewport,
@@ -39,56 +41,78 @@ pub struct Renderer {
     margin: f32,
 }
 
+struct WindowTarget {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+}
+
 impl std::fmt::Debug for Renderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Renderer")
-            .field("format", &self.surface_config.format)
-            .field("width", &self.surface_config.width)
-            .field("height", &self.surface_config.height)
+            .field("format", &self.format)
+            .field(
+                "window",
+                &self
+                    .window
+                    .as_ref()
+                    .map(|w| (w.config.width, w.config.height)),
+            )
             .finish_non_exhaustive()
     }
 }
 
 impl Renderer {
-    pub async fn new(window: Arc<Window>) -> Result<Self> {
-        let size = window.inner_size();
+    /// Draws into `window` when given; without one it renders only offscreen, for `frame`.
+    pub async fn new(window: Option<Arc<Window>>) -> Result<Self> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance
-            .create_surface(window)
-            .context("creating the window surface")?;
+        let surface = match &window {
+            Some(window) => Some((
+                instance
+                    .create_surface(Arc::clone(window))
+                    .context("creating the window surface")?,
+                window.inner_size(),
+            )),
+            None => None,
+        };
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
-                compatible_surface: Some(&surface),
+                compatible_surface: surface.as_ref().map(|(surface, _)| surface),
                 ..Default::default()
             })
             .await
-            .context("no GPU adapter can draw to this window")?;
+            .context("no GPU adapter can draw the audience screen")?;
         tracing::info!(adapter = ?adapter.get_info(), "GPU adapter chosen");
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor::default())
             .await
             .context("opening the GPU device")?;
-        let capabilities = surface.get_capabilities(&adapter);
-        let format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(wgpu::TextureFormat::is_srgb)
-            .or_else(|| capabilities.formats.first().copied())
-            .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
-        let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            view_formats: vec![],
+        let (format, window) = match surface {
+            Some((surface, size)) => {
+                let capabilities = surface.get_capabilities(&adapter);
+                let format = capabilities
+                    .formats
+                    .iter()
+                    .copied()
+                    .find(wgpu::TextureFormat::is_srgb)
+                    .or_else(|| capabilities.formats.first().copied())
+                    .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
+                let config = wgpu::SurfaceConfiguration {
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    format,
+                    color_space: wgpu::SurfaceColorSpace::Auto,
+                    width: size.width.max(1),
+                    height: size.height.max(1),
+                    present_mode: wgpu::PresentMode::AutoVsync,
+                    desired_maximum_frame_latency: 2,
+                    alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                    view_formats: vec![],
+                };
+                surface.configure(&device, &config);
+                (format, Some(WindowTarget { surface, config }))
+            }
+            None => (OFFSCREEN_FORMAT, None),
         };
-        surface.configure(&device, &surface_config);
 
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
@@ -100,8 +124,8 @@ impl Renderer {
         Ok(Self {
             device,
             queue,
-            surface,
-            surface_config,
+            format,
+            window,
             font_system,
             swash_cache: SwashCache::new(),
             viewport,
@@ -158,31 +182,36 @@ impl Renderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        self.surface_config.width = width.max(1);
-        self.surface_config.height = height.max(1);
-        self.surface.configure(&self.device, &self.surface_config);
+        if let Some(target) = &mut self.window {
+            target.config.width = width.max(1);
+            target.config.height = height.max(1);
+            target.surface.configure(&self.device, &target.config);
+        }
     }
 
     pub fn present(&mut self) -> Result<()> {
-        let frame = match self.surface.get_current_texture() {
+        let Some(target) = &self.window else {
+            return Ok(());
+        };
+        let frame = match target.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             other => {
-                self.surface.configure(&self.device, &self.surface_config);
+                target.surface.configure(&self.device, &target.config);
                 return Err(anyhow!("the window surface wasn't ready: {other:?}"));
             }
         };
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let (width, height) = (self.surface_config.width, self.surface_config.height);
+        let (width, height) = (target.config.width, target.config.height);
         self.draw(&view, width, height)?;
         self.queue.present(frame);
         Ok(())
     }
 
     pub fn capture_png(&mut self) -> Result<Vec<u8>> {
-        let format = self.surface_config.format;
+        let format = self.format;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("audience capture"),
             size: wgpu::Extent3d {
@@ -315,10 +344,7 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color(
-                            self.background,
-                            self.surface_config.format,
-                        )),
+                        load: wgpu::LoadOp::Clear(clear_color(self.background, self.format)),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

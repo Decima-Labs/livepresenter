@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/themes.sh [--bin <dir>]: launches the built engine on a scratch home, lists the starter themes through the CLI and MCP, shows words in each and proves from the audience frame that the background, text colour, placement and bundled font follow the theme"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do

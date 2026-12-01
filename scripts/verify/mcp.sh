@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/mcp.sh [--bin <dir>]: launches the built engine on a scratch home, installs an assistant through the CLI and drives livepresenter mcp serve as an MCP client would, proving the tools, the agent-only rule and the AI arm"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
