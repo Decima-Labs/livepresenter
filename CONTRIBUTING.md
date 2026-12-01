@@ -98,7 +98,7 @@ It needs a clean tree and checks exactly what you committed. It runs:
 - when the API or CLI changes, the schema drift check and a check that every operation in `schema/openapi.json` has its `livepresenter` command;
 - the loops `map.tsv` names.
 
-Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on that exact commit.
+Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on that exact commit. Once it passes, `pre-pr.sh` pushes your branch and posts a `pre-pr` success status on that commit.
 
 The API is one `Command` enum in `crates/api/src/command.rs`. Each kind of command names its route, its scope and its CLI command in `Kind::operation`, so a new command doesn't compile until it has all three. `schema/openapi.json` (OpenAPI 3.1) is generated from those types. When you change the API, regenerate it:
 
@@ -112,7 +112,7 @@ The engine checks `Command::required_scope()` for every command, on both the com
 
 There is no CI. GitHub runs no jobs for this repo; it only keeps Dependabot, secret scanning with push protection, and CodeQL's default setup. Everything else runs on a maintainer's Mac.
 
-Open a pull request against `main`. A maintainer merges it with a merge commit once `pre-pr.sh` has passed on its head:
+Open a pull request against `main`. The `pre-pr` ruleset (`.github/rulesets/pre-pr.json`, applied by `scripts/apply-repo-settings.sh`) has no bypass, so GitHub refuses to merge a head without the `pre-pr` status, even with `--admin`. A Dependabot pull request merges only after a maintainer runs `pre-pr.sh` on its branch. A maintainer merges with a merge commit:
 
 ```sh
 gh pr merge --merge --admin --match-head-commit <sha>
