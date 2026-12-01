@@ -13,15 +13,16 @@
 
 #include <stdint.h>
 
-#define LP_DL_ABI_VERSION 1u
+#define LP_DL_ABI_VERSION 2u
 
 #define LP_DL_NAME_BYTES 128
 
-/* An error from lp_dl_endpoint_count or lp_dl_endpoint_get. */
+/* An error any function below may return. */
 #define LP_DL_OK 0
 #define LP_DL_ERR_NO_DRIVER (-1)
 #define LP_DL_ERR_OUT_OF_RANGE (-2)
 #define LP_DL_ERR_FAILED (-3)
+#define LP_DL_ERR_UNSUPPORTED (-4) /* the endpoint can't output what was asked */
 
 /* Bits of lp_dl_endpoint.output_connections, the same as BMDVideoConnection. */
 #define LP_DL_CONNECTION_SDI (1u << 0)
@@ -49,6 +50,28 @@ typedef struct lp_dl_endpoint {
     uint32_t duplex;             /* BMDDeckLinkDuplex, as LP_DL_DUPLEX_* */
 } lp_dl_endpoint;
 
+/* Bits of lp_dl_mode.pixel_formats, each one BMDPixelFormat. */
+#define LP_DL_FORMAT_8BIT_YUV (1u << 0)  /* bmdFormat8BitYUV */
+#define LP_DL_FORMAT_10BIT_YUV (1u << 1) /* bmdFormat10BitYUV */
+#define LP_DL_FORMAT_8BIT_BGRA (1u << 2) /* bmdFormat8BitBGRA */
+#define LP_DL_FORMAT_10BIT_RGB (1u << 3) /* bmdFormat10BitRGB */
+
+/* Bits of lp_dl_mode.flags. */
+#define LP_DL_MODE_INTERLACED (1u << 0)
+
+/* One display mode an endpoint can output, from IDeckLinkOutput's display mode iterator. */
+typedef struct lp_dl_mode {
+    char name[LP_DL_NAME_BYTES];
+    uint32_t display_mode;  /* BMDDisplayMode, a four-character code */
+    uint32_t width;
+    uint32_t height;
+    uint32_t flags;         /* LP_DL_MODE_* */
+    int64_t frame_duration; /* BMDTimeValue: a frame lasts frame_duration / time_scale seconds */
+    int64_t time_scale;     /* BMDTimeScale */
+    uint32_t connections;   /* LP_DL_CONNECTION_* bits it can go out on */
+    uint32_t pixel_formats; /* LP_DL_FORMAT_* bits it can go out in */
+} lp_dl_mode;
+
 uint32_t lp_dl_abi_version(void);
 
 /* Enumerates the endpoints now present and returns how many, or a negative LP_DL_ERR_*. */
@@ -57,5 +80,27 @@ int32_t lp_dl_endpoint_count(void);
 /* Fills *out with endpoint `index` from the last lp_dl_endpoint_count. Returns LP_DL_OK or a
  * negative LP_DL_ERR_*. */
 int32_t lp_dl_endpoint_get(uint32_t index, lp_dl_endpoint *out);
+
+/* Enumerates the display modes endpoint `persistent_id` can output and returns how many, or a
+ * negative LP_DL_ERR_*. */
+int32_t lp_dl_mode_count(uint64_t persistent_id);
+
+/* Fills *out with mode `index` from the last lp_dl_mode_count. */
+int32_t lp_dl_mode_get(uint32_t index, lp_dl_mode *out);
+
+/* Starts output on an endpoint: one LP_DL_CONNECTION_* bit, a display mode it listed and one
+ * LP_DL_FORMAT_* bit that mode listed. Starting again replaces what was running; until the first
+ * frame the endpoint shows black. */
+int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t display_mode,
+                           uint32_t pixel_format);
+
+/* Shows a frame until the next one: 8-bit BGRA, `width` by `height`, which must be the started
+ * mode's, with rows `row_bytes` apart. The shim reads only height * row_bytes bytes, copies them
+ * before returning and converts them to the started pixel format. */
+int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t width,
+                           uint32_t height, uint32_t row_bytes);
+
+/* Stops output on an endpoint; stopping one that isn't running is LP_DL_OK. */
+int32_t lp_dl_output_stop(uint64_t persistent_id);
 
 #endif

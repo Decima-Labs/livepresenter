@@ -14,11 +14,23 @@
  *   blank-name               a model name of only control characters
  *   stuck                    listing never returns
  *   stuck-load               loading never returns
+ *   huge-modes               one endpoint that claims more modes than any card has
+ *   bad-mode-size            one endpoint with a mode no pixels wide
+ *   bad-mode-rate            one endpoint with a mode of a thousand frames a second
+ *   bad-mode-code            one endpoint with a mode whose code isn't four letters
+ *   foreign-mode-connection  one SDI endpoint with a mode that goes out on HDMI
+ *   duplicate-mode           one endpoint that lists a mode twice
  *   MODEL|GROUP|SUBS|CONN;…  cards: GROUP in hex, SUBS sub-devices, CONN the connection bits
+ *
+ * Every endpoint lists the HD modes, NTSC too on SDI, and UHD when its model names 4K or 8K. A
+ * model naming YUV outputs only YUV. Output started on an endpoint is written, frame by frame, to
+ * LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<persistent id in hex>.frame: one line of "width height mode
+ * connection format frames", then the BGRA rows. Stopping removes the file.
  *
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
  * Add -DLP_FAKE_ABI=N to build one that claims another ABI version.
  */
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,13 +43,45 @@
 #endif
 
 #define FAKE_MAX 32
+#define MODES_MAX 16
+#define CODE(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
 
 static lp_dl_endpoint endpoints[FAKE_MAX];
 static int32_t endpoint_total;
+static lp_dl_mode modes[MODES_MAX];
+static int32_t mode_total;
+
+static struct {
+    int running;
+    uint32_t connection, display_mode, pixel_format, width, height;
+    uint64_t frames;
+} outputs[FAKE_MAX];
+
+static const struct {
+    const char *name;
+    uint32_t code, width, height, flags;
+    int64_t duration, scale;
+} KNOWN[] = {
+    {"NTSC", CODE('n', 't', 's', 'c'), 720, 486, LP_DL_MODE_INTERLACED, 1001, 30000},
+    {"720p50", CODE('h', 'p', '5', '0'), 1280, 720, 0, 1000, 50000},
+    {"720p59.94", CODE('h', 'p', '5', '9'), 1280, 720, 0, 1001, 60000},
+    {"1080i50", CODE('H', 'i', '5', '0'), 1920, 1080, LP_DL_MODE_INTERLACED, 1000, 25000},
+    {"1080i59.94", CODE('H', 'i', '5', '9'), 1920, 1080, LP_DL_MODE_INTERLACED, 1001, 30000},
+    {"1080p25", CODE('H', 'p', '2', '5'), 1920, 1080, 0, 1000, 25000},
+    {"1080p29.97", CODE('H', 'p', '2', '9'), 1920, 1080, 0, 1001, 30000},
+    {"1080p50", CODE('H', 'p', '5', '0'), 1920, 1080, 0, 1000, 50000},
+    {"1080p59.94", CODE('H', 'p', '5', '9'), 1920, 1080, 0, 1001, 60000},
+    {"2160p25", CODE('4', 'k', '2', '5'), 3840, 2160, 0, 1000, 25000},
+    {"2160p29.97", CODE('4', 'k', '2', '9'), 3840, 2160, 0, 1001, 30000},
+};
+
+static const char *spec(void) {
+    const char *spec = getenv("LIVEPRESENTER_DECKLINK_FAKE");
+    return spec == NULL ? "" : spec;
+}
 
 static int fake_is(const char *mode) {
-    const char *spec = getenv("LIVEPRESENTER_DECKLINK_FAKE");
-    return spec != NULL && strcmp(spec, mode) == 0;
+    return strcmp(spec(), mode) == 0;
 }
 
 static void stall(void) {
@@ -64,50 +108,60 @@ static void add_card(const char *model, uint64_t group, uint32_t subs, uint32_t 
     }
 }
 
-int32_t lp_dl_endpoint_count(void) {
-    const char *spec = getenv("LIVEPRESENTER_DECKLINK_FAKE");
+static const char *const ODD_MODES[] = {"huge-modes", "bad-mode-size", "bad-mode-rate", "bad-mode-code",
+                                        "foreign-mode-connection", "duplicate-mode"};
+
+/* Fills endpoints from the spec; returns their number or a negative LP_DL_ERR_*. */
+static int32_t fill(void) {
+    const char *spec_now = spec();
     endpoint_total = 0;
-    if (spec == NULL || *spec == '\0') return 0;
-    if (strcmp(spec, "no-driver") == 0) return LP_DL_ERR_NO_DRIVER;
-    if (strcmp(spec, "huge-count") == 0) return 1000000;
-    if (strcmp(spec, "unterminated") == 0) {
+    if (*spec_now == '\0') return 0;
+    if (fake_is("no-driver")) return LP_DL_ERR_NO_DRIVER;
+    if (fake_is("huge-count")) return 1000000;
+    for (size_t i = 0; i < sizeof ODD_MODES / sizeof *ODD_MODES; i++) {
+        if (fake_is(ODD_MODES[i])) {
+            add_card("Odd Modes", 0x80, 1, LP_DL_CONNECTION_SDI);
+            return endpoint_total;
+        }
+    }
+    if (fake_is("unterminated")) {
         add_card("Unterminated", 0x10, 1, LP_DL_CONNECTION_SDI);
         memset(endpoints[0].model_name, 'A', sizeof endpoints[0].model_name);
         return endpoint_total;
     }
-    if (strcmp(spec, "bad-duplex") == 0) {
+    if (fake_is("bad-duplex")) {
         add_card("Odd Duplex", 0x20, 1, LP_DL_CONNECTION_SDI);
         endpoints[0].duplex = 77;
         return endpoint_total;
     }
-    if (strcmp(spec, "stuck") == 0) stall();
-    if (strcmp(spec, "same-place") == 0) {
+    if (fake_is("stuck")) stall();
+    if (fake_is("same-place")) {
         add_card("Twin", 0x30, 2, LP_DL_CONNECTION_SDI);
         endpoints[1].sub_device_index = 0;
         return endpoint_total;
     }
-    if (strcmp(spec, "mixed-card") == 0) {
+    if (fake_is("mixed-card")) {
         add_card("Alpha", 0x40, 2, LP_DL_CONNECTION_SDI);
         snprintf(endpoints[1].model_name, sizeof endpoints[1].model_name, "Beta");
         return endpoint_total;
     }
-    if (strcmp(spec, "spoofed-name") == 0) {
+    if (fake_is("spoofed-name")) {
         add_card("Card", 0x50, 1, LP_DL_CONNECTION_SDI);
         snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name,
                  "Card \xe2\x80\xae" "4K\xe2\x80\x8b");
         return endpoint_total;
     }
-    if (strcmp(spec, "bad-utf8") == 0) {
+    if (fake_is("bad-utf8")) {
         add_card("Card", 0x60, 1, LP_DL_CONNECTION_SDI);
         snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name, "Card\xff\xfe");
         return endpoint_total;
     }
-    if (strcmp(spec, "blank-name") == 0) {
+    if (fake_is("blank-name")) {
         add_card("Card", 0x70, 1, LP_DL_CONNECTION_SDI);
         snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name, "\x01\n ");
         return endpoint_total;
     }
-    char *copy = strdup(spec);
+    char *copy = strdup(spec_now);
     if (copy == NULL) return LP_DL_ERR_FAILED;
     char *outer = NULL;
     for (char *card = strtok_r(copy, ";", &outer); card != NULL; card = strtok_r(NULL, ";", &outer)) {
@@ -127,8 +181,125 @@ int32_t lp_dl_endpoint_count(void) {
     return endpoint_total;
 }
 
+int32_t lp_dl_endpoint_count(void) {
+    return fill();
+}
+
 int32_t lp_dl_endpoint_get(uint32_t index, lp_dl_endpoint *out) {
     if (out == NULL || index >= (uint32_t)endpoint_total) return LP_DL_ERR_OUT_OF_RANGE;
     *out = endpoints[index];
+    return LP_DL_OK;
+}
+
+/* The index of endpoint `id`, or -1. */
+static int find(uint64_t id) {
+    if (fill() < 0) return -1;
+    for (int i = 0; i < endpoint_total; i++) {
+        if (endpoints[i].persistent_id == id) return i;
+    }
+    return -1;
+}
+
+static void list_modes(const lp_dl_endpoint *e) {
+    int uhd = strstr(e->model_name, "4K") != NULL || strstr(e->model_name, "8K") != NULL;
+    int yuv_only = strstr(e->model_name, "YUV") != NULL;
+    mode_total = 0;
+    for (size_t i = 0; i < sizeof KNOWN / sizeof *KNOWN && mode_total < MODES_MAX; i++) {
+        uint32_t connections = e->output_connections;
+        if (KNOWN[i].width == 720) connections &= LP_DL_CONNECTION_SDI;
+        if (KNOWN[i].width == 3840 && !uhd) connections = 0;
+        if (connections == 0) continue;
+        lp_dl_mode *m = &modes[mode_total++];
+        memset(m, 0, sizeof *m);
+        snprintf(m->name, sizeof m->name, "%s", KNOWN[i].name);
+        m->display_mode = KNOWN[i].code;
+        m->width = KNOWN[i].width;
+        m->height = KNOWN[i].height;
+        m->flags = KNOWN[i].flags;
+        m->frame_duration = KNOWN[i].duration;
+        m->time_scale = KNOWN[i].scale;
+        m->connections = connections;
+        m->pixel_formats = LP_DL_FORMAT_8BIT_YUV | LP_DL_FORMAT_10BIT_YUV;
+        if (!yuv_only) m->pixel_formats |= LP_DL_FORMAT_8BIT_BGRA | LP_DL_FORMAT_10BIT_RGB;
+    }
+    if (fake_is("bad-mode-size")) modes[1].width = 0;
+    if (fake_is("bad-mode-rate")) modes[1].frame_duration = 1, modes[1].time_scale = 1000;
+    if (fake_is("bad-mode-code")) modes[1].display_mode = 0x01020304;
+    if (fake_is("foreign-mode-connection")) modes[1].connections = LP_DL_CONNECTION_HDMI;
+    if (fake_is("duplicate-mode")) modes[2].display_mode = modes[1].display_mode;
+}
+
+int32_t lp_dl_mode_count(uint64_t persistent_id) {
+    int i = find(persistent_id);
+    if (i < 0) return LP_DL_ERR_OUT_OF_RANGE;
+    if (fake_is("huge-modes")) return 100000;
+    list_modes(&endpoints[i]);
+    return mode_total;
+}
+
+int32_t lp_dl_mode_get(uint32_t index, lp_dl_mode *out) {
+    if (out == NULL || index >= (uint32_t)mode_total) return LP_DL_ERR_OUT_OF_RANGE;
+    *out = modes[index];
+    return LP_DL_OK;
+}
+
+static int frame_path(char *path, size_t size, uint64_t id, const char *suffix) {
+    const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
+    if (dir == NULL || *dir == '\0') return 0;
+    return snprintf(path, size, "%s/%016" PRIx64 ".frame%s", dir, id, suffix) < (int)size;
+}
+
+int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t display_mode,
+                           uint32_t pixel_format) {
+    int i = find(persistent_id);
+    if (i < 0) return LP_DL_ERR_OUT_OF_RANGE;
+    if (connection == 0 || (connection & (connection - 1)) != 0) return LP_DL_ERR_UNSUPPORTED;
+    if (pixel_format == 0 || (pixel_format & (pixel_format - 1)) != 0) return LP_DL_ERR_UNSUPPORTED;
+    list_modes(&endpoints[i]);
+    for (int m = 0; m < mode_total; m++) {
+        if (modes[m].display_mode != display_mode) continue;
+        if ((modes[m].connections & connection) == 0 || (modes[m].pixel_formats & pixel_format) == 0) break;
+        outputs[i].running = 1;
+        outputs[i].connection = connection;
+        outputs[i].display_mode = display_mode;
+        outputs[i].pixel_format = pixel_format;
+        outputs[i].width = modes[m].width;
+        outputs[i].height = modes[m].height;
+        outputs[i].frames = 0;
+        return LP_DL_OK;
+    }
+    return LP_DL_ERR_UNSUPPORTED;
+}
+
+int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t width,
+                           uint32_t height, uint32_t row_bytes) {
+    int i = find(persistent_id);
+    if (i < 0 || !outputs[i].running || bgra == NULL) return LP_DL_ERR_FAILED;
+    if (width != outputs[i].width || height != outputs[i].height || row_bytes < width * 4) {
+        return LP_DL_ERR_UNSUPPORTED;
+    }
+    outputs[i].frames++;
+    char path[1024], staged[1040];
+    if (!frame_path(path, sizeof path, persistent_id, "") ||
+        !frame_path(staged, sizeof staged, persistent_id, ".part")) {
+        return LP_DL_OK;
+    }
+    FILE *f = fopen(staged, "wb");
+    if (f == NULL) return LP_DL_ERR_FAILED;
+    uint32_t code = outputs[i].display_mode;
+    fprintf(f, "%u %u %c%c%c%c %u %u %" PRIu64 "\n", width, height, (char)(code >> 24),
+            (char)(code >> 16), (char)(code >> 8), (char)code, outputs[i].connection,
+            outputs[i].pixel_format, outputs[i].frames);
+    for (uint32_t y = 0; y < height; y++) fwrite(bgra + (size_t)y * row_bytes, 4, width, f);
+    if (fclose(f) != 0 || rename(staged, path) != 0) return LP_DL_ERR_FAILED;
+    return LP_DL_OK;
+}
+
+int32_t lp_dl_output_stop(uint64_t persistent_id) {
+    int i = find(persistent_id);
+    if (i < 0) return LP_DL_ERR_OUT_OF_RANGE;
+    outputs[i].running = 0;
+    char path[1024];
+    if (frame_path(path, sizeof path, persistent_id, "")) unlink(path);
     return LP_DL_OK;
 }

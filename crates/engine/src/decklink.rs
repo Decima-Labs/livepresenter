@@ -3,8 +3,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::time::Duration;
 
-use livepresenter_api::{DeckLinkCard, DeckLinkOutput, DeckLinkReport, Duplex, VideoConnection};
-use livepresenter_decklink_sys::{Connection, Endpoint, LoadError, Shim};
+use livepresenter_api::{
+    DeckLinkCard, DeckLinkMode, DeckLinkOutput, DeckLinkReport, Duplex, PixelFormat,
+    VideoConnection,
+};
+use livepresenter_decklink_sys::{Connection, Endpoint, EnumerateError, LoadError, Mode, Shim};
 use tokio::sync::oneshot;
 
 pub const SHIM_ENV: &str = "LIVEPRESENTER_DECKLINK_SHIM";
@@ -100,7 +103,16 @@ fn report(shim: &mut Result<Shim, String>) -> DeckLinkReport {
         Ok(shim) => shim,
         Err(why) => return unavailable(why.clone()),
     };
-    match shim.endpoints() {
+    let listed = shim.endpoints().and_then(|endpoints| {
+        endpoints
+            .into_iter()
+            .map(|endpoint| {
+                let modes = shim.modes(&endpoint)?;
+                Ok((endpoint, modes))
+            })
+            .collect::<Result<Vec<_>, EnumerateError>>()
+    });
+    match listed {
         Ok(endpoints) => DeckLinkReport {
             unavailable: None,
             cards: cards(endpoints),
@@ -112,9 +124,9 @@ fn report(shim: &mut Result<Shim, String>) -> DeckLinkReport {
     }
 }
 
-fn cards(endpoints: Vec<Endpoint>) -> Vec<DeckLinkCard> {
+fn cards(endpoints: Vec<(Endpoint, Vec<Mode>)>) -> Vec<DeckLinkCard> {
     let mut groups: BTreeMap<u64, DeckLinkCard> = BTreeMap::new();
-    for endpoint in endpoints {
+    for (endpoint, modes) in endpoints {
         let card = groups
             .entry(endpoint.group_id)
             .or_insert_with(|| DeckLinkCard {
@@ -128,6 +140,21 @@ fn cards(endpoints: Vec<Endpoint>) -> Vec<DeckLinkCard> {
             sub_device: endpoint.sub_device_index,
             connections: endpoint.connections.into_iter().map(connection).collect(),
             duplex: duplex(endpoint.duplex),
+            modes: modes
+                .into_iter()
+                .filter(|mode| u64::from(mode.width) * 9 == u64::from(mode.height) * 16)
+                .map(|mode| DeckLinkMode {
+                    code: mode.code,
+                    name: mode.name,
+                    width: mode.width,
+                    height: mode.height,
+                    interlaced: mode.interlaced,
+                    frame_duration: mode.frame_duration,
+                    time_scale: mode.time_scale,
+                    connections: mode.connections.into_iter().map(connection).collect(),
+                    formats: mode.formats.into_iter().map(format).collect(),
+                })
+                .collect(),
         });
     }
     let mut cards: Vec<DeckLinkCard> = groups.into_values().collect();
@@ -154,5 +181,14 @@ const fn duplex(duplex: livepresenter_decklink_sys::Duplex) -> Duplex {
         livepresenter_decklink_sys::Duplex::Half => Duplex::Half,
         livepresenter_decklink_sys::Duplex::Full => Duplex::Full,
         livepresenter_decklink_sys::Duplex::Simplex => Duplex::Simplex,
+    }
+}
+
+const fn format(format: livepresenter_decklink_sys::PixelFormat) -> PixelFormat {
+    match format {
+        livepresenter_decklink_sys::PixelFormat::Yuv8 => PixelFormat::Yuv8,
+        livepresenter_decklink_sys::PixelFormat::Yuv10 => PixelFormat::Yuv10,
+        livepresenter_decklink_sys::PixelFormat::Bgra8 => PixelFormat::Bgra8,
+        livepresenter_decklink_sys::PixelFormat::Rgb10 => PixelFormat::Rgb10,
     }
 }
