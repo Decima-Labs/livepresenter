@@ -44,6 +44,14 @@
           <input class="input" id="ref" autocomplete="off" spellcheck="false" placeholder="John 3:16-18 or Ps 23">
         </div>
         <div class="vslides" id="cueSlides"></div>
+        <div class="player" id="player" hidden>
+          <div class="transport">
+            <button class="play" type="button" id="ppBtn" aria-label="Play"><svg class="i fill" viewBox="0 0 24 24" id="ppPlay"><path d="M7 4.5v15l13-7.5z"/></svg><svg class="i fill" viewBox="0 0 24 24" id="ppPause" hidden><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+            <button class="iconbtn" type="button" id="rewindBtn" aria-label="Stop and go back to the start"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button>
+            <span class="tc" id="tcE">0:00</span>
+            <span class="grow small" id="vidState"></span>
+          </div>
+        </div>
         <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span></div>
       </div>
       <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="spacer"></span><span class="small">Click a slide to put it on every screen</span></div>

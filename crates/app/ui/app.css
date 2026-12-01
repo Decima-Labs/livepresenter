@@ -175,3 +175,11 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 1ms !important; }
 }
+.player { display: flex; flex-direction: column; gap: 14px; }
+.transport { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.transport .play { width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
+.transport .play:active { transform: scale(.95); }
+.transport .play:disabled, .transport .iconbtn:disabled { opacity: .45; }
+.i.fill { fill: currentColor; stroke: none; }
+.tc { font: 600 13px var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); min-width: 54px; text-align: center; }
+svg[hidden] { display: none; }
