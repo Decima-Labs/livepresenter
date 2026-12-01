@@ -46,6 +46,10 @@ pub enum ImportError {
     Words,
     #[error("its CCLI song number isn't 1 to {CCLI_MAX}")]
     Ccli,
+    #[error("a section has a heading SongSelect doesn't use; each starts like Verse 1 or Chorus")]
+    Heading,
+    #[error("its Fields and Words list a different number of sections")]
+    Mismatch,
     #[error("{0}")]
     Song(#[from] SongError),
 }
@@ -61,6 +65,8 @@ impl ImportError {
             Self::Label,
             Self::Words,
             Self::Ccli,
+            Self::Heading,
+            Self::Mismatch,
         ]
         .iter()
         .map(ToString::to_string)
@@ -122,10 +128,14 @@ fn windows_1252(byte: u8) -> char {
 /// # Errors
 /// The file isn't one, or what it holds breaks a rule every song keeps.
 pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
-    if text.len() > SONGSELECT_MAX_BYTES || text.lines().count() > LINES_MAX {
+    if text.chars().count() > SONGSELECT_MAX_BYTES {
         return Err(ImportError::TooBig);
     }
-    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    if text.lines().count() > LINES_MAX {
+        return Err(ImportError::TooBig);
+    }
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
     let draft = if text.trim_start().starts_with("[File]") {
         usr(text)
     } else {
@@ -236,11 +246,13 @@ fn slug(text: &str, max: usize) -> String {
 }
 
 /// The words `SongSelect` starts a section's heading with.
-const SECTION_WORDS: [&str; 18] = [
+const SECTION_WORDS: [&str; 24] = [
     "verse",
     "chorus",
     "pre-chorus",
     "prechorus",
+    "post-chorus",
+    "postchorus",
     "bridge",
     "tag",
     "ending",
@@ -255,6 +267,10 @@ const SECTION_WORDS: [&str; 18] = [
     "turnaround",
     "channel",
     "rap",
+    "spoken",
+    "breakdown",
+    "hook",
+    "descant",
 ];
 
 fn is_heading(line: &str) -> bool {
@@ -264,10 +280,14 @@ fn is_heading(line: &str) -> bool {
         return false;
     };
     SECTION_WORDS.contains(&first)
-        && words.all(|word| word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric()))
+        && words.all(|word| {
+            let word = word.trim_start_matches('(').trim_end_matches(')');
+            word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric())
+        })
 }
 
-/// The lyrics `.txt`: the title, then blocks each headed like "Verse 1", then the CCLI details.
+/// The lyrics `.txt`: the title, then blocks each headed like "Verse 1", then the CCLI details,
+/// which start at the first block naming the CCLI number, the copyright or the licence.
 fn lyrics(text: &str) -> Result<Draft, ImportError> {
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     let mut blocks = lines
@@ -283,27 +303,21 @@ fn lyrics(text: &str) -> Result<Draft, ImportError> {
     };
     let mut details = Vec::new();
     for block in blocks {
-        match block.split_first() {
-            Some((heading, words)) if details.is_empty() && is_heading(heading) => {
-                draft.sections.push((
-                    (*heading).to_owned(),
-                    words.iter().map(|w| (*w).to_owned()).collect(),
-                ));
+        if details.is_empty() && !block.iter().any(|line| detail(line).is_some()) {
+            let (heading, words) = block.split_first().ok_or(ImportError::NotSongSelect)?;
+            if !is_heading(heading) {
+                return Err(ImportError::Heading);
             }
-            _ => details.extend_from_slice(block),
+            draft.sections.push((
+                (*heading).to_owned(),
+                words.iter().map(|w| (*w).to_owned()).collect(),
+            ));
+        } else {
+            details.extend_from_slice(block);
         }
     }
     for line in details.iter().map(|line| line.trim()) {
         let lower = line.to_lowercase();
-        let boilerplate = [
-            "ccli licen",
-            "for use solely",
-            "note:",
-            "all rights reserved",
-        ]
-        .iter()
-        .any(|start| lower.starts_with(start))
-            || lower.contains("www.ccli.com");
         if let Some(rest) = lower.strip_prefix("ccli song") {
             draft.ccli = Some(
                 rest.chars()
@@ -311,18 +325,45 @@ fn lyrics(text: &str) -> Result<Draft, ImportError> {
                     .take_while(char::is_ascii_digit)
                     .collect(),
             );
-        } else if line.starts_with('©')
-            || lower.starts_with("copyright")
-            || lower.starts_with("(c)")
-        {
+        } else if detail(line) == Some(Detail::Copyright) {
             draft.copyright.get_or_insert_with(|| line.to_owned());
-        } else if !boilerplate {
+        } else if detail(line).is_none() {
             draft
                 .author
                 .get_or_insert_with(|| line.replace(" | ", ", "));
         }
     }
     Ok(draft)
+}
+
+#[derive(PartialEq, Eq)]
+enum Detail {
+    Number,
+    Copyright,
+    Licence,
+}
+
+fn detail(line: &str) -> Option<Detail> {
+    let line = line.trim();
+    let lower = line.to_lowercase();
+    if lower.starts_with("ccli song") {
+        Some(Detail::Number)
+    } else if line.starts_with('©') || lower.starts_with("copyright") || lower.starts_with("(c)") {
+        Some(Detail::Copyright)
+    } else if [
+        "ccli licen",
+        "for use solely",
+        "note:",
+        "all rights reserved",
+    ]
+    .iter()
+    .any(|start| lower.starts_with(start))
+        || lower.contains("www.ccli.com")
+    {
+        Some(Detail::Licence)
+    } else {
+        None
+    }
 }
 
 /// The older `.usr`: an INI file whose `Fields` and `Words` list the sections, split by `/t`.
@@ -364,9 +405,13 @@ fn usr(text: &str) -> Result<Draft, ImportError> {
     let (Some(fields), Some(words)) = (fields, words) else {
         return Err(ImportError::NotSongSelect);
     };
+    let (fields, words) = (parts(&fields), parts(&words));
+    if fields.len() != words.len() {
+        return Err(ImportError::Mismatch);
+    }
     draft.sections = fields
-        .split("/t")
-        .zip(words.split("/t"))
+        .into_iter()
+        .zip(words)
         .map(|(name, words)| {
             (
                 name.trim().to_owned(),
@@ -378,6 +423,15 @@ fn usr(text: &str) -> Result<Draft, ImportError> {
         })
         .collect();
     Ok(draft)
+}
+
+/// A `.usr` list split on `/t`, without the empty pieces `SongSelect` leaves at its end.
+fn parts(list: &str) -> Vec<&str> {
+    let mut parts: Vec<&str> = list.split("/t").collect();
+    while parts.last().is_some_and(|part| part.trim().is_empty()) {
+        parts.pop();
+    }
+    parts
 }
 
 pub(crate) fn add_paths(

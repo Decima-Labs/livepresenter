@@ -52,22 +52,43 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
     })
 }
 
+/// A path as an error shows it, with control and bidi characters escaped so a file's name
+/// can't rewrite the terminal.
+fn shown(path: &Path) -> String {
+    path.display().to_string().escape_debug().to_string()
+}
+
+/// Opens a regular file without blocking, so a FIFO swapped in after a check can't hang us.
+fn open_regular(path: &Path) -> Result<std::fs::File> {
+    let fd = rustix::fs::open(
+        path,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .with_context(|| format!("opening {}", shown(path)))?;
+    let file = std::fs::File::from(fd);
+    if !file.metadata()?.is_file() {
+        bail!("{} isn't a file", shown(path));
+    }
+    Ok(file)
+}
+
 fn read_song(path: &Path) -> Result<Song> {
-    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let file = open_regular(path)?;
     let mut bytes = Vec::new();
     file.take(SONG_FILE_MAX_BYTES + 1)
         .read_to_end(&mut bytes)
-        .with_context(|| format!("reading {}", path.display()))?;
+        .with_context(|| format!("reading {}", shown(path)))?;
     if bytes.len() as u64 > SONG_FILE_MAX_BYTES {
         bail!(
             "{} is larger than a song file can be ({SONG_FILE_MAX_BYTES} bytes)",
-            path.display()
+            shown(path)
         );
     }
     serde_json::from_slice(&bytes).map_err(|error| {
         anyhow::anyhow!(
             "{} isn't a song: {}, at line {} column {}; `livepresenter song show <id>` prints one to start from",
-            path.display(),
+            shown(path),
             file_fault(&error),
             error.line(),
             error.column()
@@ -76,14 +97,10 @@ fn read_song(path: &Path) -> Result<Song> {
 }
 
 fn read_songselect(path: &Path) -> Result<String> {
-    let kind = std::fs::metadata(path).with_context(|| format!("opening {}", path.display()))?;
-    if !kind.is_file() {
-        bail!("{} isn't a file", path.display());
-    }
-    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let file = open_regular(path)?;
     let mut bytes = Vec::new();
     file.take(SONGSELECT_MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .with_context(|| format!("reading {}", path.display()))?;
-    songselect::decode(&bytes).with_context(|| format!("{} can't be imported", path.display()))
+        .with_context(|| format!("reading {}", shown(path)))?;
+    songselect::decode(&bytes).with_context(|| format!("{} can't be imported", shown(path)))
 }

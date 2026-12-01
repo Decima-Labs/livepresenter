@@ -174,7 +174,7 @@ PY
 [ "$(cat "$evidence/usr-check.txt")" = ok ] && ok "the .usr's CCLI number, authors, curly apostrophe, sections and arrangement are read" || fail "the .usr import: $(cat "$evidence/usr-check.txt")"
 expect cue 0 "Out past the breakwater" "an imported song goes live" live cue '{"kind":"song","song":"harbour-lights"}'
 
-for case in "no-sections:it isn't a SongSelect lyrics file:a file with no section headings" \
+for case in "no-sections:a heading SongSelect doesn't use:a file with no section headings" \
   "bidi:control or invisible character:words holding a bidi override" \
   "nul:it isn't UTF-8:a file holding a NUL" \
   "long-line:run past 2000 characters:a section past the slide limit" \
@@ -222,7 +222,72 @@ for case in "big:at most 32768 bytes:a body whose file is over 32 KiB" \
   if [ "$code" = 422 ] && grep -qF "$want" "$evidence/api-$name.json"; then ok "$what is refused over HTTP: 422"; else fail "$what over HTTP: $code $(head -c 300 "$evidence/api-$name.json")"; fi
   grep -q MARKER "$evidence/api-$name.json" && fail "refusing $what over HTTP quoted the file" || ok "refusing $what over HTTP quotes nothing from the file"
 done
+python3 -I - "$files" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+put = lambda name, value: open(os.path.join(d, name), "w").write(json.dumps(value))
+put("body-rlm.json", {"file": "Fake‎Title MARKER\n\nVerse 1\nA line\n"})
+put("body-tags.json", {"file": "Tagged\n\nVerse 1\nA line MARKER \U000E0041\U000E0042\n"})
+put("body-shy.json", {"file": "Shy\n\nVerse 1\nA soft­hyphen MARKER\n"})
+put("body-ghost.json", {"file": "⁤‎\U000E0041\n\nVerse 1\nA line MARKER\n", "id": "ghost"})
+put("body-heading.json", {"file": "Odd\n\nVerse 1\nA line\n\nWeird Thing MARKER\nAnother line\n\nVerse 2\nMore\n\nCCLI Song # 7000010\n"})
+put("body-mismatch.json", {"file": "[File]\nTitle=Lopsided\nFields=Verse 1\nWords=one MARKER/tdropped MARKER/tdropped too\n"})
+PY
+for case in "rlm:control or invisible character:a title hiding a left-to-right mark" \
+  "tags:control or invisible character:words hiding tag characters" \
+  "shy:control or invisible character:words hiding a soft hyphen" \
+  "ghost:control or invisible character:a title made only of invisible characters" \
+  "heading:a heading SongSelect doesn't use:a section with a heading SongSelect doesn't use" \
+  "mismatch:a different number of sections:a .usr whose Fields and Words don't match"; do
+  name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; what="${rest#*:}"
+  code="$(api "$files/body-$name.json" "$name")"
+  if [ "$code" = 422 ] && grep -qF "$want" "$evidence/api-$name.json"; then ok "$what is refused over HTTP: 422"; else fail "$what over HTTP: $code $(head -c 300 "$evidence/api-$name.json")"; fi
+  grep -q MARKER "$evidence/api-$name.json" && fail "refusing $what over HTTP quoted the file" || ok "refusing $what over HTTP quotes nothing from the file"
+done
 [ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 5 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
+
+python3 -I - "$files" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+put = lambda name, value: open(os.path.join(d, name), "w").write(json.dumps(value))
+put("body-post.json", {"file": "Lamplight Road\n\nVerse 1\nA made-up first line\n\nPost-Chorus\nA made-up tail\n\nVerse 2\nA made-up second line\n\nChorus (x2)\nA made-up refrain\n\nAda Example\nCCLI Song # 7000009\n© 2020 Example Music\n"})
+put("body-cr.json", {"file": "Old Mac Song\r\rVerse 1\rA made-up line\r\rCCLI Song # 7000011\r"})
+open(os.path.join(d, "wide.usr"), "wb").write(b"[File]\r\nTitle=Wide Song\r\nFields=" + b"/t".join(b"Verse %d" % n for n in range(1, 21)) + b"\r\nWords=" + b"/t".join([b"\xe9" * 1000] * 20) + b"\r\n")
+PY
+code="$(api "$files/body-post.json" post)"
+post="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print([x["id"] for x in s["sections"]], s.get("author"), s.get("ccli"))' "$evidence/api-post.json" 2>&1)"
+[ "$code" = 200 ] && [ "$post" = "['verse-1', 'post-chorus', 'verse-2', 'chorus-x2'] Ada Example 7000009" ] && ok "a Post-Chorus and a 'Chorus (x2)' are sections, and the author still comes from the details" || fail "headings past the first: $code $post"
+code="$(api "$files/body-cr.json" cr)"
+[ "$code" = 200 ] && grep -qF '"title":"Old Mac Song"' "$evidence/api-cr.json" && grep -qF '"ccli":7000011' "$evidence/api-cr.json" && ok "a file with bare CR line ends imports" || fail "bare CR line ends: $code $(head -c 300 "$evidence/api-cr.json")"
+expect import-wide 0 '"title":"Wide Song"' "a 20 KB Windows-1252 .usr that grows past 32 KiB as UTF-8 still imports" song import "$files/wide.usr"
+
+evil="$files/evil"$'\e]0;PWNED\a\e[2J\xe2\x80\xae'".txt"
+expect refuse-evil-name 1 "opening" "a missing file named with escape codes is refused" song import "$evil"
+if LC_ALL=C grep -q -e $'\e' -e $'\xe2\x80\xae' "$evidence/refuse-evil-name.out" "$evidence/refuse-evil-name.err"; then fail "a file's name sent escape codes or a bidi override to the terminal"; else ok "a file's name is shown with its escape codes and bidi override escaped"; fi
+
+printf 'Race Song\n\nVerse 1\nA made-up line\n' > "$files/race-real.txt"
+mkfifo "$files/race-fifo"
+python3 -I - "$files" > /dev/null 2>&1 <<'PY' &
+import os, sys, time
+d = sys.argv[1]
+link, tmp = os.path.join(d, "race.txt"), os.path.join(d, "race.tmp")
+end = time.time() + 30
+while time.time() < end and not os.path.exists(os.path.join(d, "race.done")):
+    for target in ("race-real.txt", "race-fifo"):
+        os.symlink(target, tmp)
+        os.replace(tmp, link)
+PY
+flipper=$!
+hung=0
+for n in $(seq 1 150); do
+  "$cli" song import "$files/race.txt" --id "race-$n" > /dev/null 2>&1 &
+  pid=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$pid" 2>/dev/null; then hung=$((hung + 1)); kill "$pid" 2>/dev/null; fi
+  wait "$pid" 2>/dev/null
+done
+touch "$files/race.done"; wait "$flipper" 2>/dev/null
+[ "$hung" = 0 ] && ok "150 imports of a file swapped for a FIFO mid-check never block" || fail "$hung of 150 imports blocked on a FIFO swapped in after the check"
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"

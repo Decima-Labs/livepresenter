@@ -338,7 +338,7 @@ impl JsonSchema for Label {
             "type": "string",
             "minLength": 1,
             "maxLength": LABEL_MAX_CHARS,
-            "description": "A one-line name, with no control characters, bidi overrides or zero-width spaces",
+            "description": "A one-line name, with no control characters, bidi overrides or marks, zero-width spaces or other invisible characters",
         })
     }
 }
