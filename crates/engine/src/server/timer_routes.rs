@@ -1,0 +1,142 @@
+//! The stored timers' routes, and starting, stopping and resetting them, which are live commands;
+//! see `run` in the server.
+
+use axum::extract::rejection::{JsonRejection, PathRejection};
+use axum::extract::{Extension, Path, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use livepresenter_api::library::TimerId;
+use livepresenter_api::timers::{Timer, TimerList};
+use livepresenter_api::{ProblemCode, Scope, routes};
+
+use super::song_routes::refused;
+use super::{Access, Shared, ask, guarded, object_body, problem};
+use crate::app::{Ticket, TimerOp, UserEvent};
+use crate::shelf::StoreError;
+use crate::timers::Outcome;
+use crate::tokens::Caller;
+
+type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
+type Id = Result<Path<String>, PathRejection>;
+
+pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
+    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    router
+        .route(
+            routes::TIMERS,
+            guarded(Access::Scope(Scope::LibraryRead), get(list)).merge(write(post(add))),
+        )
+        .route(routes::TIMER, write(put(update).delete(remove)))
+}
+
+/// Starts a stored timer with its setting as stored now.
+pub(super) async fn start(shared: &Shared, id: &TimerId) -> Response {
+    match shared.timers.find(id) {
+        Some(timer) => run(shared, id, |_| TimerOp::Start(timer)).await,
+        None => not_found(id),
+    }
+}
+
+/// Stops or resets a started timer, which may since have been deleted.
+pub(super) async fn run(
+    shared: &Shared,
+    id: &TimerId,
+    op: impl FnOnce(TimerId) -> TimerOp,
+) -> Response {
+    let ticket = Ticket::default();
+    let event = |reply| UserEvent::Timer(op(id.clone()), ticket.clone(), reply);
+    match ask(&shared.proxy, Some(&ticket), event).await {
+        Ok((Outcome::NotStarted, _)) if shared.timers.find(id).is_none() => not_found(id),
+        Ok((Outcome::CantHold, _)) => problem(
+            ProblemCode::TimerCantHold,
+            &format!("{id} counts to a time of day; reset it to take it off the stage"),
+        ),
+        Ok((_, state)) => Json(state).into_response(),
+        Err(response) => response,
+    }
+}
+
+fn not_found(id: &TimerId) -> Response {
+    problem(
+        ProblemCode::TimerNotFound,
+        &format!("no timer is called {id}; see livepresenter timer list"),
+    )
+}
+
+fn timer_id(id: Id) -> Result<TimerId, Box<Response>> {
+    let Ok(Path(id)) = id else {
+        return Err(Box::new(problem(
+            ProblemCode::InvalidRequest,
+            "the timer id isn't readable",
+        )));
+    };
+    TimerId::try_from(id)
+        .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
+}
+
+async fn list(State(shared): State<Shared>) -> Json<TimerList> {
+    Json(TimerList {
+        timers: shared.timers.all(),
+    })
+}
+
+async fn add(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    match object_body::<Timer>(body) {
+        Ok(timer) => logged(&caller, "added", shared.timers.add(timer)),
+        Err(response) => *response,
+    }
+}
+
+async fn update(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Id,
+    body: Body,
+) -> Response {
+    let id = match timer_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    match object_body::<Timer>(body) {
+        Ok(timer) if timer.id != id => problem(
+            ProblemCode::InvalidRequest,
+            "the id in the body must be the one in the path",
+        ),
+        Ok(timer) => logged(&caller, "updated", shared.timers.update(timer)),
+        Err(response) => *response,
+    }
+}
+
+async fn remove(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Id,
+) -> Response {
+    match timer_id(id) {
+        Ok(id) => logged(&caller, "deleted", shared.timers.delete(&id)),
+        Err(response) => *response,
+    }
+}
+
+fn logged(caller: &Caller, what: &str, outcome: Result<Timer, StoreError>) -> Response {
+    match outcome {
+        Ok(timer) => {
+            tracing::info!(by = caller.id, timer = %timer.id, "{what} a timer");
+            Json(timer).into_response()
+        }
+        Err(error) => refused(
+            &error,
+            [
+                ProblemCode::TimerExists,
+                ProblemCode::TimerNotFound,
+                ProblemCode::TimerLibraryFull,
+                ProblemCode::TimerStoreFailed,
+            ],
+        ),
+    }
+}

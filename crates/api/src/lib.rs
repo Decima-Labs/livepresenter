@@ -17,6 +17,7 @@ pub mod propresenter;
 pub mod songs;
 pub mod songselect;
 pub mod theme;
+pub mod timers;
 pub mod usage;
 
 use std::borrow::Cow;
@@ -67,6 +68,8 @@ pub mod routes {
     pub const SLIDES: &str = "/v1/library/slides";
     pub const MESSAGES: &str = "/v1/library/messages";
     pub const MESSAGE: &str = "/v1/library/messages/{id}";
+    pub const TIMERS: &str = "/v1/library/timers";
+    pub const TIMER: &str = "/v1/library/timers/{id}";
 }
 
 pub mod home {
@@ -81,6 +84,7 @@ pub mod home {
     pub const USAGE_FILE: &str = "usage.json";
     pub const MEDIA_FILE: &str = "media.json";
     pub const MESSAGES_FILE: &str = "messages.json";
+    pub const TIMERS_FILE: &str = "timers.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 
@@ -246,6 +250,9 @@ pub struct State {
     /// The message shown over what is live; present only while one is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<messages::ShownMessage>,
+    /// The timers that have been started, as the stage shows them; present only while one is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timers: Vec<timers::TimerReading>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

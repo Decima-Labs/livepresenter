@@ -27,7 +27,7 @@ use livepresenter_api::{Live, LiveCmd, ShowCue, ShowText};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
-use crate::app::{Rewind, Ticket, UserEvent};
+use crate::app::{Rewind, Ticket, TimerOp, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::DeckLink;
 use crate::media::{self, Media};
@@ -35,6 +35,7 @@ use crate::messages::Messages;
 use crate::render::Picture;
 use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
+use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
@@ -42,6 +43,7 @@ mod bible_routes;
 mod message_routes;
 mod playlist_routes;
 mod song_routes;
+mod timer_routes;
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -58,6 +60,7 @@ pub struct Config {
     pub bibles: Bibles,
     pub media: Media,
     pub messages: Messages,
+    pub timers: Timers,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub player: Arc<Player>,
@@ -95,6 +98,7 @@ struct Shared {
     bibles: Arc<Bibles>,
     media: Arc<Media>,
     messages: Arc<Messages>,
+    timers: Arc<Timers>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
@@ -134,6 +138,7 @@ pub fn spawn(
         bibles: Arc::new(config.bibles),
         media: Arc::new(config.media),
         messages: Arc::new(config.messages),
+        timers: Arc::new(config.timers),
         player: config.player,
         live: Arc::default(),
         importing: Arc::default(),
@@ -261,7 +266,7 @@ fn router(shared: Shared) -> Router {
             ),
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
-    router = message_routes::routes(bible_routes::routes(router));
+    router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -861,6 +866,15 @@ async fn run(
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
         Command::Live(LiveCmd::ClearMessage(_)) => return message(&shared, None).await,
+        Command::Live(LiveCmd::StartTimer(on)) => {
+            return timer_routes::start(&shared, &on.timer).await;
+        }
+        Command::Live(LiveCmd::StopTimer(on)) => {
+            return timer_routes::run(&shared, &on.timer, TimerOp::Stop).await;
+        }
+        Command::Live(LiveCmd::ResetTimer(on)) => {
+            return timer_routes::run(&shared, &on.timer, TimerOp::Reset).await;
+        }
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
         Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
         Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None)),

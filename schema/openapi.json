@@ -211,6 +211,11 @@
         "description": "Takes the message down, leaving what is live under it.",
         "type": "object"
       },
+      "ClockTime": {
+        "description": "A time of day on a 24-hour clock, such as 09:45",
+        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+        "type": "string"
+      },
       "Command": {
         "oneOf": [
           {
@@ -350,6 +355,57 @@
                   "type"
                 ],
                 "type": "object"
+              },
+              {
+                "description": "The timer a start, stop or reset is for.",
+                "properties": {
+                  "timer": {
+                    "$ref": "#/components/schemas/TimerId"
+                  },
+                  "type": {
+                    "const": "start_timer",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "timer"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The timer a start, stop or reset is for.",
+                "properties": {
+                  "timer": {
+                    "$ref": "#/components/schemas/TimerId"
+                  },
+                  "type": {
+                    "const": "stop_timer",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "timer"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The timer a start, stop or reset is for.",
+                "properties": {
+                  "timer": {
+                    "$ref": "#/components/schemas/TimerId"
+                  },
+                  "type": {
+                    "const": "reset_timer",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "timer"
+                ],
+                "type": "object"
               }
             ],
             "properties": {
@@ -364,6 +420,12 @@
             "type": "object"
           }
         ]
+      },
+      "CountdownSeconds": {
+        "description": "How long the countdown runs, in seconds",
+        "maximum": 86400,
+        "minimum": 1,
+        "type": "integer"
       },
       "Cue": {
         "description": "Something the operator can cue: it opens as one or more slides.",
@@ -1099,7 +1161,12 @@
           "message_not_found",
           "message_exists",
           "message_library_full",
-          "message_store_failed"
+          "message_store_failed",
+          "timer_not_found",
+          "timer_exists",
+          "timer_library_full",
+          "timer_store_failed",
+          "timer_cant_hold"
         ],
         "type": "string"
       },
@@ -1515,6 +1582,13 @@
             ],
             "description": "The message shown over what is live; present only while one is up."
           },
+          "timers": {
+            "description": "The timers that have been started, as the stage shows them; present only while one is.",
+            "items": {
+              "$ref": "#/components/schemas/TimerReading"
+            },
+            "type": "array"
+          },
           "video": {
             "anyOf": [
               {
@@ -1620,6 +1694,146 @@
         "minLength": 1,
         "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])(?!.*\\p{M}{3})[\\p{Alphabetic}\\p{N} !-/:-@\\[-`{-~‘’“”–—…]+(?<! )$",
         "type": "string"
+      },
+      "Timer": {
+        "additionalProperties": false,
+        "description": "A stored timer, such as a five-minute countdown before the service.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TimerId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TimerKind"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "TimerId": {
+        "description": "The id of a timer shown on the stage, such as main",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "TimerKind": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Counts down from `seconds`, then on past zero with a minus sign.",
+            "properties": {
+              "seconds": {
+                "$ref": "#/components/schemas/CountdownSeconds"
+              },
+              "type": {
+                "const": "countdown",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seconds"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Counts up from zero.",
+            "properties": {
+              "type": {
+                "const": "count_up",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Counts down to a time of day on the engine's clock, such as 10:30 for the service.",
+            "properties": {
+              "at": {
+                "$ref": "#/components/schemas/ClockTime"
+              },
+              "type": {
+                "const": "time_of_day",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "at"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TimerList": {
+        "additionalProperties": false,
+        "properties": {
+          "timers": {
+            "items": {
+              "$ref": "#/components/schemas/Timer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "timers"
+        ],
+        "type": "object"
+      },
+      "TimerReading": {
+        "additionalProperties": false,
+        "description": "A timer that has been started, as the stage shows it now.",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "seconds": {
+            "description": "Whole seconds left, negative once a countdown is past zero, or counted up.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "description": "The time as the stage shows it, such as 4:59, 1:02:03 or -0:12.",
+            "type": "string"
+          },
+          "timer": {
+            "$ref": "#/components/schemas/TimerId"
+          }
+        },
+        "required": [
+          "timer",
+          "name",
+          "running",
+          "seconds",
+          "text"
+        ],
+        "type": "object"
+      },
+      "TimerRef": {
+        "additionalProperties": false,
+        "description": "The timer a start, stop or reset is for.",
+        "properties": {
+          "timer": {
+            "$ref": "#/components/schemas/TimerId"
+          }
+        },
+        "required": [
+          "timer"
+        ],
+        "type": "object"
       },
       "TokenInfo": {
         "additionalProperties": false,
@@ -3160,6 +3374,162 @@
         "x-scope": "library:read"
       }
     },
+    "/v1/library/timers": {
+      "get": {
+        "operationId": "timers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimerList"
+                }
+              }
+            },
+            "description": "The timers"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the timers the stage screen can show",
+        "x-cli": "timer list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "timer_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Timer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timer"
+                }
+              }
+            },
+            "description": "The timer as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a timer; one with the id of a timer already there is refused",
+        "x-cli": "timer add",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/timers/{id}": {
+      "delete": {
+        "operationId": "timer_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TimerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timer"
+                }
+              }
+            },
+            "description": "The timer that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a timer; a started one stays on the stage until reset",
+        "x-cli": "timer delete",
+        "x-scope": "library:write"
+      },
+      "put": {
+        "operationId": "timer_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TimerId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Timer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timer"
+                }
+              }
+            },
+            "description": "The timer as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace a timer; the id in the body must be the one in the path, and a started timer keeps its old setting until reset",
+        "x-cli": "timer update",
+        "x-scope": "library:write"
+      }
+    },
     "/v1/library/usage": {
       "get": {
         "operationId": "usage",
@@ -3480,6 +3850,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/reset-timer": {
+      "post": {
+        "operationId": "live_reset_timer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimerRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop a timer and put it back to its start; a time-of-day timer is taken off the stage",
+        "x-cli": "timer reset",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/show-cue": {
       "post": {
         "operationId": "live_show_cue",
@@ -3600,6 +4010,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/start-timer": {
+      "post": {
+        "operationId": "live_start_timer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimerRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start a stored timer on the stage, or carry a stopped one on from where it was",
+        "x-cli": "timer start",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/stop": {
       "post": {
         "operationId": "live_stop",
@@ -3637,6 +4087,46 @@
         },
         "summary": "Stop the video on the audience screens and show its first frame",
         "x-cli": "live stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/stop-timer": {
+      "post": {
+        "operationId": "live_stop_timer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimerRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Hold a countdown or count-up where it is; a time-of-day timer can't be held",
+        "x-cli": "timer stop",
         "x-scope": "live:control"
       }
     },

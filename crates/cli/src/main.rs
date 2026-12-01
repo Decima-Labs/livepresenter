@@ -4,6 +4,7 @@ mod bibles;
 mod messages;
 mod playlists;
 mod songs;
+mod timers;
 mod usage;
 
 use std::io::{Read, Write};
@@ -67,6 +68,9 @@ enum Action {
     /// Messages shown over the audience screens, such as a page for a child's parent
     #[command(subcommand)]
     Message(messages::MessageAction),
+    /// Timers for the stage: countdowns, count-ups and countdowns to a time of day
+    #[command(subcommand)]
+    Timer(timers::TimerAction),
     /// The CCLI usage log: each song shown live, once for each day it was shown
     #[command(subcommand)]
     Usage(usage::UsageAction),
@@ -475,6 +479,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,
+        Action::Timer(action) => timers::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
@@ -511,10 +516,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
             serde_json::to_string(&client.decklink()?)?
         }
         Action::Run { json } => {
-            let json = match json {
-                Some(json) => json,
-                None => read_stdin()?,
-            };
+            let json = json.map_or_else(read_stdin, Ok)?;
             let command: Command = serde_json::from_str(&json).context(
                 "that isn't a command; see components.schemas.Command in `livepresenter openapi`",
             )?;

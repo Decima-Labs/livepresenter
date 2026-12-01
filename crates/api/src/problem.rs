@@ -54,6 +54,11 @@ pub enum ProblemCode {
     MessageExists,
     MessageLibraryFull,
     MessageStoreFailed,
+    TimerNotFound,
+    TimerExists,
+    TimerLibraryFull,
+    TimerStoreFailed,
+    TimerCantHold,
 }
 
 impl ProblemCode {
@@ -74,7 +79,8 @@ impl ProblemCode {
             | Self::MediaNotFound
             | Self::SlideNotFound
             | Self::PlaylistNotFound
-            | Self::MessageNotFound => 404,
+            | Self::MessageNotFound
+            | Self::TimerNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -89,7 +95,10 @@ impl ProblemCode {
             | Self::BibleLibraryFull
             | Self::NoVideoLive
             | Self::MessageExists
-            | Self::MessageLibraryFull => 409,
+            | Self::MessageLibraryFull
+            | Self::TimerExists
+            | Self::TimerLibraryFull
+            | Self::TimerCantHold => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest | Self::MediaUnreadable | Self::BibleFileRejected => 422,
@@ -100,7 +109,8 @@ impl ProblemCode {
             | Self::PlaylistStoreFailed
             | Self::MediaStoreFailed
             | Self::BibleStoreFailed
-            | Self::MessageStoreFailed => 500,
+            | Self::MessageStoreFailed
+            | Self::TimerStoreFailed => 500,
             Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy => 503,
             Self::RendererTimeout => 504,
         }
@@ -168,6 +178,13 @@ impl ProblemCode {
                 "There are as many messages as there can be; delete one first"
             }
             Self::MessageStoreFailed => "The messages couldn't be saved; nothing was changed",
+            Self::TimerNotFound => "No timer has that id",
+            Self::TimerExists => "A timer already has that id; nothing was changed",
+            Self::TimerLibraryFull => "There are as many timers as there can be; delete one first",
+            Self::TimerStoreFailed => "The timers couldn't be saved; nothing was changed",
+            Self::TimerCantHold => {
+                "A time-of-day timer counts to its time and can't be held; reset it to take it away"
+            }
         }
     }
 }
