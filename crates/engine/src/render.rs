@@ -15,7 +15,7 @@ use winit::window::Window;
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const BLANK: Rgb = Rgb([0, 0, 0]);
-const SANS: &str = "Mona Sans";
+pub(crate) const SANS: &str = "Mona Sans";
 const SERIF: &str = "Source Serif 4";
 const MONOSPACE: &str = "DM Mono";
 const FONTS: [&[u8]; 3] = [
@@ -578,7 +578,7 @@ fn fitted(width: u32, height: u32) -> [f32; 4] {
 }
 
 /// The system's fonts stay loaded so words in a script the bundled fonts lack still show.
-fn bundled_fonts() -> FontSystem {
+pub(crate) fn bundled_fonts() -> FontSystem {
     let mut fonts = FontSystem::new();
     for font in FONTS {
         fonts.db_mut().load_font_data(font.to_vec());
