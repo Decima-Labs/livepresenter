@@ -266,17 +266,20 @@ impl Media {
         }
     }
 
-    /// Reads the staged file with FFmpeg, keeps it as `id` if it's a video or image, and saves
-    /// the library. Blocks for as long as FFmpeg takes.
+    /// Reads the staged file, a .pptx presentation or else a video or image FFmpeg reads,
+    /// keeps it as `id`, and saves the library. Blocks for as long as reading it takes.
     pub fn import(
         &self,
         staging: &Staging,
         id: &MediaId,
         name: Label,
     ) -> Result<MediaSummary, ImportError> {
-        let tools = self.tools()?;
         let source = staging.dir.join(SOURCE);
         let unreadable = |error: anyhow::Error| ImportError::Unreadable(format!("{error:#}"));
+        if crate::zip::is_zip(&source) {
+            return self.import_presentation(staging, id, name);
+        }
+        let tools = self.tools()?;
         let probe = tools.probe(&source).map_err(unreadable)?;
         let kind = if probe.format.ends_with("_pipe") {
             if !IMAGE_CODECS.contains(&probe.codec.as_str()) {
@@ -312,6 +315,48 @@ impl Media {
                 name,
                 kind,
                 pages: 1,
+                width,
+                height,
+            },
+        )
+    }
+
+    /// Draws each slide of the staged .pptx file as a page and keeps them as `id`; the file
+    /// itself isn't kept.
+    fn import_presentation(
+        &self,
+        staging: &Staging,
+        id: &MediaId,
+        name: Label,
+    ) -> Result<MediaSummary, ImportError> {
+        let source = staging.dir.join(SOURCE);
+        let mut unsaved = None;
+        let drawn = crate::pptx::render(&source, |number, rgba, width, height| {
+            crate::render::encode_png(rgba, width, height)
+                .and_then(|png| {
+                    crate::home::write_private(&staging.dir.join(page_file(number)), &png)
+                })
+                .map_err(|error| {
+                    unsaved = Some(error);
+                    anyhow::anyhow!("a page couldn't be saved")
+                })
+        });
+        if let Some(error) = unsaved {
+            return Err(ImportError::Save(error));
+        }
+        let (pages, width, height) = drawn.map_err(|error| {
+            ImportError::Unreadable(format!("that presentation can't be imported: {error:#}"))
+        })?;
+        fs::remove_file(&source)
+            .context("removing a presentation's original")
+            .map_err(ImportError::Save)?;
+        self.keep(
+            staging,
+            Item {
+                id: id.clone(),
+                name,
+                kind: MediaKind::Presentation,
+                pages,
                 width,
                 height,
             },

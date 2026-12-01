@@ -1,0 +1,389 @@
+//! Presentations in .pptx files, turned into one picture per slide without trusting the file. The
+//! zip is read by `crate::zip`, which refuses zip bombs and names outside the file; here links
+//! that climb out of the file or point at anything outside it are refused, and XML is parsed with
+//! no DTD and a node limit. Slides are drawn on the CPU from their own shapes.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use livepresenter_api::library::MEDIA_PAGES_MAX;
+use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
+use roxmltree::{Document, Node, ParsingOptions};
+
+use crate::zip::Zip;
+
+const XML_MAX_BYTES: u64 = 8 << 20;
+const XML_NODES_MAX: u32 = 200_000;
+const IMPORT_WITHIN: Duration = Duration::from_secs(300);
+/// The smallest and largest slide sides the .pptx format allows, in EMU.
+const SIDE_EMU: std::ops::RangeInclusive<u64> = 914_400..=51_206_400;
+const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+/// Draws each slide of the presentation at `source` as RGBA no larger than the canvas, handing
+/// each page to `page` in order. The page count and size.
+pub fn render(
+    source: &Path,
+    mut page: impl FnMut(u32, &[u8], u32, u32) -> Result<()>,
+) -> Result<(u32, u32, u32)> {
+    let started = Instant::now();
+    let mut zip = Zip::open(source)?;
+    let root = rels(&mut zip, "")?;
+    let main = root
+        .values()
+        .find(|rel| rel.kind == "officeDocument")
+        .ok_or_else(|| anyhow!("it isn't a PowerPoint presentation"))?
+        .target
+        .clone();
+    let text = zip.text(&main, XML_MAX_BYTES)?;
+    let presentation = parse(&text)?;
+    let top = presentation.root_element();
+    ensure!(
+        top.tag_name().name() == "presentation",
+        "it isn't a PowerPoint presentation"
+    );
+    let size = child(top, "sldSz").ok_or_else(|| anyhow!("it doesn't say its slide size"))?;
+    let (deck_wide, deck_high) = (emu(size, "cx"), emu(size, "cy"));
+    ensure!(
+        SIDE_EMU.contains(&deck_wide) && SIDE_EMU.contains(&deck_high),
+        "its slides aren't a size PowerPoint makes"
+    );
+    let (deck_wide, deck_high) = (real(deck_wide), real(deck_high));
+    let scale = (real(CANVAS_WIDTH.into()) / deck_wide).min(real(CANVAS_HEIGHT.into()) / deck_high);
+    let pixels = |emu: f32, most: u32| {
+        u32::try_from(whole(emu * scale)).map_or(most, |px| px.clamp(1, most))
+    };
+    let (width, height) = (
+        pixels(deck_wide, CANVAS_WIDTH),
+        pixels(deck_high, CANVAS_HEIGHT),
+    );
+    let links = rels(&mut zip, &main)?;
+    let slides = child(top, "sldIdLst")
+        .into_iter()
+        .flat_map(|list| list.children().filter(|n| n.has_tag_name("sldId")))
+        .map(|id| {
+            id.attribute((NS_R, "id"))
+                .and_then(|id| links.get(id))
+                .filter(|rel| rel.kind == "slide")
+                .map(|rel| rel.target.clone())
+                .ok_or_else(|| anyhow!("a slide in its list is missing"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(!slides.is_empty(), "it has no slides");
+    ensure!(
+        u32::try_from(slides.len()).is_ok_and(|count| count <= MEDIA_PAGES_MAX),
+        "it has more than {MEDIA_PAGES_MAX} slides"
+    );
+    let mut drawing = Drawing {
+        zip,
+        deadline: started + IMPORT_WITHIN,
+    };
+    (0_u32..).zip(&slides).try_for_each(|(number, slide)| {
+        ensure!(
+            Instant::now() < drawing.deadline,
+            "it took longer than {} minutes to draw",
+            IMPORT_WITHIN.as_secs() / 60
+        );
+        let mut canvas = Canvas::new(width, height);
+        drawing
+            .slide(slide, &mut canvas, scale)
+            .with_context(|| format!("slide {}", number + 1))?;
+        page(number, &canvas.rgba, width, height)
+    })?;
+    let pages = u32::try_from(slides.len())?;
+    Ok((pages, width, height))
+}
+
+struct Drawing {
+    zip: Zip,
+    deadline: Instant,
+}
+
+#[derive(Clone, Copy)]
+struct Rect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl Drawing {
+    fn slide(&mut self, part: &str, canvas: &mut Canvas, scale: f32) -> Result<()> {
+        let text = self.zip.text(part, XML_MAX_BYTES)?;
+        let slide = parse(&text)?;
+        let links = rels(&mut self.zip, part)?;
+        let layout_part = links
+            .values()
+            .find(|rel| rel.kind == "slideLayout")
+            .map(|rel| rel.target.clone());
+        let (layout_text, master_part) = match &layout_part {
+            Some(layout) => {
+                let master = rels(&mut self.zip, layout)?
+                    .into_values()
+                    .find(|rel| rel.kind == "slideMaster")
+                    .map(|rel| rel.target);
+                (Some(self.zip.text(layout, XML_MAX_BYTES)?), master)
+            }
+            None => (None, None),
+        };
+        let master_text = master_part
+            .map(|m| self.zip.text(&m, XML_MAX_BYTES))
+            .transpose()?;
+        let layout = layout_text.as_deref().map(parse).transpose()?;
+        let master = master_text.as_deref().map(parse).transpose()?;
+        let inherited = [&layout, &master];
+        let background = std::iter::once(Some(&slide))
+            .chain(inherited.iter().map(|doc| doc.as_ref()))
+            .flatten()
+            .find_map(|doc| background(doc.root_element()))
+            .unwrap_or([255, 255, 255]);
+        canvas.fill(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: real(canvas.width.into()),
+                h: real(canvas.height.into()),
+            },
+            background,
+        );
+        let places: Vec<Node<'_, '_>> = inherited
+            .iter()
+            .filter_map(|doc| doc.as_ref())
+            .filter_map(|doc| tree(doc.root_element()))
+            .flat_map(|tree| tree.children().filter(|n| n.has_tag_name("sp")))
+            .collect();
+        let Some(shapes) = tree(slide.root_element()) else {
+            return Ok(());
+        };
+        for shape in shapes.children().filter(|n| n.has_tag_name("sp")) {
+            let frame = frame(shape).or_else(|| placeholder(shape, &places).and_then(frame));
+            if let (Some((x, y, w, h)), Some(fill)) =
+                (frame, child(shape, "spPr").and_then(solid_fill))
+            {
+                let rect = Rect {
+                    x: x * scale,
+                    y: y * scale,
+                    w: w * scale,
+                    h: h * scale,
+                };
+                canvas.fill(rect, fill);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Canvas {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+impl Canvas {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            rgba: vec![255; pixel_index(width) * pixel_index(height) * 4],
+        }
+    }
+
+    fn fill(&mut self, rect: Rect, [red, green, blue]: [u8; 3]) {
+        let columns = span(whole(rect.x), whole(rect.w), self.width);
+        let rows = span(whole(rect.y), whole(rect.h), self.height);
+        for row in rows {
+            for column in columns.clone() {
+                self.blend(column, row, [red, green, blue, 255]);
+            }
+        }
+    }
+
+    fn blend(&mut self, column: usize, row: usize, [red, green, blue, alpha]: [u8; 4]) {
+        let at = (row * pixel_index(self.width) + column) * 4;
+        let Some(pixel) = self.rgba.get_mut(at..at + 3) else {
+            return;
+        };
+        let alpha = u32::from(alpha);
+        for (channel, value) in pixel.iter_mut().zip([red, green, blue]) {
+            let mixed = (u32::from(value) * alpha + u32::from(*channel) * (255 - alpha)) / 255;
+            *channel = u8::try_from(mixed).unwrap_or(u8::MAX);
+        }
+    }
+}
+
+/// The pixels of `start..start + len` that are on the page, along a side `side` long.
+fn span(start: i64, len: i64, side: u32) -> std::ops::Range<usize> {
+    let on_page = |at: i64| usize::try_from(at.clamp(0, i64::from(side))).unwrap_or(0);
+    on_page(start)..on_page(start.saturating_add(len.max(0)))
+}
+
+fn pixel_index(pixels: u32) -> usize {
+    usize::try_from(pixels).unwrap_or(usize::MAX)
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "slide sides in EMU and pixels are far inside the range f32 holds closely enough"
+)]
+fn real(value: u64) -> f32 {
+    value as f32
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a float to integer cast saturates, and NaN becomes 0"
+)]
+fn whole(value: f32) -> i64 {
+    value.round() as i64
+}
+
+#[derive(Debug, Clone)]
+struct Rel {
+    kind: String,
+    target: String,
+}
+
+/// The relationships of `part` ("" for the package), with each target resolved to a part name.
+/// Refuses one that leaves the file, except a hyperlink, which is never followed.
+fn rels(zip: &mut Zip, part: &str) -> Result<HashMap<String, Rel>> {
+    let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
+    let name = if dir.is_empty() {
+        format!("_rels/{file}.rels")
+    } else {
+        format!("{dir}/_rels/{file}.rels")
+    };
+    if !zip.contains(&name) {
+        return Ok(HashMap::new());
+    }
+    let text = zip.text(&name, XML_MAX_BYTES)?;
+    let doc = parse(&text)?;
+    let mut links = HashMap::new();
+    for rel in doc
+        .root_element()
+        .children()
+        .filter(|n| n.has_tag_name("Relationship"))
+    {
+        let kind = rel
+            .attribute("Type")
+            .and_then(|t| t.rsplit('/').next())
+            .unwrap_or_default();
+        let (Some(id), Some(target)) = (rel.attribute("Id"), rel.attribute("Target")) else {
+            bail!("a link in it is incomplete");
+        };
+        if rel.attribute("TargetMode") == Some("External") {
+            ensure!(
+                kind == "hyperlink",
+                "it links to a file outside itself, which LivePresenter never opens"
+            );
+            continue;
+        }
+        let target = resolve(dir, target)?;
+        links.insert(
+            id.to_owned(),
+            Rel {
+                kind: kind.to_owned(),
+                target,
+            },
+        );
+    }
+    Ok(links)
+}
+
+/// `target` as a part name, taken from the folder `dir`; refused if it climbs out of the file.
+fn resolve(dir: &str, target: &str) -> Result<String> {
+    let outside = || anyhow!("a link in it points outside the file");
+    ensure!(!target.contains(['\\', '\0', ':', '?', '#']), outside());
+    let (mut parts, target) = match target.strip_prefix('/') {
+        Some(rooted) => (Vec::new(), rooted),
+        None => (dir.split('/').filter(|s| !s.is_empty()).collect(), target),
+    };
+    for segment in target.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop().ok_or_else(outside)?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+fn parse(text: &str) -> Result<Document<'_>> {
+    Document::parse_with_options(
+        text,
+        ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: XML_NODES_MAX,
+        },
+    )
+    .map_err(|_| anyhow!("a part of it isn't XML LivePresenter reads"))
+}
+
+fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+    node.children().find(|n| n.tag_name().name() == name)
+}
+
+fn tree<'a, 'i>(root: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    child(root, "cSld").and_then(|c| child(c, "spTree"))
+}
+
+fn num(node: Node<'_, '_>, name: &str) -> f32 {
+    node.attribute(name)
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+}
+
+fn emu(node: Node<'_, '_>, name: &str) -> u64 {
+    node.attribute(name)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// A shape's offset and size in EMU, from its own properties.
+fn frame(shape: Node<'_, '_>) -> Option<(f32, f32, f32, f32)> {
+    let props = child(shape, "spPr")?;
+    let xfrm = child(props, "xfrm")?;
+    let (off, ext) = (child(xfrm, "off")?, child(xfrm, "ext")?);
+    Some((num(off, "x"), num(off, "y"), num(ext, "cx"), num(ext, "cy")))
+}
+
+/// The layout or master shape a placeholder takes its place from: the same index, else the
+/// same kind.
+fn placeholder<'a, 'i>(shape: Node<'_, '_>, places: &[Node<'a, 'i>]) -> Option<Node<'a, 'i>> {
+    let ph = |n: Node<'_, '_>| {
+        child(n, "nvSpPr")
+            .and_then(|nv| child(nv, "nvPr"))
+            .and_then(|nv| child(nv, "ph"))
+            .map(|ph| {
+                (
+                    ph.attribute("idx").map(str::to_owned),
+                    ph.attribute("type").unwrap_or("body").to_owned(),
+                )
+            })
+    };
+    let (idx, kind) = ph(shape)?;
+    let with_frame = || places.iter().copied().filter(|n| frame(*n).is_some());
+    idx.as_ref()
+        .and_then(|idx| with_frame().find(|n| ph(*n).is_some_and(|(i, _)| i.as_ref() == Some(idx))))
+        .or_else(|| with_frame().find(|n| ph(*n).is_some_and(|(_, k)| k == kind)))
+}
+
+fn background(root: Node<'_, '_>) -> Option<[u8; 3]> {
+    let bg = child(root, "cSld").and_then(|c| child(c, "bg"))?;
+    child(bg, "bgPr").and_then(solid_fill)
+}
+
+/// The colour of a plain `srgbClr` fill; theme colours and gradients aren't drawn.
+fn solid_fill(props: Node<'_, '_>) -> Option<[u8; 3]> {
+    let value = child(props, "solidFill")
+        .and_then(|fill| child(fill, "srgbClr"))?
+        .attribute("val")?;
+    if value.len() != 6 || !value.is_ascii() {
+        return None;
+    }
+    let channel = |at: usize| u8::from_str_radix(value.get(at..at + 2)?, 16).ok();
+    Some([channel(0)?, channel(2)?, channel(4)?])
+}
