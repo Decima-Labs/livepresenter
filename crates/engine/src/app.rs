@@ -129,6 +129,15 @@ impl App {
         }
     }
 
+    fn set_message(&mut self, shown: Option<ShownMessage>) {
+        self.state.message = shown;
+        if let Some(screen) = &mut self.screen {
+            let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
+            screen.renderer.set_message(text);
+            screen.redraw();
+        }
+    }
+
     fn show_picture(&mut self, picture: &Picture) {
         if let Some(screen) = &mut self.screen {
             screen.renderer.show_picture(picture);
@@ -199,7 +208,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Message(shown, ticket, reply) => {
                 if ticket.take() {
-                    self.state.message = shown;
+                    self.set_message(shown);
                     let _ = reply.send(self.state.clone());
                 }
             }

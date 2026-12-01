@@ -15,6 +15,10 @@ use winit::window::Window;
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const BLANK: Rgb = Rgb([0, 0, 0]);
+/// A message sits in a band along the bottom of the screen, dark enough to read over any slide.
+const BAND: [u8; 4] = [16, 18, 24, 224];
+const MESSAGE_SIZE: f32 = 52.0;
+const MESSAGE_PAD: f32 = 28.0;
 pub(crate) const SANS: &str = "Mona Sans";
 const SERIF: &str = "Source Serif 4";
 const MONOSPACE: &str = "DM Mono";
@@ -41,6 +45,9 @@ pub struct Renderer {
     margin: f32,
     pages: PageDrawing,
     page: Option<Page>,
+    overlay: TextRenderer,
+    message: Buffer,
+    band: Option<Page>,
 }
 
 /// The picture on screen, kept so a video's next frame of the same size reuses its texture.
@@ -61,7 +68,6 @@ struct PageDrawing {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    place: wgpu::Buffer,
 }
 
 struct WindowTarget {
@@ -144,6 +150,9 @@ impl Renderer {
         let glyphs =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let words = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        let overlay =
+            TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
+        let message = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
         let pages = PageDrawing::new(&device, format);
         Ok(Self {
             device,
@@ -162,7 +171,43 @@ impl Renderer {
             margin: 0.0,
             pages,
             page: None,
+            overlay,
+            message,
+            band: None,
         })
+    }
+
+    /// Lays out a message in a band along the bottom of the screen, over whatever is live; None
+    /// takes it down.
+    pub fn set_message(&mut self, text: Option<&str>) {
+        let Some(text) = text else {
+            self.band = None;
+            return;
+        };
+        let fs = &mut self.font_system;
+        self.message
+            .set_metrics(Metrics::new(MESSAGE_SIZE, MESSAGE_SIZE * LINE_SPACING));
+        self.message
+            .set_size(Some(canvas_width() - 2.0 * MESSAGE_PAD), None);
+        self.message.set_text(
+            text,
+            &Attrs::new().family(Family::Name(SANS)),
+            Shaping::Advanced,
+            Some(glyphon::cosmic_text::Align::Center),
+        );
+        self.message.shape_until_scroll(fs, false);
+        let height = (text_height(&self.message) + 2.0 * MESSAGE_PAD).min(canvas_height());
+        let band = Picture {
+            width: 1,
+            height: 1,
+            rgba: BAND.to_vec(),
+        };
+        let edge = 2.0 * height / canvas_height() - 1.0;
+        self.band =
+            Some(
+                self.pages
+                    .upload_at(&self.device, &self.queue, &band, [-1.0, edge, 1.0, -1.0]),
+            );
     }
 
     /// Lays out what is live in its theme, or `picture` fitted to the screen on black. With
@@ -349,11 +394,7 @@ impl Renderer {
 
     fn draw(&mut self, view: &wgpu::TextureView, width: u32, height: u32) -> Result<()> {
         let scale = f32_from(width) / canvas_width();
-        let text_height = self
-            .words
-            .layout_runs()
-            .map(|run| run.line_top + run.line_height)
-            .fold(0.0_f32, f32::max);
+        let text_height = text_height(&self.words);
         let top = match self.position {
             Position::Top => self.margin,
             Position::Middle => (canvas_height() - text_height) / 2.0,
@@ -386,6 +427,7 @@ impl Renderer {
                 &mut self.swash_cache,
             )
             .context("preparing the slide text")?;
+        self.prepare_message(scale, width, height)?;
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -411,11 +453,59 @@ impl Renderer {
             self.glyphs
                 .render(&self.atlas, &self.viewport, &mut pass)
                 .context("drawing the slide text")?;
+            if let Some(band) = &self.band {
+                pass.set_pipeline(&self.pages.pipeline);
+                pass.set_bind_group(0, &band.bind, &[]);
+                pass.draw(0..4, 0..1);
+                self.overlay
+                    .render(&self.atlas, &self.viewport, &mut pass)
+                    .context("drawing the message")?;
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.atlas.trim();
         Ok(())
     }
+}
+
+impl Renderer {
+    fn prepare_message(&mut self, scale: f32, width: u32, height: u32) -> Result<()> {
+        if self.band.is_none() {
+            return Ok(());
+        }
+        let top = canvas_height() - text_height(&self.message) - MESSAGE_PAD;
+        self.overlay
+            .prepare(
+                &self.device,
+                &self.queue,
+                &mut self.font_system,
+                &mut self.atlas,
+                &self.viewport,
+                [TextArea {
+                    buffer: &self.message,
+                    left: MESSAGE_PAD * scale,
+                    top: top.max(MESSAGE_PAD) * scale,
+                    scale,
+                    bounds: TextBounds {
+                        left: 0,
+                        top: 0,
+                        right: i32::try_from(width).unwrap_or(i32::MAX),
+                        bottom: i32::try_from(height).unwrap_or(i32::MAX),
+                    },
+                    default_color: Color::rgb(255, 255, 255),
+                    custom_glyphs: &[],
+                }],
+                &mut self.swash_cache,
+            )
+            .context("preparing the message")
+    }
+}
+
+fn text_height(buffer: &Buffer) -> f32 {
+    buffer
+        .layout_runs()
+        .map(|run| run.line_top + run.line_height)
+        .fold(0.0_f32, f32::max)
 }
 
 impl PageDrawing {
@@ -494,21 +584,27 @@ impl PageDrawing {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let place = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("page place"),
-            size: PLACE_BYTES,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         Self {
             pipeline,
             layout,
             sampler,
-            place,
         }
     }
 
     fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, picture: &Picture) -> Page {
+        let place = fitted(picture.width, picture.height);
+        self.upload_at(device, queue, picture, place)
+    }
+
+    /// Uploads `picture` to draw stretched over `place`: its left, top, right and bottom edges
+    /// in clip space.
+    fn upload_at(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        picture: &Picture,
+        place: [f32; 4],
+    ) -> Page {
         let size = wgpu::Extent3d {
             width: picture.width,
             height: picture.height,
@@ -525,11 +621,14 @@ impl PageDrawing {
             view_formats: &[],
         });
         write_picture(queue, &texture, picture);
-        let place: Vec<u8> = fitted(picture.width, picture.height)
-            .iter()
-            .flat_map(|edge| edge.to_ne_bytes())
-            .collect();
-        queue.write_buffer(&self.place, 0, &place);
+        let edges: Vec<u8> = place.iter().flat_map(|edge| edge.to_ne_bytes()).collect();
+        let place = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("page place"),
+            size: PLACE_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&place, 0, &edges);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("page"),
@@ -537,7 +636,7 @@ impl PageDrawing {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: self.place.as_entire_binding(),
+                    resource: place.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
