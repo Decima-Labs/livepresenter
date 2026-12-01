@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home"
+usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -96,6 +96,7 @@ app1 = b'\xff\xe1' + struct.pack('>H', len(ifd) + 8) + b'Exif\x00\x00' + ifd
 open(sys.argv[2], 'wb').write(jpeg[:2] + app1 + jpeg[2:])
 PY
 head -c 100000 /dev/urandom > "$files/noise"
+make -f lavfi -i testsrc=s=640x360:r=30:d=5 -c:v mpeg4 -b:v 4M "$files/big.mp4"
 
 start_engine "$home" "$ffmpeg_cache/bin" engine
 
@@ -249,6 +250,23 @@ if [ -n "$hfs_mount" ]; then
   stop_engine
 else
   fail "couldn't make an HFS+ disk image to test on"
+fi
+
+hdiutil detach -quiet -force "$hfs_mount" && hfs_mount=""
+hdiutil create -quiet -size 20m -fs APFS -volname media-full "$scratch/full.dmg" && mkdir -p "$scratch/full" && hdiutil attach -quiet -nobrowse -mountpoint "$scratch/full" "$scratch/full.dmg" && hfs_mount="$scratch/full"
+if [ -n "$hfs_mount" ]; then
+  start_engine "$hfs_mount/home" "$ffmpeg_cache/bin" engine-full
+  "$cli" --home "$hfs_mount/home" media import "$files/red.png" --id keep > /dev/null 2> "$evidence/full.err"
+  "$cli" --home "$hfs_mount/home" media import "$files/big.mp4" --id big > /dev/null 2>> "$evidence/full.err"
+  dd if=/dev/zero of="$hfs_mount/filler" bs=4096 2> /dev/null
+  n=0; while [ "$n" -lt 20000 ] && /usr/bin/printf x > "$hfs_mount/tiny-$n" 2> /dev/null; do n=$((n + 1)); done
+  "$cli" --home "$hfs_mount/home" media delete big > /dev/null 2>> "$evidence/full.err" && [ ! -e "$hfs_mount/home/media/big" ] \
+    && [ "$(python3 -I -c 'import json,sys; print(",".join(m["id"] for m in json.load(open(sys.argv[1]))["media"]))' "$hfs_mount/home/media.json")" = keep ] \
+    && ok "on a disk full to the last block, deleting a video frees its space and saves the library" || fail "a delete on a full disk: $(head -c 300 "$evidence/full.err")"
+  rm -f "${hfs_mount:?}/filler" "${hfs_mount:?}"/tiny-*
+  stop_engine
+else
+  fail "couldn't make an APFS disk image to fill"
 fi
 
 # library <home> <media.json body>: a home holding a media file and a folder for each item.
