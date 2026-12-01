@@ -29,7 +29,7 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Rewind, ScreenOp, Shot, Ticket, TimerOp, UserEvent};
 use crate::bibles::{Bibles, Missing};
-use crate::decklink::{DeckLink, Refusal};
+use crate::decklink::{DeckLink, Refusal, Role};
 use crate::layouts::Layouts;
 use crate::macros::Macros;
 use crate::media::{self, Media};
@@ -282,6 +282,13 @@ fn router(shared: Shared) -> Router {
                 Access::Scope(Scope::OutputsAdmin),
                 post(decklink_audience).delete(decklink_audience_off),
             )),
+        )
+        .route(
+            routes::DECKLINK_OVERLAY,
+            guarded(
+                Access::Scope(Scope::OutputsAdmin),
+                post(decklink_overlay).delete(decklink_overlay_off),
+            ),
         )
         .route(
             routes::TOKENS,
@@ -729,12 +736,17 @@ async fn decklink_audience(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    let choice = match object_body(body) {
+    let choice: livepresenter_api::DeckLinkAudienceChoice = match object_body(body) {
         Ok(choice) => choice,
         Err(response) => return *response,
     };
     tracing::info!(by = caller.id, "choosing the DeckLink audience output");
-    decklink_answer(shared.decklink.choose(Some(choice)).await)
+    decklink_answer(
+        shared
+            .decklink
+            .choose(Role::Audience, Some(choice.into()))
+            .await,
+    )
 }
 
 async fn decklink_audience_off(
@@ -742,7 +754,36 @@ async fn decklink_audience_off(
     Extension(caller): Extension<Caller>,
 ) -> Response {
     tracing::info!(by = caller.id, "turning the DeckLink audience output off");
-    decklink_answer(shared.decklink.choose(None).await)
+    decklink_answer(shared.decklink.choose(Role::Audience, None).await)
+}
+
+async fn decklink_overlay(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    let choice: livepresenter_api::DeckLinkOverlayChoice = match object_body(body) {
+        Ok(choice) => choice,
+        Err(response) => return *response,
+    };
+    tracing::info!(by = caller.id, "choosing the DeckLink Words Overlay output");
+    decklink_answer(
+        shared
+            .decklink
+            .choose(Role::Overlay, Some(choice.into()))
+            .await,
+    )
+}
+
+async fn decklink_overlay_off(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    tracing::info!(
+        by = caller.id,
+        "turning the DeckLink Words Overlay output off"
+    );
+    decklink_answer(shared.decklink.choose(Role::Overlay, None).await)
 }
 
 fn decklink_answer(answer: Result<livepresenter_api::DeckLinkStatus, Refusal>) -> Response {

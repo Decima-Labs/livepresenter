@@ -11,13 +11,16 @@ use livepresenter_api::library::Slide;
 use livepresenter_api::screens::{Layers, NoteText, StageShows};
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{
-    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, LINE_SPACING, Position, Rgb, Theme,
+    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, LINE_SPACING, Position, Rgb, TextStyle, Theme,
 };
 use winit::window::Window;
 
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const BLANK: Rgb = Rgb([0, 0, 0]);
+/// The starter theme whose text style the Words Overlay always uses, so a stream's lower third
+/// stays put whatever theme the audience screen has.
+const OVERLAY_THEME: &str = "lower-third";
 /// A message sits in a band along the bottom of the screen, dark enough to read over any slide.
 const BAND: [u8; 4] = [16, 18, 24, 224];
 const MESSAGE_SIZE: f32 = 52.0;
@@ -57,9 +60,9 @@ pub struct Renderer {
     glyphs: TextRenderer,
     words: Buffer,
     background: Rgb,
-    text_color: Rgb,
-    position: Position,
-    margin: f32,
+    style: TextStyle,
+    keyed: Buffer,
+    keyed_style: TextStyle,
     pages: PageDrawing,
     page: Option<Page>,
     overlay: TextRenderer,
@@ -77,6 +80,9 @@ struct Page {
 #[derive(Debug, Clone, Copy)]
 pub enum Draw<'a> {
     Feed(Layers),
+    /// The Words Overlay: the slide's words alone in the lower-third style over a clear
+    /// background, so their alpha can key them over other video.
+    Keyed(Layers),
     Stage(&'a StageView),
 }
 
@@ -177,6 +183,12 @@ impl Renderer {
         let overlay =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let message = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        let keyed = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        let keyed_style = livepresenter_api::theme::starter_pack()
+            .into_iter()
+            .find(|theme| theme.id.as_str() == OVERLAY_THEME)
+            .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
+            .text;
         let pages = PageDrawing::new(&device, format);
         Ok(Self {
             device,
@@ -190,9 +202,9 @@ impl Renderer {
             glyphs,
             words,
             background: BLANK,
-            text_color: BLANK,
-            position: Position::Middle,
-            margin: 0.0,
+            style: keyed_style.clone(),
+            keyed,
+            keyed_style,
             pages,
             page: None,
             overlay,
@@ -255,42 +267,16 @@ impl Renderer {
         };
         let (Some(text), Some(look)) = (text, look) else {
             self.background = BLANK;
-            self.words
-                .set_text("", &Attrs::new(), Shaping::Advanced, None);
+            for buffer in [&mut self.words, &mut self.keyed] {
+                buffer.set_text("", &Attrs::new(), Shaping::Advanced, None);
+            }
             return;
         };
-        let text = text.as_str();
-        let style = &look.text;
-        let size = f32::from(style.size.get());
-        let margin = f32::from(style.margin.get());
         self.background = look.background;
-        self.text_color = style.color;
-        self.position = style.position;
-        self.margin = margin;
+        self.style = look.text.clone();
         let fs = &mut self.font_system;
-        self.words
-            .set_metrics(Metrics::new(size, size * LINE_SPACING));
-        self.words.set_size(
-            Some((canvas_width() - 2.0 * margin).max(size)),
-            Some((canvas_height() - 2.0 * margin).max(size * LINE_SPACING)),
-        );
-        let family = Family::Name(match style.font {
-            FontFamily::Sans => SANS,
-            FontFamily::Serif => SERIF,
-            FontFamily::Monospace => MONOSPACE,
-        });
-        let align = match style.align {
-            Align::Left => glyphon::cosmic_text::Align::Left,
-            Align::Center => glyphon::cosmic_text::Align::Center,
-            Align::Right => glyphon::cosmic_text::Align::Right,
-        };
-        self.words.set_text(
-            text,
-            &Attrs::new().family(family),
-            Shaping::Advanced,
-            Some(align),
-        );
-        self.words.shape_until_scroll(fs, false);
+        lay_out(&mut self.words, fs, text.as_str(), &self.style);
+        lay_out(&mut self.keyed, fs, text.as_str(), &self.keyed_style);
     }
 
     /// Swaps the picture on screen for `picture`, such as a video's next frame, leaving the rest.
@@ -334,7 +320,7 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = (target.config.width, target.config.height);
-        self.draw(&view, width, height, layers)?;
+        self.draw(&view, width, height, layers, false)?;
         self.queue.present(frame);
         Ok(())
     }
@@ -348,6 +334,13 @@ impl Renderer {
     /// The audience screen drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
     pub fn capture_bgra(&mut self, width: u32, height: u32, layers: Layers) -> Result<Vec<u8>> {
         let (pixels, bgra) = self.render_offscreen(width, height, Draw::Feed(layers))?;
+        Ok(if bgra { pixels } else { swap_red_blue(pixels) })
+    }
+
+    /// The Words Overlay drawn at `width` by `height`, as 8-bit BGRA rows with no padding whose
+    /// alpha is the key: clear where there are no words.
+    pub fn capture_overlay(&mut self, width: u32, height: u32, layers: Layers) -> Result<Vec<u8>> {
+        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Keyed(layers))?;
         Ok(if bgra { pixels } else { swap_red_blue(pixels) })
     }
 
@@ -377,7 +370,8 @@ impl Renderer {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         match what {
             Draw::Stage(stage) => self.draw_stage(&view, stage)?,
-            Draw::Feed(layers) => self.draw(&view, width, height, layers)?,
+            Draw::Feed(layers) => self.draw(&view, width, height, layers, false)?,
+            Draw::Keyed(layers) => self.draw(&view, width, height, layers, true)?,
         }
 
         let row_bytes = width * 4;
@@ -439,15 +433,22 @@ impl Renderer {
         width: u32,
         height: u32,
         layers: Layers,
+        keyed: bool,
     ) -> Result<()> {
         let scale = f32_from(width) / canvas_width();
-        let text_height = text_height(&self.words);
-        let top = match self.position {
-            Position::Top => self.margin,
-            Position::Middle => (canvas_height() - text_height) / 2.0,
-            Position::Bottom => canvas_height() - self.margin - text_height,
+        let (words, style) = if keyed {
+            (&self.keyed, &self.keyed_style)
+        } else {
+            (&self.words, &self.style)
         };
-        let Rgb([red, green, blue]) = self.text_color;
+        let margin = f32::from(style.margin.get());
+        let text_height = text_height(words);
+        let top = match style.position {
+            Position::Top => margin,
+            Position::Middle => (canvas_height() - text_height) / 2.0,
+            Position::Bottom => canvas_height() - margin - text_height,
+        };
+        let Rgb([red, green, blue]) = style.color;
         self.viewport
             .update(&self.queue, Resolution { width, height });
         self.glyphs
@@ -458,8 +459,8 @@ impl Renderer {
                 &mut self.atlas,
                 &self.viewport,
                 [TextArea {
-                    buffer: &self.words,
-                    left: self.margin * scale,
+                    buffer: words,
+                    left: margin * scale,
                     top: top * scale,
                     scale,
                     bounds: TextBounds {
@@ -474,7 +475,18 @@ impl Renderer {
                 &mut self.swash_cache,
             )
             .context("preparing the slide text")?;
-        self.prepare_message(scale, width, height)?;
+        let message = layers.message && !keyed;
+        if message {
+            self.prepare_message(scale, width, height)?;
+        }
+        let clear = if keyed {
+            wgpu::Color::TRANSPARENT
+        } else {
+            clear_color(
+                if layers.slide { self.background } else { BLANK },
+                self.format,
+            )
+        };
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -486,16 +498,13 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color(
-                            if layers.slide { self.background } else { BLANK },
-                            self.format,
-                        )),
+                        load: wgpu::LoadOp::Clear(clear),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
-            if let Some(page) = self.page.as_ref().filter(|_| layers.media) {
+            if let Some(page) = self.page.as_ref().filter(|_| layers.media && !keyed) {
                 pass.set_pipeline(&self.pages.pipeline);
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
@@ -505,7 +514,7 @@ impl Renderer {
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the slide text")?;
             }
-            if let Some(band) = self.band.as_ref().filter(|_| layers.message) {
+            if let Some(band) = self.band.as_ref().filter(|_| message) {
                 pass.set_pipeline(&self.pages.pipeline);
                 pass.set_bind_group(0, &band.bind, &[]);
                 pass.draw(0..4, 0..1);
@@ -919,6 +928,34 @@ fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
         b: decode(blue),
         a: 1.0,
     }
+}
+
+/// Lays out `text` in `style`'s font, size, alignment and margin on the canvas.
+fn lay_out(buffer: &mut Buffer, fs: &mut FontSystem, text: &str, style: &TextStyle) {
+    let size = f32::from(style.size.get());
+    let margin = f32::from(style.margin.get());
+    buffer.set_metrics(Metrics::new(size, size * LINE_SPACING));
+    buffer.set_size(
+        Some((canvas_width() - 2.0 * margin).max(size)),
+        Some((canvas_height() - 2.0 * margin).max(size * LINE_SPACING)),
+    );
+    let family = Family::Name(match style.font {
+        FontFamily::Sans => SANS,
+        FontFamily::Serif => SERIF,
+        FontFamily::Monospace => MONOSPACE,
+    });
+    let align = match style.align {
+        Align::Left => glyphon::cosmic_text::Align::Left,
+        Align::Center => glyphon::cosmic_text::Align::Center,
+        Align::Right => glyphon::cosmic_text::Align::Right,
+    };
+    buffer.set_text(
+        text,
+        &Attrs::new().family(family),
+        Shaping::Advanced,
+        Some(align),
+    );
+    buffer.shape_until_scroll(fs, false);
 }
 
 fn canvas_width() -> f32 {

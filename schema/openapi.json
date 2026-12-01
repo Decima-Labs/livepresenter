@@ -941,7 +941,7 @@
             "type": "string"
           },
           "problem": {
-            "description": "Why it isn't running, when it isn't; the engine tries again each time the status is read.",
+            "description": "Why it isn't running, when it isn't; the engine tries again every few seconds.",
             "type": [
               "string",
               "null"
@@ -1128,6 +1128,69 @@
         ],
         "type": "object"
       },
+      "DeckLinkOverlay": {
+        "additionalProperties": false,
+        "description": "The chosen Words Overlay output, and whether frames are going out on it now.",
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/VideoConnection"
+          },
+          "keying": {
+            "$ref": "#/components/schemas/Keying"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why it isn't running, when it isn't; the engine tries again every few seconds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "output",
+          "connection",
+          "mode",
+          "keying",
+          "running"
+        ],
+        "type": "object"
+      },
+      "DeckLinkOverlayChoice": {
+        "additionalProperties": false,
+        "description": "Where the Words Overlay goes out: the live words in the stream lower-third look over a clear\nbackground, as 8-bit BGRA whose alpha the card keys. It needs an output other than the audience\nscreen's that offers the keying asked for.",
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/VideoConnection"
+          },
+          "keying": {
+            "$ref": "#/components/schemas/Keying"
+          },
+          "mode": {
+            "description": "The mode's four-letter code, such as `Hp59`.",
+            "type": "string"
+          },
+          "output": {
+            "description": "The output's persistent id, in hex, as `output decklink list` gives it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output",
+          "connection",
+          "mode",
+          "keying"
+        ],
+        "type": "object"
+      },
       "DeckLinkReport": {
         "additionalProperties": false,
         "description": "The DeckLink cards this engine can see. `unavailable` says why none can be used, when so.",
@@ -1152,12 +1215,22 @@
       },
       "DeckLinkStatus": {
         "additionalProperties": false,
-        "description": "The DeckLink output the audience screen goes to, if one is chosen.",
+        "description": "The DeckLink outputs the audience screen and the Words Overlay go to, where chosen; every\nDeckLink route answers with it.",
         "properties": {
           "audience": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DeckLinkAudience"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overlay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckLinkOverlay"
               },
               {
                 "type": "null"
@@ -3483,7 +3556,7 @@
                 }
               }
             },
-            "description": "The audience output"
+            "description": "The audience and Words Overlay outputs"
           },
           "default": {
             "content": {
@@ -3511,7 +3584,7 @@
                 }
               }
             },
-            "description": "The audience output"
+            "description": "The audience and Words Overlay outputs"
           },
           "default": {
             "content": {
@@ -3524,7 +3597,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Say which DeckLink output the audience screen goes to and whether it's running; a chosen output that isn't running is tried again",
+        "summary": "Say which DeckLink outputs the audience screen and the Words Overlay go to and whether each is running",
         "x-cli": "output decklink audience show",
         "x-scope": "live:view"
       },
@@ -3549,7 +3622,7 @@
                 }
               }
             },
-            "description": "The audience output"
+            "description": "The audience and Words Overlay outputs"
           },
           "default": {
             "content": {
@@ -3564,6 +3637,74 @@
         },
         "summary": "Send the audience screen to a DeckLink output, on a connection and in a mode and format the card offers there; the choice is kept across restarts",
         "x-cli": "output decklink audience set",
+        "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/devices/decklink/overlay": {
+      "delete": {
+        "operationId": "decklink_overlay_off",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckLinkStatus"
+                }
+              }
+            },
+            "description": "The audience and Words Overlay outputs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop sending the Words Overlay to a DeckLink output",
+        "x-cli": "output decklink overlay off",
+        "x-scope": "outputs:admin"
+      },
+      "post": {
+        "operationId": "decklink_overlay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckLinkOverlayChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckLinkStatus"
+                }
+              }
+            },
+            "description": "The audience and Words Overlay outputs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Send the Words Overlay, the live words over a clear background with the alpha as the key, to a DeckLink output that can key; the choice is kept across restarts",
+        "x-cli": "output decklink overlay set",
         "x-scope": "outputs:admin"
       }
     },

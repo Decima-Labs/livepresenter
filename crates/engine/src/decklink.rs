@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use livepresenter_api::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, VideoConnection,
+    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkReport, DeckLinkStatus, Duplex, Keying,
+    PixelFormat, VideoConnection,
 };
 use livepresenter_decklink_sys::{
     Connection, Endpoint, EnumerateError, LoadError, Mode, OutputError, Shim,
@@ -49,6 +50,55 @@ pub struct DeckLink {
     feed: Arc<Feed>,
 }
 
+/// What a DeckLink output carries: the audience screen, or the Words Overlay, which is the live
+/// words alone over a clear background, keyed by its alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Audience,
+    Overlay,
+}
+
+impl Role {
+    pub const ALL: [Self; 2] = [Self::Audience, Self::Overlay];
+
+    const fn other(self) -> Self {
+        match self {
+            Self::Audience => Self::Overlay,
+            Self::Overlay => Self::Audience,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Audience => "the audience screen",
+            Self::Overlay => "the Words Overlay",
+        }
+    }
+}
+
+/// One of something for each role.
+#[derive(Debug, Default)]
+struct PerRole<T> {
+    audience: T,
+    overlay: T,
+}
+
+impl<T> PerRole<T> {
+    const fn get(&self, role: Role) -> &T {
+        match role {
+            Role::Audience => &self.audience,
+            Role::Overlay => &self.overlay,
+        }
+    }
+
+    const fn get_mut(&mut self, role: Role) -> &mut T {
+        match role {
+            Role::Audience => &mut self.audience,
+            Role::Overlay => &mut self.overlay,
+        }
+    }
+}
+
 /// What waits for the shim's thread. Readers wait in lists the thread answers together, so however
 /// many read at once they cost one wake-up and one enumeration, and can't crowd out a change.
 #[derive(Debug)]
@@ -67,7 +117,8 @@ struct Waiting {
 }
 
 type Change = (
-    Option<DeckLinkAudienceChoice>,
+    Role,
+    Option<Wanted>,
     Answer<Result<DeckLinkStatus, Refusal>>,
 );
 
@@ -76,13 +127,47 @@ enum Unanswered {
     Late,
 }
 
-/// What the renderer hands the audience output: the size to draw at while one is running, and
-/// the newest frame, which replaces one the output hasn't taken yet so a slow card never makes
-/// frames queue up.
+/// A choice of output for one role. Only the API's choices convert into one, so the audience
+/// screen never keys and the Words Overlay always does, in BGRA.
+#[derive(Debug, Clone)]
+pub struct Wanted {
+    output: String,
+    connection: VideoConnection,
+    mode: String,
+    format: Option<PixelFormat>,
+    keying: Option<Keying>,
+}
+
+impl From<DeckLinkAudienceChoice> for Wanted {
+    fn from(choice: DeckLinkAudienceChoice) -> Self {
+        Self {
+            output: choice.output,
+            connection: choice.connection,
+            mode: choice.mode,
+            format: choice.format,
+            keying: None,
+        }
+    }
+}
+
+impl From<DeckLinkOverlayChoice> for Wanted {
+    fn from(choice: DeckLinkOverlayChoice) -> Self {
+        Self {
+            output: choice.output,
+            connection: choice.connection,
+            mode: choice.mode,
+            format: Some(PixelFormat::Bgra8),
+            keying: Some(choice.keying),
+        }
+    }
+}
+
+/// What the renderer hands each running output: the size to draw at, and the newest frame, which
+/// replaces one the output hasn't taken yet so a slow card never makes frames queue up.
 #[derive(Debug)]
 pub struct Feed {
-    size: AtomicU64,
-    latest: Mutex<Option<Frame>>,
+    sizes: PerRole<AtomicU64>,
+    latest: Mutex<PerRole<Option<Frame>>>,
     queue: Arc<Queue>,
 }
 
@@ -105,11 +190,13 @@ pub enum Refusal {
     Unfinished(String),
 }
 
-/// The settings kept in the home: where the audience screen goes out.
+/// The settings kept in the home: where the audience screen and the Words Overlay go out.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
     audience: Option<Chosen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    overlay: Option<Chosen>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +206,8 @@ struct Chosen {
     connection: VideoConnection,
     mode: String,
     format: PixelFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keying: Option<Keying>,
 }
 
 #[derive(Debug)]
@@ -128,14 +217,19 @@ struct Running {
     height: u32,
 }
 
+/// One role's kept choice and how it is doing.
+struct Slot {
+    chosen: Option<Chosen>,
+    running: Option<Running>,
+    problem: Option<String>,
+    tried: Instant,
+}
+
 struct Worker {
     shim: Result<Shim, String>,
     path: PathBuf,
     on_disk: Option<String>,
-    audience: Option<Chosen>,
-    running: Option<Running>,
-    problem: Option<String>,
-    tried: Instant,
+    slots: PerRole<Slot>,
     feed: Arc<Feed>,
     proxy: EventLoopProxy<UserEvent>,
 }
@@ -146,6 +240,7 @@ struct Offered {
     output: u64,
     connection: Connection,
     format: livepresenter_decklink_sys::PixelFormat,
+    keying: Option<livepresenter_decklink_sys::Keying>,
     mode: Mode,
 }
 
@@ -170,18 +265,24 @@ impl DeckLink {
             wake,
         });
         let feed = Arc::new(Feed {
-            size: AtomicU64::new(0),
-            latest: Mutex::new(None),
+            sizes: PerRole::default(),
+            latest: Mutex::default(),
             queue: Arc::clone(&queue),
         });
+        let slot = |chosen| Slot {
+            chosen,
+            running: None,
+            problem: None,
+            tried: Instant::now(),
+        };
         let worker = Worker {
             shim: Err(OFF.into()),
             path,
             on_disk: on_disk.as_deref().map(digest_bytes),
-            audience: saved.audience,
-            running: None,
-            problem: None,
-            tried: Instant::now(),
+            slots: PerRole {
+                audience: slot(saved.audience),
+                overlay: slot(saved.overlay),
+            },
             feed: Arc::clone(&feed),
             proxy,
         };
@@ -213,20 +314,21 @@ impl DeckLink {
             .map_err(|unanswered| Refusal::Failed(unanswered.why().into()))
     }
 
-    /// Sends the audience screen to `choice`, or stops sending it when None.
+    /// Sends `role` to `wanted`, or stops sending it when None.
     ///
     /// # Errors
-    /// No output offers the choice, the card wouldn't start or stop, or the choice couldn't be
-    /// kept; the output that was running before then carries on. A change the card is still
-    /// making when the answer is due is `Unfinished`.
+    /// No output offers the choice, the other role holds that output, the card wouldn't start or
+    /// stop, or the choice couldn't be kept; the output that was running before then carries on.
+    /// A change the card is still making when the answer is due is `Unfinished`.
     pub async fn choose(
         &self,
-        choice: Option<DeckLinkAudienceChoice>,
+        role: Role,
+        wanted: Option<Wanted>,
     ) -> Result<DeckLinkStatus, Refusal> {
         self.ask(|waiting, answer| {
             let room = waiting.changes.len() < MOST_CHANGES;
             if room {
-                waiting.changes.push_back((choice, answer));
+                waiting.changes.push_back((role, wanted, answer));
             }
             room
         })
@@ -283,42 +385,60 @@ impl Queue {
 }
 
 impl Feed {
-    /// The size to draw the audience screen at for the output, while one is running.
-    pub fn size(&self) -> Option<(u32, u32)> {
-        let packed = self.size.load(Ordering::Acquire);
+    /// The size to draw `role` at for its output, while one is running.
+    pub fn size(&self, role: Role) -> Option<(u32, u32)> {
+        let packed = self.sizes.get(role).load(Ordering::Acquire);
         let width = u32::try_from(packed >> 32).ok()?;
         let height = u32::try_from(packed & u64::from(u32::MAX)).ok()?;
         (packed != 0).then_some((width, height))
     }
 
-    pub fn send(&self, frame: Frame) {
-        *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
+    pub fn send(&self, role: Role, frame: Frame) {
+        *self.lock().get_mut(role) = Some(frame);
         let _ = self.queue.wake.try_send(());
     }
 
-    fn set_size(&self, size: Option<(u32, u32)>) {
+    fn set_size(&self, role: Role, size: Option<(u32, u32)>) {
         let packed = size.map_or(0, |(width, height)| {
             (u64::from(width) << 32) | u64::from(height)
         });
-        self.size.store(packed, Ordering::Release);
+        self.sizes.get(role).store(packed, Ordering::Release);
     }
 
-    fn take(&self) -> Option<Frame> {
-        self.latest
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    fn take(&self, role: Role) -> Option<Frame> {
+        self.lock().get_mut(role).take()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, PerRole<Option<Frame>>> {
+        self.latest.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 fn load(bytes: &[u8]) -> Result<Saved> {
     let saved: Saved = parse_own_file(bytes)?;
-    if let Some(chosen) = &saved.audience {
+    for (chosen, keyed) in [(&saved.audience, false), (&saved.overlay, true)] {
+        let Some(chosen) = chosen else {
+            continue;
+        };
         ensure!(
             output_id(&chosen.output).is_some(),
             "its output isn't a 16-digit hex id"
         );
         ensure!(mode_code(&chosen.mode), "its mode isn't a four-letter code");
+        ensure!(
+            chosen.keying.is_some() == keyed,
+            "only the Words Overlay is keyed"
+        );
+        ensure!(
+            !keyed || chosen.format == PixelFormat::Bgra8,
+            "the Words Overlay goes out only in 8-bit BGRA"
+        );
+    }
+    if let (Some(audience), Some(overlay)) = (&saved.audience, &saved.overlay) {
+        ensure!(
+            !audience.output.eq_ignore_ascii_case(&overlay.output),
+            "the audience screen and the Words Overlay share an output"
+        );
     }
     Ok(saved)
 }
@@ -348,7 +468,9 @@ fn unavailable(why: String) -> DeckLinkReport {
 /// outage rather than hiding it.
 fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
     worker.shim = load_shim();
-    worker.bring_up();
+    for role in Role::ALL {
+        worker.bring_up(role);
+    }
     loop {
         let wait = worker.retry_in();
         let woke = match wait {
@@ -358,17 +480,19 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
         if woke == Err(RecvTimeoutError::Disconnected) {
             return;
         }
-        if worker.retry_in() == Some(Duration::ZERO) {
-            worker.bring_up();
+        for role in Role::ALL {
+            if worker.retry_in_for(role) == Some(Duration::ZERO) {
+                worker.bring_up(role);
+            }
         }
         let Waiting {
             mut reports,
             statuses,
             changes,
         } = std::mem::take(&mut *queue.lock());
-        for (choice, reply) in changes {
+        for (role, wanted, reply) in changes {
             if !reply.is_closed() {
-                let _ = reply.send(worker.choose(choice));
+                let _ = reply.send(worker.choose(role, wanted));
             }
         }
         if !statuses.is_empty() {
@@ -377,7 +501,9 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
                 let _ = reply.send(status.clone());
             }
         }
-        worker.send_frame();
+        for role in Role::ALL {
+            worker.send_frame(role);
+        }
         reports.retain(|reply| !reply.is_closed());
         if reports.is_empty() {
             continue;
@@ -390,99 +516,146 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
 }
 
 impl Worker {
-    /// How long until the kept choice should be tried again, when it isn't running.
+    const fn slot(&self, role: Role) -> &Slot {
+        self.slots.get(role)
+    }
+
+    const fn slot_mut(&mut self, role: Role) -> &mut Slot {
+        self.slots.get_mut(role)
+    }
+
+    /// How long until the soonest kept choice that isn't running should be tried again.
     fn retry_in(&self) -> Option<Duration> {
-        (self.audience.is_some() && self.running.is_none() && self.shim.is_ok())
-            .then(|| RETRY_EVERY.saturating_sub(self.tried.elapsed()))
+        Role::ALL
+            .into_iter()
+            .filter_map(|role| self.retry_in_for(role))
+            .min()
+    }
+
+    fn retry_in_for(&self, role: Role) -> Option<Duration> {
+        let slot = self.slot(role);
+        (slot.chosen.is_some() && slot.running.is_none() && self.shim.is_ok())
+            .then(|| RETRY_EVERY.saturating_sub(slot.tried.elapsed()))
     }
 
     fn status(&self) -> DeckLinkStatus {
+        let PerRole { audience, overlay } = &self.slots;
         DeckLinkStatus {
-            audience: self.audience.clone().map(|chosen| DeckLinkAudience {
+            audience: audience.chosen.clone().map(|chosen| DeckLinkAudience {
                 output: chosen.output,
                 connection: chosen.connection,
                 mode: chosen.mode,
                 format: chosen.format,
-                running: self.running.is_some(),
-                problem: self.problem.clone(),
+                running: audience.running.is_some(),
+                problem: audience.problem.clone(),
+            }),
+            overlay: overlay.chosen.clone().and_then(|chosen| {
+                Some(DeckLinkOverlay {
+                    keying: chosen.keying?,
+                    output: chosen.output,
+                    connection: chosen.connection,
+                    mode: chosen.mode,
+                    running: overlay.running.is_some(),
+                    problem: overlay.problem.clone(),
+                })
             }),
         }
     }
 
-    /// Starts the kept choice, if there is one, noting why when it can't be.
-    fn bring_up(&mut self) {
-        self.tried = Instant::now();
-        let Some(chosen) = self.audience.clone() else {
+    /// Starts the role's kept choice, if there is one, noting why when it can't be.
+    fn bring_up(&mut self, role: Role) {
+        self.slot_mut(role).tried = Instant::now();
+        let Some(chosen) = self.slot(role).chosen.clone() else {
             return;
         };
-        let wanted = DeckLinkAudienceChoice {
+        let wanted = Wanted {
             output: chosen.output,
             connection: chosen.connection,
             mode: chosen.mode,
             format: Some(chosen.format),
+            keying: chosen.keying,
         };
-        let was = self.problem.clone();
+        let was = self.slot(role).problem.clone();
         let started = self
-            .offered(&wanted)
-            .and_then(|offered| self.start(&offered));
+            .offered(role, &wanted)
+            .and_then(|offered| self.start(role, &offered));
         if let (Ok(()), Some(was)) = (&started, was) {
-            tracing::info!(was, "the DeckLink audience output is running again");
+            tracing::info!(
+                was,
+                role = role.name(),
+                "a DeckLink output is running again"
+            );
         }
         if let Err(refusal) = started {
             let why = refusal.to_string();
-            if self.problem.as_deref() != Some(why.as_str()) {
-                tracing::warn!(why, "the DeckLink audience output isn't running");
+            let slot = self.slot_mut(role);
+            if slot.problem.as_deref() != Some(why.as_str()) {
+                tracing::warn!(why, role = role.name(), "a DeckLink output isn't running");
             }
-            self.problem = Some(why);
+            slot.problem = Some(why);
         }
     }
 
-    fn choose(
-        &mut self,
-        choice: Option<DeckLinkAudienceChoice>,
-    ) -> Result<DeckLinkStatus, Refusal> {
+    fn choose(&mut self, role: Role, wanted: Option<Wanted>) -> Result<DeckLinkStatus, Refusal> {
         self.unchanged_on_disk()?;
-        let Some(choice) = choice else {
-            self.halt()?;
-            if let Err(refusal) = self.save(None) {
-                self.bring_up();
+        let Some(wanted) = wanted else {
+            self.halt(role)?;
+            if let Err(refusal) = self.save(role, None) {
+                self.bring_up(role);
                 return Err(refusal);
             }
-            self.audience = None;
-            self.problem = None;
-            tracing::info!("stopped sending the audience screen to DeckLink");
+            let slot = self.slot_mut(role);
+            slot.chosen = None;
+            slot.problem = None;
+            tracing::info!(role = role.name(), "stopped sending to DeckLink");
             return Ok(self.status());
         };
-        let offered = self.offered(&choice)?;
-        if self.audience.as_ref() == Some(&offered.chosen) && self.running.is_some() {
+        let offered = self.offered(role, &wanted)?;
+        let slot = self.slot(role);
+        if slot.chosen.as_ref() == Some(&offered.chosen) && slot.running.is_some() {
             return Ok(self.status());
         }
-        self.halt()?;
-        if let Err(refusal) = self.start(&offered) {
-            self.bring_up();
+        self.halt(role)?;
+        if let Err(refusal) = self.start(role, &offered) {
+            self.bring_up(role);
             return Err(refusal);
         }
-        if let Err(refusal) = self.save(Some(offered.chosen.clone())) {
-            if self.halt().is_ok() {
-                self.bring_up();
+        if let Err(refusal) = self.save(role, Some(offered.chosen.clone())) {
+            if self.halt(role).is_ok() {
+                self.bring_up(role);
             }
             return Err(refusal);
         }
         tracing::info!(
+            role = role.name(),
             output = offered.chosen.output,
             mode = offered.chosen.mode,
-            "the audience screen goes out on a DeckLink output"
+            "goes out on a DeckLink output"
         );
-        self.audience = Some(offered.chosen);
-        self.problem = None;
+        let slot = self.slot_mut(role);
+        slot.chosen = Some(offered.chosen);
+        slot.problem = None;
         Ok(self.status())
     }
 
-    /// What the card offers that matches `choice` now, with the best format when none is named.
-    fn offered(&mut self, choice: &DeckLinkAudienceChoice) -> Result<Offered, Refusal> {
+    /// What the card offers that matches `wanted` now, with the best format when none is named.
+    fn offered(&mut self, role: Role, wanted: &Wanted) -> Result<Offered, Refusal> {
         let refused = |why: &str| Refusal::Choice(why.to_owned());
-        let output = output_id(&choice.output)
+        let output = output_id(&wanted.output)
             .ok_or_else(|| refused("the output must be a 16-digit hex persistent id"))?;
+        let other = role.other();
+        if self
+            .slot(other)
+            .chosen
+            .as_ref()
+            .and_then(|chosen| output_id(&chosen.output))
+            == Some(output)
+        {
+            return Err(Refusal::Choice(format!(
+                "{} goes out on that output; turn it off there or choose another output",
+                other.name()
+            )));
+        }
         let shim = self
             .shim
             .as_mut()
@@ -494,26 +667,37 @@ impl Worker {
             .into_iter()
             .find(|endpoint| endpoint.persistent_id == output)
             .ok_or_else(|| refused("no DeckLink output has that persistent id now"))?;
+        let keying = wanted
+            .keying
+            .map(|asked| {
+                endpoint
+                    .keying
+                    .iter()
+                    .copied()
+                    .find(|offered| keying(*offered) == asked)
+                    .ok_or_else(|| refused("that output's card can't key that way"))
+            })
+            .transpose()?;
         let mode = shim
             .modes(&endpoint)
             .map_err(failed)?
             .into_iter()
             .filter(sixteen_by_nine)
-            .find(|mode| mode.code == choice.mode)
+            .find(|mode| mode.code == wanted.mode)
             .ok_or_else(|| refused("that output has no 16:9 mode with that code"))?;
         let wire = mode
             .connections
             .iter()
             .copied()
-            .find(|offered| connection(*offered) == choice.connection)
+            .find(|offered| connection(*offered) == wanted.connection)
             .ok_or_else(|| refused("that output can't send that mode on that connection"))?;
         let not_offered = || refused("that mode isn't offered in that pixel format");
-        let picked = match choice.format {
-            Some(wanted) => mode
+        let picked = match wanted.format {
+            Some(asked) => mode
                 .formats
                 .iter()
                 .copied()
-                .find(|offered| format(*offered) == wanted),
+                .find(|offered| format(*offered) == asked),
             None => PREFERRED.into_iter().find_map(|best| {
                 mode.formats
                     .iter()
@@ -525,18 +709,20 @@ impl Worker {
         Ok(Offered {
             chosen: Chosen {
                 output: format!("{output:016x}"),
-                connection: choice.connection,
+                connection: wanted.connection,
                 mode: mode.code.clone(),
                 format: format(picked),
+                keying: wanted.keying,
             },
             output,
             connection: wire,
             format: picked,
+            keying,
             mode,
         })
     }
 
-    fn start(&mut self, offered: &Offered) -> Result<(), Refusal> {
+    fn start(&mut self, role: Role, offered: &Offered) -> Result<(), Refusal> {
         let shim = self
             .shim
             .as_mut()
@@ -546,35 +732,36 @@ impl Worker {
             offered.connection,
             &offered.mode.code,
             offered.format,
-            None,
+            offered.keying,
         )
         .map_err(|error| Refusal::Failed(error.to_string()))?;
         let (width, height) = (offered.mode.width, offered.mode.height);
-        self.running = Some(Running {
+        let slot = self.slot_mut(role);
+        slot.running = Some(Running {
             output: offered.output,
             width,
             height,
         });
-        self.problem = None;
-        self.feed.set_size(Some((width, height)));
+        slot.problem = None;
+        self.feed.set_size(role, Some((width, height)));
         let _ = self.proxy.send_event(UserEvent::DeckLinkStarted);
         Ok(())
     }
 
-    /// Stops the running output. One the card won't stop stays running, so nothing claims it's off
-    /// while it's still on air.
-    fn halt(&mut self) -> Result<(), Refusal> {
-        if let (Some(running), Ok(shim)) = (&self.running, &mut self.shim)
+    /// Stops the role's running output. One the card won't stop stays running, so nothing claims
+    /// it's off while it's still on air.
+    fn halt(&mut self, role: Role) -> Result<(), Refusal> {
+        if let (Some(running), Ok(shim)) = (&self.slots.get(role).running, &mut self.shim)
             && let Err(error) = shim.stop(running.output)
         {
-            tracing::warn!(%error, "couldn't stop the DeckLink audience output");
+            tracing::warn!(%error, role = role.name(), "couldn't stop a DeckLink output");
             return Err(Refusal::Failed(format!(
                 "the running output wouldn't stop ({error}), so it carries on"
             )));
         }
-        self.running = None;
-        self.feed.set_size(None);
-        self.feed.take();
+        self.slot_mut(role).running = None;
+        self.feed.set_size(role, None);
+        self.feed.take(role);
         Ok(())
     }
 
@@ -590,8 +777,14 @@ impl Worker {
         }
     }
 
-    fn save(&mut self, audience: Option<Chosen>) -> Result<(), Refusal> {
-        let bytes = serde_json::to_vec_pretty(&Saved { audience })
+    fn save(&mut self, role: Role, chosen: Option<Chosen>) -> Result<(), Refusal> {
+        let mut kept = PerRole {
+            audience: self.slots.audience.chosen.clone(),
+            overlay: self.slots.overlay.chosen.clone(),
+        };
+        *kept.get_mut(role) = chosen;
+        let PerRole { audience, overlay } = kept;
+        let bytes = serde_json::to_vec_pretty(&Saved { audience, overlay })
             .map_err(|error| Refusal::Store(error.to_string()))?;
         match replace_own_file(&self.path, self.on_disk.as_deref(), &bytes) {
             Ok(digest) => {
@@ -608,11 +801,11 @@ impl Worker {
         }
     }
 
-    fn send_frame(&mut self) {
-        let Some(frame) = self.feed.take() else {
+    fn send_frame(&mut self, role: Role) {
+        let Some(frame) = self.feed.take(role) else {
             return;
         };
-        let (Some(running), Ok(shim)) = (&self.running, &mut self.shim) else {
+        let (Some(running), Ok(shim)) = (&self.slots.get(role).running, &mut self.shim) else {
             return;
         };
         if (frame.width, frame.height) != (running.width, running.height) {
@@ -626,22 +819,23 @@ impl Worker {
             frame.width.saturating_mul(4),
         );
         if let Err(error) = sent {
-            self.lose(&error);
+            self.lose(role, &error);
         }
     }
 
     /// Stops an output that refused a frame and says why until it is started again.
-    fn lose(&mut self, error: &OutputError) {
-        tracing::warn!(%error, "the DeckLink audience output stopped taking frames");
-        if let (Some(running), Ok(shim)) = (self.running.take(), &mut self.shim)
+    fn lose(&mut self, role: Role, error: &OutputError) {
+        tracing::warn!(%error, role = role.name(), "a DeckLink output stopped taking frames");
+        if let (Some(running), Ok(shim)) = (self.slots.get_mut(role).running.take(), &mut self.shim)
             && let Err(error) = shim.stop(running.output)
         {
             tracing::warn!(%error, "couldn't stop the DeckLink output that stopped taking frames");
         }
-        self.feed.set_size(None);
-        self.feed.take();
-        self.problem = Some(error.to_string());
-        self.tried = Instant::now();
+        self.feed.set_size(role, None);
+        self.feed.take(role);
+        let slot = self.slot_mut(role);
+        slot.problem = Some(error.to_string());
+        slot.tried = Instant::now();
     }
 }
 
@@ -757,18 +951,18 @@ const fn duplex(duplex: livepresenter_decklink_sys::Duplex) -> Duplex {
     }
 }
 
-const fn keying(keying: livepresenter_decklink_sys::Keying) -> Keying {
-    match keying {
-        livepresenter_decklink_sys::Keying::Internal => Keying::Internal,
-        livepresenter_decklink_sys::Keying::External => Keying::External,
-    }
-}
-
 const fn format(format: livepresenter_decklink_sys::PixelFormat) -> PixelFormat {
     match format {
         livepresenter_decklink_sys::PixelFormat::Yuv8 => PixelFormat::Yuv8,
         livepresenter_decklink_sys::PixelFormat::Yuv10 => PixelFormat::Yuv10,
         livepresenter_decklink_sys::PixelFormat::Bgra8 => PixelFormat::Bgra8,
         livepresenter_decklink_sys::PixelFormat::Rgb10 => PixelFormat::Rgb10,
+    }
+}
+
+const fn keying(keying: livepresenter_decklink_sys::Keying) -> Keying {
+    match keying {
+        livepresenter_decklink_sys::Keying::Internal => Keying::Internal,
+        livepresenter_decklink_sys::Keying::External => Keying::External,
     }
 }
