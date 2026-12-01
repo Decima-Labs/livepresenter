@@ -6,6 +6,7 @@ mod format;
 mod import;
 mod slides;
 mod usfm;
+mod xml;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

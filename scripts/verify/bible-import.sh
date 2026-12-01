@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports a made-up USFM translation through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them, and deletes one"
+usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports made-up USFM, OSIS and Zefania translations through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them, and deletes one"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -28,6 +28,7 @@ log="$evidence/steps.log"
 failures=0
 engine_pid=""
 make="$root/scripts/verify/make_usfm.py"
+make_xml="$root/scripts/verify/make_xml.py"
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
@@ -82,7 +83,7 @@ import made "$files/good.usfm" > "$evidence/import.json" 2> "$evidence/import.er
   || fail "import: $(head -c 300 "$evidence/import.json") $(head -c 300 "$evidence/import.err")"
 
 verses() {
-  python3 -I - "$cli" "$make" "$1" "${2:-made}" "${3:-WANT}" "${4:-John}" <<'PY'
+  python3 -I - "$cli" "${5:-$make}" "$1" "${2:-made}" "${3:-WANT}" "${4:-John}" <<'PY'
 import json, runpy, subprocess, sys
 cli, make, out, bible, name, book = sys.argv[1:]
 want = runpy.run_path(make, run_name="loop")[name]
@@ -114,12 +115,12 @@ refuse() {
   grep -qF "(bible_file_rejected)" "$evidence/refuse-$kind.err" || fail "$what: not bible_file_rejected: $(head -c 200 "$evidence/refuse-$kind.err")"
 }
 refuse latin1 "isn't UTF-8" "a file that isn't UTF-8"
-refuse words "isn't a USFM file" "a file with no USFM markers"
+refuse words "isn't a USFM, OSIS or Zefania file" "a file with no USFM markers"
 refuse verse-201 "line 3: a chapter or verse number is missing or outside 1 to 200" "verse 201"
 refuse verse-huge "line 3: a chapter or verse number" "a verse number of 20 digits"
 refuse chapter-0 "line 2: a chapter or verse number" "chapter 0"
 refuse unclosed "line 3: a footnote, cross reference or figure never closes" "a footnote that never closes"
-refuse no-chapter "line 2: a verse starts before any" "a verse before any chapter"
+refuse no-chapter "line 2: a verse starts before its chapter" "a verse before any chapter"
 refuse no-book "line 1: a chapter starts before any" "a chapter before any book"
 refuse twice "line 4: a verse appears twice" "a verse given twice"
 refuse long-verse "line 3: a verse is over 1500 characters" "a verse over 1500 characters"
@@ -129,6 +130,53 @@ refuse unclosed-later "line 3: a footnote, cross reference or figure never close
 refuse glued-word "line 3: a chapter or verse number" "words glued to a verse number"
 refuse too-many-verses "over 40000 verses" "a translation of 60,000 tiny verses"
 refuse huge-book "a book is over 2097152 bytes of text" "a book of 2.4 MB of text"
+
+for dialect in osis zefania; do
+  python3 -I "$make_xml" "$files/good.$dialect" "$dialect"
+  import "$dialect" "$files/good.$dialect" > "$evidence/import-$dialect.json" 2> "$evidence/import-$dialect.err"
+  [ "$(cat "$evidence/import-$dialect.json")" = '{"bible":{"id":"'$dialect'","name":"Loop '$dialect'","license":"Made up for this loop"},"books":1,"verses":6,"skipped_books":1}' ] \
+    && ok "bible import reads made-up $dialect: 1 book, 6 verses, the book outside the canon skipped and counted" \
+    || fail "import $dialect: $(head -c 300 "$evidence/import-$dialect.json") $(head -c 300 "$evidence/import-$dialect.err")"
+  check="$(verses "$evidence/verses-$dialect.json" "$dialect" WANT John "$make_xml")"
+  [ "$check" = same ] && ok "each $dialect verse opens as its words alone: no notes, headings or titles; milestone, poetry and joined verses read; entities resolved; bidi and zero-width characters gone" || fail "$dialect verses: $check"
+  "$cli" bible delete "$dialect" > /dev/null 2>&1
+done
+expect two-osis 1 "a second root element" "two OSIS files in one import are refused, quoting neither" bible import --id two --name Two --license x "$files/good.osis" "$files/good.osis"
+
+refuse_xml() {
+  local kind="$1" want="$2" what="$3"
+  python3 -I "$make_xml" "$files/$kind.xml" "$kind"
+  expect "refuse-$kind" 1 "$want" "$what is refused, quoting none of it" bible import --id "bad-$kind" --name "Bad" --license "x" "$files/$kind.xml"
+  grep -qF "(bible_file_rejected)" "$evidence/refuse-$kind.err" || fail "$what: not bible_file_rejected: $(head -c 200 "$evidence/refuse-$kind.err")"
+}
+refuse_xml laughs "line 2: a DOCTYPE isn't read" "a billion-laughs DOCTYPE"
+refuse_xml external "line 1: a DOCTYPE isn't read" "a DOCTYPE naming an external file"
+refuse_xml entity "line 1: an entity other than XML's own five" "an undeclared entity in a verse"
+refuse_xml attribute-entity "line 1: an entity other than XML's own five" "an undeclared entity in an osisID"
+refuse_xml bad-char-ref "line 1: an entity other than XML's own five" "a character reference past Unicode"
+refuse_xml deep "line 1: elements nest more than 64 deep" "100,000 nested elements"
+refuse_xml verse-huge "line 1: a chapter or verse number" "an osisID verse of 20 digits"
+refuse_xml verse-201 "line 1: a chapter or verse number" "Zefania verse 201"
+refuse_xml chapter-huge "line 1: a chapter or verse number" "a Zefania chapter of 11 digits"
+refuse_xml book-word "line 1: a book, chapter or verse reference isn't one it reads" "a Zefania book number that is a word"
+refuse_xml osis-id-word "line 1: a book, chapter or verse reference isn't one it reads" "an osisID that is a word"
+refuse_xml mismatched "line 1: it isn't well-formed XML" "mismatched tags"
+refuse_xml unclosed "it isn't well-formed XML" "an element never closed"
+refuse_xml second-root "line 2: a second root element" "a second root element"
+refuse_xml html "isn't a USFM, OSIS or Zefania file" "an HTML file"
+refuse_xml twice "line 1: a verse appears twice" "an OSIS verse given twice"
+refuse_xml long-verse "line 1: a verse is over 1500 characters" "a Zefania verse over 1500 characters"
+refuse_xml no-chapter "line 1: a verse starts before its chapter" "a Zefania verse outside any chapter"
+refuse_xml many-books "line 1: a book, chapter or verse reference isn't one it reads" "300 books outside the canon"
+refuse_xml too-many-verses "over 40000 verses" "a Zefania translation of 60,000 tiny verses"
+python3 -I "$make_xml" "$files/flood.xml" skipped-flood
+started=$SECONDS
+import flood "$files/flood.xml" > "$evidence/import-flood.json" 2> "$evidence/import-flood.err"
+[ "$(field "$evidence/import-flood.json" verses 2>/dev/null)" = 1 ] && [ $((SECONDS - started)) -le 20 ] \
+  && ok "400,000 verses of a book outside the canon stream past in $((SECONDS - started))s, and the one verse of John is kept" \
+  || fail "flood: $((SECONDS - started))s $(head -c 300 "$evidence/import-flood.json") $(head -c 300 "$evidence/import-flood.err")"
+"$cli" bible delete flood > /dev/null 2>&1
+rm -f "${files:?}/flood.xml"
 
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"

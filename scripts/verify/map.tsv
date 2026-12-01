@@ -54,7 +54,7 @@
 ^scripts/(verify/media-video\.sh|verify/mcp_video\.py|lgpl-ffmpeg\.sh)$	media-video.sh
 ^crates/(engine|api|cli)/	bible-import.sh
 ^Cargo\.(toml|lock)$	bible-import.sh
-^scripts/verify/(bible-import\.sh|make_usfm\.py)$	bible-import.sh
+^scripts/verify/(bible-import\.sh|make_usfm\.py|make_xml\.py)$	bible-import.sh
 ^crates/(engine|api|cli|mcp)/	songselect.sh
 ^Cargo\.(toml|lock)$	songselect.sh
 ^scripts/verify/songselect\.sh$	songselect.sh

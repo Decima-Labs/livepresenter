@@ -27,6 +27,7 @@ jiff = "1"
 libloading = "0.9"
 miniz_oxide = "0.9"
 png = "0.18"
+quick-xml = "0.42"
 roxmltree = "0.20"
 pollster = "0.4"
 rustix = { version = "1", features = ["fs"] }

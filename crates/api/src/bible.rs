@@ -58,7 +58,7 @@ pub(crate) fn add_paths(
             "post".into(),
             json!({
                 "operationId": "bible_import",
-                "summary": "Import a translation from a USFM file; one with the id of a translation already there is refused",
+                "summary": "Import a translation from a USFM, OSIS or Zefania file; one with the id of a translation already there is refused",
                 "x-scope": "library:write",
                 "x-cli": "bible import",
                 "parameters": [
