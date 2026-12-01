@@ -2,9 +2,11 @@ use std::borrow::Cow;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+use serde_json::error::Category;
 
 pub const THEME_ID_MAX_CHARS: usize = 40;
 pub const THEME_NAME_MAX_CHARS: usize = 80;
+pub const THEME_NAME_MAX_MARKS: usize = 2;
 pub const FONT_SIZE_MIN: u16 = 16;
 pub const FONT_SIZE_MAX: u16 = 240;
 pub const MARGIN_MAX: u16 = 480;
@@ -130,6 +132,8 @@ pub enum ThemeError {
         "a theme name is 1 to {THEME_NAME_MAX_CHARS} letters, digits, spaces and punctuation, with no space at either end"
     )]
     Name,
+    #[error("a theme name has at most {THEME_NAME_MAX_MARKS} accents or other marks on one letter")]
+    Marks,
     #[error("a colour is written #rrggbb, such as #0b1d3a")]
     Color,
     #[error("a font size is {FONT_SIZE_MIN} to {FONT_SIZE_MAX} pixels")]
@@ -148,6 +152,7 @@ impl ThemeError {
         [
             Self::Id,
             Self::Name,
+            Self::Marks,
             Self::Color,
             Self::FontSize,
             Self::Margin,
@@ -235,11 +240,21 @@ impl TryFrom<String> for ThemeName {
                 || c.is_ascii_punctuation()
                 || NAME_PUNCTUATION.contains(&c)
         });
-        if (1..=THEME_NAME_MAX_CHARS).contains(&count) && readable && name.trim() == name {
-            Ok(Self(name))
-        } else {
-            Err(ThemeError::Name)
+        if !(1..=THEME_NAME_MAX_CHARS).contains(&count) || !readable || name.trim() != name {
+            return Err(ThemeError::Name);
         }
+        let mut marks = 0;
+        for c in name.chars() {
+            marks = if unicode_normalization::char::is_combining_mark(c) {
+                marks + 1
+            } else {
+                0
+            };
+            if marks > THEME_NAME_MAX_MARKS {
+                return Err(ThemeError::Marks);
+            }
+        }
+        Ok(Self(name))
     }
 }
 
@@ -259,8 +274,8 @@ impl JsonSchema for ThemeName {
             "type": "string",
             "minLength": 1,
             "maxLength": THEME_NAME_MAX_CHARS,
-            "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N} !-/:-@\\[-`{-~‘’“”–—…]+(?<! )$",
-            "description": "A theme's name as people see it: letters, digits, spaces and punctuation",
+            "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])(?!.*\\p{M}{3})[\\p{Alphabetic}\\p{N} !-/:-@\\[-`{-~‘’“”–—…]+(?<! )$",
+            "description": "A theme's name as people see it: letters, digits, spaces and punctuation, with at most 2 marks on one letter",
         })
     }
 }
@@ -391,6 +406,26 @@ impl JsonSchema for Margin {
             "maximum": MARGIN_MAX,
             "description": "Pixels kept clear at each edge of a 1920 by 1080 canvas",
         })
+    }
+}
+
+/// Says what's wrong with a theme, themes or token file without quoting it: serde's messages repeat
+/// the file's text, which may be a secret or a terminal escape when the path was a mistake.
+#[must_use]
+pub fn file_fault(error: &serde_json::Error) -> String {
+    let message = error.to_string();
+    let message = message
+        .rsplit_once(" at line ")
+        .map_or(message.as_str(), |(head, _)| head);
+    let ours = ThemeError::rules().any(|rule| message.starts_with(&rule))
+        || ["missing field `", "duplicate field `", "a margin of "]
+            .iter()
+            .any(|prefix| message.starts_with(prefix));
+    match error.classify() {
+        Category::Data if ours => message.to_owned(),
+        Category::Data => "a field or value isn't one the file can hold".to_owned(),
+        Category::Syntax | Category::Eof => "it isn't valid JSON".to_owned(),
+        Category::Io => "it couldn't be read".to_owned(),
     }
 }
 

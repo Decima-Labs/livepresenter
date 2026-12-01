@@ -5,6 +5,10 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::io::Errno;
+
+use crate::tokens::{digest_bytes, read_if_present};
 
 #[derive(Debug)]
 pub struct Home {
@@ -51,6 +55,69 @@ impl Home {
 }
 
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    let staging = stage_private(path, bytes)?;
+    fs::rename(&staging, path).with_context(|| format!("moving {} into place", path.display()))
+}
+
+/// Replaces one of the engine's own files with `bytes` only while it still holds what the engine
+/// last read (`on_disk` is that digest, or None for no file), so a hand edit is never lost.
+/// Returns the digest of what it wrote.
+pub(crate) fn replace_own_file(path: &Path, on_disk: Option<&str>, bytes: &[u8]) -> Result<String> {
+    let changed = || {
+        anyhow::anyhow!(
+            "{} changed since the engine read it; restart the engine to load it",
+            path.display()
+        )
+    };
+    if read_if_present(path)?
+        .as_deref()
+        .map(digest_bytes)
+        .as_deref()
+        != on_disk
+    {
+        return Err(changed());
+    }
+    let staging = stage_private(path, bytes)?;
+    let flags = if on_disk.is_some() {
+        RenameFlags::EXCHANGE
+    } else {
+        RenameFlags::NOREPLACE
+    };
+    match renameat_with(CWD, &staging, CWD, path, flags) {
+        Ok(()) => {}
+        Err(Errno::EXIST | Errno::NOENT) => {
+            remove_if_present(&staging)?;
+            return Err(changed());
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("moving {} into place", path.display()));
+        }
+    }
+    let replaced = read_if_present(&staging).ok().flatten();
+    if on_disk.is_some() && replaced.as_deref().map(digest_bytes).as_deref() != on_disk {
+        renameat_with(CWD, &staging, CWD, path, RenameFlags::EXCHANGE)
+            .with_context(|| format!("putting the edited {} back", path.display()))?;
+        remove_if_present(&staging)?;
+        return Err(changed());
+    }
+    remove_if_present(&staging)?;
+    Ok(digest_bytes(bytes))
+}
+
+/// Parses one of the engine's own files, naming only the fault and where it is: serde's own
+/// message quotes the file, which may hold a secret or a terminal escape.
+pub(crate) fn parse_own_file<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|error| {
+        anyhow::anyhow!(
+            "{}, at line {} column {}",
+            livepresenter_api::theme::file_fault(&error),
+            error.line(),
+            error.column()
+        )
+    })
+}
+
+fn stage_private(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let staging = path.with_extension("partial");
     remove_if_present(&staging)?;
     let mut options = fs::OpenOptions::new();
@@ -63,7 +130,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
         .with_context(|| format!("writing {}", staging.display()))?;
-    fs::rename(&staging, path).with_context(|| format!("moving {} into place", path.display()))
+    Ok(staging)
 }
 
 fn create_private_dir(dir: &Path) -> Result<()> {

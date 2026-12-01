@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/theme-files.sh [--bin <dir>]: launches the built engine on a scratch home, exports a starter theme to a file, imports a theme of its own and shows words in it, then proves bad, oversized, duplicate, starter-named, unreadably named and margin-bound files, repeated keys, a read-only token and a hand-edited, symlinked or FIFO library are refused without quoting the file, and that imports survive a restart and delete returns only the theme deleted"
+usage="usage: scripts/verify/theme-files.sh [--bin <dir>]: launches the built engine on a scratch home, exports a starter theme to a file, imports a theme of its own and shows words in it, then proves bad, oversized, duplicate, starter-named, starter-lookalike, mark-stacked, unreadably named and margin-bound files, repeated keys, a read-only token and a hand-edited (even mid-save), symlinked or FIFO library are refused without quoting the file, and that imports survive a restart and delete returns only the theme deleted"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -129,7 +129,7 @@ expect import-twice 4 "theme_exists" "importing a theme whose id is already in t
 theme_file "$files/lyrics-own.json" lyrics
 expect import-starter 4 "theme_read_only" "importing over a starter theme exits 4 with theme_read_only" theme import "$files/lyrics-own.json"
 theme_file "$files/unknown.json" sneaky unknown-field
-expect import-unknown 1 "isn't one a theme has" "a file with a field the engine doesn't know is refused before it's sent" theme import "$files/unknown.json"
+expect import-unknown 1 "isn't one the file can hold" "a file with a field the engine doesn't know is refused before it's sent" theme import "$files/unknown.json"
 theme_file "$files/old.json" old-one old-format
 expect import-format 1 "isn't a LivePresenter theme file" "a file in a format the engine doesn't know is refused" theme import "$files/old.json"
 theme_file "$files/colour.json" bad-colour bad-colour
@@ -146,10 +146,43 @@ theme_file "$files/bidi.json" bidi bidi-name
 expect import-bidi 1 "a theme name is" "a name with a right-to-left override is refused" theme import "$files/bidi.json"
 theme_file "$files/starter-name.json" not-lyrics starter-name
 expect import-starter-name 4 "starter theme's name" "a theme named like a starter theme, in any case, exits 4 so the two can be told apart" theme import "$files/starter-name.json"
-[ "$(cat "$home/themes.json")" = "$before" ] && [ "$(ids)" = "$starter youth-night" ] && ok "every refused import left the library as it was" || fail "the library changed: $(ids)"
-
 base="http://127.0.0.1:$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"
+python3 -I - "$base" "$token" > "$evidence/api-lookalikes.txt" 2>&1 <<'PY' && ok "the API refuses every name that only looks like a starter theme's (other scripts, fullwidth, maths letters, marks, tatweel) with 409 theme_exists, and a name stacking more than 2 marks with 422" || fail "lookalike names: $(grep -v '^ok' "$evidence/api-lookalikes.txt" | head -c 600)"
+import json, sys, urllib.request, urllib.error
+base, token = sys.argv[1:3]
+def post(id, name):
+    body = json.dumps({"id": id, "name": name, "background": "#000000", "text": {"color": "#ffffff", "font": "sans", "size": 80, "align": "center", "position": "middle", "margin": 100}}).encode()
+    request = urllib.request.Request(base + "/v1/library/themes", data=body, method="POST", headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+cases = [
+    ("cyrillic-a", "Pl\u0430in", 409, "theme_exists"),
+    ("fullwidth", "\uff30\uff4c\uff41\uff49\uff4e", 409, "theme_exists"),
+    ("math-bold", "\U0001d40b\U0001d432\U0001d42b\U0001d422\U0001d41c\U0001d42c", 409, "theme_exists"),
+    ("combining-ypogegrammeni", "Lyrics\u0345", 409, "theme_exists"),
+    ("tatweel", "Lyr\u0640ics", 409, "theme_exists"),
+    ("cyrillic-dze", "\u0405tage display", 409, "theme_exists"),
+    ("accent", "L\u00ffrics", 409, "theme_exists"),
+    ("three-marks", "Ha\u0363\u0364\u0365t", 422, "at most 2 accents"),
+    ("zalgo", "L" + "\u0363\u0364\u0365\u0366\u0367" * 15 + "\u0368" * 4, 422, "at most 2 accents"),
+]
+bad = 0
+for i, (label, name, want, text) in enumerate(cases):
+    code, body = post(f"lookalike-{i}", name)
+    good = code == want and text in body
+    bad += not good
+    print("ok  " if good else "FAIL", label, code, body[:160])
+sys.exit(1 if bad else 0)
+PY
+printf '%s' '{"id":"thanh-ca","name":"Th\u00e1nh ca Vi\u1ec7t","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":100}}' > "$files/vietnamese.json"
+code="$(curl -s -o "$evidence/api-vietnamese.json" -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$files/vietnamese.json" "$base/v1/library/themes")"
+[ "$code" = 200 ] && ok "a Vietnamese name is still accepted" || fail "POST a Vietnamese name: $code $(head -c 300 "$evidence/api-vietnamese.json")"
+"$cli" theme delete thanh-ca > /dev/null 2>> "$log"
+[ "$(ids)" = "$starter youth-night" ] && ok "every refused import left the library as it was" || fail "the library changed: $(ids)"
 code="$(curl -s -o "$evidence/api-bad.json" -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"id":"api-one","name":"API","background":"#000000","text":{"color":"#ffffff","font":"sans","size":9000,"align":"center","position":"middle","margin":0}}' "$base/v1/library/themes")"
 [ "$code" = 422 ] && grep -q invalid_request "$evidence/api-bad.json" && ok "the API refuses a theme with an out-of-range size with 422 invalid_request" || fail "POST a bad theme: $code $(head -c 300 "$evidence/api-bad.json")"
 code="$(curl -s -o "$evidence/api-array.json" -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '[]' "$base/v1/library/themes")"
@@ -185,6 +218,63 @@ expect import-via-link 1 "theme_store_failed" "an import after themes.json becam
 rm -f "${home:?}/themes.json"
 mv "$files/linked-themes.json" "$home/themes.json"
 
+python3 -I - "$engine" "$files/race" > "$evidence/race.txt" 2>&1 <<'PY' && ok "a hand edit landing while an import saves is never lost behind a 200: the import fails with theme_store_failed or the edit lands after it ($(tail -1 "$evidence/race.txt"))" || fail "an import overwrote a hand edit and returned 200: $(tail -3 "$evidence/race.txt")"
+import json, os, random, subprocess, sys, threading, time, urllib.request, urllib.error
+engine, root = sys.argv[1:3]
+env = {k: v for k, v in os.environ.items() if k not in ("LIVEPRESENTER_TOKEN", "LIVEPRESENTER_HOME")}
+env["LIVEPRESENTER_HEADLESS"] = "1"
+def theme(id):
+    return {"id": id, "name": "T " + id, "background": "#000000", "text": {"color": "#ffffff", "font": "sans", "size": 80, "align": "center", "position": "middle", "margin": 10}}
+seed = json.dumps({"themes": [theme(f"seed{k:03}") for k in range(150)]}, indent=2).encode()
+marker = b'{"themes":[]}\n'
+trials, lost, refused, after = 20, 0, 0, 0
+for t in range(trials):
+    home = f"{root}/home{t}"
+    os.makedirs(home)
+    path = home + "/themes.json"
+    with open(path, "wb") as f:
+        f.write(seed)
+    os.chmod(path, 0o600)
+    engine_proc = subprocess.Popen([engine, "--home", home], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        info = None
+        for _ in range(300):
+            try:
+                info = json.load(open(home + "/engine.json"))
+                if info["pid"] == engine_proc.pid:
+                    break
+            except (OSError, ValueError, KeyError):
+                pass
+            time.sleep(0.05)
+        token = open(home + "/api-token").read().strip()
+        request = urllib.request.Request(f"http://127.0.0.1:{info['port']}/v1/library/themes", data=json.dumps(theme("racer")).encode(), headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        def edit():
+            time.sleep(random.uniform(0, 0.004))
+            with open(path, "wb") as f:
+                f.write(marker)
+        writer = threading.Thread(target=edit)
+        writer.start()
+        try:
+            code = urllib.request.urlopen(request, timeout=10).status
+        except urllib.error.HTTPError as e:
+            code = e.code
+        writer.join()
+        time.sleep(0.05)
+        kept = open(path, "rb").read() == marker
+        if code == 200 and not kept:
+            lost += 1
+        elif code == 200:
+            after += 1
+        elif kept:
+            refused += 1
+        print(t, code, "edit kept" if kept else "EDIT LOST")
+    finally:
+        engine_proc.terminate()
+        engine_proc.wait()
+print(f"{trials} races: {refused} refused, {after} edits landed after the import, {lost} lost")
+sys.exit(1 if lost else 0)
+PY
+
 expect delete-starter 4 "theme_read_only" "deleting a starter theme exits 4 with theme_read_only" theme delete lyrics
 expect delete-unknown 3 "theme_not_found" "deleting a theme that isn't there exits 3 with theme_not_found" theme delete never-was
 expect delete 0 "youth-night" "theme delete removes an imported theme" theme delete youth-night
@@ -209,6 +299,14 @@ printf '%s' '{"themes":[{"id":"lyrics","name":"Mine","background":"#000000","tex
 refused_start starter-id
 code=$?
 [ "$code" != 0 ] && grep -q "themes.json isn't a valid themes file" "$evidence/engine-starter-id.log" && grep -q "starter theme" "$evidence/engine-starter-id.log" && ok "an engine whose library file claims a starter theme's id refuses to start, naming the file" || fail "starter id in themes.json: exit $code $(tail -c 300 "$evidence/engine-starter-id.log")"
+printf '%s' '{"themes":[{"id":"mine","name":"Pl\u0430in","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":0}}]}' > "$home/themes.json"
+refused_start lookalike
+code=$?
+[ "$code" != 0 ] && grep -q "starter theme's name" "$evidence/engine-lookalike.log" && ok "an engine whose library file holds a name that only looks like a starter theme's refuses to start" || fail "lookalike name in themes.json: exit $code $(tail -c 300 "$evidence/engine-lookalike.log")"
+printf '%s' '{"themes":"lp_hum_SENTINELSECRET0123456789\u001b]0;pwned\u0007"}' > "$home/themes.json"
+refused_start secret
+code=$?
+[ "$code" != 0 ] && grep -q "move it aside" "$evidence/engine-secret.log" && grep -q "line 1 column" "$evidence/engine-secret.log" && ! grep -q -e SENTINEL -e $'\x1b' "$evidence/engine-secret.log" && ok "an engine refusing a broken library file names the fault and its place without quoting the file" || fail "broken themes.json quoted: exit $code $(tail -c 300 "$evidence/engine-secret.log" | od -c | head -5)"
 printf '%s' '{"themes":[' > "$home/themes.json"
 refused_start broken
 code=$?

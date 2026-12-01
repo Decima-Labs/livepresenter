@@ -158,13 +158,6 @@ impl Tokens {
     }
 
     fn save(&self, store: &mut Store) -> Result<()> {
-        let now_on_disk = read_if_present(&self.path)?.as_deref().map(digest_bytes);
-        if now_on_disk != store.on_disk {
-            bail!(
-                "{} changed since the engine read it; restart the engine to load it",
-                self.path.display()
-            );
-        }
         let file = TokensFile {
             tokens: store
                 .tokens
@@ -176,8 +169,11 @@ impl Tokens {
                 .collect(),
         };
         let bytes = serde_json::to_vec_pretty(&file)?;
-        crate::home::write_private(&self.path, &bytes)?;
-        store.on_disk = Some(digest_bytes(&bytes));
+        store.on_disk = Some(crate::home::replace_own_file(
+            &self.path,
+            store.on_disk.as_deref(),
+            &bytes,
+        )?);
         Ok(())
     }
 
@@ -187,7 +183,7 @@ impl Tokens {
 }
 
 fn load(bytes: &[u8]) -> Result<BTreeMap<String, TokenInfo>> {
-    let file: TokensFile = serde_json::from_slice(bytes)?;
+    let file: TokensFile = crate::home::parse_own_file(bytes)?;
     if file.tokens.len() > MAX_TOKENS {
         bail!(
             "it holds {} tokens; an engine keeps at most {MAX_TOKENS}",
