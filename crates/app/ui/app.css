@@ -181,5 +181,15 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .transport .play:active { transform: scale(.95); }
 .transport .play:disabled, .transport .iconbtn:disabled { opacity: .45; }
 .i.fill { fill: currentColor; stroke: none; }
+.scrub { flex: 1; position: relative; height: 28px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+.scrub[aria-disabled=true] { cursor: default; opacity: .45; }
+.scrub .rail { height: 6px; border-radius: 9px; background: var(--line-2); width: 100%; overflow: hidden; }
+.scrub .fill { height: 100%; background: var(--text); width: 0%; }
+.scrub .knob { position: absolute; top: 50%; left: 0%; width: 16px; height: 16px; border-radius: 50%; background: var(--text); transform: translate(-50%, -50%); box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.tc.rem { color: var(--text); }
+.ploptions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ploptions .seg-ctl { flex: none; }
+.ploptions .seg-ctl button { flex: none; padding: 4px 12px; }
+.ploptions .seg-ctl button:disabled { opacity: .45; }
 .tc { font: 600 13px var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); min-width: 54px; text-align: center; }
 svg[hidden] { display: none; }
