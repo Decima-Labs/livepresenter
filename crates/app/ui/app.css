@@ -240,3 +240,18 @@ svg[hidden] { display: none; }
 .code-big { font: 600 18px/1.2 ui-monospace, monospace; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
 .kvlist.boxed { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 0 16px; }
 #lookSeg { min-width: 300px; }
+/* Layout editor */
+.sheet.wide { width: min(1100px, 94vw); }
+.laybody { display: grid; grid-template-columns: 180px 1fr; gap: 16px; align-items: start; }
+.laylist { display: flex; flex-direction: column; gap: 6px; }
+.laylist .layrow { display: block; width: 100%; text-align: left; }
+.laylist .layrow[aria-current="true"] { font-weight: 600; }
+.layedit { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.laycanvas { position: relative; aspect-ratio: 16 / 9; width: 100%; overflow: hidden; border-radius: 6px; touch-action: none; user-select: none; }
+.lbox { position: absolute; box-sizing: border-box; border: 1px dashed rgb(255 255 255 / 0.6); cursor: move; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.lbox span { font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.lbox[aria-selected="true"] { border: 2px solid var(--accent, #4c8dff); z-index: 1; }
+.lbox .grip { position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; background: var(--accent, #4c8dff); cursor: nwse-resize; }
+.laypanel { display: flex; flex-direction: column; gap: 8px; }
+.laypanel .row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.laypreview { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background: #000; }

@@ -6,6 +6,7 @@
 <title>LivePresenter</title>
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
+<script src="layouts.js" defer></script>
 </head>
 <body>
 <div class="app">
@@ -80,6 +81,10 @@
           <div class="themes" id="themes" role="group" aria-label="Theme"></div>
           <div class="empty-state" id="themesEmpty" hidden><b>No themes yet</b><span id="themesWhy">They appear once the engine answers.</span></div>
         </div>
+        <div class="field">
+          <label for="layoutPick">Layout</label>
+          <select class="input" id="layoutPick"><option value="">None: words fill the theme's margins</option></select>
+        </div>
       </div>
       <div class="dock">
         <span class="err" id="sendErr" role="alert" hidden></span>
@@ -118,6 +123,7 @@
         <button class="btn" type="button" id="pageBtn"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16v10H8l-4 4z"/></svg>Page a parent</button>
         <button class="btn" type="button" id="timersBtn"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>Timers</button>
         <button class="btn" type="button" id="macrosBtn"><svg class="i" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>Macros</button>
+        <button class="btn" type="button" id="layoutsBtn"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M7 9h6M7 13h10"/></svg>Layouts</button>
       </div>
     </aside>
   </main>
@@ -200,6 +206,31 @@
       <p class="small">Started timers show on the stage screen.</p>
     </div>
     <footer><span class="err" id="timerErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet wide" id="sheetLayouts" aria-labelledby="layH">
+    <header><h2 id="layH">Layouts</h2><span class="small">Where words, text, shapes and pictures sit on a slide</span><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body laybody">
+      <nav class="laylist" aria-label="Stored layouts">
+        <div id="layList"></div>
+        <div class="empty-state" id="layEmpty" hidden><b id="layEmptyHead"></b><span id="layEmptyWhy"></span></div>
+        <button class="btn sm" type="button" id="layNew">New layout</button>
+      </nav>
+      <div class="layedit" id="layEditor" hidden>
+        <div class="row"><label class="field grow"><span class="lab">Name</span><input class="input" id="layName" maxlength="100" autocomplete="off" placeholder="Welcome card"></label>
+          <label class="field"><span class="lab">Words in</span><select class="input" id="layTheme"></select></label></div>
+        <div class="row" role="group" aria-label="Add a box">
+          <button class="btn sm" type="button" id="layAddWords">+ Slide words</button><button class="btn sm" type="button" id="layAddText">+ Text</button>
+          <button class="btn sm" type="button" id="layAddShape">+ Shape</button><button class="btn sm" type="button" id="layAddMedia">+ Picture</button>
+        </div>
+        <div class="laycanvas" id="layCanvas" aria-label="The slide: drag a box to move it, its corner to size it"></div>
+        <div class="laypanel" id="layPanel"></div>
+        <div class="lab">As the audience will see it</div>
+        <img class="laypreview" id="layPreview" alt="The engine's drawing of this layout">
+        <span class="err" id="layPrevErr" role="alert" hidden></span>
+      </div>
+    </div>
+    <footer><span class="err" id="layErr" role="alert" hidden></span><span class="spacer"></span><button class="btn danger" type="button" id="layDelete" hidden>Delete</button><button class="btn" type="button" data-close>Done</button><button class="btn primary" type="button" id="laySave" disabled>Save layout</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetMacros" aria-labelledby="macH">
