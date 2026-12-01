@@ -13,7 +13,7 @@
 
 #include <stdint.h>
 
-#define LP_DL_ABI_VERSION 2u
+#define LP_DL_ABI_VERSION 3u
 
 #define LP_DL_NAME_BYTES 128
 
@@ -38,6 +38,10 @@
 #define LP_DL_DUPLEX_FULL 2u
 #define LP_DL_DUPLEX_SIMPLEX 3u
 
+/* Bits of lp_dl_endpoint.keying and the keying argument of lp_dl_output_start. */
+#define LP_DL_KEYING_INTERNAL (1u << 0) /* BMDDeckLinkSupportsInternalKeying: mixed over the card's input */
+#define LP_DL_KEYING_EXTERNAL (1u << 1) /* BMDDeckLinkSupportsExternalKeying: fill and key on two outputs */
+
 /* One IDeckLink the iterator returns: a sub-device of a card. Names are NUL-terminated UTF-8. */
 typedef struct lp_dl_endpoint {
     char model_name[LP_DL_NAME_BYTES];
@@ -48,6 +52,7 @@ typedef struct lp_dl_endpoint {
     uint32_t sub_device_count;   /* BMDDeckLinkNumberOfSubDevices */
     uint32_t output_connections; /* BMDDeckLinkVideoOutputConnections, as LP_DL_CONNECTION_* bits */
     uint32_t duplex;             /* BMDDeckLinkDuplex, as LP_DL_DUPLEX_* */
+    uint32_t keying;             /* LP_DL_KEYING_* bits it supports */
 } lp_dl_endpoint;
 
 /* Bits of lp_dl_mode.pixel_formats, each one BMDPixelFormat. */
@@ -89,10 +94,12 @@ int32_t lp_dl_mode_count(uint64_t persistent_id);
 int32_t lp_dl_mode_get(uint32_t index, lp_dl_mode *out);
 
 /* Starts output on an endpoint: one LP_DL_CONNECTION_* bit, a display mode it listed and one
- * LP_DL_FORMAT_* bit that mode listed. Starting again replaces what was running; until the first
- * frame the endpoint shows black. */
+ * LP_DL_FORMAT_* bit that mode listed. `keying` is 0, or one LP_DL_KEYING_* bit the endpoint
+ * listed, which turns on IDeckLinkKeyer at full level so each frame's alpha is the key; keying
+ * needs LP_DL_FORMAT_8BIT_BGRA. Starting again replaces what was running; until the first frame
+ * the endpoint shows black, or with keying, nothing over its fill. */
 int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t display_mode,
-                           uint32_t pixel_format);
+                           uint32_t pixel_format, uint32_t keying);
 
 /* Shows a frame until the next one: 8-bit BGRA, `width` by `height`, which must be the started
  * mode's, with rows `row_bytes` apart. The shim reads only height * row_bytes bytes, copies them

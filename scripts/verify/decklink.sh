@@ -56,7 +56,7 @@ build() {
 }
 build "$shims/fake.dylib" "$shim_src/fake.c" || { fail "the fake shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"; exit 1; }
 build "$shims/abi1.dylib" -DLP_FAKE_ABI=1 "$shim_src/fake.c" || fail "the wrong-ABI fake doesn't compile"
-printf 'unsigned lp_dl_abi_version(void) { return 2; }\n' > "$shims/partial.c"
+printf 'unsigned lp_dl_abi_version(void) { return 3; }\n' > "$shims/partial.c"
 build "$shims/partial.dylib" "$shims/partial.c" || fail "the partial shim doesn't compile"
 printf 'not a library\n' > "$shims/text.dylib"
 cp "$shims/fake.dylib" "$shims/writable.dylib" && chmod 666 "$shims/writable.dylib"
@@ -116,7 +116,7 @@ else
   expect_unavailable bundled "no DeckLink shim at $bin/liblivepresenter_decklink.dylib" "no shim beside the engine"
 fi
 expect_unavailable no-driver "Desktop Video isn't installed" "a machine without Desktop Video" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
-expect_unavailable abi "speaks ABI version 1, but this engine needs 2" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
+expect_unavailable abi "speaks ABI version 1, but this engine needs 3" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
 expect_unavailable partial "has no lp_dl_endpoint_count" "a shim missing a function" LIVEPRESENTER_DECKLINK_SHIM="$shims/partial.dylib"
 expect_unavailable text "couldn't load the DeckLink shim" "a file that isn't a library" LIVEPRESENTER_DECKLINK_SHIM="$shims/text.dylib"
 expect_unavailable folder "refused the DeckLink shim at $shims: it isn't a file" "a folder named as the shim" LIVEPRESENTER_DECKLINK_SHIM="$shims"
@@ -142,6 +142,7 @@ expect_unavailable blank-name "its model name is empty" "a model name of only co
 expect_unavailable huge "claimed 1000000 devices" "a shim claiming a million devices" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=huge-count
 expect_unavailable unterminated "its model name has no end" "a model name with no end" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=unterminated
 expect_unavailable bad-duplex "duplex 77 isn't in the ABI" "a duplex value outside the ABI" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-duplex
+expect_unavailable bad-keying "keying 0x20 isn't in the ABI" "a keying bit outside the ABI" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-keying
 expect_unavailable huge-modes "claimed 100000 display modes" "an output claiming a hundred thousand modes" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=huge-modes
 expect_unavailable bad-mode-size "0x720 isn't a size any card sends" "a mode no pixels wide" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-mode-size
 expect_unavailable bad-mode-rate "1000/1 frames a second isn't between 1 and 240" "a mode of a thousand frames a second" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-mode-rate
@@ -217,7 +218,7 @@ else
   fail "the engine didn't start with the empty fake"
 fi
 
-cards='DeckLink Duo 2|3c|2|1;DeckLink 8K Pro|6b1f09a2|4|5;Mini Monitor YUV|9a|1|2'
+cards='DeckLink Duo 2|3c|2|1|2;DeckLink 8K Pro|6b1f09a2|4|5;Mini Monitor YUV|9a|1|2'
 if start_engine cards LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
   list cards
   checked="$(python3 -I - "$evidence/cards.out" <<'PY'
@@ -232,14 +233,15 @@ rgb = ["yuv_8bit", "yuv_10bit", "bgra_8bit", "rgb_10bit"]
 def modes(table, connections, formats):
     return [{"code": c, "name": n, "width": w, "height": h, "interlaced": i, "frame_duration": d, "time_scale": t,
              "connections": connections, "formats": formats} for c, n, w, h, i, d, t in table]
-def outputs(model, group, count, connections, listed):
+def outputs(model, group, count, connections, listed, keying=()):
     return [{"persistent_id": f"{group + i:016x}", "display_name": f"{model} ({i + 1})", "sub_device": i,
-             "connections": connections, "duplex": "half" if count > 1 else "full", "modes": listed} for i in range(count)]
+             "connections": connections, "duplex": "half" if count > 1 else "full", "keying": list(keying),
+             "modes": listed} for i in range(count)]
 want = {
     "unavailable": None,
     "cards": [
         {"group_id": "000000000000003c", "model": "DeckLink Duo 2",
-         "outputs": outputs("DeckLink Duo 2", 0x3c, 2, ["sdi"], modes(hd, ["sdi"], rgb))},
+         "outputs": outputs("DeckLink Duo 2", 0x3c, 2, ["sdi"], modes(hd, ["sdi"], rgb), ["external"])},
         {"group_id": "000000000000009a", "model": "Mini Monitor YUV",
          "outputs": outputs("Mini Monitor YUV", 0x9a, 1, ["hdmi"], modes(hd, ["hdmi"], ["yuv_8bit", "yuv_10bit"]))},
         {"group_id": "000000006b1f09a2", "model": "DeckLink 8K Pro",
@@ -249,7 +251,7 @@ want = {
 print("same" if report == want else json.dumps(report))
 PY
 )"
-  [ "$checked" = same ] && ok "the fake's three cards list with 2, 1 and 4 outputs, ids in hex, each output's 16:9 modes with their rates, connections and pixel formats (UHD only on the 8K card, YUV only on the YUV card, no NTSC)" || fail "the card list: $checked $(head -c 300 "$evidence/cards.err")"
+  [ "$checked" = same ] && ok "the fake's three cards list with 2, 1 and 4 outputs, ids in hex, external keying only on the Duo, each output's 16:9 modes with their rates, connections and pixel formats (UHD only on the 8K card, YUV only on the YUV card, no NTSC)" || fail "the card list: $checked $(head -c 300 "$evidence/cards.err")"
 
   "$cli" tokens new "Stage display" --kind device --scope library:read > "$evidence/mint-device.out" 2>&1
   device="$(field "$evidence/mint-device.out" token 2>/dev/null)"
@@ -292,9 +294,9 @@ frame_stats() { python3 -I -c '
 import sys
 data = open(sys.argv[1], "rb").read()
 head, _, pixels = data.partition(b"\n")
-w, h, mode, connection, fmt, count = head.decode().split()
+w, h, mode, connection, fmt, count, keying = head.decode().split()
 lit = any(max(pixels[i:i + 3]) > 128 for i in range(0, len(pixels), 4))
-print(w, h, mode, connection, fmt, count, "lit" if lit else "dark", "whole" if len(pixels) == int(w) * int(h) * 4 else "short")
+print(w, h, mode, connection, fmt, count, keying, "lit" if lit else "dark", "whole" if len(pixels) == int(w) * int(h) * 4 else "short")
 ' "$frames/$1.frame" 2>/dev/null; }
 wait_frame() {
   local id="$1" want="$2" i got=""

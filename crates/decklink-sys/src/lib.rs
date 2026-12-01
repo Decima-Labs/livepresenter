@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use libloading::Library;
 
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 pub const MAX_ENDPOINTS: u32 = 256;
 pub const MAX_MODES: u32 = 256;
 const NAME_BYTES: usize = 128;
@@ -32,6 +32,7 @@ struct RawEndpoint {
     sub_device_count: u32,
     output_connections: u32,
     duplex: u32,
+    keying: u32,
 }
 
 impl RawEndpoint {
@@ -45,6 +46,7 @@ impl RawEndpoint {
             sub_device_count: 0,
             output_connections: 0,
             duplex: 0,
+            keying: 0,
         }
     }
 }
@@ -83,7 +85,7 @@ type CountFn = unsafe extern "C" fn() -> i32;
 type GetFn = unsafe extern "C" fn(u32, *mut RawEndpoint) -> i32;
 type ModeCountFn = unsafe extern "C" fn(u64) -> i32;
 type ModeGetFn = unsafe extern "C" fn(u32, *mut RawMode) -> i32;
-type StartFn = unsafe extern "C" fn(u64, u32, u32, u32) -> i32;
+type StartFn = unsafe extern "C" fn(u64, u32, u32, u32, u32) -> i32;
 type FrameFn = unsafe extern "C" fn(u64, *const u8, u32, u32, u32) -> i32;
 type StopFn = unsafe extern "C" fn(u64) -> i32;
 
@@ -142,6 +144,25 @@ impl PixelFormat {
     }
 }
 
+/// How an output can key a frame's alpha: over the card's own input, or as a fill and a key on two
+/// outputs for a switcher downstream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keying {
+    Internal,
+    External,
+}
+
+impl Keying {
+    const ALL: [Self; 2] = [Self::Internal, Self::External];
+
+    const fn bit(self) -> u32 {
+        match self {
+            Self::Internal => 1,
+            Self::External => 1 << 1,
+        }
+    }
+}
+
 /// A display mode an output can send, in the connections and pixel formats it can send it in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mode {
@@ -175,6 +196,7 @@ pub struct Endpoint {
     pub sub_device_count: u32,
     pub connections: Vec<Connection>,
     pub duplex: Duplex,
+    pub keying: Vec<Keying>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -346,14 +368,19 @@ impl Shim {
             .collect()
     }
 
-    /// Starts `endpoint` sending `mode` (a code from [`Shim::modes`]) on `connection` in `format`.
+    /// Starts `endpoint` sending `mode` (a code from [`Shim::modes`]) on `connection` in `format`,
+    /// keyed by each frame's alpha when `keying` is given.
     pub fn start(
         &mut self,
         endpoint: u64,
         connection: Connection,
         mode: &str,
         format: PixelFormat,
+        keying: Option<Keying>,
     ) -> Result<(), OutputError> {
+        if keying.is_some() && format != PixelFormat::Bgra8 {
+            return Err(OutputError::Unsupported);
+        }
         let bytes: [u8; 4] = mode
             .as_bytes()
             .try_into()
@@ -365,6 +392,7 @@ impl Shim {
             connection.bit(),
             code,
             format.bit(),
+            keying.map_or(0, Keying::bit),
         ))
     }
 
@@ -594,9 +622,16 @@ fn call_mode_get(function: ModeGetFn, index: u32, out: &mut RawMode) -> i32 {
 }
 
 #[allow(unsafe_code)]
-fn call_start(function: StartFn, endpoint: u64, connection: u32, mode: u32, format: u32) -> i32 {
+fn call_start(
+    function: StartFn,
+    endpoint: u64,
+    connection: u32,
+    mode: u32,
+    format: u32,
+    keying: u32,
+) -> i32 {
     // SAFETY: lp_dl_output_start takes plain integers; every caller holds &mut Shim.
-    unsafe { function(endpoint, connection, mode, format) }
+    unsafe { function(endpoint, connection, mode, format, keying) }
 }
 
 #[allow(unsafe_code)]
@@ -703,6 +738,12 @@ fn endpoint(raw: &RawEndpoint) -> Result<Endpoint, String> {
             raw.output_connections
         ));
     }
+    let keyable = Keying::ALL
+        .into_iter()
+        .fold(0, |bits, keying| bits | keying.bit());
+    if raw.keying & !keyable != 0 {
+        return Err(format!("keying {:#x} isn't in the ABI", raw.keying));
+    }
     Ok(Endpoint {
         model: name(&raw.model_name).map_err(|why| format!("its model name {why}"))?,
         display_name: name(&raw.display_name).map_err(|why| format!("its display name {why}"))?,
@@ -715,6 +756,10 @@ fn endpoint(raw: &RawEndpoint) -> Result<Endpoint, String> {
             .filter(|connection| raw.output_connections & connection.bit() != 0)
             .collect(),
         duplex,
+        keying: Keying::ALL
+            .into_iter()
+            .filter(|keying| raw.keying & keying.bit() != 0)
+            .collect(),
     })
 }
 

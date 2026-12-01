@@ -32,6 +32,8 @@ pub struct DeckLinkOutput {
     pub sub_device: u32,
     pub connections: Vec<VideoConnection>,
     pub duplex: Duplex,
+    /// How it can key the Words Overlay; empty when it can't.
+    pub keying: Vec<Keying>,
     /// The 16:9 display modes it can send, which are the ones LivePresenter draws.
     pub modes: Vec<DeckLinkMode>,
 }
@@ -84,6 +86,15 @@ pub enum Duplex {
     Half,
     Full,
     Simplex,
+}
+
+/// How a card keys the Words Overlay: `internal` lays it over the card's own video input, and
+/// `external` sends the fill and the key on two connectors for a switcher downstream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Keying {
+    Internal,
+    External,
 }
 
 /// Where the audience screen goes out: an output, one of its connections, one of its modes, and
