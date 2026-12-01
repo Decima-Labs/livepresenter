@@ -884,6 +884,10 @@
           "playlist_exists",
           "playlist_library_full",
           "playlist_store_failed",
+          "media_exists",
+          "media_full",
+          "media_unreadable",
+          "media_tools_missing",
           "media_store_failed"
         ],
         "type": "string"
@@ -1697,6 +1701,65 @@
         },
         "summary": "Delete a media item and its files",
         "x-cli": "media delete",
+        "x-scope": "library:write"
+      },
+      "post": {
+        "operationId": "media_import",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Label"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "maxLength": 4294967296,
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a video or image to the media library, sent as the body; the engine decides which it is from the file itself",
+        "x-cli": "media import",
         "x-scope": "library:write"
       }
     },

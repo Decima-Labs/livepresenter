@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
-use livepresenter_api::library::MediaId;
+use livepresenter_api::library::{Label, MediaId};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
     Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowCue, ShowText, SlideText, ThemeFile,
@@ -93,6 +93,16 @@ enum ListAction {
 enum MediaAction {
     /// List them as JSON
     List,
+    /// Add a video or image to the library
+    Import {
+        file: PathBuf,
+        /// Its id, such as welcome-loop
+        #[arg(long)]
+        id: String,
+        /// The name the operator sees; the file's name when not given
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Delete an item and its files
     Delete { id: String },
 }
@@ -365,6 +375,25 @@ fn read_theme_file(path: &Path) -> Result<ThemeFile> {
     })
 }
 
+fn media_import(
+    client: &Client,
+    file: &Path,
+    id: String,
+    name: Option<String>,
+) -> Result<livepresenter_api::library::MediaSummary> {
+    let name = match name {
+        Some(name) => name,
+        None => file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_owned)
+            .context("the file's name isn't readable; pass --name")?,
+    };
+    let opened =
+        std::fs::File::open(file).with_context(|| format!("opening {}", file.display()))?;
+    Ok(client.media_import(&MediaId::try_from(id)?, &Label::try_from(name)?, opened)?)
+}
+
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -431,6 +460,9 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Bible(ListAction::List) => serde_json::to_string(&client.bibles()?)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
+        Action::Media(MediaAction::Import { file, id, name }) => {
+            serde_json::to_string(&media_import(client, &file, id, name)?)?
+        }
         Action::Media(MediaAction::Delete { id }) => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }

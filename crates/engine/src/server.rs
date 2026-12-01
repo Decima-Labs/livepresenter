@@ -7,13 +7,16 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::Router;
-use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{DefaultBodyLimit, Extension, Path, Request};
+use axum::body::Body;
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{DefaultBodyLimit, Extension, Path, Query, Request};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
-use livepresenter_api::library::{Cue, MediaId, Slide, SlideList};
+use livepresenter_api::library::{
+    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, Slide, SlideList,
+};
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
@@ -35,6 +38,8 @@ mod song_routes;
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
+/// A sender that stalls is cut off, so it can't hold the import queue.
+const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
 
 #[derive(Debug)]
 pub struct Config {
@@ -79,6 +84,7 @@ struct Shared {
     songs: Arc<Songs>,
     bibles: Arc<Bibles>,
     media: Arc<Media>,
+    importing: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub fn spawn(
@@ -112,6 +118,7 @@ pub fn spawn(
         songs: Arc::new(config.songs),
         bibles: Arc::new(config.bibles),
         media: Arc::new(config.media),
+        importing: Arc::default(),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -279,7 +286,7 @@ fn library_routes(router: Router<Shared>) -> Router<Shared> {
             routes::MEDIA_ITEM,
             guarded(
                 Access::Scope(Scope::LibraryWrite),
-                axum::routing::delete(media_delete),
+                post(media_import).delete(media_delete),
             ),
         )
         .route(routes::SLIDES, read(post(slides)))
@@ -294,6 +301,125 @@ fn media_id(id: Result<Path<String>, PathRejection>) -> Result<MediaId, Box<Resp
     };
     MediaId::try_from(id)
         .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
+}
+
+async fn media_import(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    query: Result<Query<MediaImport>, QueryRejection>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let id = match media_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let Ok(Query(MediaImport { name })) = query else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "name the item with ?name=, one line of 1 to 200 characters",
+        );
+    };
+    let declared = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse::<u64>().ok());
+    if declared.is_some_and(|length| length > MEDIA_FILE_MAX_BYTES) {
+        return too_large();
+    }
+    if let Err(error) = shared.media.check_new(&id) {
+        return import_refused(error);
+    }
+    let _one_at_a_time = shared.importing.lock().await;
+    let mut staging = match shared.media.stage() {
+        Ok(staging) => staging,
+        Err(error) => return import_refused(error),
+    };
+    match tokio::time::timeout(UPLOAD_WITHIN, receive(body, &mut staging.file)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(response)) => return *response,
+        Err(_) => {
+            return problem(
+                ProblemCode::InvalidRequest,
+                "the file didn't arrive within 10 minutes",
+            );
+        }
+    }
+    let store = Arc::clone(&shared.media);
+    let wanted = id.clone();
+    match tokio::task::spawn_blocking(move || store.import(&staging, &wanted, name)).await {
+        Ok(Ok(item)) => {
+            tracing::info!(by = caller.id, media = %id, kind = ?item.kind, "imported media");
+            Json(item).into_response()
+        }
+        Ok(Err(error)) => import_refused(error),
+        Err(error) => {
+            tracing::error!(%error, "a media import panicked");
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
+}
+
+/// Writes the body to `file`, refusing one larger than the library takes.
+async fn receive(body: Body, file: &mut std::fs::File) -> Result<(), Box<Response>> {
+    use http_body_util::BodyExt as _;
+    use std::io::Write as _;
+    let mut body = body;
+    let mut total: u64 = 0;
+    while let Some(frame) = body.frame().await {
+        let Ok(frame) = frame else {
+            return Err(Box::new(problem(
+                ProblemCode::InvalidRequest,
+                "the file broke off before it all arrived",
+            )));
+        };
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        total += data.len() as u64;
+        if total > MEDIA_FILE_MAX_BYTES {
+            return Err(Box::new(too_large()));
+        }
+        if let Err(error) = file.write_all(&data) {
+            tracing::error!(%error, "couldn't write an imported file");
+            return Err(Box::new(problem(
+                ProblemCode::MediaStoreFailed,
+                "the file couldn't be written; see the engine log",
+            )));
+        }
+    }
+    if total == 0 {
+        return Err(Box::new(problem(
+            ProblemCode::InvalidRequest,
+            "send the file as the body",
+        )));
+    }
+    Ok(())
+}
+
+fn too_large() -> Response {
+    problem(
+        ProblemCode::BodyTooLarge,
+        &format!("the media library takes files up to {MEDIA_FILE_MAX_BYTES} bytes"),
+    )
+}
+
+fn import_refused(error: media::ImportError) -> Response {
+    match error {
+        error @ media::ImportError::Exists(_) => {
+            problem(ProblemCode::MediaExists, &error.to_string())
+        }
+        error @ media::ImportError::Full => problem(ProblemCode::MediaFull, &error.to_string()),
+        media::ImportError::Unreadable(why) => problem(ProblemCode::MediaUnreadable, &why),
+        media::ImportError::NoTools(why) => problem(ProblemCode::MediaToolsMissing, &why),
+        media::ImportError::Save(error) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't save the media library"
+            );
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
 }
 
 async fn media_delete(

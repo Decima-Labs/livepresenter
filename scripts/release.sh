@@ -11,8 +11,6 @@ dry_run=false
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 repo="Decima-Labs/livepresenter"
-ffmpeg_version="9.1"
-ffmpeg_sha256="1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 bundle_id="org.decimalabs.livepresenter"
 minimum_macos="13.0"
 
@@ -65,28 +63,9 @@ trap 'rm -rf "${work:?}"' EXIT
 step "building the engine, app and CLI for release"
 cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p livepresenter-app --features livepresenter-app/custom-protocol
 
-cache="$HOME/Library/Caches/livepresenter/ffmpeg-$ffmpeg_version-${ffmpeg_sha256:0:12}"
+read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "the LGPL FFmpeg isn't ready; scripts/lgpl-ffmpeg.sh says why"
+[ -n "$cache" ] || fail "scripts/lgpl-ffmpeg.sh named no FFmpeg"
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
-if [ ! -x "$cache/bin/ffmpeg" ]; then
-  step "building FFmpeg $ffmpeg_version under the LGPL (once; cached in $cache)"
-  rm -rf "${cache:?}"
-  mkdir -p "$cache"
-  curl -sfL "https://ffmpeg.org/releases/ffmpeg-$ffmpeg_version.tar.xz" -o "$source_tarball"
-  [ "$(shasum -a 256 "$source_tarball" | cut -d' ' -f1)" = "$ffmpeg_sha256" ] || { rm -rf "${cache:?}"; fail "FFmpeg's tarball doesn't match its pinned SHA-256; don't build it"; }
-  tar -xf "$source_tarball" -C "$work"
-  (
-    cd "$work/ffmpeg-$ffmpeg_version" &&
-    ./configure --prefix="$cache" --disable-autodetect --disable-doc --disable-debug --disable-ffplay \
-      --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-bzlib --enable-iconv --extra-libs=-liconv \
-      --extra-cflags="-mmacosx-version-min=$minimum_macos" --extra-ldflags="-mmacosx-version-min=$minimum_macos" > "$cache/configure.log" &&
-    make -j"$(sysctl -n hw.ncpu)" > "$cache/make.log" 2>&1 &&
-    make install > "$cache/install.log" 2>&1
-  ) || fail "FFmpeg didn't build; the last lines of $cache/make.log say why"
-fi
-licence="$("$cache/bin/ffmpeg" -hide_banner -L 2>&1 | tr -s ' \n' '  ')"
-buildconf="$("$cache/bin/ffmpeg" -hide_banner -buildconf 2>&1)"
-[[ "$licence" == *"GNU Lesser General Public License"* ]] || fail "the cached FFmpeg isn't LGPL; delete $cache and run again"
-! grep -qE -- "--enable-(gpl|nonfree|version3)" <<<"$buildconf" || fail "the cached FFmpeg was configured with GPL, LGPLv3 or non-free parts; delete $cache"
 
 step "assembling LivePresenter.app"
 app="$work/LivePresenter.app"

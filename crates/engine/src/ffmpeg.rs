@@ -1,0 +1,287 @@
+//! FFmpeg and ffprobe, run as separate programs: a crafted file that breaks a decoder takes down
+//! only that process, the LGPL build stays a replaceable program beside the engine, and the
+//! engine needs no `unsafe`. Every run reads one local file through a short list of containers
+//! and codecs, so a playlist or reference can't reach another file or the network.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
+
+pub const DIR_ENV: &str = "LIVEPRESENTER_FFMPEG_DIR";
+const FORMATS: &str =
+    "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,tiff_pipe";
+const CODECS: &str = "h264,hevc,prores,vp8,vp9,av1,mpeg4,mpeg2video,png,mjpeg,webp,bmp,tiff";
+pub const IMAGE_CODECS: [&str; 5] = ["png", "mjpeg", "webp", "bmp", "tiff"];
+pub const VIDEO_CODECS: [&str; 8] = [
+    "h264",
+    "hevc",
+    "prores",
+    "vp8",
+    "vp9",
+    "av1",
+    "mpeg4",
+    "mpeg2video",
+];
+/// Wider or taller than 8K is refused before any decoder allocates for it.
+pub const MAX_SIDE: u32 = 8192;
+const MAX_PIXELS: &str = "67108864";
+const PROBE_WITHIN: Duration = Duration::from_secs(20);
+const CONVERT_WITHIN: Duration = Duration::from_secs(60);
+const PROBE_MAX_BYTES: u64 = 1 << 20;
+const LOG_MAX_BYTES: u64 = 64 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct Tools {
+    ffmpeg: PathBuf,
+    ffprobe: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Probe {
+    pub format: String,
+    pub codec: String,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate: Option<(u32, u32)>,
+    pub frames: Option<u64>,
+    pub seconds: Option<f64>,
+}
+
+impl Tools {
+    /// FFmpeg from `LIVEPRESENTER_FFMPEG_DIR`, else beside the engine, as the app bundles it;
+    /// never from `PATH`, where a GPL build usually sits. The reason it can't be used otherwise.
+    pub fn find() -> Result<Self, String> {
+        let dir = match std::env::var_os(DIR_ENV) {
+            Some(dir) => PathBuf::from(dir),
+            None => std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(Path::to_path_buf))
+                .ok_or("the engine can't find its own folder to look for FFmpeg in")?,
+        };
+        let tools = Self {
+            ffmpeg: dir.join("ffmpeg"),
+            ffprobe: dir.join("ffprobe"),
+        };
+        for program in [&tools.ffmpeg, &tools.ffprobe] {
+            if !program.is_file() {
+                return Err(format!(
+                    "{} is missing; put LivePresenter's LGPL FFmpeg there or set {DIR_ENV} to its folder",
+                    program.display()
+                ));
+            }
+        }
+        tools.lgpl_only().map_err(|error| format!("{error:#}"))?;
+        Ok(tools)
+    }
+
+    /// Refuses a build with GPL, LGPL 3 or non-free parts: LivePresenter may ship only LGPL 2.1.
+    fn lgpl_only(&self) -> Result<()> {
+        let licence = text(&self.ffmpeg, &["-hide_banner", "-L"])?;
+        let buildconf = text(&self.ffmpeg, &["-hide_banner", "-buildconf"])?;
+        if !licence
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("GNU Lesser General Public License")
+        {
+            bail!(
+                "{} isn't licensed under the LGPL; use LivePresenter's own FFmpeg build",
+                self.ffmpeg.display()
+            );
+        }
+        for part in ["--enable-gpl", "--enable-nonfree", "--enable-version3"] {
+            if buildconf.contains(part) {
+                bail!(
+                    "{} was built with {part}, so LivePresenter can't use it; use LivePresenter's own LGPL build",
+                    self.ffmpeg.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// What `file` holds: its container, the codec of its first video stream and its size.
+    pub fn probe(&self, file: &Path) -> Result<Probe> {
+        let mut command = quiet(&self.ffprobe);
+        command.args(["-loglevel", "error"]).args(input_options());
+        command.args([
+            "-show_entries",
+            "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames",
+            "-select_streams",
+            "v:0",
+            "-of",
+            "json",
+        ]);
+        command.arg(file_url(file)?);
+        let json = run(command, PROBE_WITHIN, PROBE_MAX_BYTES)?;
+        let report: Report =
+            serde_json::from_slice(&json).context("ffprobe's report wasn't readable")?;
+        let stream = report
+            .streams
+            .into_iter()
+            .find(|stream| stream.codec_type.as_deref() == Some("video"))
+            .ok_or_else(|| anyhow!("it holds no picture"))?;
+        let (width, height) = match (stream.width, stream.height) {
+            (Some(w), Some(h)) if (1..=MAX_SIDE).contains(&w) && (1..=MAX_SIDE).contains(&h) => {
+                (w, h)
+            }
+            _ => bail!("its picture isn't 1 to {MAX_SIDE} pixels on each side"),
+        };
+        Ok(Probe {
+            format: report.format.format_name.unwrap_or_default(),
+            codec: stream.codec_name.unwrap_or_default(),
+            width,
+            height,
+            frame_rate: stream.avg_frame_rate.as_deref().and_then(ratio),
+            frames: stream.nb_frames.and_then(|n| n.parse().ok()),
+            seconds: report.format.duration.and_then(|s| s.parse().ok()),
+        })
+    }
+
+    /// The first picture in `file`, scaled to `width` x `height`, as 8-bit RGBA rows.
+    pub fn picture(&self, file: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-nostdin", "-loglevel", "error"])
+            .args(input_options())
+            .arg("-i")
+            .arg(file_url(file)?)
+            .args(["-frames:v", "1", "-vf"])
+            .arg(format!("scale={width}:{height}:flags=lanczos,format=rgba"))
+            .args(["-f", "rawvideo", "pipe:1"]);
+        let size = u64::from(width) * u64::from(height) * 4;
+        let rgba = run(command, CONVERT_WITHIN, size)?;
+        if rgba.len() as u64 != size {
+            bail!("FFmpeg gave back a picture of the wrong size");
+        }
+        Ok(rgba)
+    }
+}
+
+fn text(program: &Path, args: &[&str]) -> Result<String> {
+    let mut command = quiet(program);
+    command.args(args);
+    let output = run(command, PROBE_WITHIN, PROBE_MAX_BYTES)?;
+    Ok(String::from_utf8_lossy(&output).into_owned())
+}
+
+#[derive(Deserialize)]
+struct Report {
+    #[serde(default)]
+    streams: Vec<Stream>,
+    #[serde(default)]
+    format: Format,
+}
+
+#[derive(Deserialize)]
+struct Stream {
+    codec_type: Option<String>,
+    codec_name: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    avg_frame_rate: Option<String>,
+    nb_frames: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct Format {
+    format_name: Option<String>,
+    duration: Option<String>,
+}
+
+fn ratio(text: &str) -> Option<(u32, u32)> {
+    let (num, den) = text.split_once('/')?;
+    let (num, den) = (num.parse().ok()?, den.parse().ok()?);
+    (num > 0 && den > 0).then_some((num, den))
+}
+
+/// Options for reading one untrusted local file: nothing but `file:`, a short list of containers
+/// and codecs, and a cap on a picture's pixels.
+fn input_options() -> [&'static str; 8] {
+    [
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        FORMATS,
+        "-codec_whitelist",
+        CODECS,
+        "-max_pixels",
+        MAX_PIXELS,
+    ]
+}
+
+/// A `file:` URL, so a name is never read as another protocol or an option.
+fn file_url(file: &Path) -> Result<String> {
+    let path = file
+        .to_str()
+        .filter(|path| path.starts_with('/'))
+        .ok_or_else(|| anyhow!("{} isn't an absolute UTF-8 path", file.display()))?;
+    Ok(format!("file:{path}"))
+}
+
+/// A command with an empty environment and no standard input.
+fn quiet(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// Runs `command` to the end and returns its standard output, killing it once it overruns
+/// `within` or writes more than `max_bytes`.
+fn run(mut command: Command, within: Duration, max_bytes: u64) -> Result<Vec<u8>> {
+    let mut child = command.spawn().context("starting FFmpeg")?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(stdout) = stdout {
+            let _ = stdout.take(max_bytes + 1).read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let err = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(stderr) = stderr {
+            let _ = stderr.take(LOG_MAX_BYTES).read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let status = wait(&mut child, within);
+    let stdout = out
+        .join()
+        .map_err(|_| anyhow!("FFmpeg's output reader panicked"))?;
+    let stderr = err.join().unwrap_or_default();
+    let status = status?;
+    if stdout.len() as u64 > max_bytes {
+        bail!("FFmpeg wrote more than expected");
+    }
+    if !status.success() {
+        let log = String::from_utf8_lossy(&stderr);
+        tracing::warn!(log = %log.trim(), "FFmpeg refused a file");
+        bail!("FFmpeg couldn't read it");
+    }
+    Ok(stdout)
+}
+
+fn wait(child: &mut Child, within: Duration) -> Result<std::process::ExitStatus> {
+    let deadline = Instant::now() + within;
+    loop {
+        if let Some(status) = child.try_wait().context("waiting for FFmpeg")? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("FFmpeg took longer than {} seconds", within.as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

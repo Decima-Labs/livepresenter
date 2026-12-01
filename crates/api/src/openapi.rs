@@ -5,7 +5,10 @@ use serde_json::{Map, Value, json};
 use crate::auth::{AiArm, ArmRequest, Me, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
 use crate::library::SongId;
-use crate::library::{BibleList, Cue, MediaList, MediaSummary, PlaylistList, SlideList, SongList};
+use crate::library::{
+    BibleList, Cue, MEDIA_FILE_MAX_BYTES, MediaList, MediaSummary, PlaylistList, SlideList,
+    SongList,
+};
 use crate::problem::Problem;
 use crate::songs::Song;
 use crate::{
@@ -336,6 +339,15 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
     paths.insert(
         routes::MEDIA_ITEM.into(),
         json!({
+            "post": {
+                "operationId": "media_import",
+                "summary": "Add a video or image to the media library, sent as the body; the engine decides which it is from the file itself",
+                "x-scope": "library:write",
+                "x-cli": "media import",
+                "parameters": [id, { "name": "name", "in": "query", "required": true, "schema": generator.subschema_for::<crate::library::Label>().to_value() }],
+                "requestBody": { "required": true, "content": { "application/octet-stream": { "schema": { "type": "string", "contentMediaType": "application/octet-stream", "maxLength": MEDIA_FILE_MAX_BYTES } } } },
+                "responses": ok("The item as stored", item.clone()),
+            },
             "delete": {
                 "operationId": "media_delete",
                 "summary": "Delete a media item and its files",

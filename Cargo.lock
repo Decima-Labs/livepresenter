@@ -2537,6 +2537,7 @@ dependencies = [
  "clap",
  "getrandom 0.3.4",
  "glyphon",
+ "http-body-util",
  "libc",
  "livepresenter-api",
  "livepresenter-decklink-sys",

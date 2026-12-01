@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::library::{
-    BibleList, Cue, MediaId, MediaList, MediaSummary, Playlist, PlaylistId, PlaylistList,
+    BibleList, Cue, Label, MediaId, MediaList, MediaSummary, Playlist, PlaylistId, PlaylistList,
     SlideList, SongId, SongList,
 };
 use crate::playlists::{PlaylistAdd, PlaylistMove};
@@ -19,6 +19,8 @@ use crate::{
 };
 
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+/// Long enough to send a large file and for the engine to check and convert it.
+const IMPORT_WITHIN: Duration = Duration::from_secs(600);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -276,6 +278,35 @@ impl Client {
 
     pub fn media(&self) -> Result<MediaList, ClientError> {
         self.get_json(routes::MEDIA)
+    }
+
+    /// Sends `file` to the media library as `id`. It may take minutes for a large video, so this
+    /// waits longer than other requests.
+    pub fn media_import(
+        &self,
+        id: &MediaId,
+        name: &Label,
+        file: std::fs::File,
+    ) -> Result<MediaSummary, ClientError> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(IMPORT_WITHIN))
+            .http_status_as_error(false)
+            .proxy(None)
+            .build()
+            .into();
+        let url = format!(
+            "{}{}",
+            self.base,
+            routes::MEDIA_ITEM.replace("{id}", &id.to_string())
+        );
+        Ok(accept(
+            self.authorized(agent.post(url))
+                .query("name", String::from(name.clone()))
+                .header("Content-Type", "application/octet-stream")
+                .send(file)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {
