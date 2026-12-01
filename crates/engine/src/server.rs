@@ -289,6 +289,13 @@ fn router(shared: Shared) -> Router {
             ),
         )
         .route(
+            routes::DECKLINK_PROFILE,
+            guarded(
+                Access::Scope(Scope::OutputsAdmin),
+                post(decklink_profile),
+            ),
+        )
+        .route(
             routes::TOKENS,
             guarded(Access::Scope(Scope::Admin), get(tokens).post(token_new)),
         )
@@ -784,9 +791,22 @@ async fn decklink_overlay_off(
     decklink_answer(shared.decklink.choose(Role::Overlay, None).await)
 }
 
-fn decklink_answer(answer: Result<livepresenter_api::DeckLinkStatus, Refusal>) -> Response {
+async fn decklink_profile(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    let choice: livepresenter_api::DeckLinkProfileChoice = match object_body(body) {
+        Ok(choice) => choice,
+        Err(response) => return *response,
+    };
+    tracing::info!(by = caller.id, "changing a DeckLink card's profile");
+    decklink_answer(shared.decklink.profile(choice).await)
+}
+
+fn decklink_answer<T: serde::Serialize>(answer: Result<T, Refusal>) -> Response {
     match answer {
-        Ok(status) => Json(status).into_response(),
+        Ok(answer) => Json(answer).into_response(),
         Err(Refusal::Choice(why)) => problem(ProblemCode::DecklinkChoiceRefused, &why),
         Err(Refusal::Failed(why)) => problem(ProblemCode::DecklinkFailed, &why),
         Err(Refusal::Store(why)) => problem(ProblemCode::DecklinkStoreFailed, &why),

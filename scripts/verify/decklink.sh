@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -56,7 +56,7 @@ build() {
 }
 build "$shims/fake.dylib" "$shim_src/fake.c" || { fail "the fake shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"; exit 1; }
 build "$shims/abi1.dylib" -DLP_FAKE_ABI=1 "$shim_src/fake.c" || fail "the wrong-ABI fake doesn't compile"
-printf 'unsigned lp_dl_abi_version(void) { return 3; }\n' > "$shims/partial.c"
+printf 'unsigned lp_dl_abi_version(void) { return 4; }\n' > "$shims/partial.c"
 build "$shims/partial.dylib" "$shims/partial.c" || fail "the partial shim doesn't compile"
 printf 'not a library\n' > "$shims/text.dylib"
 cp "$shims/fake.dylib" "$shims/writable.dylib" && chmod 666 "$shims/writable.dylib"
@@ -116,7 +116,7 @@ else
   expect_unavailable bundled "no DeckLink shim at $bin/liblivepresenter_decklink.dylib" "no shim beside the engine"
 fi
 expect_unavailable no-driver "Desktop Video isn't installed" "a machine without Desktop Video" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
-expect_unavailable abi "speaks ABI version 1, but this engine needs 3" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
+expect_unavailable abi "speaks ABI version 1, but this engine needs 4" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
 expect_unavailable partial "has no lp_dl_endpoint_count" "a shim missing a function" LIVEPRESENTER_DECKLINK_SHIM="$shims/partial.dylib"
 expect_unavailable text "couldn't load the DeckLink shim" "a file that isn't a library" LIVEPRESENTER_DECKLINK_SHIM="$shims/text.dylib"
 expect_unavailable folder "refused the DeckLink shim at $shims: it isn't a file" "a folder named as the shim" LIVEPRESENTER_DECKLINK_SHIM="$shims"
@@ -148,6 +148,7 @@ expect_unavailable bad-mode-size "0x720 isn't a size any card sends" "a mode no 
 expect_unavailable bad-mode-rate "1000/1 frames a second isn't between 1 and 240" "a mode of a thousand frames a second" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-mode-rate
 expect_unavailable bad-mode-code "its code 0x01020304 isn't four letters" "a mode whose code isn't four letters" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-mode-code
 expect_unavailable foreign-mode-connection "connections 0x2 aren't all on its output" "an SDI output with a mode that goes out on HDMI" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=foreign-mode-connection
+expect_unavailable bad-profile "profile 0x78787878 isn't in the ABI" "a card that lists a profile outside the ABI" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-profile
 expect_unavailable duplicate-mode "another mode has its code" "an output that lists a mode twice" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=duplicate-mode
 grep -q "DeckLink output is off" "$evidence/engine-abi.log" && ok "the engine logs why DeckLink output is off" || fail "the engine log doesn't say why DeckLink is off"
 
@@ -237,21 +238,26 @@ def outputs(model, group, count, connections, listed, keying=()):
     return [{"persistent_id": f"{group + i:016x}", "display_name": f"{model} ({i + 1})", "sub_device": i,
              "connections": connections, "duplex": "half" if count > 1 else "full", "keying": list(keying),
              "modes": listed} for i in range(count)]
+def profiles(*names):
+    return [{"profile": n, "outputs": {"one": 1, "two": 2, "four": 4}[n.split("_")[0]], "duplex": n.split("_")[1],
+             "active": i == 0} for i, n in enumerate(names)]
 want = {
     "unavailable": None,
     "cards": [
         {"group_id": "000000000000003c", "model": "DeckLink Duo 2",
+         "profiles": profiles("two_half_duplex", "one_full_duplex"),
          "outputs": outputs("DeckLink Duo 2", 0x3c, 2, ["sdi"], modes(hd, ["sdi"], rgb), ["external"])},
-        {"group_id": "000000000000009a", "model": "Mini Monitor YUV",
+        {"group_id": "000000000000009a", "model": "Mini Monitor YUV", "profiles": [],
          "outputs": outputs("Mini Monitor YUV", 0x9a, 1, ["hdmi"], modes(hd, ["hdmi"], ["yuv_8bit", "yuv_10bit"]))},
         {"group_id": "000000006b1f09a2", "model": "DeckLink 8K Pro",
+         "profiles": profiles("four_half_duplex", "two_full_duplex", "one_full_duplex"),
          "outputs": outputs("DeckLink 8K Pro", 0x6b1f09a2, 4, ["sdi", "optical_sdi"], modes(hd + uhd, ["sdi", "optical_sdi"], rgb))},
     ],
 }
 print("same" if report == want else json.dumps(report))
 PY
 )"
-  [ "$checked" = same ] && ok "the fake's three cards list with 2, 1 and 4 outputs, ids in hex, external keying only on the Duo, each output's 16:9 modes with their rates, connections and pixel formats (UHD only on the 8K card, YUV only on the YUV card, no NTSC)" || fail "the card list: $checked $(head -c 300 "$evidence/cards.err")"
+  [ "$checked" = same ] && ok "the fake's three cards list with 2, 1 and 4 outputs, ids in hex, external keying only on the Duo, each output's 16:9 modes with their rates, connections and pixel formats (UHD only on the 8K card, YUV only on the YUV card, no NTSC), and the profiles the Duo and the 8K card can switch to" || fail "the card list: $checked $(head -c 300 "$evidence/cards.err")"
 
   "$cli" tokens new "Stage display" --kind device --scope library:read > "$evidence/mint-device.out" 2>&1
   device="$(field "$evidence/mint-device.out" token 2>/dev/null)"
@@ -273,11 +279,11 @@ replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
 tool = next(t for t in replies[1]["result"]["tools"] if t["name"] == "decklink_devices")
 call = replies[2]["result"]
 listed = json.loads(call["content"][0]["text"])
-ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and [len(c["outputs"]) for c in listed["cards"]] == [2, 1, 4] and len(listed["cards"][2]["outputs"][0]["modes"]) == 10
+ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and [len(c["outputs"]) for c in listed["cards"]] == [2, 1, 4] and len(listed["cards"][2]["outputs"][0]["modes"]) == 10 and listed["cards"][2]["profiles"][0] == {"profile": "four_half_duplex", "outputs": 4, "duplex": "half", "active": True}
 print("same" if ok else json.dumps(replies))
 PY
 )"
-  [ "$mcp" = same ] && ok "an assistant sees the same cards through the read-only decklink_devices tool" || fail "MCP decklink_devices: $mcp $(head -c 300 "$evidence/mcp.err")"
+  [ "$mcp" = same ] && ok "an assistant sees the same cards and profiles through the read-only decklink_devices tool" || fail "MCP decklink_devices: $mcp $(head -c 300 "$evidence/mcp.err")"
   stop_engine
 else
   fail "the engine didn't start with the two-card fake"
@@ -525,6 +531,72 @@ else
   fail "the engine didn't restart with the kept overlay: $(tail -c 300 "$evidence/engine-overlay-again.log")"
 fi
 rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+
+profile() {
+  local name="$1"; shift
+  "$cli" output decklink profile "$@" > "$evidence/$name.out" 2> "$evidence/$name.err"
+}
+duo_is() { python3 -I -c '
+import json, sys
+card = next(c for c in json.load(open(sys.argv[1]))["cards"] if c["group_id"] == "000000000000003c")
+active = [p["profile"] for p in card["profiles"] if p["active"]]
+print(active[0], " ".join(o["persistent_id"] + ":" + o["duplex"] for o in card["outputs"]))
+' "$evidence/$1.out" 2>/dev/null; }
+profile_refused() {
+  local name="$1" what="$2" why="$3"; shift 3
+  profile "$name" "$@"
+  local code=$?
+  list "$name-after"
+  if [ "$code" = 1 ] && grep -qF "(decklink_choice_refused)" "$evidence/$name.err" && grep -qF "$why" "$evidence/$name.err" && [ "$(duo_is "$name-after")" = "two_half_duplex $duo:half $second:half" ]; then
+    ok "$what is refused (decklink_choice_refused, \"$why\") and the card is unchanged"
+  else
+    fail "$what: exit $code $(head -c 300 "$evidence/$name.err") card $(duo_is "$name-after")"
+  fi
+}
+
+if start_engine profile "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  audience profile-audience set --output "$duo" --connection sdi --mode Hp59 > /dev/null
+  profile_refused profile-under-audience "changing the Duo's profile while the audience screen goes out on it" "the audience screen goes out on that card" --card "$duo" --profile one_full_duplex
+  [[ "$(frame_stats "$duo")" == "1920 1080 Hp59 1 4 "* ]] && audience profile-audience-after show && [ "$(status_is profile-audience-after "$duo_hd")" = same ] && ok "and the audience screen carries on" || fail "the audience after a refused profile change: $(frame_stats "$duo")"
+  audience profile-audience-off off
+  overlay profile-overlay set --output "$second" --connection sdi --mode Hp59 --keying external
+  profile_refused profile-under-overlay "changing the Duo's profile while the Words Overlay goes out on its second output" "the Words Overlay goes out on that card" --card "$duo" --profile one_full_duplex
+  [ -e "$frames/$second.frame" ] && ok "and the overlay carries on" || fail "the overlay stopped after a refused profile change"
+  overlay profile-overlay-off off
+  profile_refused profile-unknown "a card id no card has" "no DeckLink card has that group id now" --card 00000000000000ff --profile one_full_duplex
+  profile_refused profile-not-hex "a card id that isn't hex" "16-digit hex group id" --card ../../etc/x --profile one_full_duplex
+  profile_refused profile-mini "a profile on a card that has none" "that card doesn't offer that profile" --card "$yuv" --profile one_full_duplex
+  profile_refused profile-duo-four "four outputs on a two-output card" "that card doesn't offer that profile" --card "$duo" --profile four_half_duplex
+  profile profile-bad-name --card "$duo" --profile three_ways
+  code=$?
+  [ "$code" = 1 ] && grep -q "isn't one the engine knows" "$evidence/profile-bad-name.err" && ok "a profile the engine doesn't know is refused before it's sent" || fail "--profile three_ways: exit $code $(head -c 300 "$evidence/profile-bad-name.err")"
+  port="$(field "$home/engine.json" port)"
+  token="$(cat "$home/api-token" 2>/dev/null)"
+  status="$(curl -s -o "$evidence/profile-extra.out" -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "{\"card\":\"$duo\",\"profile\":\"one_full_duplex\",\"force\":true}" "http://127.0.0.1:$port/v1/devices/decklink/profile")"
+  list profile-extra-after
+  [ "$status" = 422 ] && grep -q invalid_request "$evidence/profile-extra.out" && [ "$(duo_is profile-extra-after)" = "two_half_duplex $duo:half $second:half" ] && ok "a profile change with a field the API doesn't know is refused (422 invalid_request)" || fail "a profile change with an extra field: HTTP $status $(head -c 300 "$evidence/profile-extra.out")"
+  "$cli" tokens new "Booth monitor" --kind device --scope live:view > "$evidence/mint-profile-viewer.out" 2>&1
+  viewer="$(field "$evidence/mint-profile-viewer.out" token 2>/dev/null)"
+  profile profile-viewer --token "$viewer" --card "$duo" --profile one_full_duplex
+  code=$?
+  list profile-viewer-after
+  [ "$code" = 5 ] && grep -qF "(scope_missing)" "$evidence/profile-viewer.err" && [ "$(duo_is profile-viewer-after)" = "two_half_duplex $duo:half $second:half" ] && ok "a live:view token can't change a card's profile (exit 5)" || fail "a live:view token changing a profile: exit $code $(head -c 300 "$evidence/profile-viewer.err")"
+  profile profile-one --card "$duo" --profile one_full_duplex
+  [ "$(duo_is profile-one)" = "one_full_duplex $duo:full" ] && ok "with nothing on it the Duo becomes one full duplex output, keeping its first output's id" || fail "the Duo to one output: $(head -c 300 "$evidence/profile-one.out") $(head -c 300 "$evidence/profile-one.err")"
+  stop_engine
+else
+  fail "the engine didn't start to change a card's profile"
+fi
+if start_engine profile-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  list profile-kept
+  [ "$(duo_is profile-kept)" = "one_full_duplex $duo:full" ] && ok "the card keeps its profile across an engine restart" || fail "the profile after a restart: $(duo_is profile-kept)"
+  profile profile-back --card "$duo" --profile two_half_duplex
+  [ "$(duo_is profile-back)" = "two_half_duplex $duo:half $second:half" ] && ok "switching back brings both half duplex outputs back with the same ids" || fail "the Duo back to two outputs: $(head -c 300 "$evidence/profile-back.out") $(head -c 300 "$evidence/profile-back.err")"
+  stop_engine
+else
+  fail "the engine didn't restart with a changed profile"
+fi
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame "${frames:?}"/*.profile
 
 for edit in shared:'{"audience":{"output":"000000000000003c","connection":"sdi","mode":"Hp59","format":"bgra_8bit"},"overlay":{"output":"000000000000003C","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}' \
             yuv-key:'{"overlay":{"output":"000000000000003d","connection":"sdi","mode":"Hp59","format":"yuv_10bit","keying":"external"}}' \
