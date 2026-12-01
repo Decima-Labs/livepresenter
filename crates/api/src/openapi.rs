@@ -222,24 +222,44 @@ fn add_resources(
     };
     paths.insert(
         routes::THEMES.into(),
-        json!({ "get": {
-            "operationId": "themes",
-            "summary": "List the themes words can be shown in",
-            "x-scope": "library:read",
-            "x-cli": "theme list",
-            "responses": ok("The themes", generator.subschema_for::<ThemeList>().to_value()),
-        }}),
+        json!({
+            "get": {
+                "operationId": "themes",
+                "summary": "List the themes words can be shown in: the starter pack, then the imported ones",
+                "x-scope": "library:read",
+                "x-cli": "theme list",
+                "responses": ok("The themes", generator.subschema_for::<ThemeList>().to_value()),
+            },
+            "post": {
+                "operationId": "theme_import",
+                "summary": "Add a theme to the library; one with the id of a theme already there is refused",
+                "x-scope": "library:write",
+                "x-cli": "theme import",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<Theme>().to_value() } } },
+                "responses": ok("The theme as stored", generator.subschema_for::<Theme>().to_value()),
+            },
+        }),
     );
     paths.insert(
         routes::THEME.into(),
-        json!({ "get": {
-            "operationId": "theme",
-            "summary": "Read one theme",
-            "x-scope": "library:read",
-            "x-cli": "theme show",
-            "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-            "responses": ok("The theme", generator.subschema_for::<Theme>().to_value()),
-        }}),
+        json!({
+            "get": {
+                "operationId": "theme",
+                "summary": "Read one theme",
+                "x-scope": "library:read",
+                "x-cli": "theme show",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": ok("The theme", generator.subschema_for::<Theme>().to_value()),
+            },
+            "delete": {
+                "operationId": "theme_delete",
+                "summary": "Delete an imported theme; the starter themes can't be deleted",
+                "x-scope": "library:write",
+                "x-cli": "theme delete",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": ok("The themes left", generator.subschema_for::<ThemeList>().to_value()),
+            },
+        }),
     );
     paths.insert(
         routes::DECKLINK.into(),

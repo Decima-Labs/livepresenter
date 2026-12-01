@@ -1,15 +1,16 @@
 #![forbid(unsafe_code)]
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
+use livepresenter_api::theme::THEME_FILE_MAX_BYTES;
 use livepresenter_api::{
-    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, ThemeId, TokenKind,
-    TokenName,
+    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, ThemeFile,
+    ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
 
 #[derive(Debug, Parser)]
@@ -110,6 +111,17 @@ enum ThemeAction {
     List,
     /// Print one theme as JSON
     Show { id: String },
+    /// Add a theme from a file `theme export` wrote
+    Import { file: PathBuf },
+    /// Write one theme to a file another engine can import
+    Export {
+        id: String,
+        /// The file to write; it mustn't exist yet
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Delete an imported theme
+    Delete { id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -283,6 +295,33 @@ fn exit_code(error: &anyhow::Error) -> u8 {
     }
 }
 
+fn read_theme_file(path: &Path) -> Result<ThemeFile> {
+    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(THEME_FILE_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", path.display()))?;
+    if bytes.len() as u64 > THEME_FILE_MAX_BYTES {
+        bail!(
+            "{} is larger than a theme file can be ({THEME_FILE_MAX_BYTES} bytes)",
+            path.display()
+        );
+    }
+    serde_json::from_slice(&bytes)
+        .with_context(|| format!("{} isn't a LivePresenter theme file", path.display()))
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("creating {}; it mustn't exist yet", path.display()))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .with_context(|| format!("writing {}", path.display()))
+}
+
 fn client(home: Option<PathBuf>, token: Option<&str>) -> Result<Client> {
     Ok(Client::from_home(&home_dir(home, token)?, token)?)
 }
@@ -331,6 +370,20 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Theme(ThemeAction::List) => serde_json::to_string(&client.themes()?)?,
         Action::Theme(ThemeAction::Show { id }) => {
             serde_json::to_string(&client.theme(&ThemeId::try_from(id)?)?)?
+        }
+        Action::Theme(ThemeAction::Import { file }) => {
+            serde_json::to_string(&client.theme_import(&read_theme_file(&file)?.theme)?)?
+        }
+        Action::Theme(ThemeAction::Export { id, out }) => {
+            let file = ThemeFile {
+                format: ThemeFileFormat::V1,
+                theme: client.theme(&ThemeId::try_from(id)?)?,
+            };
+            write_new(&out, &serde_json::to_vec_pretty(&file)?)?;
+            serde_json::to_string(&file.theme)?
+        }
+        Action::Theme(ThemeAction::Delete { id }) => {
+            serde_json::to_string(&client.theme_delete(&ThemeId::try_from(id)?)?)?
         }
         Action::Output(OutputAction::Decklink(DeckLinkAction::List)) => {
             serde_json::to_string(&client.decklink()?)?

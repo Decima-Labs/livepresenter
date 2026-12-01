@@ -468,7 +468,11 @@
           "shutting_down",
           "frame_failed",
           "token_store_failed",
-          "theme_not_found"
+          "theme_not_found",
+          "theme_exists",
+          "theme_read_only",
+          "library_full",
+          "theme_store_failed"
         ],
         "type": "string"
       },
@@ -950,12 +954,88 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "List the themes words can be shown in",
+        "summary": "List the themes words can be shown in: the starter pack, then the imported ones",
         "x-cli": "theme list",
         "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "theme_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Theme"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Theme"
+                }
+              }
+            },
+            "description": "The theme as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a theme to the library; one with the id of a theme already there is refused",
+        "x-cli": "theme import",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/themes/{id}": {
+      "delete": {
+        "operationId": "theme_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeList"
+                }
+              }
+            },
+            "description": "The themes left"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete an imported theme; the starter themes can't be deleted",
+        "x-cli": "theme delete",
+        "x-scope": "library:write"
+      },
       "get": {
         "operationId": "theme",
         "parameters": [

@@ -22,7 +22,7 @@ pub use devices::{DeckLinkCard, DeckLinkOutput, DeckLinkReport, Duplex, VideoCon
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
-pub use theme::{Theme, ThemeId, ThemeList};
+pub use theme::{Theme, ThemeFile, ThemeFileFormat, ThemeId, ThemeList};
 
 pub const PRODUCT_NAME: &str = "LivePresenter";
 pub const API_VERSION: u32 = 1;
@@ -48,6 +48,7 @@ pub mod home {
     pub const ENGINE_FILE: &str = "engine.json";
     pub const TOKEN_FILE: &str = "api-token";
     pub const TOKENS_FILE: &str = "tokens.json";
+    pub const THEMES_FILE: &str = "themes.json";
     pub const LOCK_FILE: &str = "engine.lock";
 
     #[must_use]

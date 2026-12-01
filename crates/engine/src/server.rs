@@ -23,6 +23,7 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Ticket, UserEvent};
 use crate::decklink::DeckLink;
+use crate::themes::{DeleteError, ImportError, Themes};
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
@@ -32,6 +33,7 @@ const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Config {
     pub port: u16,
     pub tokens: Tokens,
+    pub themes: Themes,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
 }
@@ -63,7 +65,7 @@ struct Shared {
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
-    themes: Arc<[Theme]>,
+    themes: Arc<Themes>,
 }
 
 pub fn spawn(
@@ -93,7 +95,7 @@ pub fn spawn(
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         decklink: Arc::new(config.decklink),
-        themes: livepresenter_api::theme::starter_pack().into(),
+        themes: Arc::new(config.themes),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -153,6 +155,18 @@ async fn serve(
     }
     tracing::info!(port, "API listening on 127.0.0.1");
 
+    let router = router(shared);
+    let served = axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let _ = shutdown.await;
+        })
+        .await;
+    if let Err(error) = served {
+        tracing::error!(%error, "the API server stopped");
+    }
+}
+
+fn router(shared: Shared) -> Router {
     let mut router = Router::new()
         .route(routes::HEALTH, get(health))
         .route(
@@ -175,11 +189,17 @@ async fn serve(
         .route(routes::ME, guarded(Access::AnyToken, get(me)))
         .route(
             routes::THEMES,
-            guarded(Access::Scope(Scope::LibraryRead), get(themes)),
+            guarded(Access::Scope(Scope::LibraryRead), get(themes)).merge(guarded(
+                Access::Scope(Scope::LibraryWrite),
+                post(theme_import),
+            )),
         )
         .route(
             routes::THEME,
-            guarded(Access::Scope(Scope::LibraryRead), get(theme)),
+            guarded(Access::Scope(Scope::LibraryRead), get(theme)).merge(guarded(
+                Access::Scope(Scope::LibraryWrite),
+                axum::routing::delete(theme_delete),
+            )),
         )
         .route(
             routes::DECKLINK,
@@ -205,7 +225,7 @@ async fn serve(
             ),
         );
     }
-    let router = router
+    router
         .fallback(|| async { problem(ProblemCode::NotFound, "no route has this path") })
         .method_not_allowed_fallback(|| async {
             problem(
@@ -215,15 +235,7 @@ async fn serve(
         })
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(axum::middleware::from_fn_with_state(shared.clone(), guard))
-        .with_state(shared);
-    let served = axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = shutdown.await;
-        })
-        .await;
-    if let Err(error) = served {
-        tracing::error!(%error, "the API server stopped");
-    }
+        .with_state(shared)
 }
 
 #[derive(Debug)]
@@ -263,9 +275,75 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
 }
 
 async fn themes(axum::extract::State(shared): axum::extract::State<Shared>) -> Json<ThemeList> {
-    Json(ThemeList {
-        themes: shared.themes.to_vec(),
-    })
+    Json(shared.themes.list())
+}
+
+async fn theme_import(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
+) -> Response {
+    let theme: Theme = match object_body(body) {
+        Ok(theme) => theme,
+        Err(response) => return *response,
+    };
+    match shared.themes.import(theme) {
+        Ok(theme) => {
+            tracing::info!(
+                by = caller.id,
+                theme = theme.id.as_str(),
+                "imported a theme"
+            );
+            Json(theme).into_response()
+        }
+        Err(error @ ImportError::Starter(_)) => {
+            problem(ProblemCode::ThemeReadOnly, &error.to_string())
+        }
+        Err(error @ ImportError::Exists(_)) => {
+            problem(ProblemCode::ThemeExists, &error.to_string())
+        }
+        Err(error @ ImportError::Full) => problem(ProblemCode::LibraryFull, &error.to_string()),
+        Err(ImportError::Save(error)) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't save the themes file"
+            );
+            problem(ProblemCode::ThemeStoreFailed, "see the engine log")
+        }
+    }
+}
+
+async fn theme_delete(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Ok(Path(id)) = id else {
+        return problem(ProblemCode::InvalidRequest, "the theme id isn't readable");
+    };
+    let id = match ThemeId::try_from(id) {
+        Ok(id) => id,
+        Err(error) => return problem(ProblemCode::InvalidRequest, &error.to_string()),
+    };
+    match shared.themes.delete(&id) {
+        Ok(list) => {
+            tracing::info!(by = caller.id, theme = id.as_str(), "deleted a theme");
+            Json(list).into_response()
+        }
+        Err(error @ DeleteError::Starter(_)) => {
+            problem(ProblemCode::ThemeReadOnly, &error.to_string())
+        }
+        Err(error @ DeleteError::Unknown(_)) => {
+            problem(ProblemCode::ThemeNotFound, &error.to_string())
+        }
+        Err(DeleteError::Save(error)) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't save the themes file"
+            );
+            problem(ProblemCode::ThemeStoreFailed, "see the engine log")
+        }
+    }
 }
 
 async fn theme(
@@ -285,20 +363,15 @@ async fn theme(
 }
 
 fn find_theme(shared: &Shared, id: &ThemeId) -> Result<Theme, Box<Response>> {
-    shared
-        .themes
-        .iter()
-        .find(|theme| &theme.id == id)
-        .cloned()
-        .ok_or_else(|| {
-            Box::new(problem(
-                ProblemCode::ThemeNotFound,
-                &format!(
-                    "no theme is called {}; see livepresenter theme list",
-                    id.as_str()
-                ),
-            ))
-        })
+    shared.themes.find(id).ok_or_else(|| {
+        Box::new(problem(
+            ProblemCode::ThemeNotFound,
+            &format!(
+                "no theme is called {}; see livepresenter theme list",
+                id.as_str()
+            ),
+        ))
+    })
 }
 
 async fn decklink(

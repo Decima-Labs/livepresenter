@@ -22,3 +22,6 @@
 ^crates/(engine|api|cli|mcp)/	themes.sh
 ^Cargo\.(toml|lock)$	themes.sh
 ^scripts/verify/(themes\.sh|png_stats\.py)$	themes.sh
+^crates/(engine|api|cli)/	theme-files.sh
+^Cargo\.(toml|lock)$	theme-files.sh
+^scripts/verify/(theme-files\.sh|png_stats\.py)$	theme-files.sh
