@@ -1,63 +1,113 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::time::Duration;
 
 use livepresenter_api::{DeckLinkCard, DeckLinkOutput, DeckLinkReport, Duplex, VideoConnection};
 use livepresenter_decklink_sys::{Connection, Endpoint, LoadError, Shim};
+use tokio::sync::oneshot;
 
 pub const SHIM_ENV: &str = "LIVEPRESENTER_DECKLINK_SHIM";
+const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+const MOST_WAITING: usize = 32;
+const STUCK: &str =
+    "the DeckLink shim isn't answering; restart the engine once Desktop Video is working";
 
-/// The loaded shim, or why there is none. Loaded once at start so a swapped file later can't
-/// change what runs inside the engine.
+/// The shim lives on its own thread, which loads it once and answers lists one at a time. A shim
+/// that hangs then holds only that thread: start, other requests and shutdown go on without it,
+/// and a list asked for meanwhile says the shim isn't answering.
 #[derive(Debug)]
-pub struct DeckLink(Result<Mutex<Shim>, String>);
+pub struct DeckLink {
+    requests: SyncSender<oneshot::Sender<DeckLinkReport>>,
+}
 
 impl DeckLink {
-    pub fn load() -> Self {
-        let path = std::env::var_os(SHIM_ENV)
-            .map(PathBuf::from)
-            .or_else(Shim::bundled_path);
-        let Some(path) = path else {
-            return Self(Err("no folder to look for the DeckLink shim in".into()));
-        };
-        match Shim::load(&path) {
-            Ok(shim) => {
-                tracing::info!(shim = %shim.path().display(), "DeckLink shim loaded");
-                Self(Ok(Mutex::new(shim)))
-            }
-            Err(error) => {
-                if matches!(error, LoadError::Missing(_)) {
-                    tracing::info!(%error, "DeckLink output is off");
-                } else {
-                    tracing::warn!(%error, "DeckLink output is off");
-                }
-                Self(Err(error.to_string()))
-            }
+    pub fn start() -> Self {
+        let (requests, waiting) = sync_channel(MOST_WAITING);
+        let started = std::thread::Builder::new()
+            .name("decklink".into())
+            .spawn(move || serve(&waiting));
+        if let Err(error) = started {
+            tracing::warn!(%error, "DeckLink output is off: no thread to run the shim on");
         }
+        Self { requests }
     }
 
-    pub fn report(&self) -> DeckLinkReport {
-        let unavailable = |why: String| DeckLinkReport {
-            unavailable: Some(why),
-            cards: Vec::new(),
-        };
-        let shim = match &self.0 {
-            Ok(shim) => shim,
-            Err(why) => return unavailable(why.clone()),
-        };
-        let listed = shim
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .endpoints();
-        match listed {
-            Ok(endpoints) => DeckLinkReport {
-                unavailable: None,
-                cards: cards(endpoints),
-            },
-            Err(error) => {
-                tracing::warn!(%error, "couldn't list the DeckLink cards");
-                unavailable(error.to_string())
+    pub async fn report(&self) -> DeckLinkReport {
+        let (reply, answer) = oneshot::channel();
+        match self.requests.try_send(reply) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => return unavailable(STUCK.into()),
+            Err(TrySendError::Disconnected(_)) => {
+                return unavailable("DeckLink output is off; see the engine log".into());
             }
+        }
+        match tokio::time::timeout(ANSWER_WITHIN, answer).await {
+            Ok(Ok(report)) => report,
+            Ok(Err(_)) | Err(_) => unavailable(STUCK.into()),
+        }
+    }
+}
+
+fn unavailable(why: String) -> DeckLinkReport {
+    DeckLinkReport {
+        unavailable: Some(why),
+        cards: Vec::new(),
+    }
+}
+
+/// Answers every caller still waiting with one enumeration, so callers who gave up don't each
+/// cost a call into the shim.
+fn serve(requests: &Receiver<oneshot::Sender<DeckLinkReport>>) {
+    let mut shim = load();
+    while let Ok(first) = requests.recv() {
+        let mut waiting = vec![first];
+        waiting.extend(requests.try_iter());
+        waiting.retain(|reply| !reply.is_closed());
+        if waiting.is_empty() {
+            continue;
+        }
+        let report = report(&mut shim);
+        for reply in waiting {
+            let _ = reply.send(report.clone());
+        }
+    }
+}
+
+fn load() -> Result<Shim, String> {
+    let path = std::env::var_os(SHIM_ENV)
+        .map(PathBuf::from)
+        .or_else(Shim::bundled_path)
+        .ok_or("no folder to look for the DeckLink shim in")?;
+    match Shim::load(&path) {
+        Ok(shim) => {
+            tracing::info!(shim = %shim.path().display(), "DeckLink shim loaded");
+            Ok(shim)
+        }
+        Err(error) => {
+            if matches!(error, LoadError::Missing(_)) {
+                tracing::info!(%error, "DeckLink output is off");
+            } else {
+                tracing::warn!(%error, "DeckLink output is off");
+            }
+            Err(error.to_string())
+        }
+    }
+}
+
+fn report(shim: &mut Result<Shim, String>) -> DeckLinkReport {
+    let shim = match shim {
+        Ok(shim) => shim,
+        Err(why) => return unavailable(why.clone()),
+    };
+    match shim.endpoints() {
+        Ok(endpoints) => DeckLinkReport {
+            unavailable: None,
+            cards: cards(endpoints),
+        },
+        Err(error) => {
+            tracing::warn!(%error, "couldn't list the DeckLink cards");
+            unavailable(error.to_string())
         }
     }
 }

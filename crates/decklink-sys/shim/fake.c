@@ -7,6 +7,13 @@
  *   huge-count               claims more endpoints than any machine holds
  *   unterminated             one endpoint whose model name has no NUL
  *   bad-duplex               one endpoint with a duplex value outside the ABI
+ *   same-place               two endpoints in one place on one card
+ *   mixed-card               one card whose endpoints disagree about its model
+ *   spoofed-name             a model name with a direction override and a zero-width space
+ *   bad-utf8                 a model name that isn't UTF-8
+ *   blank-name               a model name of only control characters
+ *   stuck                    listing never returns
+ *   stuck-load               loading never returns
  *   MODEL|GROUP|SUBS|CONN;…  cards: GROUP in hex, SUBS sub-devices, CONN the connection bits
  *
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
@@ -15,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "livepresenter_decklink.h"
 
@@ -27,7 +35,19 @@
 static lp_dl_endpoint endpoints[FAKE_MAX];
 static int32_t endpoint_total;
 
-uint32_t lp_dl_abi_version(void) { return LP_FAKE_ABI; }
+static int fake_is(const char *mode) {
+    const char *spec = getenv("LIVEPRESENTER_DECKLINK_FAKE");
+    return spec != NULL && strcmp(spec, mode) == 0;
+}
+
+static void stall(void) {
+    for (;;) pause();
+}
+
+uint32_t lp_dl_abi_version(void) {
+    if (fake_is("stuck-load")) stall();
+    return LP_FAKE_ABI;
+}
 
 static void add_card(const char *model, uint64_t group, uint32_t subs, uint32_t connections) {
     for (uint32_t i = 0; i < subs && endpoint_total < FAKE_MAX; i++) {
@@ -58,6 +78,33 @@ int32_t lp_dl_endpoint_count(void) {
     if (strcmp(spec, "bad-duplex") == 0) {
         add_card("Odd Duplex", 0x20, 1, LP_DL_CONNECTION_SDI);
         endpoints[0].duplex = 77;
+        return endpoint_total;
+    }
+    if (strcmp(spec, "stuck") == 0) stall();
+    if (strcmp(spec, "same-place") == 0) {
+        add_card("Twin", 0x30, 2, LP_DL_CONNECTION_SDI);
+        endpoints[1].sub_device_index = 0;
+        return endpoint_total;
+    }
+    if (strcmp(spec, "mixed-card") == 0) {
+        add_card("Alpha", 0x40, 2, LP_DL_CONNECTION_SDI);
+        snprintf(endpoints[1].model_name, sizeof endpoints[1].model_name, "Beta");
+        return endpoint_total;
+    }
+    if (strcmp(spec, "spoofed-name") == 0) {
+        add_card("Card", 0x50, 1, LP_DL_CONNECTION_SDI);
+        snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name,
+                 "Card \xe2\x80\xae" "4K\xe2\x80\x8b");
+        return endpoint_total;
+    }
+    if (strcmp(spec, "bad-utf8") == 0) {
+        add_card("Card", 0x60, 1, LP_DL_CONNECTION_SDI);
+        snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name, "Card\xff\xfe");
+        return endpoint_total;
+    }
+    if (strcmp(spec, "blank-name") == 0) {
+        add_card("Card", 0x70, 1, LP_DL_CONNECTION_SDI);
+        snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name, "\x01\n ");
         return endpoint_total;
     }
     char *copy = strdup(spec);

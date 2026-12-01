@@ -251,17 +251,10 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
     ))
 }
 
-async fn decklink(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
-    match tokio::task::spawn_blocking(move || shared.decklink.report()).await {
-        Ok(report) => Json(report).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "listing the DeckLink cards panicked");
-            problem(
-                ProblemCode::DeviceFailed,
-                "listing the DeckLink cards failed",
-            )
-        }
-    }
+async fn decklink(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+) -> Json<livepresenter_api::DeckLinkReport> {
+    Json(shared.decklink.report().await)
 }
 
 fn scope_missing(caller: &Caller, scope: Scope) -> Response {

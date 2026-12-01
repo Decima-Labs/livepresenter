@@ -22,7 +22,6 @@ pub enum ProblemCode {
     ShuttingDown,
     FrameFailed,
     TokenStoreFailed,
-    DeviceFailed,
 }
 
 impl ProblemCode {
@@ -40,7 +39,7 @@ impl ProblemCode {
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest => 422,
-            Self::FrameFailed | Self::TokenStoreFailed | Self::DeviceFailed => 500,
+            Self::FrameFailed | Self::TokenStoreFailed => 500,
             Self::ShuttingDown => 503,
             Self::RendererTimeout => 504,
         }
@@ -66,7 +65,6 @@ impl ProblemCode {
             Self::ShuttingDown => "The engine is shutting down",
             Self::FrameFailed => "The frame couldn't be captured",
             Self::TokenStoreFailed => "The token file couldn't be saved; nothing was changed",
-            Self::DeviceFailed => "The device driver failed",
         }
     }
 }
