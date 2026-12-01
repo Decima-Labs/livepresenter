@@ -25,7 +25,8 @@
  * Every endpoint lists the HD modes, NTSC too on SDI, and UHD when its model names 4K or 8K. A
  * model naming YUV outputs only YUV. Output started on an endpoint is written, frame by frame, to
  * LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<persistent id in hex>.frame: one line of "width height mode
- * connection format frames", then the BGRA rows. Stopping removes the file.
+ * connection format frames", then the BGRA rows. Starting writes the line alone; stopping removes
+ * the file.
  *
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
  * Add -DLP_FAKE_ABI=N to build one that claims another ABI version.
@@ -249,6 +250,8 @@ static int frame_path(char *path, size_t size, uint64_t id, const char *suffix) 
     return snprintf(path, size, "%s/%016" PRIx64 ".frame%s", dir, id, suffix) < (int)size;
 }
 
+static int32_t write_frame(int i, uint64_t persistent_id, const uint8_t *bgra, uint32_t row_bytes);
+
 int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t display_mode,
                            uint32_t pixel_format) {
     int i = find(persistent_id);
@@ -266,9 +269,28 @@ int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t
         outputs[i].width = modes[m].width;
         outputs[i].height = modes[m].height;
         outputs[i].frames = 0;
-        return LP_DL_OK;
+        return write_frame(i, persistent_id, NULL, 0);
     }
     return LP_DL_ERR_UNSUPPORTED;
+}
+
+static int32_t write_frame(int i, uint64_t persistent_id, const uint8_t *bgra, uint32_t row_bytes) {
+    char path[1024], staged[1040];
+    if (!frame_path(path, sizeof path, persistent_id, "") ||
+        !frame_path(staged, sizeof staged, persistent_id, ".part")) {
+        return LP_DL_OK;
+    }
+    FILE *f = fopen(staged, "wb");
+    if (f == NULL) return LP_DL_ERR_FAILED;
+    uint32_t code = outputs[i].display_mode;
+    fprintf(f, "%u %u %c%c%c%c %u %u %" PRIu64 "\n", outputs[i].width, outputs[i].height,
+            (char)(code >> 24), (char)(code >> 16), (char)(code >> 8), (char)code,
+            outputs[i].connection, outputs[i].pixel_format, outputs[i].frames);
+    for (uint32_t y = 0; bgra != NULL && y < outputs[i].height; y++) {
+        fwrite(bgra + (size_t)y * row_bytes, 4, outputs[i].width, f);
+    }
+    if (fclose(f) != 0 || rename(staged, path) != 0) return LP_DL_ERR_FAILED;
+    return LP_DL_OK;
 }
 
 int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t width,
@@ -279,20 +301,7 @@ int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t
         return LP_DL_ERR_UNSUPPORTED;
     }
     outputs[i].frames++;
-    char path[1024], staged[1040];
-    if (!frame_path(path, sizeof path, persistent_id, "") ||
-        !frame_path(staged, sizeof staged, persistent_id, ".part")) {
-        return LP_DL_OK;
-    }
-    FILE *f = fopen(staged, "wb");
-    if (f == NULL) return LP_DL_ERR_FAILED;
-    uint32_t code = outputs[i].display_mode;
-    fprintf(f, "%u %u %c%c%c%c %u %u %" PRIu64 "\n", width, height, (char)(code >> 24),
-            (char)(code >> 16), (char)(code >> 8), (char)code, outputs[i].connection,
-            outputs[i].pixel_format, outputs[i].frames);
-    for (uint32_t y = 0; y < height; y++) fwrite(bgra + (size_t)y * row_bytes, 4, width, f);
-    if (fclose(f) != 0 || rename(staged, path) != 0) return LP_DL_ERR_FAILED;
-    return LP_DL_OK;
+    return write_frame(i, persistent_id, bgra, row_bytes);
 }
 
 int32_t lp_dl_output_stop(uint64_t persistent_id) {

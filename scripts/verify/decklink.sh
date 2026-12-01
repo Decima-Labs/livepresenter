@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home and proves the card list, with each output's display modes, through the CLI and MCP, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and checks the frames the fake card gets, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -24,8 +24,9 @@ mkdir -p "$evidence"
 scratch="${TMPDIR:-/tmp}"
 home="$(mktemp -d "${scratch%/}/decklink-home.XXXXXX")"
 shims="$(mktemp -d "${scratch%/}/decklink-shims.XXXXXX")"
+frames="$(mktemp -d "${scratch%/}/decklink-frames.XXXXXX")"
 chmod 755 "$shims"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_DECKLINK_SHIM LIVEPRESENTER_DECKLINK_FAKE
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_DECKLINK_SHIM LIVEPRESENTER_DECKLINK_FAKE LIVEPRESENTER_DECKLINK_FAKE_FRAMES
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
@@ -37,7 +38,7 @@ fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
   chmod 755 "$shims" 2>/dev/null
-  rm -rf "${home:?}" "${shims:?}"
+  rm -rf "${home:?}" "${shims:?}" "${frames:?}"
 }
 trap cleanup EXIT
 
@@ -279,6 +280,168 @@ PY
 else
   fail "the engine didn't start with the two-card fake"
 fi
+
+eight=000000006b1f09a2
+duo=000000000000003c
+yuv=000000000000009a
+audience() {
+  local name="$1"; shift
+  "$cli" output decklink audience "$@" > "$evidence/$name.out" 2> "$evidence/$name.err"
+}
+frame_stats() { python3 -I -c '
+import sys
+data = open(sys.argv[1], "rb").read()
+head, _, pixels = data.partition(b"\n")
+w, h, mode, connection, fmt, count = head.decode().split()
+lit = any(max(pixels[i:i + 3]) > 128 for i in range(0, len(pixels), 4))
+print(w, h, mode, connection, fmt, count, "lit" if lit else "dark", "whole" if len(pixels) == int(w) * int(h) * 4 else "short")
+' "$frames/$1.frame" 2>/dev/null; }
+wait_frame() {
+  local id="$1" want="$2" i got=""
+  for i in $(seq 1 50); do
+    got="$(frame_stats "$id")"
+    # shellcheck disable=SC2053
+    [[ "$got" == $want ]] && { echo "$got"; return 0; }
+    sleep 0.1
+  done
+  echo "${got:-no frame file}"
+  return 1
+}
+status_is() { python3 -I -c '
+import json, sys
+got = json.load(open(sys.argv[1]))["audience"]
+want = json.loads(sys.argv[2])
+print("same" if got == want else json.dumps(got))
+' "$evidence/$1.out" "$2" 2>/dev/null; }
+refused() {
+  local name="$1" what="$2"; shift 2
+  audience "$name" set "$@"
+  local code=$?
+  if [ "$code" = 1 ] && grep -qF "(decklink_choice_refused)" "$evidence/$name.err" && [ "$(frame_stats "$eight" | cut -d' ' -f3)" = 4k25 ] && audience "$name-after" show && [ "$(status_is "$name-after" "$running_4k")" = same ]; then
+    ok "$what is refused (decklink_choice_refused) and the running output carries on"
+  else
+    fail "$what: exit $code $(head -c 300 "$evidence/$name.err") frame $(frame_stats "$eight") status $(head -c 300 "$evidence/$name-after.out")"
+  fi
+}
+running_hd="{\"output\":\"$eight\",\"connection\":\"sdi\",\"mode\":\"Hp59\",\"format\":\"bgra_8bit\",\"running\":true,\"problem\":null}"
+running_4k="{\"output\":\"$eight\",\"connection\":\"optical_sdi\",\"mode\":\"4k25\",\"format\":\"yuv_10bit\",\"running\":true,\"problem\":null}"
+running_yuv="{\"output\":\"$yuv\",\"connection\":\"hdmi\",\"mode\":\"Hp59\",\"format\":\"yuv_10bit\",\"running\":true,\"problem\":null}"
+with_frames=(LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE_FRAMES="$frames")
+
+if start_engine audience "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  audience none show
+  [ "$(field "$evidence/none.out" audience 2>/dev/null)" = None ] && ok "with nothing chosen the audience output is none" || fail "audience show before a choice: $(head -c 300 "$evidence/none.out") $(head -c 300 "$evidence/none.err")"
+
+  audience hd set --output "$eight" --connection sdi --mode Hp59
+  [ "$(status_is hd "$running_hd")" = same ] && ok "choosing 1080p59.94 on SDI with no format picks the card's 8-bit BGRA and says it's running" || fail "set Hp59: $(head -c 300 "$evidence/hd.out") $(head -c 300 "$evidence/hd.err")"
+  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * dark whole")" && ok "the card gets whole 1920x1080 BGRA frames on SDI, black with nothing live ($got)" || fail "the first frame: $got"
+
+  "$cli" live show "Welcome home" > /dev/null 2>> "$log"
+  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * lit whole")" && ok "words put live reach the card ($got)" || fail "words on the card: $got"
+  "$cli" live look --audience none > /dev/null 2>> "$log"
+  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * dark whole")" && ok "the card follows the audience look: showing none it goes dark ($got)" || fail "the card with the audience showing none: $got"
+  "$cli" live look --audience slide,media,message > /dev/null 2>> "$log"
+  "$cli" live freeze > /dev/null 2>> "$log"
+  "$cli" live clear > /dev/null 2>> "$log"
+  sleep 0.5
+  got="$(frame_stats "$eight")"
+  [[ "$got" == "1920 1080 Hp59 1 4 "*" lit whole" ]] && ok "frozen, the card keeps the words after they are cleared ($got)" || fail "the frozen card: $got"
+  "$cli" live unfreeze > /dev/null 2>> "$log"
+  got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * dark whole")" && ok "and goes dark once unfrozen ($got)" || fail "the card after unfreezing: $got"
+  "$cli" live show "Welcome home" > /dev/null 2>> "$log"
+  wait_frame "$eight" "1920 1080 Hp59 1 4 * lit whole" > /dev/null || fail "the words didn't come back to the card"
+
+  audience uhd set --output "$eight" --connection optical_sdi --mode 4k25 --format yuv_10bit
+  [ "$(status_is uhd "$running_4k")" = same ] && ok "switching the same output to 2160p25 on optical SDI in 10-bit YUV says it's running" || fail "set 4k25: $(head -c 300 "$evidence/uhd.out") $(head -c 300 "$evidence/uhd.err")"
+  got="$(wait_frame "$eight" "3840 2160 4k25 4 2 * lit whole")" && ok "the card now gets 3840x2160 frames of the same words on optical SDI ($got)" || fail "the 4K frame: $got"
+
+  refused unknown-id "an output id no card has" --output 00000000000000ff --connection sdi --mode Hp59
+  refused not-hex "an output id that isn't hex" --output ../../../../etc/x --connection sdi --mode Hp59
+  refused duo-uhd "a 2160p mode on a card with no 4K" --output "$duo" --connection sdi --mode 4k25
+  refused duo-hdmi "HDMI on an SDI-only output" --output "$duo" --connection hdmi --mode Hp59
+  refused yuv-bgra "BGRA on a YUV-only card" --output "$yuv" --connection hdmi --mode Hp59 --format bgra_8bit
+  refused ntsc "NTSC, a mode that isn't 16:9" --output "$duo" --connection sdi --mode ntsc
+  refused odd-code "a mode code with a slash" --output "$eight" --connection sdi --mode 'Hp/9'
+  audience unknown-connection set --output "$eight" --connection dvi --mode Hp59
+  code=$?
+  [ "$code" = 1 ] && grep -q "isn't one the engine knows" "$evidence/unknown-connection.err" && ok "a connection the engine doesn't know is refused before it's sent" || fail "--connection dvi: exit $code $(head -c 300 "$evidence/unknown-connection.err")"
+  port="$(field "$home/engine.json" port)"
+  token="$(cat "$home/api-token" 2>/dev/null)"
+  status="$(curl -s -o "$evidence/extra-field.out" -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "{\"output\":\"$eight\",\"connection\":\"sdi\",\"mode\":\"Hp59\",\"shim\":\"/tmp/x.dylib\"}" "http://127.0.0.1:$port/v1/devices/decklink/audience")"
+  [ "$status" = 422 ] && grep -q invalid_request "$evidence/extra-field.out" && [ "$(frame_stats "$eight" | cut -d' ' -f3)" = 4k25 ] && ok "a choice with a field the API doesn't know is refused (422 invalid_request)" || fail "an extra field: HTTP $status $(head -c 300 "$evidence/extra-field.out")"
+
+  "$cli" tokens new "Booth monitor" --kind device --scope live:view > "$evidence/mint-viewer.out" 2>&1
+  viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
+  audience viewer-show show --token "$viewer"
+  audience viewer-set set --token "$viewer" --output "$duo" --connection sdi --mode Hp59
+  set_code=$?
+  audience viewer-off off --token "$viewer"
+  off_code=$?
+  [ "$(status_is viewer-show "$running_4k")" = same ] && [ "$set_code" = 5 ] && [ "$off_code" = 5 ] && grep -qF "(scope_missing)" "$evidence/viewer-set.err" && [ "$(frame_stats "$eight" | cut -d' ' -f3)" = 4k25 ] && ok "a live:view token sees the output but can't change or stop it (exit 5)" || fail "a live:view token: set exit $set_code, off exit $off_code $(head -c 300 "$evidence/viewer-set.err") $(head -c 300 "$evidence/viewer-off.err")"
+  "$cli" tokens new "Helper" --kind agent --scope outputs:admin > "$evidence/mint-agent-admin.out" 2>&1 && fail "an agent token was given outputs:admin" || ok "an agent token can't be given outputs:admin"
+
+  "$cli" tokens new "Assistant" --kind agent --scope live:view > "$evidence/mint-agent.out" 2>&1
+  agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
+  printf '%s\n' \
+    '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \
+    '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"decklink_status","arguments":{}}}' \
+    > "$evidence/mcp-status.in"
+  "$cli" mcp serve --token "$agent" < "$evidence/mcp-status.in" > "$evidence/mcp-status.out" 2> "$evidence/mcp-status.err"
+  mcp="$(python3 -I - "$evidence/mcp-status.out" "$running_4k" <<'PY'
+import json, sys
+replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
+tools = replies[1]["result"]["tools"]
+tool = next(t for t in tools if t["name"] == "decklink_status")
+call = replies[2]["result"]
+ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and json.loads(call["content"][0]["text"])["audience"] == json.loads(sys.argv[2]) and all(t["annotations"]["readOnlyHint"] for t in tools if t["name"].startswith("decklink"))
+print("same" if ok else json.dumps(replies))
+PY
+)"
+  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and no DeckLink tool can change it" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
+  stop_engine
+  rm -f "${frames:?}/$eight.frame"
+else
+  fail "the engine didn't start for the audience output"
+fi
+
+if start_engine audience-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  got="$(wait_frame "$eight" "3840 2160 4k25 4 2 * dark whole")" && ok "after a restart the kept choice goes out again on its own ($got)" || fail "after a restart: $got"
+  audience yuv set --output "$yuv" --connection hdmi --mode Hp59
+  [ "$(status_is yuv "$running_yuv")" = same ] && ok "with no format on a YUV-only card the engine picks its 10-bit YUV" || fail "set on the YUV card: $(head -c 300 "$evidence/yuv.out") $(head -c 300 "$evidence/yuv.err")"
+  got="$(wait_frame "$yuv" "1920 1080 Hp59 2 2 * dark whole")" && [ ! -e "$frames/$eight.frame" ] && ok "the YUV card gets frames on HDMI and the 8K output was stopped ($got)" || fail "moving to the YUV card: $got, 8K frame $(frame_stats "$eight")"
+  stop_engine
+  rm -f "${frames:?}/$yuv.frame"
+else
+  fail "the engine didn't restart with the kept choice: $(tail -c 300 "$evidence/engine-audience-again.log")"
+fi
+
+if start_engine card-gone "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE='Other Card|77|1|1'; then
+  audience gone show
+  [ "$(field "$evidence/gone.out" audience running 2>/dev/null)" = False ] && [[ "$(field "$evidence/gone.out" audience problem 2>/dev/null)" == *"no DeckLink output has that persistent id"* ]] && [ "$(field "$evidence/gone.out" audience output 2>/dev/null)" = "$yuv" ] && "$cli" health > /dev/null 2>&1 && ok "with the chosen card gone the engine stays up, keeps the choice and says why it isn't running" || fail "the chosen card gone: $(head -c 300 "$evidence/gone.out") $(head -c 300 "$evidence/gone.err")"
+  stop_engine
+else
+  fail "the engine didn't start with its chosen card gone: $(tail -c 300 "$evidence/engine-card-gone.log")"
+fi
+
+if start_engine audience-off "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  got="$(wait_frame "$yuv" "1920 1080 Hp59 2 2 *")" && ok "the kept choice comes back when its card does ($got)" || fail "the YUV card didn't come back: $got"
+  audience off off
+  [ "$(field "$evidence/off.out" audience 2>/dev/null)" = None ] && [ ! -e "$frames/$yuv.frame" ] && [ "$(field "$home/decklink.json" audience 2>/dev/null)" = None ] && ok "off stops the output, forgets the choice and reports none" || fail "off: $(head -c 300 "$evidence/off.out") $(head -c 300 "$evidence/off.err") frame $(frame_stats "$yuv")"
+  stop_engine
+else
+  fail "the engine didn't start to turn the output off"
+fi
+
+printf '{"audience":{"output":"../../x","connection":"sdi","mode":"Hp59","format":"bgra_8bit"}}' > "$home/decklink.json"
+if start_engine bad-settings "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  fail "the engine started with an output id that isn't hex in decklink.json"
+  stop_engine
+else
+  grep -q "move it aside" "$evidence/engine-bad-settings.log" && ok "a decklink.json with an id that isn't hex stops the engine and says to move it aside" || fail "a bad decklink.json: $(tail -c 300 "$evidence/engine-bad-settings.log")"
+  engine_pid=""
+fi
+rm -f "${home:?}/decklink.json"
 
 if [ "$failures" -eq 0 ]; then
   note "decklink: passed; evidence in ${evidence#"$root"/}"

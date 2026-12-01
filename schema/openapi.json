@@ -741,6 +741,75 @@
         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
         "type": "string"
       },
+      "DeckLinkAudience": {
+        "additionalProperties": false,
+        "description": "The chosen audience output, and whether frames are going out on it now.",
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/VideoConnection"
+          },
+          "format": {
+            "$ref": "#/components/schemas/PixelFormat"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why it isn't running, when it isn't; the engine tries again each time the status is read.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "output",
+          "connection",
+          "mode",
+          "format",
+          "running"
+        ],
+        "type": "object"
+      },
+      "DeckLinkAudienceChoice": {
+        "additionalProperties": false,
+        "description": "Where the audience screen goes out: an output, one of its connections, one of its modes, and\na pixel format that mode offers there. With no format, the engine picks the best one offered.",
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/VideoConnection"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PixelFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "description": "The mode's four-letter code, such as `Hp59`.",
+            "type": "string"
+          },
+          "output": {
+            "description": "The output's persistent id, in hex, as `output decklink list` gives it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output",
+          "connection",
+          "mode"
+        ],
+        "type": "object"
+      },
       "DeckLinkCard": {
         "additionalProperties": false,
         "description": "One physical card: every output that shares a device group.",
@@ -888,6 +957,23 @@
         "required": [
           "cards"
         ],
+        "type": "object"
+      },
+      "DeckLinkStatus": {
+        "additionalProperties": false,
+        "description": "The DeckLink output the audience screen goes to, if one is chosen.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckLinkAudience"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "Duplex": {
@@ -1617,7 +1703,10 @@
           "macro_exists",
           "macro_library_full",
           "macro_store_failed",
-          "macro_stopped"
+          "macro_stopped",
+          "decklink_choice_refused",
+          "decklink_failed",
+          "decklink_store_failed"
         ],
         "type": "string"
       },
@@ -2775,6 +2864,102 @@
         "summary": "List the DeckLink cards and their outputs, or say why none can be used",
         "x-cli": "output decklink list",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/devices/decklink/audience": {
+      "delete": {
+        "operationId": "decklink_audience_off",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckLinkStatus"
+                }
+              }
+            },
+            "description": "The audience output"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop sending the audience screen to a DeckLink output",
+        "x-cli": "output decklink audience off",
+        "x-scope": "outputs:admin"
+      },
+      "get": {
+        "operationId": "decklink_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckLinkStatus"
+                }
+              }
+            },
+            "description": "The audience output"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say which DeckLink output the audience screen goes to and whether it's running; a chosen output that isn't running is tried again",
+        "x-cli": "output decklink audience show",
+        "x-scope": "live:view"
+      },
+      "post": {
+        "operationId": "decklink_audience",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckLinkAudienceChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckLinkStatus"
+                }
+              }
+            },
+            "description": "The audience output"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Send the audience screen to a DeckLink output, on a connection and in a mode and format the card offers there; the choice is kept across restarts",
+        "x-cli": "output decklink audience set",
+        "x-scope": "outputs:admin"
       }
     },
     "/v1/health": {

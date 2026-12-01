@@ -84,6 +84,16 @@ python3 -I -c 'import json,sys; print(json.dumps({"kind":"scripture","bible":"lo
 holds "$evidence/cue-slides.json" "[s['text'].rsplit(chr(10), 1)[-1] for s in r['slides']] == ['John 3:16-17 LOOP', 'John 3:18 LOOP']" \
   && ok "the passage a lookup answers with cues those verses as slides" || fail "cueing the looked-up passage: $(head -c 300 "$evidence/cue-slides.json")"
 
+expect show-range 0 "r['live']['cue'] == {'kind': 'scripture', 'bible': 'loop', 'passage': {'book': 'John', 'chapter': 3, 'verses': {'first': 16, 'last': 18}}} and r['live']['index'] == 1 and r['live']['slide']['theme'] == 'bible-verse' and r['live']['slide']['text'].endswith(chr(10) + 'John 3:18 LOOP')" \
+  "bible show puts the second slide of jn 3.16-18 live in the bible-verse theme, labelled John 3:18 LOOP" bible show loop jn 3.16-18 --slide 1
+"$cli" live status > "$evidence/show-status.json" 2>>"$log"
+holds "$evidence/show-status.json" "r['live']['index'] == 1 and r['live']['slide']['text'].endswith('John 3:18 LOOP')" && ok "live status reads the passage bible show put up" || fail "after bible show: $(head -c 300 "$evidence/show-status.json")"
+expect show-miss 3 "loop has no Jude 1:3" "bible show of a passage the translation lacks exits 3 and changes nothing" bible show loop Jude 3
+"$cli" live status > "$evidence/show-unchanged.json" 2>>"$log"
+holds "$evidence/show-unchanged.json" "r['live']['index'] == 1" && ok "the screens kept the passage after the miss" || fail "after a missed bible show: $(head -c 300 "$evidence/show-unchanged.json")"
+expect show-bad-book 1 "no book of the 66-book canon" "bible show refuses an unknown book, quoting none of it" bible show loop QUOTEME 3:16
+"$cli" live clear > /dev/null 2>>"$log"
+
 expect lookup-1john 3 "(passage_not_found)" "1 John 1 reads as the book 1 John, and the translation lacking it exits 3" bible lookup loop 1 John 1
 grep -qF "loop has no 1 John 1" "$evidence/lookup-1john.err" && ok "the miss names the passage written out" || fail "1 John: $(head -c 300 "$evidence/lookup-1john.err")"
 expect lookup-jude 3 "loop has no Jude 1:3" "Jude 3 reads as verse 3 of the one-chapter book" bible lookup loop Jude 3
@@ -137,7 +147,7 @@ raw_refused scope 403 "scope_missing" "a token without library:read answers 403"
 code="$(raw reader loop/lookup '{"reference":"John 3:16"}' "$(field "$home/reader.json" token)")"
 [ "$code" = 200 ] && holds "$evidence/raw-reader.json" "r['reference'] == 'John 3:16'" && ok "a library:read token is enough to look a verse up" || fail "library:read lookup: $code $(head -c 300 "$evidence/raw-reader.json")"
 
-"$cli" mcp install --name "Search assistant" > "$home/install.json" 2>>"$log"
+"$cli" mcp install --name "Search assistant" --allow-live > "$home/install.json" 2>>"$log"
 agent="$(field "$home/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
 call() {
   local arguments="{}"
@@ -153,8 +163,21 @@ printf '%s\n' \
   "$(call 4 bible_search '{"bible":"loop","words":"psalm verse","limit":3}')" \
   "$(call 5 bible_lookup '{"bible":"loop","reference":"QUOTEME 3"}')" \
   "$(call 6 bible_search '{"bible":"loop","words":"psalm","QUOTEME":1}')" \
+  "$(call 7 bible_show '{"bible":"loop","reference":"Ps 23:1-2"}')" \
   > "$evidence/mcp.in"
 "$cli" mcp serve --token "$agent" < "$evidence/mcp.in" > "$evidence/mcp.out" 2> "$evidence/mcp.err"
+"$cli" live status > "$evidence/mcp-unarmed-status.json" 2>>"$log"
+"$cli" mcp arm --seconds 60 > /dev/null 2>>"$log"
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  "$(call 8 bible_show '{"bible":"loop","reference":"Ps 23:1-2"}')" \
+  "$(call 9 bible_show '{"bible":"loop","reference":"QUOTEME 3"}')" \
+  "$(call 10 bible_show '{"bible":"loop","reference":"Ps 23","slide":99}')" \
+  > "$evidence/mcp-armed.in"
+"$cli" mcp serve --token "$agent" < "$evidence/mcp-armed.in" >> "$evidence/mcp.out" 2>> "$evidence/mcp.err"
+"$cli" live status > "$evidence/mcp-armed-status.json" 2>>"$log"
+"$cli" mcp disarm > /dev/null 2>>"$log"
 reply() {
   local id="$1" test="$2" what="$3"
   python3 -I -c '
@@ -163,12 +186,18 @@ r = next(json.loads(l) for l in open(sys.argv[1]) if json.loads(l).get("id") == 
 text = r.get("result", {}).get("content", [{}])[0].get("text", "")
 sys.exit(0 if eval(sys.argv[3]) and "QUOTEME" not in json.dumps(r) else 1)' "$evidence/mcp.out" "$id" "$test" 2>>"$log" && ok "$what" || fail "$what: $(head -c 400 "$evidence/mcp.out")"
 }
-reply 1 'all(t["annotations"]["readOnlyHint"] and t["inputSchema"]["type"] == "object" and "$ref" not in json.dumps(t["inputSchema"]) for t in r["result"]["tools"] if t["name"] in ("bibles", "bible_lookup", "bible_search")) and len([t for t in r["result"]["tools"] if t["name"].startswith("bible")]) == 3' "MCP lists bibles, bible_lookup and bible_search as read-only tools with inline schemas"
+reply 1 'all(t["annotations"]["readOnlyHint"] == (t["name"] != "bible_show") and t["inputSchema"]["type"] == "object" and "$ref" not in json.dumps(t["inputSchema"]) for t in r["result"]["tools"] if t["name"].startswith("bible")) and sorted(t["name"] for t in r["result"]["tools"] if t["name"].startswith("bible")) == ["bible_lookup", "bible_search", "bible_show", "bibles"] and "let AI run the screens" in next(t["description"] for t in r["result"]["tools"] if t["name"] == "bible_show")' "MCP lists bibles, bible_lookup and bible_search as read-only and bible_show as changing the screens, each with an inline schema"
 reply 2 '[b["id"] for b in json.loads(text)["bibles"]] == ["loop", "marks"]' "MCP bibles lists the translations"
 reply 3 'json.loads(text)["reference"] == "Psalm 23:1-2" and len(json.loads(text)["verses"]) == 2' "MCP bible_lookup reads Ps 23:1-2"
 reply 4 'len(json.loads(text)["hits"]) == 3 and json.loads(text)["more"] is True' "MCP bible_search finds the verses and says more are past the limit"
 reply 5 'r["result"]["isError"] is True and "no book of the 66-book canon" in text' "MCP refuses an unknown book, quoting none of it"
 reply 6 'r["result"]["isError"] is True' "MCP refuses an unknown argument"
+reply 7 'r["result"]["isError"] is True and "ai_not_armed" in text' "MCP bible_show is refused until a person lets AI run the screens"
+holds "$evidence/mcp-unarmed-status.json" "r['live'] == {'type': 'nothing'}" && ok "the refused bible_show left the screens clear" || fail "unarmed bible_show: $(head -c 300 "$evidence/mcp-unarmed-status.json")"
+reply 8 'json.loads(text)["live"]["slide"]["text"].endswith("Psalm 23:1-2 LOOP")' "armed, MCP bible_show puts Ps 23:1-2 up, labelled Psalm 23:1-2 LOOP"
+holds "$evidence/mcp-armed-status.json" "r['live']['cue']['passage'] == {'book': 'Ps', 'chapter': 23, 'verses': {'first': 1, 'last': 2}}" && ok "live status reads the passage MCP put up" || fail "armed bible_show: $(head -c 300 "$evidence/mcp-armed-status.json")"
+reply 9 'r["result"]["isError"] is True and "no book of the 66-book canon" in text' "MCP bible_show refuses an unknown book, quoting none of it"
+reply 10 'r["result"]["isError"] is True' "MCP bible_show refuses a slide past the passage's last"
 
 note "evidence in $evidence"
 [ "$failures" = 0 ] && ok "bible-search: every step passed" || { note "bible-search: $failures step(s) failed"; exit 1; }

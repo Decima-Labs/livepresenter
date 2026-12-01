@@ -29,7 +29,7 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Rewind, ScreenOp, Shot, Ticket, TimerOp, UserEvent};
 use crate::bibles::{Bibles, Missing};
-use crate::decklink::DeckLink;
+use crate::decklink::{DeckLink, Refusal};
 use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
@@ -263,6 +263,13 @@ fn router(shared: Shared) -> Router {
         .route(
             routes::DECKLINK,
             guarded(Access::Scope(Scope::LiveView), get(decklink)),
+        )
+        .route(
+            routes::DECKLINK_AUDIENCE,
+            guarded(Access::Scope(Scope::LiveView), get(decklink_status)).merge(guarded(
+                Access::Scope(Scope::OutputsAdmin),
+                post(decklink_audience).delete(decklink_audience_off),
+            )),
         )
         .route(
             routes::TOKENS,
@@ -699,6 +706,40 @@ async fn decklink(
     axum::extract::State(shared): axum::extract::State<Shared>,
 ) -> Json<livepresenter_api::DeckLinkReport> {
     Json(shared.decklink.report().await)
+}
+
+async fn decklink_status(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
+    decklink_answer(shared.decklink.status().await)
+}
+
+async fn decklink_audience(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    let choice = match object_body(body) {
+        Ok(choice) => choice,
+        Err(response) => return *response,
+    };
+    tracing::info!(by = caller.id, "choosing the DeckLink audience output");
+    decklink_answer(shared.decklink.choose(Some(choice)).await)
+}
+
+async fn decklink_audience_off(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    tracing::info!(by = caller.id, "turning the DeckLink audience output off");
+    decklink_answer(shared.decklink.choose(None).await)
+}
+
+fn decklink_answer(answer: Result<livepresenter_api::DeckLinkStatus, Refusal>) -> Response {
+    match answer {
+        Ok(status) => Json(status).into_response(),
+        Err(Refusal::Choice(why)) => problem(ProblemCode::DecklinkChoiceRefused, &why),
+        Err(Refusal::Failed(why)) => problem(ProblemCode::DecklinkFailed, &why),
+        Err(Refusal::Store(why)) => problem(ProblemCode::DecklinkStoreFailed, &why),
+    }
 }
 
 fn scope_missing(caller: &Caller, scope: Scope) -> Response {

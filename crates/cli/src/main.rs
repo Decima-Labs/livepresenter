@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bibles;
+mod decklink;
 mod macros;
 mod messages;
 mod playlists;
@@ -59,7 +60,7 @@ enum Action {
     Tokens(TokensAction),
     /// The outputs the engine can drive
     #[command(subcommand)]
-    Output(OutputAction),
+    Output(decklink::OutputAction),
     /// How words look on the screens
     #[command(subcommand)]
     Theme(ThemeAction),
@@ -210,19 +211,6 @@ enum ThemeAction {
     },
     /// Delete an imported theme
     Delete { id: String },
-}
-
-#[derive(Debug, Subcommand)]
-enum OutputAction {
-    /// Blackmagic DeckLink cards
-    #[command(subcommand)]
-    Decklink(DeckLinkAction),
-}
-
-#[derive(Debug, Subcommand)]
-enum DeckLinkAction {
-    /// List the cards and their outputs, or say why none can be used
-    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -544,9 +532,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Theme(ThemeAction::Delete { id }) => {
             serde_json::to_string(&client.theme_delete(&ThemeId::try_from(id)?)?)?
         }
-        Action::Output(OutputAction::Decklink(DeckLinkAction::List)) => {
-            serde_json::to_string(&client.decklink()?)?
-        }
+        Action::Output(action) => decklink::run(action, client)?,
         Action::Run { json } => {
             let json = json.map_or_else(read_stdin, Ok)?;
             let command: Command = serde_json::from_str(&json).context(

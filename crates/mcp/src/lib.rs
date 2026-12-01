@@ -37,6 +37,7 @@ enum Reading {
     Stage,
     StageFrame,
     DeckLinkDevices,
+    DeckLinkStatus,
     Themes,
     Messages,
     Timers,
@@ -62,6 +63,7 @@ impl Tool {
             Reading::Stage,
             Reading::StageFrame,
             Reading::DeckLinkDevices,
+            Reading::DeckLinkStatus,
             Reading::Themes,
             Reading::Messages,
             Reading::Timers,
@@ -85,6 +87,7 @@ impl Tool {
             Self::Read(Reading::Stage) => "stage",
             Self::Read(Reading::StageFrame) => "stage_frame",
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
+            Self::Read(Reading::DeckLinkStatus) => "decklink_status",
             Self::Read(Reading::Themes) => "themes",
             Self::Read(Reading::Messages) => "messages",
             Self::Read(Reading::Timers) => "timers",
@@ -124,6 +127,9 @@ impl Tool {
             ),
             Self::Read(Reading::Macros) => read(
                 "List the stored macros, each a list of commands that live_run_macro runs in order",
+            ),
+            Self::Read(Reading::DeckLinkStatus) => read(
+                "Say which DeckLink output the audience screen goes to and whether frames are going out on it",
             ),
             Self::Read(Reading::Timers) => read(
                 "List the stored timers the stage can show: countdowns, count-ups and countdowns to a time of day, each started with live_start_timer",
@@ -348,6 +354,7 @@ fn call(
                 Reading::LiveStatus => as_text(client.state()),
                 Reading::AiArmStatus => as_text(client.ai_arm()),
                 Reading::DeckLinkDevices => as_text(client.decklink()),
+                Reading::DeckLinkStatus => as_text(client.decklink_status()),
                 Reading::Themes => as_text(client.themes()),
                 Reading::Messages => as_text(client.messages()),
                 Reading::Timers => as_text(client.timers()),

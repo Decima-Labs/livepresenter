@@ -21,7 +21,7 @@ done
 evidence="$root/evidence/bibles/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
 home="$(mktemp -d "${TMPDIR:-/tmp}/bibles-home.XXXXXX")"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_CACHES
 bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
 export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"
 log="$evidence/steps.log"
@@ -47,6 +47,71 @@ trap cleanup EXIT
 } > "$evidence/revision.txt"
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+# A cache where the KJV zip has been changed to say QUOTEME in John 3:16, beside the real
+# other five, so nothing is downloaded.
+caches="$home/caches"
+mkdir -p "$caches/bible-sources"
+for zip in "$(dirname "$bundled_dir")"/bible-sources/*.zip; do
+  case "$zip" in */eng-kjv_*) ;; *) ln "$zip" "$caches/bible-sources/" ;; esac
+done
+kjv_zip="$(ls "$(dirname "$bundled_dir")"/bible-sources/eng-kjv_*.zip)"
+python3 -I - "$kjv_zip" "$caches/bible-sources/$(basename "$kjv_zip")" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as real, zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as fake:
+    for item in real.infolist():
+        data = real.read(item)
+        if item.filename.endswith("JHNeng-kjv.usfm"):
+            data = data.replace(b"For God so loved", b"For QUOTEME so loved")
+        fake.writestr(item, data)
+PY
+LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/tampered.out" 2> "$evidence/tampered.err"
+code=$?
+[ "$code" = 1 ] && grep -qF "eng-kjv_usfm-9d37aa78180c.zip doesn't match its pinned SHA-256; delete it to download it again" "$evidence/tampered.err" \
+  && ! ls -d "$caches"/bibles-* > /dev/null 2>&1 \
+  && ok "a cached source zip changed after download is refused and nothing is built from it" \
+  || fail "a tampered cached zip: exit $code $(tail -c 300 "$evidence/tampered.err")"
+planted="$(sed -n 's/.*cached in \(.*\))$/\1/p' "$evidence/tampered.err")"
+[ -n "$planted" ] || { fail "bundled-bibles.sh didn't say where it caches: $(tail -c 300 "$evidence/tampered.err")"; planted="$caches/unknown"; }
+mkdir -p "$planted"
+for file in "$bundled_dir"/*; do cp "$file" "$planted/"; done
+printf 'planted' > "$planted/kjv.lpb"
+LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out-tampered" > "$evidence/out-tampered.out" 2> "$evidence/out-tampered.err"
+code=$?
+[ "$code" = 1 ] && grep -qF "doesn't match its pinned SHA-256" "$evidence/out-tampered.err" && [ ! -s "$evidence/out-tampered.out" ] \
+  && ok "--out, as release.sh runs it, builds from the checked zips and never answers with a cached folder" \
+  || fail "--out beside a planted cache: exit $code $(head -c 200 "$evidence/out-tampered.out") $(tail -c 300 "$evidence/out-tampered.err")"
+mkdir -p "$home/out-taken"
+LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out-taken" > /dev/null 2> "$evidence/out-taken.err"
+code=$?
+[ "$code" = 1 ] && grep -qF "already exists" "$evidence/out-taken.err" && [ -z "$(ls "$home/out-taken")" ] \
+  && ok "--out refuses a folder that already exists, so nothing planted there is shipped" || fail "--out into an existing folder: exit $code $(tail -c 300 "$evidence/out-taken.err")"
+planted_kjv="${planted:?}/kjv.lpb"
+rm -f "${planted_kjv:?}"
+ln -s "$bundled_dir/kjv.lpb" "$planted_kjv"
+LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/linked.out" 2> "$evidence/linked.err"
+code=$?
+[ "$code" = 1 ] && grep -qF "kjv.lpb is missing or a link; delete" "$evidence/linked.err" \
+  && ok "a cached folder holding a link instead of a file is refused" || fail "a linked cached file: exit $code $(head -c 200 "$evidence/linked.out") $(tail -c 300 "$evidence/linked.err")"
+rm -f "${planted_kjv:?}"
+cp "$bundled_dir/kjv.lpb" "$planted_kjv"
+printf 'extra' > "$planted/nkjv.lpb"
+LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/extra.out" 2> "$evidence/extra.err"
+code=$?
+[ "$code" = 1 ] && grep -qF "holds files it shouldn't" "$evidence/extra.err" \
+  && ok "a cached folder holding an extra translation is refused" || fail "an extra cached file: exit $code $(head -c 200 "$evidence/extra.out") $(tail -c 300 "$evidence/extra.err")"
+fake_zip="$caches/bible-sources/$(basename "$kjv_zip")"
+rm -f "${fake_zip:?}"
+ln "$kjv_zip" "$fake_zip"
+LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out" > "$evidence/out.out" 2> "$evidence/out.err"
+code=$?
+same=yes
+for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" || same=no; done
+[ "$code" = 0 ] && [ "$(cat "$evidence/out.out")" = "$home/out" ] && [ "$same" = yes ] && [ "$(ls "$home/out")" = "$(ls "$bundled_dir")" ] \
+  && ok "--out builds the six translations and their notes from the checked zips, byte for byte what the loops use" \
+  || fail "--out: exit $code same=$same $(head -c 200 "$evidence/out.out") $(tail -c 300 "$evidence/out.err")"
+grep -qF 'bundled-bibles.sh --bin target/release --out "$work/bibles")' "$root/scripts/release.sh" \
+  && ok "release.sh builds the bundled translations into its own folder" || fail "release.sh ships cached bundled translations"
 
 mkdir -p "$home/bibles"
 python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
