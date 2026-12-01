@@ -4,6 +4,7 @@ mod bibles;
 mod macros;
 mod messages;
 mod playlists;
+mod screens;
 mod songs;
 mod stage;
 mod timers;
@@ -17,6 +18,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{Label, MediaId};
+use livepresenter_api::screens::{Freeze, Unfreeze};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
     Clear, Command, Grant, LiveCmd, NewToken, Pause, Play, ProblemCode, ShowCue, ShowText,
@@ -95,10 +97,12 @@ enum Action {
     Health,
     /// Run any command written as JSON, read from standard input when not given
     Run { json: Option<String> },
-    /// Save the audience screen as a PNG
+    /// Save the audience or stream screen as a PNG
     Frame {
         #[arg(long)]
         out: PathBuf,
+        #[arg(long, value_enum, default_value_t)]
+        screen: screens::Screen,
     },
     /// Print the `OpenAPI` 3.1 document for the engine's API
     Openapi,
@@ -153,6 +157,12 @@ enum LiveAction {
     Pause,
     /// Stop the video on the audience screens and show its first frame
     Stop,
+    /// Hold the audience and stream screens on the frame they show; the stage keeps following
+    Freeze,
+    /// Let the audience and stream screens show what is live again
+    Unfreeze,
+    /// Choose what the audience, stream and stage screens show
+    Look(screens::LookArgs),
     /// Print what is live
     Status,
 }
@@ -441,26 +451,44 @@ fn home_dir(home: Option<PathBuf>, token: Option<&str>) -> Result<PathBuf> {
     }
 }
 
-fn run(action: Action, client: &Client) -> Result<String> {
+fn live(action: LiveAction, client: &Client) -> Result<String> {
     Ok(match action {
-        Action::Live(LiveAction::Show { text, theme }) => {
+        LiveAction::Show { text, theme } => {
             let text = SlideText::try_from(text)?;
             let theme = theme.map(ThemeId::try_from).transpose()?;
             let command = Command::Live(LiveCmd::ShowText(ShowText { text, theme }));
             serde_json::to_string(&client.send(&command)?)?
         }
-        Action::Live(
-            action @ (LiveAction::Clear | LiveAction::Play | LiveAction::Pause | LiveAction::Stop),
-        ) => {
+        action @ (LiveAction::Clear
+        | LiveAction::Play
+        | LiveAction::Pause
+        | LiveAction::Stop
+        | LiveAction::Freeze
+        | LiveAction::Unfreeze) => {
             let command = Command::Live(match action {
                 LiveAction::Play => LiveCmd::Play(Play {}),
                 LiveAction::Pause => LiveCmd::Pause(Pause {}),
                 LiveAction::Stop => LiveCmd::Stop(Stop {}),
+                LiveAction::Freeze => LiveCmd::Freeze(Freeze {}),
+                LiveAction::Unfreeze => LiveCmd::Unfreeze(Unfreeze {}),
                 _ => LiveCmd::Clear(Clear {}),
             });
             serde_json::to_string(&client.send(&command)?)?
         }
-        Action::Live(LiveAction::Status) => serde_json::to_string(&client.state()?)?,
+        LiveAction::Status => serde_json::to_string(&client.state()?)?,
+        LiveAction::Cue { cue, slide } => {
+            let cue =
+                serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
+            let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide }));
+            serde_json::to_string(&client.send(&command)?)?
+        }
+        LiveAction::Look(args) => screens::look(&args, client)?,
+    })
+}
+
+fn run(action: Action, client: &Client) -> Result<String> {
+    Ok(match action {
+        Action::Live(action) => live(action, client)?,
         Action::Mcp(McpAction::Arm { minutes, seconds }) => {
             let seconds = seconds.unwrap_or_else(|| minutes.saturating_mul(60));
             serde_json::to_string(&client.arm(seconds)?)?
@@ -478,12 +506,6 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
-        Action::Live(LiveAction::Cue { cue, slide }) => {
-            let cue =
-                serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
-            let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide }));
-            serde_json::to_string(&client.send(&command)?)?
-        }
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,
@@ -532,7 +554,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
             )?;
             serde_json::to_string(&client.send(&command)?)?
         }
-        Action::Frame { out } => saved(&out, &client.audience_frame()?)?,
+        Action::Frame { out, screen } => saved(&out, &screens::frame(screen, client)?)?,
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
         Action::Mcp(McpAction::Serve | McpAction::Install { .. }) => {
             anyhow::bail!("main runs the MCP server and its install itself")

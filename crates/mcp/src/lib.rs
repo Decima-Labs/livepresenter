@@ -33,6 +33,7 @@ enum Reading {
     LiveStatus,
     AiArmStatus,
     AudienceFrame,
+    StreamFrame,
     Stage,
     StageFrame,
     DeckLinkDevices,
@@ -57,6 +58,7 @@ impl Tool {
             Reading::LiveStatus,
             Reading::AiArmStatus,
             Reading::AudienceFrame,
+            Reading::StreamFrame,
             Reading::Stage,
             Reading::StageFrame,
             Reading::DeckLinkDevices,
@@ -79,6 +81,7 @@ impl Tool {
             Self::Read(Reading::LiveStatus) => "live_status",
             Self::Read(Reading::AiArmStatus) => "ai_arm_status",
             Self::Read(Reading::AudienceFrame) => "audience_frame",
+            Self::Read(Reading::StreamFrame) => "stream_frame",
             Self::Read(Reading::Stage) => "stage",
             Self::Read(Reading::StageFrame) => "stage_frame",
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
@@ -111,6 +114,7 @@ impl Tool {
                 "Say whether a person has let AI run the screens, and for how many more seconds",
             ),
             Self::Read(Reading::AudienceFrame) => read("See the audience screen as a PNG image"),
+            Self::Read(Reading::StreamFrame) => read("See the stream screen as a PNG image"),
             Self::Read(Reading::Stage) => read(
                 "Read what the stage screen shows: the live words, the next slide's, the first started timer and the clock",
             ),
@@ -350,6 +354,7 @@ fn call(
                 Reading::Macros => as_text(client.macros()),
                 Reading::Stage => as_text(client.stage(None)),
                 Reading::AudienceFrame => as_image(client.audience_frame()),
+                Reading::StreamFrame => as_image(client.stream_frame()),
                 Reading::StageFrame => as_image(client.stage_frame(None)),
             }
         }

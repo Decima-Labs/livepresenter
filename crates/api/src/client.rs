@@ -171,6 +171,10 @@ impl Client {
         self.png(routes::AUDIENCE_FRAME)
     }
 
+    pub fn stream_frame(&self) -> Result<Vec<u8>, ClientError> {
+        self.png(routes::STREAM_FRAME)
+    }
+
     /// What the stage screen shows, with `timer` on it rather than the first started one.
     pub fn stage(&self, timer: Option<&TimerId>) -> Result<StageView, ClientError> {
         self.get_json(&stage_path(routes::STAGE, timer))

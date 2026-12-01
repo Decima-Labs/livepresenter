@@ -278,6 +278,7 @@ fn add_resources(
     crate::timers::add_paths(paths, generator, problems);
     crate::macros::add_paths(paths, generator, problems);
     crate::stage::add_paths(paths, generator, problems);
+    crate::screens::add_paths(paths, problems);
     paths.insert(
         routes::DECKLINK.into(),
         json!({ "get": {

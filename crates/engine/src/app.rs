@@ -6,6 +6,7 @@ use std::time::Instant;
 use anyhow::Result;
 use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
+use livepresenter_api::screens::{Layers, NoteText, SetLook, StageShows};
 use livepresenter_api::stage::StageView;
 use livepresenter_api::timers::Timer;
 use livepresenter_api::{Live, Playback, State, Theme};
@@ -16,7 +17,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
-use crate::render::{Picture, Renderer};
+use crate::render::{Draw, Picture, Renderer};
 use crate::timers::{Clocks, Outcome};
 
 #[derive(Debug)]
@@ -38,10 +39,28 @@ pub enum UserEvent {
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64),
     VideoEnded(u64),
-    /// Captures the audience screen, or the stage screen showing the view given.
-    Frame(Option<StageView>, oneshot::Sender<Result<Vec<u8>, String>>),
+    /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
+    Screens(ScreenOp, Ticket, oneshot::Sender<State>),
+    /// Captures a screen as its look has it now.
+    Frame(Shot, oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
     Fail(anyhow::Error),
+}
+
+#[derive(Debug)]
+pub enum ScreenOp {
+    Freeze,
+    Unfreeze,
+    Look(SetLook),
+    Note(Option<NoteText>),
+}
+
+/// The screen to capture; the stage's comes with what it would show on its slides or notes.
+#[derive(Debug)]
+pub enum Shot {
+    Audience,
+    Stream,
+    Stage(StageView),
 }
 
 #[derive(Debug)]
@@ -91,6 +110,14 @@ pub struct App {
     clocks: Clocks,
     failure: Option<anyhow::Error>,
     video: Arc<AtomicU64>,
+    /// Present while frozen: what went live since, drawn once the screens are let go.
+    held: Option<Held>,
+}
+
+#[derive(Debug, Default)]
+struct Held {
+    shown: Option<(Option<Theme>, Option<Picture>)>,
+    frame: Option<Picture>,
 }
 
 #[derive(Debug)]
@@ -109,6 +136,7 @@ impl App {
             clocks: Clocks::default(),
             failure: None,
             video,
+            held: None,
         }
     }
 
@@ -130,7 +158,7 @@ impl App {
         Ok(())
     }
 
-    fn apply(&mut self, live: Live, look: Option<&Theme>, picture: Option<&Picture>) {
+    fn apply(&mut self, live: Live, look: Option<Theme>, picture: Option<Picture>) {
         let video = matches!(
             live,
             Live::Cue {
@@ -140,10 +168,70 @@ impl App {
         );
         self.state.video = video.then(Playback::default);
         self.state.live = live;
+        if let Some(held) = &mut self.held {
+            held.shown = Some((look, picture));
+            held.frame = None;
+            return;
+        }
         if let Some(screen) = &mut self.screen {
-            screen.renderer.set_live(&self.state.live, look, picture);
+            screen
+                .renderer
+                .set_live(&self.state.live, look.as_ref(), picture.as_ref());
             screen.redraw();
         }
+    }
+
+    fn change_screens(&mut self, op: ScreenOp) {
+        let screens = &mut self.state.screens;
+        match op {
+            ScreenOp::Freeze => {
+                self.held.get_or_insert_default();
+            }
+            ScreenOp::Unfreeze => {
+                if let Some(held) = self.held.take()
+                    && let Some(screen) = &mut self.screen
+                {
+                    if let Some((look, picture)) = held.shown {
+                        screen
+                            .renderer
+                            .set_live(&self.state.live, look.as_ref(), picture.as_ref());
+                    }
+                    if let Some(frame) = held.frame {
+                        screen.renderer.show_picture(&frame);
+                    }
+                }
+            }
+            ScreenOp::Look(change) => screens.look = screens.look.with(change),
+            ScreenOp::Note(note) => screens.note = note,
+        }
+        self.state.screens.frozen = self.held.is_some();
+        if let Some(screen) = &self.screen {
+            screen.redraw();
+        }
+    }
+
+    fn capture(&mut self, shot: &Shot) -> Result<Vec<u8>, String> {
+        let look = self.state.screens.look;
+        let Some(screen) = &mut self.screen else {
+            return Err("the audience screen isn't open".to_owned());
+        };
+        let draw = match shot {
+            Shot::Audience => Draw::Feed(look.audience),
+            Shot::Stream => Draw::Feed(look.stream),
+            Shot::Stage(view) => match look.stage {
+                StageShows::Slides | StageShows::Notes => Draw::Stage(view),
+                StageShows::Audience => Draw::Feed(look.audience),
+                StageShows::Blank => Draw::Feed(Layers {
+                    slide: false,
+                    media: false,
+                    message: false,
+                }),
+            },
+        };
+        screen
+            .renderer
+            .capture_png(draw)
+            .map_err(|e| format!("{e:#}"))
     }
 
     fn set_message(&mut self, shown: Option<ShownMessage>) {
@@ -155,9 +243,13 @@ impl App {
         }
     }
 
-    fn show_picture(&mut self, picture: &Picture) {
+    fn show_picture(&mut self, picture: Picture) {
+        if let Some(held) = &mut self.held {
+            held.frame = Some(picture);
+            return;
+        }
         if let Some(screen) = &mut self.screen {
-            screen.renderer.show_picture(picture);
+            screen.renderer.show_picture(&picture);
             screen.redraw();
         }
     }
@@ -215,7 +307,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = screen.renderer.present() {
+                if let Err(error) = screen.renderer.present(self.state.screens.look.audience) {
                     tracing::warn!(%error, "couldn't present a frame");
                 }
             }
@@ -227,7 +319,7 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Show(live, look, picture, ticket, reply) => {
                 if ticket.take() {
-                    self.apply(live, look.as_ref(), picture.as_ref());
+                    self.apply(live, look, picture);
                     let _ = reply.send(self.snapshot());
                 } else {
                     tracing::warn!("skipped a command its caller had already given up on");
@@ -236,6 +328,12 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Message(shown, ticket, reply) => {
                 if ticket.take() {
                     self.set_message(shown);
+                    let _ = reply.send(self.snapshot());
+                }
+            }
+            UserEvent::Screens(op, ticket, reply) => {
+                if ticket.take() {
+                    self.change_screens(op);
                     let _ = reply.send(self.snapshot());
                 }
             }
@@ -261,7 +359,7 @@ impl ApplicationHandler<UserEvent> for App {
                     video.playing = playing;
                     if let Rewind::ToStart(first) = rewind {
                         video.position_ms = 0;
-                        if let Some(first) = &first {
+                        if let Some(first) = first {
                             self.show_picture(first);
                         }
                     }
@@ -273,7 +371,7 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some(video) = &mut self.state.video {
                         video.position_ms = position_ms;
                     }
-                    self.show_picture(&picture);
+                    self.show_picture(picture);
                 }
             }
             UserEvent::VideoEnded(session) => {
@@ -283,15 +381,8 @@ impl ApplicationHandler<UserEvent> for App {
                     video.playing = false;
                 }
             }
-            UserEvent::Frame(stage, reply) => {
-                let frame = match &mut self.screen {
-                    Some(screen) => screen
-                        .renderer
-                        .capture_png(stage.as_ref())
-                        .map_err(|e| format!("{e:#}")),
-                    None => Err("the audience screen isn't open".to_owned()),
-                };
-                let _ = reply.send(frame);
+            UserEvent::Frame(shot, reply) => {
+                let _ = reply.send(self.capture(&shot));
             }
             UserEvent::Shutdown => event_loop.exit(),
             UserEvent::Fail(error) => {

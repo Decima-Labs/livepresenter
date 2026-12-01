@@ -1,0 +1,80 @@
+use anyhow::{Result, bail};
+use clap::{Args, ValueEnum};
+use livepresenter_api::client::Client;
+use livepresenter_api::screens::{Layers, SetLook, StageShows};
+use livepresenter_api::{Command, LiveCmd};
+
+#[derive(Debug, Args)]
+pub struct LookArgs {
+    /// What the audience screen draws: any of slide, media and message, joined by commas, or none
+    #[arg(long, value_parser = layers)]
+    audience: Option<Layers>,
+    /// What the stream screen draws, written the same way
+    #[arg(long, value_parser = layers)]
+    stream: Option<Layers>,
+    /// What the stage screen shows
+    #[arg(long)]
+    stage: Option<Stage>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Stage {
+    Slides,
+    Notes,
+    Audience,
+    Blank,
+}
+
+#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+pub enum Screen {
+    #[default]
+    Audience,
+    Stream,
+}
+
+pub fn look(args: &LookArgs, client: &Client) -> Result<String> {
+    let change = SetLook {
+        audience: args.audience,
+        stream: args.stream,
+        stage: args.stage.map(|stage| match stage {
+            Stage::Slides => StageShows::Slides,
+            Stage::Notes => StageShows::Notes,
+            Stage::Audience => StageShows::Audience,
+            Stage::Blank => StageShows::Blank,
+        }),
+    };
+    if change == SetLook::default() {
+        bail!("say what changes: --audience, --stream or --stage");
+    }
+    Ok(serde_json::to_string(
+        &client.send(&Command::Live(LiveCmd::SetLook(change)))?,
+    )?)
+}
+
+pub fn frame(screen: Screen, client: &Client) -> Result<Vec<u8>> {
+    Ok(match screen {
+        Screen::Audience => client.audience_frame()?,
+        Screen::Stream => client.stream_frame()?,
+    })
+}
+
+fn layers(given: &str) -> Result<Layers, String> {
+    let mut layers = Layers {
+        slide: false,
+        media: false,
+        message: false,
+    };
+    if given == "none" {
+        return Ok(layers);
+    }
+    for part in given.split(',') {
+        let on = match part.trim() {
+            "slide" => &mut layers.slide,
+            "media" => &mut layers.media,
+            "message" => &mut layers.message,
+            _ => return Err("name slide, media and message, joined by commas, or none".into()),
+        };
+        *on = true;
+    }
+    Ok(layers)
+}

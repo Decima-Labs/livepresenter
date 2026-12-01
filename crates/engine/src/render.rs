@@ -8,6 +8,7 @@ use glyphon::{
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
 use livepresenter_api::library::Slide;
+use livepresenter_api::screens::{Layers, NoteText, StageShows};
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, LINE_SPACING, Position, Rgb, Theme,
@@ -70,6 +71,13 @@ pub struct Renderer {
 struct Page {
     bind: wgpu::BindGroup,
     texture: wgpu::Texture,
+}
+
+/// What a capture draws: a feed showing some layers of what is live, or the stage's own view.
+#[derive(Debug, Clone, Copy)]
+pub enum Draw<'a> {
+    Feed(Layers),
+    Stage(&'a StageView),
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
@@ -310,7 +318,7 @@ impl Renderer {
         }
     }
 
-    pub fn present(&mut self) -> Result<()> {
+    pub fn present(&mut self, layers: Layers) -> Result<()> {
         let Some(target) = &self.window else {
             return Ok(());
         };
@@ -326,13 +334,12 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = (target.config.width, target.config.height);
-        self.draw(&view, width, height)?;
+        self.draw(&view, width, height, layers)?;
         self.queue.present(frame);
         Ok(())
     }
 
-    /// Captures the audience screen, or the stage screen showing `stage`.
-    pub fn capture_png(&mut self, stage: Option<&StageView>) -> Result<Vec<u8>> {
+    pub fn capture_png(&mut self, what: Draw<'_>) -> Result<Vec<u8>> {
         let format = self.format;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("audience capture"),
@@ -349,9 +356,9 @@ impl Renderer {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        match stage {
-            Some(stage) => self.draw_stage(&view, stage)?,
-            None => self.draw(&view, CANVAS_WIDTH, CANVAS_HEIGHT)?,
+        match what {
+            Draw::Stage(stage) => self.draw_stage(&view, stage)?,
+            Draw::Feed(layers) => self.draw(&view, CANVAS_WIDTH, CANVAS_HEIGHT, layers)?,
         }
 
         let row_bytes = CANVAS_WIDTH * 4;
@@ -419,7 +426,13 @@ impl Renderer {
         encode_png(&rgba, CANVAS_WIDTH, CANVAS_HEIGHT)
     }
 
-    fn draw(&mut self, view: &wgpu::TextureView, width: u32, height: u32) -> Result<()> {
+    fn draw(
+        &mut self,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        layers: Layers,
+    ) -> Result<()> {
         let scale = f32_from(width) / canvas_width();
         let text_height = text_height(&self.words);
         let top = match self.position {
@@ -466,21 +479,26 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color(self.background, self.format)),
+                        load: wgpu::LoadOp::Clear(clear_color(
+                            if layers.slide { self.background } else { BLANK },
+                            self.format,
+                        )),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
-            if let Some(page) = &self.page {
+            if let Some(page) = self.page.as_ref().filter(|_| layers.media) {
                 pass.set_pipeline(&self.pages.pipeline);
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
-            self.glyphs
-                .render(&self.atlas, &self.viewport, &mut pass)
-                .context("drawing the slide text")?;
-            if let Some(band) = &self.band {
+            if layers.slide {
+                self.glyphs
+                    .render(&self.atlas, &self.viewport, &mut pass)
+                    .context("drawing the slide text")?;
+            }
+            if let Some(band) = self.band.as_ref().filter(|_| layers.message) {
                 pass.set_pipeline(&self.pages.pipeline);
                 pass.set_bind_group(0, &band.bind, &[]);
                 pass.draw(0..4, 0..1);
@@ -628,6 +646,13 @@ type StagePart<'a> = (
 
 fn stage_parts(stage: &StageView) -> [StagePart<'_>; 4] {
     let timer = stage.timer.as_ref();
+    let (words, next) = match stage.shows {
+        StageShows::Notes => (stage.note.as_ref().map_or("", NoteText::as_str), ""),
+        StageShows::Slides | StageShows::Audience | StageShows::Blank => (
+            stage.current.as_ref().map_or("", SlideText::as_str),
+            stage.next.as_ref().map_or("", SlideText::as_str),
+        ),
+    };
     [
         (
             stage.clock.as_str(),
@@ -650,7 +675,7 @@ fn stage_parts(stage: &StageView) -> [StagePart<'_>; 4] {
             },
         ),
         (
-            stage.current.as_ref().map_or("", SlideText::as_str),
+            words,
             STAGE_WORDS,
             SANS,
             glyphon::cosmic_text::Align::Left,
@@ -658,7 +683,7 @@ fn stage_parts(stage: &StageView) -> [StagePart<'_>; 4] {
             STAGE_LIGHT,
         ),
         (
-            stage.next.as_ref().map_or("", SlideText::as_str),
+            next,
             STAGE_NEXT,
             SANS,
             glyphon::cosmic_text::Align::Left,
