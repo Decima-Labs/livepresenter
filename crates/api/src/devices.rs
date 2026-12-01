@@ -111,11 +111,27 @@ pub struct DeckLinkAudienceChoice {
     pub format: Option<PixelFormat>,
 }
 
-/// The DeckLink output the audience screen goes to, if one is chosen.
+/// Where the Words Overlay goes out: the live words in the stream lower-third look over a clear
+/// background, as 8-bit BGRA whose alpha the card keys. It needs an output other than the audience
+/// screen's that offers the keying asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLinkOverlayChoice {
+    /// The output's persistent id, in hex, as `output decklink list` gives it.
+    pub output: String,
+    pub connection: VideoConnection,
+    /// The mode's four-letter code, such as `Hp59`.
+    pub mode: String,
+    pub keying: Keying,
+}
+
+/// The DeckLink outputs the audience screen and the Words Overlay go to, where chosen; every
+/// DeckLink route answers with it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckLinkStatus {
     pub audience: Option<DeckLinkAudience>,
+    pub overlay: Option<DeckLinkOverlay>,
 }
 
 /// The chosen audience output, and whether frames are going out on it now.
@@ -127,7 +143,20 @@ pub struct DeckLinkAudience {
     pub mode: String,
     pub format: PixelFormat,
     pub running: bool,
-    /// Why it isn't running, when it isn't; the engine tries again each time the status is read.
+    /// Why it isn't running, when it isn't; the engine tries again every few seconds.
+    pub problem: Option<String>,
+}
+
+/// The chosen Words Overlay output, and whether frames are going out on it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLinkOverlay {
+    pub output: String,
+    pub connection: VideoConnection,
+    pub mode: String,
+    pub keying: Keying,
+    pub running: bool,
+    /// Why it isn't running, when it isn't; the engine tries again every few seconds.
     pub problem: Option<String>,
 }
 
@@ -150,7 +179,7 @@ pub(crate) fn add_paths(
         }}),
     );
     let status = json!({
-        "200": { "description": "The audience output", "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkStatus>().to_value() } } },
+        "200": { "description": "The audience and Words Overlay outputs", "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkStatus>().to_value() } } },
         "default": problems,
     });
     paths.insert(
@@ -158,7 +187,7 @@ pub(crate) fn add_paths(
         json!({
             "get": {
                 "operationId": "decklink_status",
-                "summary": "Say which DeckLink output the audience screen goes to and whether it's running; a chosen output that isn't running is tried again",
+                "summary": "Say which DeckLink outputs the audience screen and the Words Overlay go to and whether each is running",
                 "x-scope": "live:view",
                 "x-cli": "output decklink audience show",
                 "responses": status,
@@ -176,6 +205,26 @@ pub(crate) fn add_paths(
                 "summary": "Stop sending the audience screen to a DeckLink output",
                 "x-scope": "outputs:admin",
                 "x-cli": "output decklink audience off",
+                "responses": status,
+            },
+        }),
+    );
+    paths.insert(
+        routes::DECKLINK_OVERLAY.into(),
+        json!({
+            "post": {
+                "operationId": "decklink_overlay",
+                "summary": "Send the Words Overlay, the live words over a clear background with the alpha as the key, to a DeckLink output that can key; the choice is kept across restarts",
+                "x-scope": "outputs:admin",
+                "x-cli": "output decklink overlay set",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkOverlayChoice>().to_value() } } },
+                "responses": status,
+            },
+            "delete": {
+                "operationId": "decklink_overlay_off",
+                "summary": "Stop sending the Words Overlay to a DeckLink output",
+                "x-scope": "outputs:admin",
+                "x-cli": "output decklink overlay off",
                 "responses": status,
             },
         }),
