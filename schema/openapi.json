@@ -535,6 +535,23 @@
                   "timer"
                 ],
                 "type": "object"
+              },
+              {
+                "description": "The macro a `run_macro` runs.",
+                "properties": {
+                  "macro": {
+                    "$ref": "#/components/schemas/MacroId"
+                  },
+                  "type": {
+                    "const": "run_macro",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "macro"
+                ],
+                "type": "object"
               }
             ],
             "properties": {
@@ -963,6 +980,69 @@
           }
         ]
       },
+      "Macro": {
+        "additionalProperties": false,
+        "description": "A stored list of commands that one `run_macro` runs in order.",
+        "properties": {
+          "commands": {
+            "$ref": "#/components/schemas/MacroSteps"
+          },
+          "id": {
+            "$ref": "#/components/schemas/MacroId"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "commands"
+        ],
+        "type": "object"
+      },
+      "MacroId": {
+        "description": "The id of a macro, such as sermon",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "MacroList": {
+        "additionalProperties": false,
+        "properties": {
+          "macros": {
+            "items": {
+              "$ref": "#/components/schemas/Macro"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "macros"
+        ],
+        "type": "object"
+      },
+      "MacroRef": {
+        "additionalProperties": false,
+        "description": "The macro a `run_macro` runs.",
+        "properties": {
+          "macro": {
+            "$ref": "#/components/schemas/MacroId"
+          }
+        },
+        "required": [
+          "macro"
+        ],
+        "type": "object"
+      },
+      "MacroSteps": {
+        "description": "The commands the macro runs in order, each as POST /v1/commands takes it; none may run a macro",
+        "items": {
+          "$ref": "#/components/schemas/Command"
+        },
+        "maxItems": 32,
+        "minItems": 1,
+        "type": "array"
+      },
       "Margin": {
         "description": "Pixels kept clear at each edge of a 1920 by 1080 canvas",
         "maximum": 480,
@@ -1374,7 +1454,12 @@
           "timer_store_failed",
           "timer_cant_hold",
           "bible_busy",
-          "bible_bundled"
+          "bible_bundled",
+          "macro_not_found",
+          "macro_exists",
+          "macro_library_full",
+          "macro_store_failed",
+          "macro_stopped"
         ],
         "type": "string"
       },
@@ -2764,6 +2849,162 @@
         },
         "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
         "x-cli": "song import",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/macros": {
+      "get": {
+        "operationId": "macros",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacroList"
+                }
+              }
+            },
+            "description": "The macros"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the macros, each a list of commands one run_macro runs in order",
+        "x-cli": "macro list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "macro_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Macro"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Macro"
+                }
+              }
+            },
+            "description": "The macro as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a macro; one with the id of a macro already there is refused",
+        "x-cli": "macro add",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/macros/{id}": {
+      "delete": {
+        "operationId": "macro_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MacroId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Macro"
+                }
+              }
+            },
+            "description": "The macro that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a macro",
+        "x-cli": "macro delete",
+        "x-scope": "library:write"
+      },
+      "put": {
+        "operationId": "macro_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MacroId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Macro"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Macro"
+                }
+              }
+            },
+            "description": "The macro as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace a macro; the id in the body must be the one in the path",
+        "x-cli": "macro update",
         "x-scope": "library:write"
       }
     },
@@ -4242,6 +4483,46 @@
         },
         "summary": "Take a timer off the stage; started again, it runs from its start",
         "x-cli": "timer reset",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/run-macro": {
+      "post": {
+        "operationId": "live_run_macro",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MacroRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Run a stored macro's commands in order, stopping at the first that is refused",
+        "x-cli": "macro run",
         "x-scope": "live:control"
       }
     },

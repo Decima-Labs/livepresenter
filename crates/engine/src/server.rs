@@ -30,6 +30,7 @@ use winit::event_loop::EventLoopProxy;
 use crate::app::{Rewind, Ticket, TimerOp, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::DeckLink;
+use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
 use crate::render::Picture;
@@ -40,6 +41,7 @@ use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
 mod bible_routes;
+mod macro_routes;
 mod message_routes;
 mod playlist_routes;
 mod song_routes;
@@ -62,6 +64,7 @@ pub struct Config {
     pub media: Media,
     pub messages: Messages,
     pub timers: Timers,
+    pub macros: Macros,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub player: Arc<Player>,
@@ -100,6 +103,7 @@ struct Shared {
     media: Arc<Media>,
     messages: Arc<Messages>,
     timers: Arc<Timers>,
+    macros: Arc<Macros>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
@@ -140,6 +144,7 @@ pub fn spawn(
         media: Arc::new(config.media),
         messages: Arc::new(config.messages),
         timers: Arc::new(config.timers),
+        macros: Arc::new(config.macros),
         player: config.player,
         live: Arc::default(),
         importing: Arc::default(),
@@ -268,6 +273,7 @@ fn router(shared: Shared) -> Router {
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
+    router = macro_routes::routes(router);
     router = stage_routes::routes(router);
     for kind in Kind::all() {
         router = router.route(
@@ -845,16 +851,8 @@ async fn run(
     Extension(caller): Extension<Caller>,
     command: Command,
 ) -> Response {
-    let scope = command.required_scope();
-    if !caller.grant.allows(scope) {
-        return scope_missing(&caller, scope);
-    }
-    if caller.grant.kind() == TokenKind::Agent && scope.agents_need_arm() && !armed(&shared) {
-        tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
-        return problem(
-            ProblemCode::AiNotArmed,
-            "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>",
-        );
+    if let Some(response) = forbidden(&shared, &caller, &command) {
+        return response;
     }
     tracing::info!(
         command = command.kind().operation().id,
@@ -862,8 +860,39 @@ async fn run(
         "command received"
     );
     let turn = Arc::clone(&shared.live).lock_owned().await;
+    match command {
+        Command::Live(LiveCmd::Play(_)) => play(shared, turn).await,
+        Command::Live(LiveCmd::RunMacro(on)) => {
+            macro_routes::run(shared, &caller, &on.r#macro, turn).await
+        }
+        command @ Command::Live(_) => perform(&shared, command).await,
+    }
+}
+
+/// Why the caller's token may not send the command, if it may not.
+fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Response> {
+    let scope = command.required_scope();
+    if !caller.grant.allows(scope) {
+        return Some(scope_missing(caller, scope));
+    }
+    if caller.grant.kind() == TokenKind::Agent && scope.agents_need_arm() && !armed(shared) {
+        tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
+        return Some(problem(
+            ProblemCode::AiNotArmed,
+            "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>",
+        ));
+    }
+    None
+}
+
+/// Carries out one command, with the turn already held by the caller.
+async fn perform(shared: &Shared, command: Command) -> Response {
+    let shared = shared.clone();
     let shown = match command {
-        Command::Live(LiveCmd::Play(_)) => return play(shared, turn).await,
+        Command::Live(LiveCmd::Play(_)) => return play_now(&shared).await,
+        Command::Live(LiveCmd::RunMacro(_)) => {
+            return problem(ProblemCode::InvalidRequest, "a macro can't run a macro");
+        }
         Command::Live(LiveCmd::Pause(_)) => return pause(&shared).await,
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
@@ -1001,29 +1030,33 @@ async fn live_video(shared: &Shared) -> Result<(Live, MediaId), Response> {
 async fn play(shared: Shared, turn: tokio::sync::OwnedMutexGuard<()>) -> Response {
     let task = tokio::spawn(async move {
         let _turn = turn;
-        let media = match live_video(&shared).await {
-            Ok((_, media)) => media,
-            Err(response) => return response,
-        };
-        let player = Arc::clone(&shared.player);
-        let library = Arc::clone(&shared.media);
-        let started =
-            tokio::task::spawn_blocking(move || player.play(&media, || library.playback(&media)))
-                .await
-                .unwrap_or_else(|error| {
-                    Err(media::ImportError::Save(anyhow::anyhow!(
-                        "starting a video stopped: {error}"
-                    )))
-                });
-        if let Err(error) = started {
-            return import_refused(error);
-        }
-        playback(&shared, true, Rewind::Hold).await
+        play_now(&shared).await
     });
     task.await.unwrap_or_else(|error| {
         tracing::error!(%error, "starting a video stopped");
         problem(ProblemCode::MediaStoreFailed, "see the engine log")
     })
+}
+
+async fn play_now(shared: &Shared) -> Response {
+    let media = match live_video(shared).await {
+        Ok((_, media)) => media,
+        Err(response) => return response,
+    };
+    let player = Arc::clone(&shared.player);
+    let library = Arc::clone(&shared.media);
+    let started =
+        tokio::task::spawn_blocking(move || player.play(&media, || library.playback(&media)))
+            .await
+            .unwrap_or_else(|error| {
+                Err(media::ImportError::Save(anyhow::anyhow!(
+                    "starting a video stopped: {error}"
+                )))
+            });
+    if let Err(error) = started {
+        return import_refused(error);
+    }
+    playback(shared, true, Rewind::Hold).await
 }
 
 async fn pause(shared: &Shared) -> Response {

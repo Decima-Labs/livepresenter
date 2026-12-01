@@ -4,6 +4,7 @@ use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
 use crate::library::Cue;
+use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::theme::ThemeId;
 use crate::timers::TimerRef;
@@ -65,6 +66,7 @@ pub enum LiveCmd {
     StartTimer(TimerRef),
     StopTimer(TimerRef),
     ResetTimer(TimerRef),
+    RunMacro(MacroRef),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -223,6 +225,13 @@ impl Kind {
                 cli: "timer reset",
                 summary: "Take a timer off the stage; started again, it runs from its start",
             },
+            Self::Live(LiveKind::RunMacro) => Operation {
+                id: "live_run_macro",
+                path: "/v1/live/run-macro",
+                scope: Scope::LiveControl,
+                cli: "macro run",
+                summary: "Run a stored macro's commands in order, stopping at the first that is refused",
+            },
         }
     }
 
@@ -245,6 +254,7 @@ impl Kind {
                 LiveKind::StartTimer => LiveCmd::StartTimer(serde_json::from_str(body)?),
                 LiveKind::StopTimer => LiveCmd::StopTimer(serde_json::from_str(body)?),
                 LiveKind::ResetTimer => LiveCmd::ResetTimer(serde_json::from_str(body)?),
+                LiveKind::RunMacro => LiveCmd::RunMacro(serde_json::from_str(body)?),
             }),
         })
     }
@@ -263,6 +273,7 @@ impl Kind {
             Self::Live(LiveKind::StartTimer | LiveKind::StopTimer | LiveKind::ResetTimer) => {
                 generator.subschema_for::<TimerRef>()
             }
+            Self::Live(LiveKind::RunMacro) => generator.subschema_for::<MacroRef>(),
         }
     }
 }
