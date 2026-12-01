@@ -12,6 +12,7 @@ pub mod library;
 pub mod openapi;
 pub mod playlists;
 pub mod problem;
+pub mod propresenter;
 pub mod songs;
 pub mod songselect;
 pub mod theme;
@@ -51,6 +52,7 @@ pub mod routes {
     pub const SONGS: &str = "/v1/library/songs";
     pub const SONG: &str = "/v1/library/songs/{id}";
     pub const SONGSELECT_IMPORT: &str = "/v1/library/imports/songselect";
+    pub const PROPRESENTER_IMPORT: &str = "/v1/library/imports/propresenter";
     pub const PLAYLISTS: &str = "/v1/library/playlists";
     pub const PLAYLIST: &str = "/v1/library/playlists/{id}";
     pub const PLAYLIST_ITEMS: &str = "/v1/library/playlists/{id}/items";

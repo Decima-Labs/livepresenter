@@ -1,0 +1,267 @@
+#!/bin/bash
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/propresenter.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up ProPresenter 7 .pro files through the CLI and HTTP, cues one, and proves oversized, malformed and hostile files are refused without their words echoed back"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+bin="$(cd "$bin" && pwd)" || { echo "propresenter: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "propresenter: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/propresenter/$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$evidence"
+home="$(mktemp -d "${TMPDIR:-/tmp}/propresenter-home.XXXXXX")"
+files="$(mktemp -d "${TMPDIR:-/tmp}/propresenter-files.XXXXXX")"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+stop_engine() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  engine_pid=""
+}
+cleanup() {
+  stop_engine
+  rm -rf "${home:?}" "${files:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+start_engine() {
+  local name="$1"
+  "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
+  engine_pid=$!
+  for i in $(seq 1 300); do
+    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
+    kill -0 "$engine_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  return 1
+}
+
+# Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
+expect() {
+  local name="$1" want="$2" grep_for="$3" what="$4"
+  shift 4
+  "$cli" "$@" > "$evidence/$name.out" 2> "$evidence/$name.err"
+  local code=$?
+  if [ "$code" = "$want" ] && { [ -z "$grep_for" ] || grep -qF -- "$grep_for" "$evidence/$name.out" "$evidence/$name.err"; }; then
+    ok "$what"
+  else
+    fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
+  fi
+}
+marker_free() {
+  if grep -q MARKER "$evidence/$1.out" "$evidence/$1.err" 2>/dev/null; then fail "$2 quoted the file"; else ok "$2 quotes nothing from the file"; fi
+}
+
+# Every file below is made up for this loop, written field by field to ProPresenter 7's protobuf
+# layout; none holds a real song's words.
+python3 -I - "$files" <<'PY'
+import os, sys
+d = sys.argv[1]
+
+def varint(n):
+    out = b""
+    while True:
+        byte = n & 0x7F
+        n >>= 7
+        if n:
+            out += bytes([byte | 0x80])
+        else:
+            return out + bytes([byte])
+
+def b(x):
+    return x if isinstance(x, bytes) else x.encode()
+
+def ld(field, value):
+    value = b(value)
+    return varint(field << 3 | 2) + varint(len(value)) + value
+
+def vi(field, n):
+    return varint(field << 3) + varint(n)
+
+def uuid(field, u):
+    return ld(field, ld(1, u))
+
+def rtf(words):
+    return (b"{\\rtf1\\ansi\\ansicpg1252\\cocoartf2709\n{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n"
+            b"{\\colortbl;\\red255\\green255\\blue255;}\n{\\*\\expandedcolortbl;;}\n"
+            b"\\pard\\qc\\f0\\fs120 \\cf1 " + b(words).replace(b"\n", b"\\\n") + b"}")
+
+def element(words):
+    # Slide.Element.element, Graphics.Element: a name, a fixed64 bounds field and the text.
+    return ld(1, ld(1, ld(2, "Box") + varint(9 << 3 | 1) + bytes(8) + ld(13, ld(5, rtf(words)))))
+
+def cue(cid, *boxes, notes=None):
+    slide = ld(1, b"".join(element(words) for words in boxes) + ld(1, ld(1, ld(2, "Shape"))))
+    if notes is not None:
+        slide += ld(2, ld(1, rtf(notes)))
+    action = uuid(1, cid + "-action") + ld(23, ld(2, slide))
+    return ld(13, uuid(1, cid) + ld(2, "") + varint(13 << 3 | 1) + bytes(8) + ld(10, action))
+
+def group(gid, name, *cues):
+    return ld(12, ld(1, uuid(1, gid) + ld(2, name) + ld(3, varint(1 << 3 | 5) + bytes(4))) + b"".join(uuid(2, c) for c in cues))
+
+def arrangement(aid, *groups):
+    return ld(11, uuid(1, aid) + ld(2, "Sunday") + b"".join(uuid(3, g) for g in groups))
+
+def ccli(author="", title="", publisher="", year=0, number=0):
+    return ld(14, ld(1, author) + ld(3, title) + ld(4, publisher) + vi(5, year) + vi(6, number) + vi(7, 1))
+
+def put(name, data):
+    with open(os.path.join(d, name), "wb") as f:
+        f.write(data)
+
+head = ld(1, ld(1, "made-up app info")) + uuid(2, "P-1") + ld(3, "Lamplit Shore file name")
+cues = (cue("C-1", "Lanterns low along the quay", notes="Speaker NOTE")
+        + cue("C-2", "The boats come \\'91round\\'92 the bay")
+        + cue("C-3", "Shine on, shine on", "Over the water \\uc0\\u8220 home\\u8221 ")
+        + cue("C-4", "Gulls on the wire\\line and the tide\\par running \\u-1279?late")
+        + cue("C-5", "An unused tag"))
+groups = (group("G-1", "Verse 1", "C-1", "C-2") + group("G-2", "Chorus", "C-3")
+          + group("G-3", "Verse 2", "C-4") + group("G-4", "Tag", "C-5"))
+lamplit = (head + uuid(10, "A-2") + arrangement("A-1", "G-1") + arrangement("A-2", "G-1", "G-2", "G-3", "G-2", "G-2")
+           + groups + cues + ccli("Ada Example", "Lamplit Shore", "Loop Test Music", 2026, 7000021))
+put("lamplit.pro", lamplit)
+put("plain.pro", ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + group("G-2", "Chorus", "C-2")
+    + cue("C-1", "First made-up line") + cue("C-2", "A made-up refrain"))
+put("loose.pro", ld(3, "Loose Slides") + cue("C-1", "One loose line") + cue("C-2", "Another loose line"))
+
+put("truncated.pro", lamplit[: len(lamplit) // 2])
+put("overlong.pro", ld(3, "MARKER") + varint(13 << 3 | 2) + varint(1 << 40) + b"MARKER")
+put("wire.pro", vi(3, 5) + ld(13, b"MARKER"))
+put("group-wire.pro", ld(3, "MARKER") + varint(12 << 3 | 3) + b"MARKER" + varint(12 << 3 | 4))
+put("long-varint.pro", ld(3, "MARKER") + b"\xff" * 11 + b"\x01")
+put("deep.pro", ld(3, "Deep") + group("G-1", "Verse 1", "C-1") + ld(13, uuid(1, "C-1") + ld(10, ld(23, ld(2, ld(1, ld(1, ld(1, ld(13, ld(5, b"{" * 100 + b"MARKER" + b"}" * 100))))))))))
+put("bidi.pro", ld(3, "Bidi") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line MARKER \\u8238?reversed"))
+put("zero-width.pro", ld(3, "Zero") + ccli(title="Bad ​ Title MARKER") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line"))
+put("not-utf8.pro", ld(3, b"MARKER \xff\xfe") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line"))
+put("pro6.pro", b'<?xml version="1.0"?>\n<RVPresentationDocument CCLISongTitle="MARKER">')
+put("missing-group.pro", ld(3, "Missing") + uuid(10, "A-1") + arrangement("A-1", "G-9") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line MARKER"))
+put("many-cues.pro", ld(3, "Many") + b"".join(cue(f"C-{n}", "x") for n in range(1001)))
+put("no-words.pro", ld(3, "Silent MARKER") + group("G-1", "Verse 1", "C-1") + cue("C-1"))
+put("no-title.pro", group("G-1", "Verse 1", "C-1") + cue("C-1", "A line MARKER"))
+put("twin-cues.pro", ld(3, "Twins") + cue("C-1", "MARKER") + cue("C-1", "MARKER"))
+put("bad-hex.pro", ld(3, "Hex") + group("G-1", "Verse 1", "C-1") + cue("C-1", "MARKER \\'zz"))
+put("big-ccli.pro", ld(3, "Number") + ccli(number=999999999) + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line MARKER"))
+put("long-slide.pro", ld(3, "Long") + group("G-1", "Verse 1", "C-1") + cue("C-1", "MARKER " * 400))
+put("random.pro", bytes((n * 97 + 13) % 256 for n in range(4096)))
+put("oversized.pro", ld(3, "Huge") + ld(1, b"MARKER" * 700000))
+os.mkdir(os.path.join(d, "folder.pro"))
+os.mkfifo(os.path.join(d, "fifo.pro"))
+PY
+
+start_engine first && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
+
+expect import 0 '"id":"lamplit-shore"' "a .pro imports under an id made from its CCLI title" song import-pro "$files/lamplit.pro"
+python3 -I - "$evidence/import.out" > "$evidence/import-check.txt" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+text = {x["id"]: x["text"] for x in s["sections"]}
+everything = json.dumps(s)
+checks = {
+    "title": s["title"] == "Lamplit Shore",
+    "ccli": s.get("ccli") == 7000021,
+    "author": s.get("author") == "Ada Example",
+    "copyright": s.get("copyright") == "2026 Loop Test Music",
+    "sections": [x["id"] for x in s["sections"]] == ["verse-1", "chorus", "verse-2"],
+    "arrangement": s.get("arrangement") == ["verse-1", "chorus", "verse-2", "chorus", "chorus"],
+    "slides": text.get("verse-1") == "Lanterns low along the quay\n\nThe boats come ‘round’ the bay",
+    "boxes": text.get("chorus") == "Shine on, shine on\nOver the water “home”",
+    "breaks": text.get("verse-2") == "Gulls on the wire\nand the tide\nrunning \ufb01late",
+    "hidden": not any(word in everything for word in ("Helvetica", "NOTE", "Shape", "unused tag", "Box")),
+}
+bad = [k for k, v in checks.items() if not v]
+print("ok" if not bad else "wrong: " + " ".join(bad) + " " + everything)
+PY
+[ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, curly quotes and line breaks are read, and fonts, notes and unused groups left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
+expect import-again 4 "(song_exists)" "importing the same .pro again exits 4" song import-pro "$files/lamplit.pro"
+expect import-id 0 '"id":"lamplit-2"' "--id keeps it under another id" song import-pro "$files/lamplit.pro" --id lamplit-2
+expect import-plain 0 '"title":"Plain Order"' "a .pro with no arrangement imports its groups in order, titled by its name" song import-pro "$files/plain.pro"
+grep -qF '"arrangement"' "$evidence/import-plain.out" && fail "a .pro with no arrangement got one" || ok "a .pro with no arrangement keeps its sections in order"
+expect import-loose 0 '"id":"part-2"' "a .pro with no groups imports each slide as a part" song import-pro "$files/loose.pro"
+expect cue 0 "Lanterns low along the quay" "an imported song goes live" live cue '{"kind":"song","song":"lamplit-shore"}'
+
+for case in "truncated:or it is damaged:a .pro cut off halfway" \
+  "overlong:or it is damaged:a length running past the end of the file" \
+  "wire:or it is damaged:a field of the wrong wire type" \
+  "group-wire:or it is damaged:the deprecated group wire type" \
+  "long-varint:or it is damaged:a varint longer than ten bytes" \
+  "deep:nested deeper than 64:slide text nested 100 levels deep" \
+  "bidi:control or invisible character:words holding a bidi override" \
+  "zero-width:control or invisible character:a title holding a zero-width space" \
+  "not-utf8:or it is damaged:a name that isn't UTF-8" \
+  "pro6:ProPresenter 6 file:a ProPresenter 6 XML file" \
+  "missing-group:names a group the file doesn't hold:an arrangement naming a missing group" \
+  "many-cues:more than 1000 slides:a .pro of 1001 slides" \
+  "no-words:no slides with words:a .pro whose slides are empty" \
+  "no-title:it has no title:a .pro with no title" \
+  "twin-cues:or it is damaged:two slides with one id" \
+  "bad-hex:or it is damaged:RTF with a broken hex escape" \
+  "big-ccli:CCLI song number isn't:a CCLI number past the largest" \
+  "long-slide:run past 2000 characters:a section past the slide limit" \
+  "random:can't be imported:4 KiB of noise" \
+  "oversized:larger than a ProPresenter file can be:a file over 4 MiB"; do
+  name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; what="${rest#*:}"
+  expect "refuse-$name" 1 "$want" "$what is refused" song import-pro "$files/$name.pro"
+  marker_free "refuse-$name" "refusing $what"
+done
+expect refuse-folder 1 "isn't a file" "a folder is refused" song import-pro "$files/folder.pro"
+expect refuse-fifo 1 "isn't a file" "a FIFO is refused without blocking" song import-pro "$files/fifo.pro"
+expect refuse-missing 1 "opening" "a missing file is refused" song import-pro "$files/absent.pro"
+
+port="$(field "$home/engine.json" port)"
+token="$(cat "$home/api-token")"
+api() {
+  local file="$1" n="$2" query="${3:-}"
+  curl -s -o "$evidence/api-$n.json" -w '%{http_code}' --max-time 10 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/octet-stream' --data-binary "@$file" "http://127.0.0.1:$port/v1/library/imports/propresenter$query"
+}
+code="$(api "$files/oversized.pro" big)"
+[ "$code" = 413 ] && grep -qF "at most 4194304 bytes" "$evidence/api-big.json" && ! grep -q MARKER "$evidence/api-big.json" && ok "a body over 4 MiB is refused over HTTP: 413, quoting nothing" || fail "a body over 4 MiB over HTTP: $code $(head -c 300 "$evidence/api-big.json")"
+for case in "deep:nested deeper than 64:a .pro nested 100 levels deep" \
+  "pro6:ProPresenter 6 file:a ProPresenter 6 file" \
+  "bidi:control or invisible character:words holding a bidi override"; do
+  name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; what="${rest#*:}"
+  code="$(api "$files/$name.pro" "$name")"
+  if [ "$code" = 422 ] && grep -qF "$want" "$evidence/api-$name.json" && ! grep -q MARKER "$evidence/api-$name.json"; then ok "$what is refused over HTTP: 422, quoting nothing"; else fail "$what over HTTP: $code $(head -c 300 "$evidence/api-$name.json")"; fi
+done
+code="$(api "$files/plain.pro" bad-id '?id=Not%20An%20Id')"
+[ "$code" = 422 ] && ok "an id that isn't one is refused over HTTP: 422" || fail "a bad id over HTTP: $code $(head -c 300 "$evidence/api-bad-id.json")"
+code="$(api "$files/plain.pro" extra '?id=fine&colour=red')"
+[ "$code" = 422 ] && ok "an unknown query field is refused over HTTP: 422" || fail "an unknown query field over HTTP: $code $(head -c 300 "$evidence/api-extra.json")"
+code="$(api "$files/plain.pro" query-id '?id=plain-http')"
+[ "$code" = 200 ] && grep -qF '"id":"plain-http"' "$evidence/api-query-id.json" && ok "an id in the query keeps it under that id over HTTP" || fail "an id over HTTP: $code $(head -c 300 "$evidence/api-query-id.json")"
+[ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 5 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
+
+"$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
+reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
+expect reader-import 5 "(scope_missing)" "a library:read token can't import a .pro (exit 5)" --token "$reader" song import-pro "$files/lamplit.pro" --id reader-copy
+
+if [ "$failures" -eq 0 ]; then
+  note "propresenter: passed; evidence in ${evidence#"$root"/}"
+else
+  note "propresenter: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi

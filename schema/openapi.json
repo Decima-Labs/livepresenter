@@ -1835,6 +1835,59 @@
         "x-scope": "library:write"
       }
     },
+    "/v1/library/imports/propresenter": {
+      "post": {
+        "operationId": "song_import_pro",
+        "parameters": [
+          {
+            "description": "The id to keep it under; made from its title when left out",
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SongId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "maxLength": 4194304,
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            },
+            "description": "The song as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a song from a ProPresenter 7 .pro file, its words and arrangement only; one with the id of a song already there is refused",
+        "x-cli": "song import-pro",
+        "x-scope": "library:write"
+      }
+    },
     "/v1/library/imports/songselect": {
       "post": {
         "operationId": "song_import",

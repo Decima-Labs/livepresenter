@@ -108,7 +108,7 @@ fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Result<String, ImportError> 
         .map_err(|_| ImportError::NotText)
 }
 
-fn windows_1252(byte: u8) -> char {
+pub(crate) fn windows_1252(byte: u8) -> char {
     const HIGH: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž',
         '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}',
@@ -144,17 +144,19 @@ pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
     draft?.into_song(id)
 }
 
+/// A song as an import file holds it, before it is checked against the rules every song keeps.
 #[derive(Default)]
-struct Draft {
-    title: String,
-    ccli: Option<String>,
-    author: Option<String>,
-    copyright: Option<String>,
-    sections: Vec<(String, Vec<String>)>,
+pub(crate) struct Draft {
+    pub(crate) title: String,
+    pub(crate) ccli: Option<String>,
+    pub(crate) author: Option<String>,
+    pub(crate) copyright: Option<String>,
+    /// Each section's heading and lines, in the order they are sung.
+    pub(crate) sections: Vec<(String, Vec<String>)>,
 }
 
 impl Draft {
-    fn into_song(self, id: Option<SongId>) -> Result<Song, ImportError> {
+    pub(crate) fn into_song(self, id: Option<SongId>) -> Result<Song, ImportError> {
         let title = label(&self.title)?.ok_or(ImportError::NotSongSelect)?;
         let id = match id {
             Some(id) => id,

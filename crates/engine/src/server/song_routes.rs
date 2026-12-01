@@ -1,11 +1,13 @@
 //! The song library's routes.
 
-use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{Extension, Path, State};
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::library::SongId;
+use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::{ProblemCode, Scope, routes};
@@ -21,6 +23,10 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
     router
         .route(routes::SONGS, write(post(add)))
         .route(routes::SONGSELECT_IMPORT, write(post(import)))
+        .route(
+            routes::PROPRESENTER_IMPORT,
+            write(post(import_pro).layer(DefaultBodyLimit::max(PRO_FILE_MAX_BYTES))),
+        )
         .route(
             routes::USAGE,
             guarded(Access::Scope(Scope::LibraryRead), get(usage)),
@@ -100,6 +106,49 @@ async fn import(
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "imported a song from SongSelect");
+    }
+    stored(added)
+}
+
+/// Reads a `ProPresenter` 7 file into a song and adds it, refusing with the rule it broke and
+/// never what it held.
+async fn import_pro(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    query: Result<Query<ProImport>, QueryRejection>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let query = match query {
+        Ok(Query(query)) => query,
+        Err(rejection) => return problem(ProblemCode::InvalidRequest, &rejection.body_text()),
+    };
+    let body = match body {
+        Ok(body) => body,
+        Err(rejection) if rejection.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE => {
+            return problem(
+                ProblemCode::BodyTooLarge,
+                &format!("a ProPresenter file is at most {PRO_FILE_MAX_BYTES} bytes"),
+            );
+        }
+        Err(rejection) => return problem(ProblemCode::InvalidRequest, &rejection.body_text()),
+    };
+    let song = match tokio::task::spawn_blocking(move || propresenter::parse(&body, query.id)).await
+    {
+        Ok(Ok(song)) => song,
+        Ok(Err(error)) => {
+            return problem(
+                ProblemCode::InvalidRequest,
+                &format!("that file can't be imported: {error}"),
+            );
+        }
+        Err(error) => {
+            tracing::error!(%error, "the ProPresenter import stopped");
+            return problem(ProblemCode::SongStoreFailed, "see the engine log");
+        }
+    };
+    let added = shared.songs.add(song);
+    if let Ok(song) = &added {
+        tracing::info!(by = caller.id, song = %song.id, "imported a song from ProPresenter");
     }
     stored(added)
 }
