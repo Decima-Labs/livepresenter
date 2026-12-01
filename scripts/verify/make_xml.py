@@ -93,6 +93,10 @@ def hostile(kind):
             return f'<?xml version="1.0"?>\n<!DOCTYPE osis [<!ENTITY l0 "{MARKER}">{lol}]>\n' + osis('<verse osisID="John.1.1">&l9;</verse>')
         case "external":
             return f'<!DOCTYPE osis [<!ENTITY x SYSTEM "file:///etc/passwd">]>\n' + osis(f'<verse osisID="John.1.1">&x; {MARKER}</verse>')
+        case "external-osis":
+            return f'<!DOCTYPE osis [<!ENTITY x SYSTEM "file://{sys.argv[3]}">]>\n' + osis('<verse osisID="John.1.1">&x;</verse>')
+        case "external-zefania":
+            return f'<!DOCTYPE XMLBIBLE [<!ENTITY x SYSTEM "file://{sys.argv[3]}">]>\n' + zefania('<VERS vnumber="1">&x;</VERS>')
         case "entity":
             return osis(f'<verse osisID="John.1.1">&{MARKER};</verse>')
         case "attribute-entity":

@@ -142,11 +142,26 @@ def no_echoed_rejections(files: list[pathlib.Path], problems: list[str]) -> None
                                 "sent; pass it through livepresenter_api::problem::json_fault, or use fixed text")
 
 
+XML_HELPER = "crates/engine/src/xml.rs"
+XML_PARSE = re.compile(r"\b(ParsingOptions|parse_with_options)\b|\bDocument::parse\b")
+
+
+def one_xml_parser(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".rs" or name == XML_HELPER:
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if XML_PARSE.search(line):
+                problems.append(f"{name}:{number}: build XML trees only through crate::xml::parse in {XML_HELPER}, "
+                                "which refuses DTDs and every external entity")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops,
-                  no_echoed_rejections):
+                  no_echoed_rejections, one_xml_parser):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
