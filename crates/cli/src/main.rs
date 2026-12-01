@@ -3,6 +3,7 @@
 mod bibles;
 mod playlists;
 mod songs;
+mod usage;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -62,6 +63,9 @@ enum Action {
     /// Services' running orders
     #[command(subcommand)]
     Playlist(playlists::PlaylistAction),
+    /// The CCLI usage log: each song shown live, once for each day it was shown
+    #[command(subcommand)]
+    Usage(usage::UsageAction),
     /// The Bible translations
     #[command(subcommand)]
     Bible(bibles::BibleAction),
@@ -453,6 +457,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
+        Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {

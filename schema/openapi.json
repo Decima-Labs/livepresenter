@@ -347,6 +347,12 @@
           }
         ]
       },
+      "Day": {
+        "description": "A day as YYYY-MM-DD",
+        "format": "date",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        "type": "string"
+      },
       "DeckLinkCard": {
         "additionalProperties": false,
         "description": "One physical card: every output that shares a device group.",
@@ -1239,6 +1245,56 @@
         ],
         "type": "object"
       },
+      "SongUse": {
+        "additionalProperties": false,
+        "description": "A song shown live on a day, with its details as they were then.",
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ccli": {
+            "format": "uint32",
+            "maximum": 99999999,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "copyright": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "day": {
+            "$ref": "#/components/schemas/Day"
+          },
+          "song": {
+            "$ref": "#/components/schemas/SongId"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "day",
+          "song",
+          "title"
+        ],
+        "type": "object"
+      },
       "State": {
         "additionalProperties": false,
         "properties": {
@@ -1382,6 +1438,22 @@
         "minLength": 1,
         "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N}._' -]+(?<! )$",
         "type": "string"
+      },
+      "UsageList": {
+        "additionalProperties": false,
+        "description": "The usage log, oldest day first.",
+        "properties": {
+          "uses": {
+            "items": {
+              "$ref": "#/components/schemas/SongUse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "uses"
+        ],
+        "type": "object"
       },
       "Verses": {
         "additionalProperties": false,
@@ -2606,6 +2678,36 @@
         },
         "summary": "Read one theme",
         "x-cli": "theme show",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/usage": {
+      "get": {
+        "operationId": "usage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageList"
+                }
+              }
+            },
+            "description": "The log, oldest day first"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "The CCLI usage log: each song shown live, once for each day it was shown",
+        "x-cli": "usage list",
         "x-scope": "library:read"
       }
     },

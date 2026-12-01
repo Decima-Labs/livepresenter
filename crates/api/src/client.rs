@@ -232,6 +232,10 @@ impl Client {
         self.delete_json(&routes::SONG.replace("{id}", &id.to_string()))
     }
 
+    pub fn usage(&self) -> Result<crate::usage::UsageList, ClientError> {
+        self.get_json(routes::USAGE)
+    }
+
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {
         self.get_json(routes::PLAYLISTS)
     }

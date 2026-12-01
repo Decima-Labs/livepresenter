@@ -19,7 +19,7 @@ pub trait Shelved: Clone + std::fmt::Debug + Serialize + DeserializeOwned {
     const KEY: &'static str;
     const MAX: usize;
 
-    fn id(&self) -> &Self::Id;
+    fn id(&self) -> Self::Id;
 
     /// Why the item can't be kept, beyond what its type already refuses.
     fn fault(&self) -> Option<String> {
@@ -88,7 +88,7 @@ impl<T: Shelved> Shelf<T> {
 
     pub fn add(&self, item: T) -> Result<T, StoreError> {
         let mut store = self.lock();
-        if store.items.contains_key(item.id()) {
+        if store.items.contains_key(&item.id()) {
             return Err(StoreError::Exists(format!(
                 "a {} called {} already exists; delete it first, or pick another id",
                 T::NOUN,
@@ -103,8 +103,8 @@ impl<T: Shelved> Shelf<T> {
 
     pub fn update(&self, item: T) -> Result<T, StoreError> {
         let mut store = self.lock();
-        if !store.items.contains_key(item.id()) {
-            return Err(unknown::<T>(item.id()));
+        if !store.items.contains_key(&item.id()) {
+            return Err(unknown::<T>(&item.id()));
         }
         self.put(&mut store, item)
     }
@@ -138,7 +138,7 @@ impl<T: Shelved> Shelf<T> {
             return Err(StoreError::Invalid(fault));
         }
         let mut items = store.items.clone();
-        items.insert(item.id().clone(), item.clone());
+        items.insert(item.id(), item.clone());
         self.save(store, items)?;
         Ok(item)
     }
@@ -197,7 +197,7 @@ fn load<T: Shelved>(bytes: &[u8]) -> Result<BTreeMap<T::Id, T>> {
         if item.fault().is_some() {
             bail!("the {} {} breaks a rule", T::NOUN, item.id());
         }
-        let id = item.id().clone();
+        let id = item.id();
         if items.insert(id.clone(), item).is_some() {
             bail!("the id {id} appears twice");
         }
