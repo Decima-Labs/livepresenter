@@ -11,7 +11,7 @@ use livepresenter_api::library::{BibleId, Label};
 pub enum BibleAction {
     /// List the translations as JSON
     List,
-    /// Import a translation from a USFM file, or several files that make one translation
+    /// Import a translation from an OSIS or Zefania file, or one or more USFM files that make one translation
     Import {
         /// Short id the translation is cued by, such as kjv
         #[arg(long)]

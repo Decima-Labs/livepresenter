@@ -2,7 +2,7 @@
 //! and what is wrong, and never quotes the file.
 
 use super::format::{InsertError, Text};
-use super::usfm;
+use super::{usfm, xml};
 
 #[derive(Debug, Default)]
 pub struct Parsed {
@@ -14,7 +14,9 @@ pub struct Parsed {
 pub enum ImportError {
     #[error("it isn't UTF-8 text")]
     Encoding,
-    #[error("it isn't a USFM file: one starts with a marker such as \\id")]
+    #[error(
+        "it isn't a USFM, OSIS or Zefania file: USFM starts with a marker such as \\id, OSIS with <osis> and Zefania with <XMLBIBLE>"
+    )]
     Format,
     #[error("it holds no verses of the 66-book canon")]
     Empty,
@@ -32,8 +34,20 @@ pub enum Fault {
     Unclosed,
     #[error("a chapter starts before any \\id names its book")]
     NoBook,
-    #[error("a verse starts before any \\c names its chapter")]
+    #[error("a verse starts before its chapter does")]
     NoChapter,
+    #[error("it isn't well-formed XML")]
+    Xml,
+    #[error("a DOCTYPE isn't read, as one can declare entities")]
+    Doctype,
+    #[error("an entity other than XML's own five, or a character reference to no character")]
+    Entity,
+    #[error("elements nest more than {} deep", xml::DEPTH_MAX)]
+    Deep,
+    #[error("a second root element: an OSIS or Zefania file is imported on its own")]
+    SecondRoot,
+    #[error("a book, chapter or verse reference isn't one it reads")]
+    Reference,
     #[error(transparent)]
     Verse(InsertError),
 }
@@ -42,10 +56,13 @@ pub fn read(bytes: &[u8]) -> Result<Parsed, ImportError> {
     let source = std::str::from_utf8(bytes).map_err(|_| ImportError::Encoding)?;
     let source = source.replace("\r\n", "\n").replace('\r', "\n");
     let source = source.trim_start_matches('\u{FEFF}').trim_start();
-    if !source.starts_with('\\') {
+    let parsed = if source.starts_with('\\') {
+        usfm::parse(source)?
+    } else if source.starts_with('<') {
+        xml::parse(source)?
+    } else {
         return Err(ImportError::Format);
-    }
-    let parsed = usfm::parse(source)?;
+    };
     if parsed.text.verse_count() == 0 {
         return Err(ImportError::Empty);
     }
