@@ -169,6 +169,31 @@ put("big-ccli.pro", ld(3, "Number") + ccli(number=999999999) + group("G-1", "Ver
 put("long-slide.pro", ld(3, "Long") + group("G-1", "Verse 1", "C-1") + cue("C-1", "MARKER " * 400))
 put("random.pro", bytes((n * 97 + 13) % 256 for n in range(4096)))
 put("oversized.pro", ld(3, "Huge") + ld(1, b"MARKER" * 700000))
+big = cue("C-1", "Lorvan MARKER " * 3000)
+put("amplified.pro", ld(3, "Amplified") + uuid(10, "A-1") + arrangement("A-1", *["G-1"] * 3)
+    + ld(12, ld(1, uuid(1, "G-1") + ld(2, "Verse")) + uuid(2, "C-1") * 1000) + big)
+put("scan.pro", ld(3, "Scan") + b"".join(cue(f"C-{n}", "") for n in range(999)) + cue("C-word", "a")
+    + b"".join(ld(12, ld(1, uuid(1, f"G-{g}") + ld(2, "V")) + b"".join(uuid(2, f"X-{n}") for n in range(1000))) for g in range(200)))
+hidden = ["Shown {\\v MARKER} words", "{\\header MARKER}Shown words", "Shown{\\footnote MARKER} words",
+          "{\\revtbl {MARKER;}{MARKER;}}Shown words", "Shown {\\bin6 MARKER} words",
+          "{\\object{\\objdata 4d41524b4552}}Shown words", "Shown{\\xe MARKER} words", "Shown {\\v MARKER\\v0 words}"]
+put("hidden.pro", ld(3, "Hidden Text") + group("G-1", "Verse 1", *[f"C-{n}" for n in range(len(hidden))])
+    + b"".join(cue(f"C-{n}", body) for n, body in enumerate(hidden)))
+def esc(text):
+    out = ""
+    for c in text:
+        if ord(c) < 128:
+            out += c
+        else:
+            units = c.encode("utf-16-be")
+            out += "".join("\\u%d?" % int.from_bytes(units[i:i + 2], "big", signed=True) for i in range(0, len(units), 2))
+    return out
+cf = [*range(0x600, 0x606), 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x110BD, 0x110CD, *range(0x13430, 0x13440), *range(0x1BCA0, 0x1BCA4), 0xFFFC]
+put("format-chars.pro", ld(3, "Format") + group("G-1", "Verse 1", *[f"C-{c}" for c in cf])
+    + b"".join(cue(f"C-{c}", esc(f"MARKER{chr(c)}line")) for c in cf))
+put("format-title.pro", ccli(title="Bright\U0001BCA2 Harbour MARKER", author="Ann\U00013430") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line"))
+put("selectors.pro", ccli(title="Smuggle MARKER" + "".join(chr(0xE0100 + x) for x in b"hidden words")) + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line"))
+put("one-selector.pro", ld(3, "Heart Song") + group("G-1", "Verse 1", "C-1") + cue("C-1", esc("Love ❤️ and 葛\U000E0100 stay")))
 os.mkdir(os.path.join(d, "folder.pro"))
 os.mkfifo(os.path.join(d, "fifo.pro"))
 PY
@@ -254,6 +279,45 @@ code="$(api "$files/plain.pro" extra '?id=fine&colour=red')"
 code="$(api "$files/plain.pro" query-id '?id=plain-http')"
 [ "$code" = 200 ] && grep -qF '"id":"plain-http"' "$evidence/api-query-id.json" && ok "an id in the query keeps it under that id over HTTP" || fail "an id over HTTP: $code $(head -c 300 "$evidence/api-query-id.json")"
 [ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 5 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
+
+rss_before="$(ps -o rss= -p "$engine_pid" | tr -d ' ')"
+code="$(api "$files/amplified.pro" amplified)"
+rss_after="$(ps -o rss= -p "$engine_pid" | tr -d ' ')"
+grow=$(( (rss_after - rss_before) / 1024 ))
+[ "$code" = 422 ] && [ "$grow" -lt 100 ] && ok "a 42 KB file naming one big slide 1000 times in a group sung 3 times is refused, the engine growing ${grow} MB" || fail "the amplified file: $code, the engine grew ${grow} MB; $(head -c 300 "$evidence/api-amplified.json")"
+start_ns="$(python3 -I -c 'import time; print(time.monotonic_ns())')"
+code="$(api "$files/scan.pro" scan)"
+took=$(( ($(python3 -I -c 'import time; print(time.monotonic_ns())') - start_ns) / 1000000 ))
+[ "$code" = 422 ] && [ "$took" -lt 600 ] && ok "200 groups naming 200,000 missing slides are refused in ${took} ms" || fail "the slide-scan file: $code in ${took} ms"
+expect import-hidden 0 '"title":"Hidden Text"' "slides with hidden RTF text import" song import-pro "$files/hidden.pro"
+python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); t=s["sections"][0]["text"]; sys.exit(0 if "MARKER" not in t and "4d41" not in t and t.count("Shown") == 8 and t.endswith("Shown words") else 1)' "$evidence/import-hidden.out" && ok "hidden text, headers, footnotes, revision tables, binary, objects, index entries and \\v text stay out of the words" || fail "hidden RTF text reached the words: $(head -c 400 "$evidence/import-hidden.out")"
+expect refuse-format-chars 1 "control or invisible character" "slides holding any of 33 more invisible format characters or U+FFFC are refused" song import-pro "$files/format-chars.pro"
+marker_free refuse-format-chars "refusing invisible format characters"
+python3 -I - "$files" "$cli" > "$evidence/format-each.txt" 2>&1 <<'PY'
+import os, subprocess, sys
+d, cli = sys.argv[1], sys.argv[2]
+let = [*range(0x600, 0x606), 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x110BD, 0x110CD, *range(0x13430, 0x13440), *range(0x1BCA0, 0x1BCA4), 0xFFFC]
+through = []
+clean = os.path.join(d, "clean.json")
+open(clean, "w").write('{"id":"f-clean","title":"F","sections":[{"id":"v","text":"a b"}]}')
+if subprocess.run([cli, "song", "add", clean], capture_output=True).returncode != 0:
+    through.append("a clean song was refused too")
+for c in let:
+    path = os.path.join(d, "one-format.json")
+    open(path, "w").write('{"id":"f-%x","title":"F","sections":[{"id":"v","text":"a\\u%04x b"}]}' % (c, c) if c < 0x10000 else
+                          '{"id":"f-%x","title":"F","sections":[{"id":"v","text":"a%s b"}]}' % (c, chr(c)))
+    if subprocess.run([cli, "song", "add", path], capture_output=True).returncode == 0:
+        through.append("%04X" % c)
+print("ok" if not through else "through: " + " ".join(through))
+PY
+[ "$(cat "$evidence/format-each.txt")" = ok ] && ok "each of those characters is refused one by one in a song added as JSON" || fail "invisible characters got into a song: $(cat "$evidence/format-each.txt")"
+expect refuse-format-title 1 "control or invisible character" "a title and author hiding format characters are refused" song import-pro "$files/format-title.pro"
+marker_free refuse-format-title "refusing a title hiding format characters"
+expect refuse-selectors 1 "control or invisible character" "a title smuggling bytes in a run of variation selectors is refused" song import-pro "$files/selectors.pro"
+marker_free refuse-selectors "refusing a run of variation selectors"
+expect one-selector 0 '"title":"Heart Song"' "an emoji and an ideograph with one variation selector each still import" song import-pro "$files/one-selector.pro"
+code="$(api "$files/plain.pro" escape '?%1B%5B2J%1B%5B31mMARKER=1')"
+[ "$code" = 422 ] && ! grep -q -e MARKER -e 'u001b' "$evidence/api-escape.json" && ok "an unknown query field holding escape codes is refused without quoting it" || fail "a hostile query field: $code $(head -c 300 "$evidence/api-escape.json")"
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"

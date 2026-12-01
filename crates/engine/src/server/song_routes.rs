@@ -118,9 +118,11 @@ async fn import_pro(
     query: Result<Query<ProImport>, QueryRejection>,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let query = match query {
-        Ok(Query(query)) => query,
-        Err(rejection) => return problem(ProblemCode::InvalidRequest, &rejection.body_text()),
+    let Ok(Query(query)) = query else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the query takes only id, the id to keep the song under",
+        );
     };
     let body = match body {
         Ok(body) => body,
