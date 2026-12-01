@@ -50,6 +50,10 @@ pub enum ProblemCode {
     BibleStoreFailed,
     MediaBusy,
     NoVideoLive,
+    MessageNotFound,
+    MessageExists,
+    MessageLibraryFull,
+    MessageStoreFailed,
 }
 
 impl ProblemCode {
@@ -69,7 +73,8 @@ impl ProblemCode {
             | Self::PassageNotFound
             | Self::MediaNotFound
             | Self::SlideNotFound
-            | Self::PlaylistNotFound => 404,
+            | Self::PlaylistNotFound
+            | Self::MessageNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -82,7 +87,9 @@ impl ProblemCode {
             | Self::MediaFull
             | Self::BibleExists
             | Self::BibleLibraryFull
-            | Self::NoVideoLive => 409,
+            | Self::NoVideoLive
+            | Self::MessageExists
+            | Self::MessageLibraryFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest | Self::MediaUnreadable | Self::BibleFileRejected => 422,
@@ -92,7 +99,8 @@ impl ProblemCode {
             | Self::SongStoreFailed
             | Self::PlaylistStoreFailed
             | Self::MediaStoreFailed
-            | Self::BibleStoreFailed => 500,
+            | Self::BibleStoreFailed
+            | Self::MessageStoreFailed => 500,
             Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy => 503,
             Self::RendererTimeout => 504,
         }
@@ -154,6 +162,12 @@ impl ProblemCode {
                 "As many files as the engine takes at once are arriving; try again shortly"
             }
             Self::NoVideoLive => "No video is live; cue one first",
+            Self::MessageNotFound => "No message has that id",
+            Self::MessageExists => "A message already has that id; nothing was changed",
+            Self::MessageLibraryFull => {
+                "There are as many messages as there can be; delete one first"
+            }
+            Self::MessageStoreFailed => "The messages couldn't be saved; nothing was changed",
         }
     }
 }

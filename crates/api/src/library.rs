@@ -75,6 +75,7 @@ library_id!(SongId, "a song in the library", "amazing-grace");
 library_id!(PlaylistId, "a playlist", "sunday-0900");
 library_id!(BibleId, "a Bible translation", "kjv");
 library_id!(MediaId, "a video, image or presentation", "welcome-loop");
+library_id!(MessageId, "a message shown over the screens", "child-page");
 
 fn is_library_id(id: &str) -> bool {
     let mut chars = id.chars();

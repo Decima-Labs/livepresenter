@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bibles;
+mod messages;
 mod playlists;
 mod songs;
 mod usage;
@@ -63,6 +64,9 @@ enum Action {
     /// Services' running orders
     #[command(subcommand)]
     Playlist(playlists::PlaylistAction),
+    /// Messages shown over the audience screens, such as a page for a child's parent
+    #[command(subcommand)]
+    Message(messages::MessageAction),
     /// The CCLI usage log: each song shown live, once for each day it was shown
     #[command(subcommand)]
     Usage(usage::UsageAction),
@@ -470,6 +474,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
+        Action::Message(action) => messages::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,

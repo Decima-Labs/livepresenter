@@ -4,6 +4,7 @@ use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
 use crate::library::Cue;
+use crate::messages::{ClearMessage, ShowMessage};
 use crate::theme::ThemeId;
 
 #[derive(
@@ -58,6 +59,8 @@ pub enum LiveCmd {
     Play(Play),
     Pause(Pause),
     Stop(Stop),
+    ShowMessage(ShowMessage),
+    ClearMessage(ClearMessage),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -181,6 +184,20 @@ impl Kind {
                 cli: "live stop",
                 summary: "Stop the video on the audience screens and show its first frame",
             },
+            Self::Live(LiveKind::ShowMessage) => Operation {
+                id: "live_show_message",
+                path: "/v1/live/show-message",
+                scope: Scope::LiveControl,
+                cli: "message show",
+                summary: "Put a stored message, with its blanks filled in, over whatever the audience screens show",
+            },
+            Self::Live(LiveKind::ClearMessage) => Operation {
+                id: "live_clear_message",
+                path: "/v1/live/clear-message",
+                scope: Scope::LiveControl,
+                cli: "message clear",
+                summary: "Take the message off the audience screens, leaving what is live under it",
+            },
         }
     }
 
@@ -198,6 +215,8 @@ impl Kind {
                 LiveKind::Play => LiveCmd::Play(serde_json::from_str(body)?),
                 LiveKind::Pause => LiveCmd::Pause(serde_json::from_str(body)?),
                 LiveKind::Stop => LiveCmd::Stop(serde_json::from_str(body)?),
+                LiveKind::ShowMessage => LiveCmd::ShowMessage(serde_json::from_str(body)?),
+                LiveKind::ClearMessage => LiveCmd::ClearMessage(serde_json::from_str(body)?),
             }),
         })
     }
@@ -211,6 +230,8 @@ impl Kind {
             Self::Live(LiveKind::Play) => generator.subschema_for::<Play>(),
             Self::Live(LiveKind::Pause) => generator.subschema_for::<Pause>(),
             Self::Live(LiveKind::Stop) => generator.subschema_for::<Stop>(),
+            Self::Live(LiveKind::ShowMessage) => generator.subschema_for::<ShowMessage>(),
+            Self::Live(LiveKind::ClearMessage) => generator.subschema_for::<ClearMessage>(),
         }
     }
 }

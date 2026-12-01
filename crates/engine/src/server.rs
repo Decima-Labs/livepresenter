@@ -17,6 +17,7 @@ use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::library::{
     Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, Slide, SlideList,
 };
+use livepresenter_api::messages::{ShowMessage, ShownMessage};
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
@@ -29,6 +30,7 @@ use crate::app::{Rewind, Ticket, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::DeckLink;
 use crate::media::{self, Media};
+use crate::messages::Messages;
 use crate::render::Picture;
 use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
@@ -36,6 +38,7 @@ use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
 mod bible_routes;
+mod message_routes;
 mod playlist_routes;
 mod song_routes;
 
@@ -53,6 +56,7 @@ pub struct Config {
     pub songs: Songs,
     pub bibles: Bibles,
     pub media: Media,
+    pub messages: Messages,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub player: Arc<Player>,
@@ -89,6 +93,7 @@ struct Shared {
     songs: Arc<Songs>,
     bibles: Arc<Bibles>,
     media: Arc<Media>,
+    messages: Arc<Messages>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
@@ -127,6 +132,7 @@ pub fn spawn(
         songs: Arc::new(config.songs),
         bibles: Arc::new(config.bibles),
         media: Arc::new(config.media),
+        messages: Arc::new(config.messages),
         player: config.player,
         live: Arc::default(),
         importing: Arc::default(),
@@ -252,7 +258,7 @@ fn router(shared: Shared) -> Router {
             ),
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
-    router = bible_routes::routes(router);
+    router = message_routes::routes(bible_routes::routes(router));
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -832,6 +838,8 @@ async fn run(
         Command::Live(LiveCmd::Play(_)) => return play(shared, turn).await,
         Command::Live(LiveCmd::Pause(_)) => return pause(&shared).await,
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
+        Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
+        Command::Live(LiveCmd::ClearMessage(_)) => return message(&shared, None).await,
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
         Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
         Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None)),
@@ -866,6 +874,38 @@ async fn run(
 }
 
 type Shown = Result<(Live, Option<Theme>), Box<Response>>;
+
+/// A stored message over whatever is live, with its blanks filled in.
+async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
+    let Some(stored) = shared.messages.find(&show.message) else {
+        return problem(
+            ProblemCode::MessageNotFound,
+            &format!(
+                "no message is called {}; see livepresenter message list",
+                show.message
+            ),
+        );
+    };
+    match stored.text.fill(&show.values) {
+        Ok(text) => {
+            let shown = ShownMessage {
+                message: stored.id,
+                text,
+            };
+            message(shared, Some(shown)).await
+        }
+        Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+    }
+}
+
+async fn message(shared: &Shared, shown: Option<ShownMessage>) -> Response {
+    let ticket = Ticket::default();
+    let event = |reply| UserEvent::Message(shown, ticket.clone(), reply);
+    match ask(&shared.proxy, Some(&ticket), event).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
+    }
+}
 
 /// Words on the screens, with the theme they're shown in.
 fn show_text(shared: &Shared, show: ShowText) -> Shown {

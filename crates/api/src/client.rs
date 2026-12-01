@@ -8,10 +8,12 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::bible::{BibleImport, BibleImported};
+use crate::library::MessageId;
 use crate::library::{
     BibleList, Cue, Label, MediaId, MediaList, MediaSummary, Playlist, PlaylistId, PlaylistList,
     SlideList, SongId, SongList,
 };
+use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistMove};
 use crate::propresenter::ProImport;
 use crate::songs::Song;
@@ -253,6 +255,28 @@ impl Client {
 
     pub fn usage(&self) -> Result<crate::usage::UsageList, ClientError> {
         self.get_json(routes::USAGE)
+    }
+
+    pub fn messages(&self) -> Result<MessageList, ClientError> {
+        self.get_json(routes::MESSAGES)
+    }
+
+    pub fn message_add(&self, message: &Message) -> Result<Message, ClientError> {
+        self.post_json(routes::MESSAGES, message)
+    }
+
+    pub fn message_update(&self, message: &Message) -> Result<Message, ClientError> {
+        let path = routes::MESSAGE.replace("{id}", &message.id.to_string());
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{path}", self.base)))
+                .send_json(message)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn message_delete(&self, id: &MessageId) -> Result<Message, ClientError> {
+        self.delete_json(&routes::MESSAGE.replace("{id}", &id.to_string()))
     }
 
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {

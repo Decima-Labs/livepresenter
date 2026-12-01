@@ -64,6 +64,9 @@
 ^crates/(engine|api|cli)/	propresenter.sh
 ^Cargo\.(toml|lock)$	propresenter.sh
 ^scripts/verify/propresenter\.sh$	propresenter.sh
+^crates/(engine|api|cli|mcp)/	messages.sh
+^Cargo\.(toml|lock)$	messages.sh
+^scripts/verify/messages\.sh$	messages.sh
 ^crates/(engine|api|cli)/	media-pptx.sh
 ^Cargo\.(toml|lock)$	media-pptx.sh
 ^scripts/(verify/(media-pptx\.sh|make_pptx\.py)|lgpl-ffmpeg\.sh)$	media-pptx.sh

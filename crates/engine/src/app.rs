@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use anyhow::Result;
 use livepresenter_api::library::Slide;
+use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::{Live, Playback, State, Theme};
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
@@ -25,6 +26,8 @@ pub enum UserEvent {
     State(oneshot::Sender<State>),
     /// Plays or holds the live video.
     Playback(bool, Rewind, oneshot::Sender<State>),
+    /// Puts a message over what is live, or takes it down.
+    Message(Option<ShownMessage>, Ticket, oneshot::Sender<State>),
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64),
     VideoEnded(u64),
@@ -192,6 +195,12 @@ impl ApplicationHandler<UserEvent> for App {
                     let _ = reply.send(self.state.clone());
                 } else {
                     tracing::warn!("skipped a command its caller had already given up on");
+                }
+            }
+            UserEvent::Message(shown, ticket, reply) => {
+                if ticket.take() {
+                    self.state.message = shown;
+                    let _ = reply.send(self.state.clone());
                 }
             }
             UserEvent::State(reply) => {
