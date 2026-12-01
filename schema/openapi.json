@@ -456,6 +456,42 @@
                 "type": "object"
               },
               {
+                "description": "Moves the live video to a point in it. A playing video plays on from there; otherwise the\nscreens hold that frame. Past its end, the video ends.",
+                "properties": {
+                  "position_ms": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "seek",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "position_ms"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again.",
+                "properties": {
+                  "on": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "set_loop",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "on"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
                 "properties": {
                   "message": {
@@ -1334,6 +1370,15 @@
       "MediaSummary": {
         "additionalProperties": false,
         "properties": {
+          "duration_ms": {
+            "description": "How long a video runs, in milliseconds, when its file said.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "id": {
             "$ref": "#/components/schemas/MediaId"
           },
@@ -1502,6 +1547,10 @@
       "Playback": {
         "additionalProperties": false,
         "properties": {
+          "looping": {
+            "description": "The video starts again from its first frame when it ends, rather than stopping; see\n`POST /v1/live/set-loop`.",
+            "type": "boolean"
+          },
           "playing": {
             "type": "boolean"
           },
@@ -1779,6 +1828,21 @@
         "pattern": "^[a-z0-9][a-z0-9-]{0,23}$",
         "type": "string"
       },
+      "Seek": {
+        "additionalProperties": false,
+        "description": "Moves the live video to a point in it. A playing video plays on from there; otherwise the\nscreens hold that frame. Past its end, the video ends.",
+        "properties": {
+          "position_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position_ms"
+        ],
+        "type": "object"
+      },
       "SetLook": {
         "additionalProperties": false,
         "description": "Changes part of the look; a screen left out keeps what it shows.",
@@ -1814,6 +1878,19 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "SetLoop": {
+        "additionalProperties": false,
+        "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again.",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
         "type": "object"
       },
       "ShowCue": {
@@ -5079,6 +5156,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/seek": {
+      "post": {
+        "operationId": "live_seek",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Seek"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Move the video on the audience screens to a point in it",
+        "x-cli": "live seek",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/set-look": {
       "post": {
         "operationId": "live_set_look",
@@ -5116,6 +5233,46 @@
         },
         "summary": "Choose what the audience, stream and stage screens show; a screen left out keeps what it shows",
         "x-cli": "live look",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/set-loop": {
+      "post": {
+        "operationId": "live_set_loop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLoop"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether videos start again when they end, rather than stopping",
+        "x-cli": "live loop",
         "x-scope": "live:control"
       }
     },

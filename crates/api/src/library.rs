@@ -406,6 +406,9 @@ pub struct MediaSummary {
     pub id: MediaId,
     pub name: Label,
     pub kind: MediaKind,
+    /// How long a video runs, in milliseconds, when its file said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 /// The largest file the media library takes.

@@ -62,6 +62,8 @@ pub enum LiveCmd {
     Play(Play),
     Pause(Pause),
     Stop(Stop),
+    Seek(Seek),
+    SetLoop(SetLoop),
     ShowMessage(ShowMessage),
     ClearMessage(ClearMessage),
     StartTimer(TimerRef),
@@ -113,6 +115,22 @@ pub struct Pause {}
 #[serde(deny_unknown_fields)]
 pub struct Stop {}
 
+/// Moves the live video to a point in it. A playing video plays on from there; otherwise the
+/// screens hold that frame. Past its end, the video ends.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Seek {
+    pub position_ms: u64,
+}
+
+/// Whether videos start again from their first frame when they end, rather than stopping. It
+/// holds for every video until set again.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetLoop {
+    pub on: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Live(LiveKind),
@@ -140,6 +158,21 @@ impl Command {
         self.kind().operation().scope
     }
 }
+
+const SEEK: Operation = Operation {
+    id: "live_seek",
+    path: "/v1/live/seek",
+    scope: Scope::LiveControl,
+    cli: "live seek",
+    summary: "Move the video on the audience screens to a point in it",
+};
+const SET_LOOP: Operation = Operation {
+    id: "live_set_loop",
+    path: "/v1/live/set-loop",
+    scope: Scope::LiveControl,
+    cli: "live loop",
+    summary: "Say whether videos start again when they end, rather than stopping",
+};
 
 impl Kind {
     #[must_use]
@@ -201,6 +234,8 @@ impl Kind {
                 cli: "live stop",
                 summary: "Stop the video on the audience screens and show its first frame",
             },
+            Self::Live(LiveKind::Seek) => SEEK,
+            Self::Live(LiveKind::SetLoop) => SET_LOOP,
             Self::Live(LiveKind::ShowMessage) => Operation {
                 id: "live_show_message",
                 path: "/v1/live/show-message",
@@ -260,6 +295,8 @@ impl Kind {
                 LiveKind::Play => LiveCmd::Play(serde_json::from_str(body)?),
                 LiveKind::Pause => LiveCmd::Pause(serde_json::from_str(body)?),
                 LiveKind::Stop => LiveCmd::Stop(serde_json::from_str(body)?),
+                LiveKind::Seek => LiveCmd::Seek(serde_json::from_str(body)?),
+                LiveKind::SetLoop => LiveCmd::SetLoop(serde_json::from_str(body)?),
                 LiveKind::ShowMessage => LiveCmd::ShowMessage(serde_json::from_str(body)?),
                 LiveKind::ClearMessage => LiveCmd::ClearMessage(serde_json::from_str(body)?),
                 LiveKind::StartTimer => LiveCmd::StartTimer(serde_json::from_str(body)?),
@@ -284,6 +321,8 @@ impl Kind {
             Self::Live(LiveKind::Play) => generator.subschema_for::<Play>(),
             Self::Live(LiveKind::Pause) => generator.subschema_for::<Pause>(),
             Self::Live(LiveKind::Stop) => generator.subschema_for::<Stop>(),
+            Self::Live(LiveKind::Seek) => generator.subschema_for::<Seek>(),
+            Self::Live(LiveKind::SetLoop) => generator.subschema_for::<SetLoop>(),
             Self::Live(LiveKind::ShowMessage) => generator.subschema_for::<ShowMessage>(),
             Self::Live(LiveKind::ClearMessage) => generator.subschema_for::<ClearMessage>(),
             Self::Live(LiveKind::StartTimer | LiveKind::StopTimer | LiveKind::ResetTimer) => {

@@ -59,6 +59,8 @@ struct Item {
     pages: u32,
     width: u32,
     height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -191,9 +193,9 @@ impl Media {
             .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
     }
 
-    /// Starts decoding a video item for the screens at no more than the canvas's size, refusing
-    /// one whose original no longer reads as a video LivePresenter plays.
-    pub fn playback(&self, id: &MediaId) -> Result<Stream, ImportError> {
+    /// Starts decoding a video item for the screens at no more than the canvas's size, `from` a
+    /// point in it, refusing one whose original no longer reads as a video LivePresenter plays.
+    pub fn playback(&self, id: &MediaId, from: Duration) -> Result<Stream, ImportError> {
         let kind = self.lock().items.get(id).map(|item| item.kind);
         if kind != Some(MediaKind::Video) {
             return Err(ImportError::Unreadable(format!(
@@ -221,7 +223,7 @@ impl Media {
             .filter(|&(n, d)| u64::from(d) <= u64::from(n) && u64::from(n) <= 60 * u64::from(d))
             .unwrap_or((30, 1));
         let child = tools
-            .stream(&source, width, height, rate)
+            .stream(&source, width, height, rate, from)
             .map_err(ImportError::Save)?;
         Ok(Stream {
             child,
@@ -328,6 +330,14 @@ impl Media {
                 pages: 1,
                 width,
                 height,
+                duration_ms: (kind == MediaKind::Video)
+                    .then(|| {
+                        probe
+                            .seconds
+                            .and_then(|s| Duration::try_from_secs_f64(s).ok())
+                    })
+                    .flatten()
+                    .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
             },
         )
     }
@@ -380,6 +390,7 @@ impl Media {
                 pages,
                 width,
                 height,
+                duration_ms: None,
             },
         )
     }
@@ -499,6 +510,7 @@ fn summary(item: &Item) -> MediaSummary {
         id: item.id.clone(),
         name: item.name.clone(),
         kind: item.kind,
+        duration_ms: item.duration_ms,
     }
 }
 
