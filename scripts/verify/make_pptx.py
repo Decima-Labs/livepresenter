@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the presentations media-pptx.sh imports: a good three-slide deck, and hostile ones that
-must be refused. Usage: make_pptx.py <kind> <out.pptx>."""
+"""Writes the presentations media-pptx.sh imports: a good five-slide deck, slow ones, and hostile
+ones that must be refused. Usage: make_pptx.py <kind> <out.pptx>."""
 
 import struct
 import sys
@@ -133,7 +133,32 @@ def good():
     }
 
 
-def write(parts, out):
+def placeholders(count, kind, index):
+    return "".join(
+        f'<p:sp><p:nvSpPr><p:cNvPr id="7" name="p"/><p:cNvSpPr/><p:nvPr><p:ph type="{kind}" idx="{index(i)}"/></p:nvPr></p:nvSpPr>'
+        f"<p:spPr>{xfrm(10, 10, 10, 10)}</p:spPr></p:sp>"
+        for i in range(count)
+    )
+
+
+def slides(parts, bodies, links):
+    """Swaps the deck's slides for these, each with the same links."""
+    ids = "".join(f'<p:sldId id="{256 + i}" r:id="s{i}"/>' for i in range(len(bodies)))
+    parts["ppt/presentation.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
+        f'<p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>'
+    )
+    parts["ppt/_rels/presentation.xml.rels"] = rels(
+        *((f"s{i}", "slide", f"slides/many{i}.xml", "") for i in range(len(bodies)))
+    )
+    for i, body in enumerate(bodies):
+        parts[f"ppt/slides/many{i}.xml"] = body
+        parts[f"ppt/slides/_rels/many{i}.xml.rels"] = links
+
+
+def write(parts, out, padding=None):
+    if padding is not None:
+        return padded(parts, out, padding)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as deck:
         for name, data in parts.items():
             deck.writestr(name, data)
@@ -160,6 +185,19 @@ def overlapping(parts, out):
         blob += local(name, raw, data) + data
         central += header(b"PK\x01\x02", name, raw, data, at)
     end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, len(names), len(names), len(central), len(blob), 0)
+    with open(out, "wb") as file:
+        file.write(bytes(blob) + bytes(central) + end)
+
+
+def padded(parts, out, padding):
+    """A deck whose `padding` part has junk after the end of its deflated bytes."""
+    blob, central = bytearray(), bytearray()
+    for name, value in parts.items():
+        raw = value.encode() if isinstance(value, str) else value
+        data = zlib.compress(raw, 9)[2:-4] + (b"\0" * (1 << 20) if name == padding else b"")
+        central += header(b"PK\x01\x02", name, raw, data, len(blob))
+        blob += local(name, raw, data) + data
+    end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, len(parts), len(parts), len(central), len(blob), 0)
     with open(out, "wb") as file:
         file.write(bytes(blob) + bytes(central) + end)
 
@@ -233,6 +271,33 @@ def main():
         for _ in range(9):
             inner = group(inner)
         parts["ppt/slides/slide5.xml"] = slide(inner)
+        write(parts, out)
+    elif kind == "fills":
+        parts["ppt/slides/slide2.xml"] = slide(box(0, 0, 1920, 1080, "00FF00") * 100)
+        write(parts, out)
+    elif kind == "crowded":
+        parts["ppt/slides/slide2.xml"] = slide(box(0, 0, 1, 1, "00FF00") * 10_001)
+        write(parts, out)
+    elif kind == "attributes":
+        many = " ".join(f'a{i}="0"' for i in range(300))
+        parts["ppt/slides/slide2.xml"] = parts["ppt/slides/slide2.xml"].replace("<p:nvGrpSpPr/>", f"<p:nvGrpSpPr {many}/>")
+        write(parts, out)
+    elif kind == "padded":
+        write(parts, out, padding="ppt/slides/slide2.xml")
+    elif kind == "placeholders":
+        # Each of the slide's placeholders matches the last of the layout's many shapes.
+        layout = parts["ppt/slideLayouts/slideLayout1.xml"]
+        parts["ppt/slideLayouts/slideLayout1.xml"] = layout.replace(
+            "<p:grpSpPr/>", "<p:grpSpPr/>" + placeholders(5_000, "pic", lambda i: 10_000 + i)
+        )
+        parts["ppt/slides/slide3.xml"] = slide(
+            placeholders(2_000, "title", lambda i: 99_999).replace(f"<p:spPr>{xfrm(10, 10, 10, 10)}</p:spPr>", "<p:spPr/>")
+        )
+        write(parts, out)
+    elif kind == "pictures":
+        # 480 pictures, slow enough to still be drawing when the caller hangs up or the engine stops.
+        body = slide("".join(picture(100 * i, 100, 90, 90) for i in range(10)))
+        slides(parts, [body] * 48, rels(("rImg", "image", "../media/image1.png", "")))
         write(parts, out)
     elif kind == "not-a-deck":
         parts["_rels/.rels"] = rels(("r1", "officeDocument", "word/document.xml", ""))
