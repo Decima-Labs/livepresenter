@@ -132,7 +132,7 @@ async fn import_pro(
                 &format!("a ProPresenter file is at most {PRO_FILE_MAX_BYTES} bytes"),
             );
         }
-        Err(rejection) => return problem(ProblemCode::InvalidRequest, &rejection.body_text()),
+        Err(_) => return problem(ProblemCode::InvalidRequest, "the file didn't arrive whole"),
     };
     let song = match tokio::task::spawn_blocking(move || propresenter::parse(&body, query.id)).await
     {

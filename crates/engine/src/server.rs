@@ -26,7 +26,7 @@ use livepresenter_api::{Live, LiveCmd, ShowCue, ShowText};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
-use crate::app::{Ticket, UserEvent};
+use crate::app::{Rewind, Ticket, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::DeckLink;
 use crate::media::{self, Media};
@@ -735,17 +735,63 @@ fn object_body<T: serde::de::DeserializeOwned>(
             "the body must be a JSON object",
         )));
     }
-    serde_json::from_str(body.get())
-        .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
+    serde_json::from_str(body.get()).map_err(|error| Box::new(json_refused(&error)))
 }
 
+/// The one way a body the engine can't read is refused. axum's own text quotes the body, so
+/// none of it is passed on.
 fn rejected(rejection: &JsonRejection) -> Response {
-    let code = match rejection.status() {
-        StatusCode::UNSUPPORTED_MEDIA_TYPE => ProblemCode::UnsupportedMediaType,
-        StatusCode::PAYLOAD_TOO_LARGE => ProblemCode::BodyTooLarge,
-        _ => ProblemCode::InvalidRequest,
+    match rejection.status() {
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => problem(
+            ProblemCode::UnsupportedMediaType,
+            "send the body as JSON, with Content-Type: application/json",
+        ),
+        StatusCode::PAYLOAD_TOO_LARGE => problem(
+            ProblemCode::BodyTooLarge,
+            "the body is larger than this route takes",
+        ),
+        _ => problem(ProblemCode::InvalidRequest, "the body isn't valid JSON"),
+    }
+}
+
+/// The one way JSON that doesn't fit a request is refused: serde's message with the parts that
+/// quote the body cut out, so a refusal never carries control, bidi or invisible characters, or
+/// anything else the caller sent.
+fn json_refused(error: &serde_json::Error) -> Response {
+    const QUOTING: [&str; 5] = [
+        "unknown field",
+        "unknown variant",
+        "invalid type",
+        "invalid value",
+        "invalid length",
+    ];
+    let full = error.to_string();
+    let at = format!(" at line {} column {}", error.line(), error.column());
+    let message = full.strip_suffix(&at).unwrap_or(&full);
+    let quoting = QUOTING.iter().find(|start| message.starts_with(*start));
+    let detail = match quoting {
+        Some(start)
+            if message.ends_with("there are no fields")
+                || message.ends_with("there are no variants") =>
+        {
+            (*start).to_owned()
+        }
+        Some(start) => message
+            .rfind(", expected ")
+            .and_then(|tail| message.get(tail..))
+            .map_or_else(|| (*start).to_owned(), |tail| format!("{start}{tail}")),
+        None => message.to_owned(),
     };
-    problem(code, &rejection.body_text())
+    let safe = detail.chars().count() <= 300
+        && !detail
+            .chars()
+            .any(|c| c.is_control() || livepresenter_api::hides_or_reorders(c));
+    let detail = match (safe, quoting) {
+        (true, _) => detail.as_str(),
+        (false, Some(start)) => start,
+        (false, None) => "the body doesn't fit this request",
+    };
+    problem(ProblemCode::InvalidRequest, &format!("{detail}{at}"))
 }
 
 async fn health() -> Json<Health> {
@@ -779,7 +825,7 @@ async fn operation(
     match body.map_err(|rejection| rejected(&rejection)) {
         Ok(Json(body)) => match kind.parse(body.get()) {
             Ok(command) => run(shared, caller, command).await,
-            Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+            Err(error) => json_refused(&error),
         },
         Err(response) => response,
     }
@@ -788,11 +834,14 @@ async fn operation(
 async fn command(
     shared: axum::extract::State<Shared>,
     caller: Extension<Caller>,
-    body: Result<Json<Command>, JsonRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    match body {
-        Ok(Json(command)) => run(shared, caller, command).await,
-        Err(rejection) => rejected(&rejection),
+    match body.map_err(|rejection| rejected(&rejection)) {
+        Ok(Json(body)) => match serde_json::from_str::<Command>(body.get()) {
+            Ok(command) => run(shared, caller, command).await,
+            Err(error) => json_refused(&error),
+        },
+        Err(response) => response,
     }
 }
 
@@ -817,9 +866,9 @@ async fn run(
         token = caller.id,
         "command received"
     );
-    let _turn = shared.live.lock().await;
+    let turn = Arc::clone(&shared.live).lock_owned().await;
     let shown = match command {
-        Command::Live(LiveCmd::Play(_)) => return play(&shared).await,
+        Command::Live(LiveCmd::Play(_)) => return play(shared, turn).await,
         Command::Live(LiveCmd::Pause(_)) => return pause(&shared).await,
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
@@ -943,25 +992,34 @@ async fn live_video(shared: &Shared) -> Result<(Live, MediaId), Response> {
     }
 }
 
-async fn play(shared: &Shared) -> Response {
-    let media = match live_video(shared).await {
-        Ok((_, media)) => media,
-        Err(response) => return response,
-    };
-    let player = Arc::clone(&shared.player);
-    let library = Arc::clone(&shared.media);
-    let started =
-        tokio::task::spawn_blocking(move || player.play(&media, || library.playback(&media)))
-            .await
-            .unwrap_or_else(|error| {
-                Err(media::ImportError::Save(anyhow::anyhow!(
-                    "starting a video stopped: {error}"
-                )))
-            });
-    if let Err(error) = started {
-        return import_refused(error);
-    }
-    playback(shared, true, None).await
+/// Starts the live video. It runs to the end in its own task, so a caller that hangs up while a
+/// slow video starts can't leave the status saying it isn't playing.
+async fn play(shared: Shared, turn: tokio::sync::OwnedMutexGuard<()>) -> Response {
+    let task = tokio::spawn(async move {
+        let _turn = turn;
+        let media = match live_video(&shared).await {
+            Ok((_, media)) => media,
+            Err(response) => return response,
+        };
+        let player = Arc::clone(&shared.player);
+        let library = Arc::clone(&shared.media);
+        let started =
+            tokio::task::spawn_blocking(move || player.play(&media, || library.playback(&media)))
+                .await
+                .unwrap_or_else(|error| {
+                    Err(media::ImportError::Save(anyhow::anyhow!(
+                        "starting a video stopped: {error}"
+                    )))
+                });
+        if let Err(error) = started {
+            return import_refused(error);
+        }
+        playback(&shared, true, Rewind::Hold).await
+    });
+    task.await.unwrap_or_else(|error| {
+        tracing::error!(%error, "starting a video stopped");
+        problem(ProblemCode::MediaStoreFailed, "see the engine log")
+    })
 }
 
 async fn pause(shared: &Shared) -> Response {
@@ -969,7 +1027,7 @@ async fn pause(shared: &Shared) -> Response {
         return response;
     }
     shared.player.pause();
-    playback(shared, false, None).await
+    playback(shared, false, Rewind::Hold).await
 }
 
 async fn stop(shared: &Shared) -> Response {
@@ -978,13 +1036,11 @@ async fn stop(shared: &Shared) -> Response {
         Err(response) => return response,
     };
     shared.player.stop();
-    match picture(shared, &live).await {
-        Ok(first) => playback(shared, false, first).await,
-        Err(response) => *response,
-    }
+    let first = picture(shared, &live).await.unwrap_or(None);
+    playback(shared, false, Rewind::ToStart(first)).await
 }
 
-async fn playback(shared: &Shared, playing: bool, rewind: Option<Picture>) -> Response {
+async fn playback(shared: &Shared, playing: bool, rewind: Rewind) -> Response {
     let event = |reply| UserEvent::Playback(playing, rewind, reply);
     match ask(&shared.proxy, None, event).await {
         Ok(state) => Json::<State>(state).into_response(),

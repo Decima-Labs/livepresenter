@@ -193,6 +193,11 @@ impl Media {
         }
         let tools = self.tools()?;
         let source = self.folder(id).join(SOURCE);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            return Err(ImportError::Unreadable(format!(
+                "{id}'s original isn't the file LivePresenter kept; import it again"
+            )));
+        }
         let probe = tools
             .probe(&source)
             .map_err(|error| ImportError::Unreadable(format!("{error:#}")))?;

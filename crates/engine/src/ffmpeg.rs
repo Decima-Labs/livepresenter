@@ -190,11 +190,13 @@ impl Tools {
             .arg("-i")
             .arg(file_url(file)?)
             .args(["-map", "0:v:0", "-vf"])
+            // Frames that come faster than the rate are dropped, but none are made up: filling a
+            // jump in a file's timestamps with copies lets a small file queue gigabytes of frames.
             .arg(format!(
-                "fps={}/{},scale={width}:{height}:flags=bilinear,format=rgba",
-                rate.0, rate.1
+                "select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',scale={width}:{height}:flags=bilinear,format=rgba",
+                0.9 * f64::from(rate.1) / f64::from(rate.0)
             ))
-            .args(["-f", "rawvideo", "pipe:1"])
+            .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
             .stderr(Stdio::null());
         command.spawn().context("starting FFmpeg")
     }

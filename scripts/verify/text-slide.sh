@@ -159,6 +159,42 @@ for path, item in json.load(open(sys.argv[1]))["paths"].items():
         print(f"{method.upper()}\t{path}")' "$evidence/openapi.json")
 if [ -z "$unserved" ]; then ok "every path in the document has a route"; else fail "documented but not served:$unserved"; fi
 
+echoed="$(python3 -I - "$evidence/openapi.json" "$base" "$token" "$evidence/echo" <<'PY'
+import json, re, sys, urllib.error, urllib.request
+schema, base, token, out = sys.argv[1:]
+open_url = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+hostile = "QUOTEME\u001b[31m\u202e"
+bodies = {
+    "unknown-field": json.dumps({hostile: 1}),
+    "bad-values": json.dumps({k: hostile for k in ["area", "type", "kind", "id", "name", "text", "seconds", "cue", "items", "scopes", "theme", "sections"]}),
+    "not-json": hostile,
+}
+echoed, tried = [], 0
+for path, item in json.load(open(schema))["paths"].items():
+    for method in item:
+        if method not in ("post", "put", "patch"):
+            continue
+        url = base + re.sub(r"\{[^}]+\}", "x", path) + "?QUOTEME%1B%E2%80%AE=1"
+        for name, body in bodies.items():
+            tried += 1
+            request = urllib.request.Request(url, data=body.encode(), method=method.upper(), headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+            try:
+                answer = open_url(request, timeout=5).read()
+            except urllib.error.HTTPError as error:
+                answer = error.read()
+            except OSError as error:
+                answer = str(error).encode()
+            if b"QUOTEME" in answer:
+                echoed.append(f"{method.upper()} {path} {name}: {answer[:160]!r}")
+open(out, "w").write("\n".join(echoed))
+print(f"{len(echoed)} of {tried}")
+PY
+)"
+case "$echoed" in
+  "0 of "*) ok "no refusal on any body or query route quotes what was sent ($echoed echoed)" ;;
+  *) fail "refusals quote what was sent ($echoed): $(head -c 600 "$evidence/echo")" ;;
+esac
+
 curl -s -D "$evidence/problem-headers.txt" -o "$evidence/problem.json" --max-time 5 "$base/v1/live"
 if grep -qi '^content-type: application/problem+json' "$evidence/problem-headers.txt" && python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p["code"]=="unauthorized" and p["status"]==401 and p["type"].endswith(":unauthorized") else 1)' "$evidence/problem.json"; then
   ok "a refusal is an RFC 9457 problem with a stable code"
@@ -186,6 +222,8 @@ expect 422 "command without its area" -H "Authorization: Bearer $token" -H 'Cont
 expect 404 "unknown path" -H "Authorization: Bearer $token" "$base/v1/format-disk"
 expect 422 "unknown field on clear" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"area":"live","type":"clear","wipe":true}' "$base/v1/commands"
 expect 422 "right-to-left override in slide text" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"area":"live","type":"show_text","text":"evil\u202edrow"}' "$base/v1/commands"
+expect 422 "a braille blank posing as an empty slide" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"area":"live","type":"show_text","text":"\u2800"}' "$base/v1/commands"
+expect 422 "a noncharacter in slide text" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"area":"live","type":"show_text","text":"a\uffffb"}' "$base/v1/commands"
 python3 -I -c 'import json; print(json.dumps({"area": "live", "type": "show_text", "text": "x" * 100000}))' > "$evidence/oversize.json"
 expect 413 "100 kB body" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$evidence/oversize.json" "$base/v1/commands"
 rm -f "$evidence/oversize.json"

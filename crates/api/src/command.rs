@@ -204,6 +204,9 @@ impl Kind {
     /// Parses a request body; from text, not a `serde_json::Value`, so a repeated key is refused
     /// rather than the last one silently winning.
     pub fn parse(self, body: &str) -> Result<Command, serde_json::Error> {
+        if !body.trim_start().starts_with('{') {
+            return Err(serde::de::Error::custom("the body must be a JSON object"));
+        }
         Ok(match self {
             Self::Live(kind) => Command::Live(match kind {
                 LiveKind::ShowText => LiveCmd::ShowText(serde_json::from_str(body)?),

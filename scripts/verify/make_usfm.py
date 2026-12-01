@@ -54,7 +54,7 @@ EDGES = (
     "\\v 6b and second half.\r"
     f"\\s A heading {MARKER} \\v\t7 After a heading and a tab.\r"
     f"\\esb \\p A study sidebar {MARKER}.\\esbe\r"
-    "\\v 8 After a sidebar\u2800\U000E0041\uFE0F\u061C.\r"
+    "\\v 8 After a sidebar\u2800\U000E0041\u061C\uFFFF.\r"
 )
 
 EDGES_WANT = {
