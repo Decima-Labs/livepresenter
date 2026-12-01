@@ -1,8 +1,9 @@
 //! Presentations in .pptx files, turned into one picture per slide without trusting the file. The
 //! zip is read by `crate::zip`, which refuses zip bombs and names outside the file; here links
-//! that climb out of the file or point at anything outside it are refused, and XML is parsed with
-//! no DTD and a node limit. Slides are drawn on the CPU from their own shapes: fills, words, groups and pictures, with
-//! pictures decoded one at a time by the LGPL FFmpeg as stills only.
+//! that climb out of the file or point at anything outside it are refused, and XML is parsed by
+//! `crate::xml`, with no DTD, no external entity and a node limit. Slides are drawn on the CPU
+//! from their own shapes: fills, words, groups and pictures, with pictures decoded one at a time
+//! by the LGPL FFmpeg as stills only.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use glyphon::cosmic_text::Align;
 use glyphon::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use livepresenter_api::library::MEDIA_PAGES_MAX;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
-use roxmltree::{Document, Node, ParsingOptions};
+use roxmltree::{Document, Node};
 
 use crate::ffmpeg::{IMAGE_CODECS, Tools};
 use crate::render::SANS;
@@ -687,14 +688,8 @@ fn parse(text: &str) -> Result<Document<'_>> {
         depth <= XML_DEPTH_MAX,
         "a part of it nests elements more than {XML_DEPTH_MAX} deep"
     );
-    Document::parse_with_options(
-        text,
-        ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: XML_NODES_MAX,
-        },
-    )
-    .map_err(|_| anyhow!("a part of it isn't XML LivePresenter reads"))
+    crate::xml::parse(text, XML_NODES_MAX)
+        .map_err(|_| anyhow!("a part of it isn't XML LivePresenter reads"))
 }
 
 /// Upper bounds, found without parsing, on the attributes of any one tag (its `=` signs outside

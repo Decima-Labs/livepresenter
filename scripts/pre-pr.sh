@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/pre-pr.sh [--all]: proves the committed change on this branch (lints, a build of what changed, its loops), then lets git push it; --all checks every file, as scripts/main-run.sh does"
+usage="usage: scripts/pre-pr.sh [--all]: proves the committed change on this branch (lints, a build of what changed, its loops), then pushes it and marks that commit passed on GitHub, the status main requires; --all checks every file, as scripts/main-run.sh does"
 all=false
 case "$*" in
   "") ;;
@@ -107,8 +107,8 @@ while IFS=$'\t' read -r pattern loop; do
   if touches "$pattern" && [[ ! " ${loops[*]-} " == *" $loop "* ]]; then loops+=("$loop"); fi
 done < scripts/verify/map.tsv
 binaries=()
-[[ " ${loops[*]-} " == *" text-slide.sh "* || " ${loops[*]-} " == *" scopes.sh "* || " ${loops[*]-} " == *" decklink.sh "* || " ${loops[*]-} " == *" mcp.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" media.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
-[[ " ${loops[*]-} " == *" app-window.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* ]] && binaries+=(-p livepresenter-app)
+[[ " ${loops[*]-} " == *" text-slide.sh "* || " ${loops[*]-} " == *" scopes.sh "* || " ${loops[*]-} " == *" decklink.sh "* || " ${loops[*]-} " == *" mcp.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" app-screens.sh "* || " ${loops[*]-} " == *" app-macros.sh "* || " ${loops[*]-} " == *" app-import.sh "* || " ${loops[*]-} " == *" media.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
+[[ " ${loops[*]-} " == *" app-window.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" app-screens.sh "* || " ${loops[*]-} " == *" app-macros.sh "* || " ${loops[*]-} " == *" app-import.sh "* ]] && binaries+=(-p livepresenter-app)
 if [ "${#binaries[@]}" -gt 0 ]; then
   step "build the loops' binaries" cargo build --locked "${binaries[@]}"
 fi
@@ -118,3 +118,10 @@ done
 
 git rev-parse HEAD > "$(git rev-parse --git-path pre-pr-passed)"
 echo "pre-pr: passed for $(git rev-parse --short HEAD): ${timings[*]/%/;}" >&2
+"$all" && exit 0
+branch="$(git symbolic-ref -q --short HEAD)" || { echo "pre-pr: check out a branch so the pass can be pushed and marked" >&2; exit 1; }
+git push -q -u origin "HEAD:refs/heads/$branch"
+repo="$(git remote get-url origin | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')"
+gh api "repos/$repo/statuses/$(git rev-parse HEAD)" --silent -f state=success -f context=pre-pr \
+  -f description="scripts/pre-pr.sh passed on this commit"
+echo "pre-pr: pushed $branch and marked $(git rev-parse --short HEAD) passed, the status the pre-pr ruleset needs before main takes it" >&2

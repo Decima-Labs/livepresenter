@@ -1,6 +1,6 @@
 "use strict";
 
-const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
+const invoke = (command, args, options) => window.__TAURI_INTERNALS__.invoke(command, args, options);
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
@@ -23,6 +23,9 @@ const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuterono
   + "1Thess:1_Thessalonians 2Thess:2_Thessalonians 1Tim:1_Timothy 2Tim:2_Timothy Titus Phlm:Philemon Heb:Hebrews Jas:James "
   + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
   .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
+
+const ALL_LAYERS = { slide: true, media: true, message: true };
+const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage: "slides" }, frozen: false };
 
 const app = {
   link: "looking",
@@ -54,13 +57,19 @@ const app = {
   frame: null,
   stageFor: "",
   stage: null,
+  wordsFor: "",
+  words: null,
   video: null,
+  screens: PLAIN_SCREENS,
   // The message over the screens and the started timers, as the last state read them.
   message: null,
   timers: [],
   // The Page a parent and Timers sheets' lists: null until they load, then { list } or { fault }.
   messages: null,
   timerList: null,
+  macroList: null,
+  // The file the operator picked to import: { name, size, kind, bytes, preview, fault, busy }.
+  importing: null,
   msgPick: null,
   msgValues: {},
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
@@ -122,7 +131,11 @@ function describeLive(live) {
 
 // The frame changes with what's live and with the message over it.
 function liveKey() {
-  return JSON.stringify([app.live, app.message?.text ?? null]);
+  return JSON.stringify([app.live, app.message?.text ?? null, app.screens]);
+}
+
+function wordsCleared() {
+  return !app.screens.look.audience.slide;
 }
 
 // A playing video changes the frame every poll, so its picture is fetched again each time.
@@ -381,8 +394,9 @@ function renderThemes() {
 function renderLive() {
   const shown = describeLive(app.live);
   const known = app.live !== null;
-  $("#onair").textContent = !known ? "UNKNOWN" : shown ? "LIVE" : "CLEAR";
-  $("#onair").className = `onair${shown ? "" : " off"}`;
+  const frozen = known && app.screens.frozen;
+  $("#onair").textContent = !known ? "UNKNOWN" : frozen ? "FROZEN" : shown ? "LIVE" : "CLEAR";
+  $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
   $("#program").className = `program${shown ? "" : " clear"}`;
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   if (!unchanged("program", liveKey(), frame)) {
@@ -391,16 +405,37 @@ function renderLive() {
     $("#program").replaceChildren(picture);
   }
   const theme = shown && themeById(shown.theme);
-  $("#whatson").replaceChildren(...(shown
-    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : ""]
+  $("#whatson").replaceChildren(...(frozen
+    ? [el("b", {}, "Frozen."), " Screens hold the last picture. Turn Freeze off to send changes."]
+    : shown
+    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   renderButtons();
   renderShelf();
   renderMessage();
   renderTimers();
+  renderMacros();
   renderPageFill();
   renderStage();
+  renderWordsMini();
+}
+
+function renderScreenControls() {
+  const ready = app.link === "up" && !app.sending && app.live !== null;
+  $("#clearWords").textContent = wordsCleared() ? "Words back" : "Clear words";
+  $("#clearWords").disabled = !ready;
+  $("#freezeTog").setAttribute("aria-pressed", String(app.screens.frozen));
+  $("#freezeTog").disabled = !ready;
+  $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
+  $("#allTog").disabled = !ready;
+}
+
+function toggleWords() {
+  if ($("#clearWords").disabled) return;
+  const slide = wordsCleared();
+  const { audience, stream } = app.screens.look;
+  send({ area: "live", type: "set_look", audience: { ...audience, slide }, stream: { ...stream, slide } });
 }
 
 function renderMessage() {
@@ -409,6 +444,9 @@ function renderMessage() {
   $("#msgClear").disabled = app.link !== "up" || app.sending;
   $("#pageBtn").disabled = app.link !== "up";
   $("#timersBtn").disabled = app.link !== "up";
+  $("#macrosBtn").disabled = app.link !== "up";
+  $("#importBtn").disabled = app.link !== "up";
+  renderImport();
 }
 
 function emptyInto(prefix, empty) {
@@ -472,6 +510,156 @@ async function openTimers() {
     app.timerList = { fault };
   }
   renderTimers();
+}
+
+// A macro step in a few words, from its command type, like "start timer".
+function stepWords(command) {
+  const words = String(command?.type ?? "step").replaceAll("_", " ");
+  const what = command?.timer ?? command?.message ?? command?.text;
+  return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
+}
+
+// Freeze and All screens are pinned at the top: they are the switches in the live column.
+const PINNED_MACROS = [
+  { id: "freeze", name: "Freeze", what: "Screens hold what they show", on: () => app.screens.frozen, tog: "#freezeTog" },
+  { id: "all-screens", name: "All screens", what: "Slides go to Stage as well", on: () => app.screens.look.stage === "audience", tog: "#allTog" },
+];
+
+function renderMacros() {
+  if (!$("#sheetMacros").open) return;
+  const list = app.macroList;
+  const macros = list?.list ?? [];
+  emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
+    : !macros.length ? ["No macros of your own yet", "Add one with livepresenter macro add, its commands as JSON on standard input."] : null);
+  const busy = app.link !== "up" || app.sending || app.live === null;
+  const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy]);
+  if (app.drawn.macros === key) return;
+  app.drawn.macros = key;
+  const line = (id, name, what, run, note) => {
+    const button = el("button", { className: "btn sm", type: "button", disabled: busy }, "Run");
+    button.addEventListener("click", run);
+    const row = el("div", {},
+      el("div", { className: "grow" }, el("div", { className: "k" }, name, ...(note ? [el("span", { className: "small" }, ` · ${note}`)] : [])), el("div", { className: "v" }, what)),
+      button);
+    row.dataset.macro = id;
+    return row;
+  };
+  $("#macroList").replaceChildren(
+    ...PINNED_MACROS.map((m) => line(m.id, m.name, m.what, () => { $(m.tog).click(); $("#sheetMacros").close(); }, m.on() ? "pinned · on" : "pinned")),
+    ...macros.map((m) => line(m.id, m.name, m.commands.map(stepWords).join(", "), () => runMacro(m.id))));
+}
+
+async function runMacro(id) {
+  const fault = await send({ area: "live", type: "run_macro", macro: id });
+  sheetError($("#macroErr"), fault);
+  if (!fault) $("#sheetMacros").close();
+}
+
+async function openMacros() {
+  if (app.link !== "up") return;
+  app.macroList = null;
+  app.drawn.macros = "";
+  sheetError($("#macroErr"), null);
+  $("#sheetMacros").showModal();
+  renderMacros();
+  try {
+    app.macroList = { list: (await invoke("macros")).macros };
+  } catch (fault) {
+    app.macroList = { fault };
+  }
+  renderMacros();
+}
+
+const IMPORT_KINDS = { usr: "songselect", txt: "songselect", pro: "propresenter", pptx: "pptx" };
+
+// "verse-1" reads as "Verse 1".
+function sectionLabel(id) {
+  const words = id.replaceAll("-", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function megabytes(size) {
+  return size < 1e6 ? `${Math.max(1, Math.round(size / 1e3))} KB` : `${(size / 1e6).toFixed(1)} MB`;
+}
+
+// A media id from the file's name that no media item has yet, like "advent-week-2".
+function mediaIdFor(stem) {
+  const base = stem.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56) || "presentation";
+  const taken = new Set((app.library.media?.list ?? []).map((item) => item.id));
+  let id = base;
+  for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
+  return id;
+}
+
+async function importPicked(file) {
+  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
+  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  app.importing = { name: file.name, size: file.size, kind, bytes: new Uint8Array(await file.arrayBuffer()), preview: null, fault: null, busy: false };
+  if (kind === "pptx") {
+    sheetError($("#pptxErr"), null);
+    $("#sheetPptx").showModal();
+    renderImport();
+    return;
+  }
+  sheetError($("#songErr"), null);
+  $("#sheetSong").showModal();
+  renderImport();
+  const picked = app.importing;
+  try {
+    picked.preview = await invoke("song_file", picked.bytes, { headers: { "x-format": kind } });
+  } catch (fault) {
+    picked.fault = fault;
+  }
+  renderImport();
+}
+
+function renderImport() {
+  const imp = app.importing;
+  if (!imp) return;
+  const ready = app.link === "up" && !imp.busy;
+  if ($("#sheetPptx").open) {
+    $("#pptxFileName").textContent = imp.name;
+    $("#pptxFileSize").textContent = `PowerPoint presentation · ${megabytes(imp.size)}`;
+    $("#pptxImport").disabled = !ready;
+    $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
+  }
+  if (!$("#sheetSong").open) return;
+  const pro = imp.kind === "propresenter";
+  const song = imp.preview?.song;
+  $("#songH").textContent = pro ? "Import a ProPresenter file" : "Import a SongSelect file";
+  $("#songFileName").textContent = imp.name;
+  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
+  emptyInto("song", imp.fault ? ["Can't import it", faultText(imp.fault)] : !song ? ["Reading the file", ""] : null);
+  const fact = (k, ...v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, ...v));
+  const order = song ? (song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id)) : [];
+  $("#songFacts").replaceChildren(...(song ? [
+    fact("Title", song.title),
+    fact("Groups found", el("span", { className: "groups" }, ...order.map((id) => el("span", {}, sectionLabel(id))))),
+    fact("Slides", `${imp.preview.slides} slide${imp.preview.slides === 1 ? "" : "s"}`),
+    fact("Already in library?", imp.preview.exists ? "Yes. Importing replaces the stored words." : "No. It comes in as a new song."),
+  ] : []));
+  $("#songImport").disabled = !ready || !song;
+  $("#songImport").textContent = imp.busy ? "Importing…" : imp.preview?.exists ? "Replace song" : "Import song";
+}
+
+// Imports the picked file, then shows what it became in the library.
+async function importNow(command, headers, sheet, err, shelf, cueFor) {
+  const imp = app.importing;
+  imp.busy = true;
+  sheetError($(err), null);
+  renderImport();
+  try {
+    const stored = await invoke(command, imp.bytes, { headers });
+    $(sheet).close();
+    app.shelf = shelf;
+    await loadLibrary();
+    pickCue(cueFor(stored));
+  } catch (fault) {
+    sheetError($(err), fault);
+  } finally {
+    imp.busy = false;
+    renderImport();
+  }
 }
 
 function pickedMessage() {
@@ -557,6 +745,7 @@ function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
   $("#clearAll").disabled = !up || app.sending || !describeLive(app.live);
+  renderScreenControls();
   const cue = liveCue();
   const count = app.liveSlides?.length;
   const last = count !== undefined && cue && cue.index >= count - 1;
@@ -675,6 +864,28 @@ async function loadStage(key) {
   renderStage();
 }
 
+async function loadWords(key) {
+  let url;
+  try {
+    url = await pngUrl("stream_frame");
+  } catch {
+    if (app.wordsFor === key) app.wordsFor = "";
+    return;
+  }
+  if (app.wordsFor !== key) return;
+  app.words = url;
+  renderWordsMini();
+}
+
+function renderWordsMini() {
+  const url = app.link === "up" ? app.words : null;
+  if (unchanged("words", url)) return;
+  const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
+  if (url) picture.append(el("img", { className: "frame", src: url, alt: "" }));
+  $("#miniWords").replaceChildren(picture);
+  $("#miniWords").dataset.state = url ? "shown" : "none";
+}
+
 function renderStage() {
   const url = app.link === "up" ? app.stage : null;
   if (unchanged("stage", url)) return;
@@ -702,6 +913,10 @@ function followLive() {
   if (app.stageFor !== stageKey()) {
     app.stageFor = stageKey();
     loadStage(app.stageFor);
+  }
+  if (app.wordsFor !== frameKey()) {
+    app.wordsFor = frameKey();
+    loadWords(app.wordsFor);
   }
   const key = frameKey();
   if (describeLive(app.live) && app.frameFor !== key) {
@@ -770,6 +985,7 @@ function took(state) {
   app.message = state?.message ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
+  app.screens = { ...PLAIN_SCREENS, ...state?.screens };
 }
 
 async function poll() {
@@ -859,6 +1075,13 @@ $("#ref").addEventListener("input", () => {
   loadSlides(app.pick.cue);
 });
 $("#clearAll").addEventListener("click", clearAll);
+$("#clearWords").addEventListener("click", toggleWords);
+$("#freezeTog").addEventListener("click", () => {
+  if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
+});
+$("#allTog").addEventListener("click", () => {
+  if (!$("#allTog").disabled) send({ area: "live", type: "set_look", stage: app.screens.look.stage === "audience" ? "slides" : "audience" });
+});
 $("#ppBtn").addEventListener("click", playPause);
 $("#rewindBtn").addEventListener("click", () => {
   if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, (app.video?.position_ms ?? 0) - 10000) });
@@ -901,6 +1124,14 @@ $("#pageBtn").addEventListener("click", openPage);
 $("#pageShow").addEventListener("click", showPage);
 $("#timersBtn").addEventListener("click", openTimers);
 $("#timerChip").addEventListener("click", openTimers);
+$("#macrosBtn").addEventListener("click", openMacros);
+$("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
+$("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });
+$("#songImport").addEventListener("click", () => importNow("song_file_import", { "x-format": app.importing.kind }, "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
+$("#pptxImport").addEventListener("click", () => {
+  const stem = app.importing.name.replace(/\.[^.]*$/, "");
+  importNow("media_file_import", { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(stem) }, "#sheetPptx", "#pptxErr", "media", (item) => ({ kind: "media", media: item.id }));
+});
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));

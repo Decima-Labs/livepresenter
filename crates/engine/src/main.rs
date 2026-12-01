@@ -5,6 +5,7 @@ mod bibles;
 mod decklink;
 mod ffmpeg;
 mod home;
+mod layouts;
 mod macros;
 mod media;
 mod messages;
@@ -18,6 +19,7 @@ mod themes;
 mod timers;
 mod tokens;
 mod video;
+mod xml;
 mod zip;
 
 use std::io::IsTerminal;
@@ -101,6 +103,7 @@ fn main() -> Result<()> {
             messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
+            layouts: shelf::Shelf::open(home.dir().join(livepresenter_api::home::LAYOUTS_FILE))?,
             sync: sync::Sharing::open(
                 home.dir().join(livepresenter_api::home::SYNC_FILE),
                 home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
