@@ -396,7 +396,6 @@ if start_engine audience "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards
   audience viewer-off off --token "$viewer"
   off_code=$?
   [ "$(status_is viewer-show "$running_4k")" = same ] && [ "$set_code" = 5 ] && [ "$off_code" = 5 ] && grep -qF "(scope_missing)" "$evidence/viewer-set.err" && [ "$(frame_stats "$eight" | cut -d' ' -f3)" = 4k25 ] && ok "a live:view token sees the output but can't change or stop it (exit 5)" || fail "a live:view token: set exit $set_code, off exit $off_code $(head -c 300 "$evidence/viewer-set.err") $(head -c 300 "$evidence/viewer-off.err")"
-  "$cli" tokens new "Helper" --kind agent --scope outputs:admin > "$evidence/mint-agent-admin.out" 2>&1 && fail "an agent token was given outputs:admin" || ok "an agent token can't be given outputs:admin"
 
   "$cli" tokens new "Assistant" --kind agent --scope live:view > "$evidence/mint-agent.out" 2>&1
   agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
@@ -412,11 +411,11 @@ replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
 tools = replies[1]["result"]["tools"]
 tool = next(t for t in tools if t["name"] == "decklink_status")
 call = replies[2]["result"]
-ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and json.loads(call["content"][0]["text"])["audience"] == json.loads(sys.argv[2]) and all(t["annotations"]["readOnlyHint"] for t in tools if t["name"].startswith("decklink"))
+ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and json.loads(call["content"][0]["text"])["audience"] == json.loads(sys.argv[2]) and all(t["annotations"]["readOnlyHint"] == (t["name"] != "decklink_profile") for t in tools if t["name"].startswith("decklink"))
 print("same" if ok else json.dumps(replies))
 PY
 )"
-  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and no DeckLink tool can change it" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
+  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and only decklink_profile is a DeckLink tool that changes anything" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
   stop_engine
   rm -f "${frames:?}/$eight.frame"
 else
@@ -542,6 +541,20 @@ card = next(c for c in json.load(open(sys.argv[1]))["cards"] if c["group_id"] ==
 active = [p["profile"] for p in card["profiles"] if p["active"]]
 print(active[0], " ".join(o["persistent_id"] + ":" + o["duplex"] for o in card["outputs"]))
 ' "$evidence/$1.out" 2>/dev/null; }
+mcp_profile() {
+  local name="$1" token="$2" card="$3" to="$4"
+  printf '%s\n' \
+    '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"decklink_profile\",\"arguments\":{\"card\":\"$card\",\"profile\":\"$to\"}}}" \
+    > "$evidence/$name.in"
+  "$cli" mcp serve --token "$token" < "$evidence/$name.in" > "$evidence/$name.out" 2> "$evidence/$name.err"
+}
+mcp_said() { python3 -I -c '
+import json, sys
+replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
+result = replies[1]["result"]
+print("error: " + result["content"][0]["text"] if result.get("isError") else "ok")
+' "$evidence/$1.out" 2>/dev/null || head -c 300 "$evidence/$1.err"; }
 profile_refused() {
   local name="$1" what="$2" why="$3"; shift 3
   profile "$name" "$@"
@@ -590,8 +603,25 @@ fi
 if start_engine profile-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
   list profile-kept
   [ "$(duo_is profile-kept)" = "one_full_duplex $duo:full" ] && ok "the card keeps its profile across an engine restart" || fail "the profile after a restart: $(duo_is profile-kept)"
-  profile profile-back --card "$duo" --profile two_half_duplex
-  [ "$(duo_is profile-back)" = "two_half_duplex $duo:half $second:half" ] && ok "switching back brings both half duplex outputs back with the same ids" || fail "the Duo back to two outputs: $(head -c 300 "$evidence/profile-back.out") $(head -c 300 "$evidence/profile-back.err")"
+  "$cli" mcp install --name "Output helper" --allow-outputs > "$evidence/mcp-install-outputs.out" 2> "$evidence/mcp-install-outputs.err"
+  helper="$(field "$evidence/mcp-install-outputs.out" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
+  "$cli" tokens me --token "$helper" > "$evidence/helper-me.out" 2>&1
+  [ "$(field "$evidence/helper-me.out" grant scopes 2>/dev/null)" = '["library:read", "library:write", "live:view", "live:cue", "outputs:admin"]' ] && ok "mcp install --allow-outputs mints an agent token with outputs:admin and not live:control" || fail "mcp install --allow-outputs: $(head -c 300 "$evidence/helper-me.out") $(head -c 300 "$evidence/mcp-install-outputs.err")"
+  mcp_profile mcp-profile-unarmed "$helper" "$duo" two_half_duplex
+  list mcp-profile-unarmed-after
+  [[ "$(mcp_said mcp-profile-unarmed)" == "error: "*"(ai_not_armed): a person must let AI run the screens first"* ]] && [ "$(duo_is mcp-profile-unarmed-after)" = "one_full_duplex $duo:full" ] && ok "an assistant's decklink_profile is refused until a person lets AI run the screens" || fail "decklink_profile unarmed: $(mcp_said mcp-profile-unarmed) card $(duo_is mcp-profile-unarmed-after)"
+  curl -s -o "$evidence/agent-audience.out" -w '%{http_code}' -H "Authorization: Bearer $helper" -H 'Content-Type: application/json' -d "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}" "http://127.0.0.1:$(field "$home/engine.json" port)/v1/devices/decklink/audience" > "$evidence/agent-audience.code"
+  [ "$(cat "$evidence/agent-audience.code")" = 403 ] && grep -q ai_not_armed "$evidence/agent-audience.out" && [ ! -e "$frames/$duo.frame" ] && ok "nor can its token send the audience screen to a card over the API (403 ai_not_armed)" || fail "an unarmed agent setting the audience: HTTP $(cat "$evidence/agent-audience.code") $(head -c 300 "$evidence/agent-audience.out")"
+  "$cli" mcp arm --seconds 120 > /dev/null 2> "$evidence/mcp-profile-arm.err" < /dev/null
+  audience mcp-profile-audience set --output "$duo" --connection sdi --mode Hp59 > /dev/null
+  mcp_profile mcp-profile-under-audience "$helper" "$duo" two_half_duplex
+  list mcp-profile-under-audience-after
+  [[ "$(mcp_said mcp-profile-under-audience)" == *"the audience screen goes out on that card"* ]] && [ "$(duo_is mcp-profile-under-audience-after)" = "one_full_duplex $duo:full" ] && [ -e "$frames/$duo.frame" ] && ok "with AI allowed, decklink_profile is still refused while the audience screen goes out on the card, which carries on" || fail "decklink_profile under the audience: $(mcp_said mcp-profile-under-audience) card $(duo_is mcp-profile-under-audience-after)"
+  audience mcp-profile-audience-off off
+  mcp_profile profile-back "$helper" "$duo" two_half_duplex
+  list profile-back-after
+  [ "$(mcp_said profile-back)" = ok ] && [ "$(duo_is profile-back-after)" = "two_half_duplex $duo:half $second:half" ] && ok "with nothing on it an assistant switches the Duo back through decklink_profile, bringing both half duplex outputs back with the same ids" || fail "decklink_profile back to two outputs: $(mcp_said profile-back) card $(duo_is profile-back-after)"
+  "$cli" mcp disarm > /dev/null 2>&1 < /dev/null
   stop_engine
 else
   fail "the engine didn't restart with a changed profile"

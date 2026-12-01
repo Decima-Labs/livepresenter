@@ -34,12 +34,11 @@ impl Scope {
     #[must_use]
     pub fn agents_need_arm(self) -> bool {
         match self {
-            Self::LiveControl => true,
+            Self::LiveControl | Self::OutputsAdmin => true,
             Self::LibraryRead
             | Self::LibraryWrite
             | Self::LiveView
             | Self::LiveCue
-            | Self::OutputsAdmin
             | Self::Admin => false,
         }
     }
