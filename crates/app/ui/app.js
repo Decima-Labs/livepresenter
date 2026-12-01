@@ -1163,16 +1163,73 @@ function renderUsage() {
 
 async function loadSync() {
   try {
-    app.sync = { status: await invoke("sync_status") };
+    app.sync = { ...app.sync, status: await invoke("sync_status"), fault: null };
   } catch (fault) {
-    app.sync = { fault };
+    app.sync = { ...app.sync, fault };
   }
   renderSync();
 }
 
+// One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
+async function syncDo(work) {
+  if (app.sync?.busy) return;
+  app.sync = { ...app.sync, busy: true, error: null, leaving: false };
+  renderSync();
+  try {
+    Object.assign(app.sync, await work());
+  } catch (fault) {
+    app.sync.error = fault;
+  }
+  app.sync.busy = false;
+  renderSync();
+}
+
+function syncStart(event) {
+  event.preventDefault();
+  const folder = $("#startFolder").value.trim();
+  if (!folder) return;
+  syncDo(async () => {
+    const created = await invoke("sync_create", { create: { folder } });
+    $("#startFolder").value = "";
+    return { status: created.status, code: created.code, pass: null };
+  });
+}
+
+function syncJoin(event) {
+  event.preventDefault();
+  const folder = $("#joinFolder").value.trim();
+  const code = $("#joinCode").value.trim();
+  if (!folder || !code) return;
+  syncDo(async () => {
+    const status = await invoke("sync_join", { join: { folder, code } });
+    $("#joinFolder").value = "";
+    $("#joinCode").value = "";
+    return { status, pass: null };
+  });
+}
+
+function syncNow() {
+  syncDo(async () => ({ pass: await invoke("sync_now") }));
+}
+
+function syncLeave() {
+  syncDo(async () => ({ status: await invoke("sync_leave"), code: null, pass: null }));
+}
+
 function renderSync() {
-  const status = app.sync?.status;
-  emptyInto("cloud", !app.sync ? ["Reading sync", ""] : app.sync.fault ? ["Can't read sync", faultText(app.sync.fault)] : null);
+  const sync = app.sync;
+  const status = sync?.status;
+  emptyInto("cloud", sync?.fault ? ["Can't read sync", faultText(sync.fault)] : !status ? ["Reading sync", ""] : null);
+  const on = status?.state === "on";
+  $("#cloudCode").hidden = !sync?.code;
+  $("#syncCode").textContent = sync?.code ?? "";
+  $("#cloudOn").hidden = !on;
+  $("#leaveAsk").hidden = !sync?.leaving;
+  $("#syncPass").textContent = !sync?.pass ? "Syncs on its own while the engine runs."
+    : `Sent ${sync.pass.pushed}, took in ${sync.pass.applied}` + (sync.pass.refused ? `, skipped ${sync.pass.refused} it couldn't use` : "") + ".";
+  $("#startForm").hidden = $("#joinForm").hidden = !status || on;
+  for (const button of ["#syncStart", "#syncJoin", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
+  sheetError($("#cloudErr"), sync?.error ?? null);
   const fact = (k, v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, v));
   $("#cloudFacts").hidden = !status;
   $("#cloudFacts").replaceChildren(...(!status ? [] : status.state === "on" ? [
@@ -1182,7 +1239,7 @@ function renderSync() {
     fact("Library", status.library),
   ] : [
     fact("Status", "Off. This Mac keeps its library to itself."),
-    fact("Turn it on", el("code", {}, "livepresenter sync create --folder <a synced folder>")),
+    fact("Turn it on", "Start a shared library in a folder this Mac syncs, such as Dropbox or iCloud Drive, or join one another Mac started."),
   ]));
 }
 
@@ -1241,6 +1298,13 @@ $("#ref").addEventListener("input", () => {
   loadSlides(app.pick.cue);
 });
 $("#clearAll").addEventListener("click", clearAll);
+$("#startForm").addEventListener("submit", syncStart);
+$("#joinForm").addEventListener("submit", syncJoin);
+$("#syncNow").addEventListener("click", syncNow);
+$("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
+$("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
+$("#leaveYes").addEventListener("click", syncLeave);
+$("#codeDone").addEventListener("click", () => { app.sync.code = null; renderSync(); });
 $("#clearWords").addEventListener("click", toggleWords);
 $("#freezeTog").addEventListener("click", () => {
   if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
