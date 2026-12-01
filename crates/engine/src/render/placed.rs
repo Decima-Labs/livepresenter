@@ -85,6 +85,14 @@ impl TextBox {
             .set_text("", &Attrs::new(), Shaping::Advanced, None);
     }
 
+    /// Lays out `text` in `theme`'s style on the canvas inside the theme's margin.
+    pub(super) fn fill(&mut self, fs: &mut FontSystem, text: &str, theme: &TextStyle) {
+        let margin = f32::from(theme.margin.get());
+        let (width, height) = (canvas_width(), canvas_height());
+        let rect = [margin, margin, width - 2.0 * margin, height - 2.0 * margin];
+        self.lay_out(fs, text, theme, &BoxStyle::default(), rect);
+    }
+
     pub(super) fn lay_out(
         &mut self,
         fs: &mut FontSystem,

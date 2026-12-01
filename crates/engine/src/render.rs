@@ -9,7 +9,7 @@ use glyphon::{
 };
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
-use livepresenter_api::layouts::{BoxStyle, Content};
+use livepresenter_api::layouts::Content;
 use livepresenter_api::library::Slide;
 use livepresenter_api::screens::{Layers, NoteText, StageShows};
 use livepresenter_api::stage::StageView;
@@ -296,22 +296,9 @@ impl Renderer {
         let style = &look.text;
         self.background = look.background;
         let fs = &mut self.font_system;
-        let keyed_rect = inside_margin(&self.keyed_style);
-        self.keyed.lay_out(
-            fs,
-            text.as_str(),
-            &self.keyed_style,
-            &BoxStyle::default(),
-            keyed_rect,
-        );
+        self.keyed.fill(fs, text.as_str(), &self.keyed_style);
         let Some(placed) = &scene.placed else {
-            self.words.lay_out(
-                fs,
-                text.as_str(),
-                style,
-                &BoxStyle::default(),
-                inside_margin(style),
-            );
+            self.words.fill(fs, text.as_str(), style);
             return;
         };
         self.words.clear();
@@ -970,17 +957,6 @@ fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
         b: decode(blue),
         a: 1.0,
     }
-}
-
-/// The canvas less `style`'s margin on every side, as x, y, width and height.
-fn inside_margin(style: &TextStyle) -> [f32; 4] {
-    let margin = f32::from(style.margin.get());
-    [
-        margin,
-        margin,
-        canvas_width() - 2.0 * margin,
-        canvas_height() - 2.0 * margin,
-    ]
 }
 
 fn canvas_width() -> f32 {
