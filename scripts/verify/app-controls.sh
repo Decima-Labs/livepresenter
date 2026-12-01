@@ -1,7 +1,7 @@
 #!/bin/bash
 loop=app-controls
-usage="usage: scripts/verify/app-controls.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the show controls: Page a parent puts a stored message up with its blanks filled and takes it down, and the Timers sheet starts, stops and resets timers the header shows"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const open=(s)=>!!($(s)&&$(s).open);return {tag,link:$("#link").dataset.state||"",pageOpen:open("#sheetPage"),timersOpen:open("#sheetTimers"),kinds:$$("#msgKinds button").map(b=>b.textContent),picked:text("#msgKinds [aria-pressed=true]"),fields:$$("#msgFields label").map(l=>l.textContent),preview:text("#msgPrev .txt"),showDisabled:($("#pageShow")||{}).disabled,msgEmpty:($("#msgEmpty")||{hidden:true}).hidden?"":text("#msgEmptyHead"),pageErr:($("#pageErr")||{hidden:true}).hidden?"":text("#pageErr"),banner:($("#msgBanner")||{hidden:true}).hidden?"":text("#msgText"),timerRows:$$("#timerList > div").map(r=>r.querySelector(".k").textContent+" / "+r.querySelector(".v").textContent),timerActs:$$("#timerList > div").map(r=>[...r.querySelectorAll("button")].map(b=>b.textContent).join("+")),timerClocks:$$("#timerList .clock").map(c=>c.textContent),timerEmpty:($("#timerEmpty")||{hidden:true}).hidden?"":text("#timerEmptyHead"),chip:($("#timerChip")||{hidden:true}).hidden?"":text("#timerName")+" "+text("#timerClock"),onair:$("#onair").textContent}'
+usage="usage: scripts/verify/app-controls.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the show controls: Page a parent puts a stored message up with its blanks filled and takes it down, and the Timers sheet starts, stops and resets timers the header shows; the Stage picture beside the program is the engine's stage screen"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const open=(s)=>!!($(s)&&$(s).open);return {tag,link:$("#link").dataset.state||"",pageOpen:open("#sheetPage"),timersOpen:open("#sheetTimers"),kinds:$$("#msgKinds button").map(b=>b.textContent),picked:text("#msgKinds [aria-pressed=true]"),fields:$$("#msgFields label").map(l=>l.textContent),preview:text("#msgPrev .txt"),showDisabled:($("#pageShow")||{}).disabled,msgEmpty:($("#msgEmpty")||{hidden:true}).hidden?"":text("#msgEmptyHead"),pageErr:($("#pageErr")||{hidden:true}).hidden?"":text("#pageErr"),banner:($("#msgBanner")||{hidden:true}).hidden?"":text("#msgText"),timerRows:$$("#timerList > div").map(r=>r.querySelector(".k").textContent+" / "+r.querySelector(".v").textContent),timerActs:$$("#timerList > div").map(r=>[...r.querySelectorAll("button")].map(b=>b.textContent).join("+")),timerClocks:$$("#timerList .clock").map(c=>c.textContent),timerEmpty:($("#timerEmpty")||{hidden:true}).hidden?"":text("#timerEmptyHead"),chip:($("#timerChip")||{hidden:true}).hidden?"":text("#timerName")+" "+text("#timerClock"),onair:$("#onair").textContent,stage:($("#miniStage")||{dataset:{}}).dataset.state||"",stageTail:($("#miniStage img")||{src:""}).src.slice(-48)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -11,6 +11,9 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 status() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1]), ensure_ascii=False))' "$1"; }
 close() { printf 'for(const d of d.$$("dialog[open]"))d.close();await d.until(s=>!s.pageOpen&&!s.timersOpen,3000);'; }
 fill() { printf 'd.type("#msgFields input[data-blank=%s]",%s);' "$1" "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$2")"; }
+# stage_lit <tag>: reports the size of the Stage picture and how many of its pixels are near white.
+stage_lit() { printf 'await d.until(s=>s.stage==="shown",5000);const i=d.$("#miniStage img"),c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;d.report({tag:"%s-px",w:i.naturalWidth,h:i.naturalHeight,lit});' "$1"; }
+px() { grep -m1 "\"tag\":\"$1-px\"" "$report" | python3 -I -c 'import json,sys; f=json.load(sys.stdin); print(f["w"], f["h"], f["lit"])'; }
 press() { printf 'd.$$("#timerList > div").find(r=>r.dataset.timer==="%s").querySelector("[data-act=%s]").click();' "$1" "$2"; }
 
 ask page-empty 'await d.until(s=>s.link==="up",8000);d.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.msgEmpty!=="Loading",5000)'
@@ -31,7 +34,14 @@ ask page-full "$(fill Room Nursery)"
   && ok "filling both blanks previews the message and lets it be shown: $(ui page-full preview)" \
   || fail "filling the blanks: half $(ui page-half showDisabled), full $(ui page-full showDisabled) '$(ui page-full preview)'"
 
-"$cli" live show "Welcome" > /dev/null 2>> "$log"
+ask stage-clear "$(stage_lit stage-clear)"
+"$cli" live show "Welcome to the morning service" > /dev/null 2>> "$log"
+ask stage-words 'await new Promise(z=>setTimeout(z,2500));'"$(stage_lit stage-words)"
+read -r w h clear_lit < <(px stage-clear)
+read -r _ _ words_lit < <(px stage-words)
+[ "$w $h" = "1920 1080" ] && [ "${words_lit:-0}" -gt $(( ${clear_lit:-0} + 2000 )) ] \
+  && ok "the Stage picture is the engine's 1920x1080 stage screen, and the live words appear on it: $clear_lit lit pixels clear, $words_lit with words" \
+  || fail "the Stage picture: ${w}x$h, $clear_lit lit clear, $words_lit with words"
 ask page-esc 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await new Promise(z=>setTimeout(z,600))'
 [ "$(status 's["live"]["type"]')" = '"text"' ] \
   && ok "Esc inside the sheet doesn't clear the screens" || fail "Esc in the sheet cleared the screens: $(status 's["live"]')"
@@ -66,6 +76,10 @@ ask started "$(press main start_timer)"'await d.until(s=>s.chip.startsWith("Main
 [ "$(status '[t["timer"] for t in s.get("timers",[]) if t["running"]]')" = '["main"]' ] && [[ "$(ui started chip)" =~ ^Main\ 4:5[0-9]$|^Main\ 5:00$ ]] \
   && ok "Start runs the countdown in the engine, and the header shows it counting: $(ui started chip)" \
   || fail "starting a timer: engine $(status 's.get("timers")'), app $(cat "$evidence/started.json")"
+
+ask stage-tick 'const was=d.snap("").stageTail;if(!was||!await d.until(s=>s.stageTail!==was,6000))throw "it held still"'
+[ -n "$(ui stage-tick stageTail)" ] && [ -z "$(ui stage-tick error)" ] \
+  && ok "the Stage picture follows the running timer" || fail "the Stage picture held still while a timer ran: $(cat "$evidence/stage-tick.json")"
 
 ask stopped "$(press main stop_timer)"'await d.until(s=>s.timerActs[0]==="Carry on+Reset",5000)'
 [ "$(status '[t["running"] for t in s.get("timers",[]) if t["timer"]=="main"]')" = '[false]' ] && [ "$(ui stopped chip)" != "" ] \

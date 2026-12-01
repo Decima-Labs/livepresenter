@@ -1,0 +1,16 @@
+American Standard Version (asv.lpb)
+
+Licence: public domain.
+
+Source: https://ebible.org/Scriptures/eng-asv_usfm.zip
+sha256 00b7b6c76cb1eb67b22ca51bd5ac13c2df526c13e1c38e78b862a7a2367f7071,
+source files dated 30 Oct 2026.
+
+The licence, as copr.htm in that zip states it:
+
+  The American Standard Version of the Holy Bible, first published in 1901. Public Domain.
+  The American Standard Version of the Holy Bible is in the Public Domain. Copy freely.
+
+Built by scripts/bundled-bibles.sh, which imports every .usfm file in the zip with
+livepresenter bible import. It keeps the verse words of the 66 books of the Protestant canon,
+31,086 verses, unchanged. Any other books, footnotes and headings are left out.

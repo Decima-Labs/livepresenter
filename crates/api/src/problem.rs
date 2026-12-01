@@ -60,6 +60,7 @@ pub enum ProblemCode {
     TimerStoreFailed,
     TimerCantHold,
     BibleBusy,
+    BibleBundled,
     MacroNotFound,
     MacroExists,
     MacroLibraryFull,
@@ -99,6 +100,7 @@ impl ProblemCode {
             | Self::MediaExists
             | Self::MediaFull
             | Self::BibleExists
+            | Self::BibleBundled
             | Self::BibleLibraryFull
             | Self::NoVideoLive
             | Self::MessageExists
@@ -197,6 +199,9 @@ impl ProblemCode {
                 "A time-of-day timer counts to its time and can't be held; reset it to take it away"
             }
             Self::BibleBusy => "Another translation is being imported; try again once it finishes",
+            Self::BibleBundled => {
+                "That translation comes with LivePresenter and can't be replaced or deleted"
+            }
             Self::MacroNotFound => "No macro has that id",
             Self::MacroExists => "A macro already has that id; nothing was changed",
             Self::MacroLibraryFull => "There are as many macros as there can be; delete one first",

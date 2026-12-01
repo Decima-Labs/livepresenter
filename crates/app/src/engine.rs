@@ -162,3 +162,11 @@ pub fn frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, F
         engine.client()?.audience_frame()?,
     ))
 }
+
+/// The stage screen with the first started timer, as PNG bytes like `frame`.
+#[tauri::command(async)]
+pub fn stage_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
+    Ok(tauri::ipc::Response::new(
+        engine.client()?.stage_frame(None)?,
+    ))
+}

@@ -1454,6 +1454,7 @@
           "timer_store_failed",
           "timer_cant_hold",
           "bible_busy",
+          "bible_bundled",
           "macro_not_found",
           "macro_exists",
           "macro_library_full",

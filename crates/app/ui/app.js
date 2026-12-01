@@ -51,6 +51,8 @@ const app = {
   liveSlides: null,
   frameFor: "",
   frame: null,
+  stageFor: "",
+  stage: null,
   // The message over the screens and the started timers, as the last state read them.
   message: null,
   timers: [],
@@ -388,6 +390,7 @@ function renderLive() {
   renderMessage();
   renderTimers();
   renderPageFill();
+  renderStage();
 }
 
 function renderMessage() {
@@ -553,19 +556,50 @@ function renderButtons() {
   renderPick();
 }
 
+async function pngUrl(command) {
+  const bytes = new Uint8Array(await invoke(command));
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return `data:image/png;base64,${btoa(binary)}`;
+}
+
 async function loadFrame(key) {
   let url;
   try {
-    const bytes = new Uint8Array(await invoke("frame"));
-    let binary = "";
-    for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-    url = `data:image/png;base64,${btoa(binary)}`;
+    url = await pngUrl("frame");
   } catch {
     return;
   }
   if (app.frameFor !== key) return;
   app.frame = { key, url };
   renderLive();
+}
+
+// The stage changes with what's live, the first started timer and the minute on its clock.
+function stageKey() {
+  return JSON.stringify([liveKey(), app.timers[0]?.text ?? null, Math.floor(Date.now() / 60000)]);
+}
+
+async function loadStage(key) {
+  let url;
+  try {
+    url = await pngUrl("stage_frame");
+  } catch {
+    if (app.stageFor === key) app.stageFor = "";
+    return;
+  }
+  if (app.stageFor !== key) return;
+  app.stage = url;
+  renderStage();
+}
+
+function renderStage() {
+  const url = app.link === "up" ? app.stage : null;
+  if (unchanged("stage", url)) return;
+  const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
+  if (url) picture.append(el("img", { className: "frame", src: url, alt: "" }));
+  $("#miniStage").replaceChildren(picture);
+  $("#miniStage").dataset.state = url ? "shown" : "none";
 }
 
 async function loadLiveSlides(cue, key) {
@@ -583,6 +617,10 @@ async function loadLiveSlides(cue, key) {
 
 function followLive() {
   if (app.link !== "up" || app.live === null) return;
+  if (app.stageFor !== stageKey()) {
+    app.stageFor = stageKey();
+    loadStage(app.stageFor);
+  }
   const key = liveKey();
   if (describeLive(app.live) && app.frameFor !== key) {
     app.frameFor = key;
