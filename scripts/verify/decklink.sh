@@ -359,6 +359,7 @@ if start_engine audience "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards
   "$cli" live look --audience none > /dev/null 2>> "$log"
   got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * dark whole")" && ok "the card follows the audience look: showing none it goes dark ($got)" || fail "the card with the audience showing none: $got"
   "$cli" live look --audience slide,media,message > /dev/null 2>> "$log"
+  wait_frame "$eight" "1920 1080 Hp59 1 4 * lit whole" > /dev/null
   "$cli" live freeze > /dev/null 2>> "$log"
   "$cli" live clear > /dev/null 2>> "$log"
   sleep 0.5
