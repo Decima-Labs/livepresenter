@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and checks the frames the fake card gets, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and checks the frames the fake card gets, that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -432,6 +432,112 @@ if start_engine audience-off "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$c
 else
   fail "the engine didn't start to turn the output off"
 fi
+
+await_status() {
+  local name="$1" test="$2" tries="$3" each="${4:-}" i
+  for i in $(seq 1 "$tries"); do
+    [ -n "$each" ] && "$cli" live show "$each $i" > /dev/null 2>> "$log"
+    audience "$name" show
+    python3 -I -c 'import json, sys; a = json.load(open(sys.argv[1]))["audience"]; sys.exit(0 if eval(sys.argv[2]) else 1)' "$evidence/$name.out" "$test" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  return 1
+}
+hd_running="a is not None and a['running'] and a['output'] == '$eight' and a['mode'] == 'Hp59' and a['problem'] is None"
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine slow "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS=7; then
+  audience slow-set set --output "$eight" --connection sdi --mode Hp59
+  code=$?
+  grep -qF "(decklink_unfinished)" "$evidence/slow-set.err" && ok "a change the card takes 7s over answers that it hasn't finished, not that nothing changed (exit $code)" || fail "a slow change: exit $code $(head -c 300 "$evidence/slow-set.err")"
+  await_status slow-after "$hd_running" 80 && ok "the slow change then shows as running" || fail "after the slow change: $(head -c 300 "$evidence/slow-after.out") $(head -c 300 "$evidence/slow-after.err")"
+  stop_engine
+else
+  fail "the engine didn't start with a slow card"
+fi
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine flood "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  "$cli" tokens new "Booth monitor" --kind device --scope live:view > "$evidence/mint-flood.out" 2>&1
+  viewer="$(field "$evidence/mint-flood.out" token 2>/dev/null)"
+  flood="$(python3 -I - "$(field "$home/engine.json" port)" "$viewer" "$(cat "$home/api-token")" "$eight" <<'PY'
+import json, sys, threading, time, urllib.error, urllib.request
+port, viewer, admin, eight = sys.argv[1:]
+def call(path, token, method="GET", body=None):
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, data=body,
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            return reply.status
+    except urllib.error.HTTPError as error:
+        return error.code
+done = False
+def read():
+    while not done:
+        call("/v1/devices/decklink", viewer)
+readers = [threading.Thread(target=read) for _ in range(64)]
+for reader in readers:
+    reader.start()
+time.sleep(1)
+codes = [call("/v1/devices/decklink/audience", admin, "POST",
+              json.dumps({"output": eight, "connection": "sdi", "mode": "Hp59" if i % 2 else "Hp50"}).encode())
+         for i in range(10)]
+done = True
+for reader in readers:
+    reader.join()
+print("same" if codes == [200] * 10 else codes)
+PY
+)"
+  [ "$flood" = same ] && ok "10 changes all go through while 64 live:view readers list the cards nonstop" || fail "changes during a flood of reads: $flood"
+  stop_engine
+else
+  fail "the engine didn't start for the flood of reads"
+fi
+
+for refusal in -4:unsupported -2:gone; do
+  code="${refusal%%:*}" why="${refusal#*:}"
+  rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+  if start_engine "lost-$why" "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR="$code"; then
+    audience "lost-$why-set" set --output "$eight" --connection sdi --mode Hp59
+    await_status "lost-$why" "a['running'] is False and bool(a['problem'])" 50 "Words" && [ ! -e "$frames/$eight.frame" ] && ok "an output that refuses frames ($why) is stopped and shown as not running, with why" || fail "frames refused ($why): $(head -c 300 "$evidence/lost-$why.out") frame $(frame_stats "$eight")"
+    got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 *")" && ok "it is started again on its own, with nothing reading its status ($got)" || fail "frames refused ($why) never restarted: $got"
+    stop_engine
+  else
+    fail "the engine didn't start with a card that refuses frames ($why)"
+  fi
+done
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine stop-fails "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS=1; then
+  audience stop-fails-hd set --output "$eight" --connection sdi --mode Hp59
+  audience stop-fails-yuv set --output "$yuv" --connection hdmi --mode Hp59
+  switch=$?
+  audience stop-fails-off off
+  off=$?
+  audience stop-fails-after show
+  grep -qF "(decklink_failed)" "$evidence/stop-fails-yuv.err" && grep -qF "(decklink_failed)" "$evidence/stop-fails-off.err" && [ "$(status_is stop-fails-after "$running_hd")" = same ] && [ ! -e "$frames/$yuv.frame" ] && ok "when the card won't stop the output, a switch and off are refused and the output is still shown as running" || fail "stop fails: switch exit $switch, off exit $off $(head -c 300 "$evidence/stop-fails-yuv.err") $(head -c 300 "$evidence/stop-fails-off.err") status $(head -c 300 "$evidence/stop-fails-after.out")"
+  stop_engine
+else
+  fail "the engine didn't start with a card that won't stop"
+fi
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine hand-edit "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  audience hand-edit-hd set --output "$eight" --connection sdi --mode Hp59
+  "$cli" live show "one" > /dev/null 2>> "$log"
+  "$cli" live show "two" > /dev/null 2>> "$log"
+  wait_frame "$eight" "1920 1080 Hp59 1 4 [2-9]* lit whole" > /dev/null
+  before="$(frame_stats "$eight" | cut -d' ' -f6)"
+  printf ' ' >> "$home/decklink.json"
+  audience hand-edit-yuv set --output "$yuv" --connection hdmi --mode Hp59
+  audience hand-edit-off off
+  after="$(frame_stats "$eight" | cut -d' ' -f6)"
+  grep -qF "(decklink_store_failed)" "$evidence/hand-edit-yuv.err" && grep -q "changed outside the engine" "$evidence/hand-edit-yuv.err" && grep -qF "(decklink_store_failed)" "$evidence/hand-edit-off.err" && [ "${after:-0}" -ge "${before:-1}" ] && [ ! -e "$frames/$yuv.frame" ] && ok "with decklink.json edited by hand, a switch and off are refused, say why, and never interrupt the running output (frame $before then $after)" || fail "a hand-edited decklink.json: $(head -c 300 "$evidence/hand-edit-yuv.err") $(head -c 300 "$evidence/hand-edit-off.err") frame $before then $after, YUV $(frame_stats "$yuv")"
+  stop_engine
+else
+  fail "the engine didn't start to edit decklink.json by hand"
+fi
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
 
 printf '{"audience":{"output":"../../x","connection":"sdi","mode":"Hp59","format":"bgra_8bit"}}' > "$home/decklink.json"
 if start_engine bad-settings "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then

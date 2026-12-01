@@ -739,6 +739,7 @@ fn decklink_answer(answer: Result<livepresenter_api::DeckLinkStatus, Refusal>) -
         Err(Refusal::Choice(why)) => problem(ProblemCode::DecklinkChoiceRefused, &why),
         Err(Refusal::Failed(why)) => problem(ProblemCode::DecklinkFailed, &why),
         Err(Refusal::Store(why)) => problem(ProblemCode::DecklinkStoreFailed, &why),
+        Err(Refusal::Unfinished(why)) => problem(ProblemCode::DecklinkUnfinished, &why),
     }
 }
 

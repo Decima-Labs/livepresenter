@@ -69,6 +69,7 @@ pub enum ProblemCode {
     DecklinkChoiceRefused,
     DecklinkFailed,
     DecklinkStoreFailed,
+    DecklinkUnfinished,
 }
 
 impl ProblemCode {
@@ -135,7 +136,8 @@ impl ProblemCode {
             | Self::MediaToolsMissing
             | Self::MediaBusy
             | Self::BibleBusy
-            | Self::DecklinkFailed => 503,
+            | Self::DecklinkFailed
+            | Self::DecklinkUnfinished => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -221,7 +223,12 @@ impl ProblemCode {
             Self::DecklinkChoiceRefused => {
                 "No DeckLink output offers that connection, mode and format; nothing was changed"
             }
-            Self::DecklinkFailed => "The DeckLink output couldn't be started; nothing was changed",
+            Self::DecklinkFailed => {
+                "The DeckLink card couldn't make that change; nothing was changed"
+            }
+            Self::DecklinkUnfinished => {
+                "The DeckLink card hasn't finished that change; it may still go through"
+            }
             Self::DecklinkStoreFailed => {
                 "The DeckLink settings couldn't be saved; nothing was changed"
             }
