@@ -351,10 +351,7 @@ impl DeckLink {
     /// # Errors
     /// The card isn't there or doesn't offer that profile, the audience screen or the Words
     /// Overlay goes out on it, or the card wouldn't change.
-    pub async fn profile(
-        &self,
-        choice: DeckLinkProfileChoice,
-    ) -> Result<DeckLinkReport, Refusal> {
+    pub async fn profile(&self, choice: DeckLinkProfileChoice) -> Result<DeckLinkReport, Refusal> {
         self.ask(|waiting, answer| {
             let room = waiting.changes.len() + waiting.profiles.len() < MOST_CHANGES;
             if room {
@@ -889,7 +886,10 @@ impl Worker {
         }
         for role in Role::ALL {
             let slot = self.slots.get(role);
-            let chosen = slot.chosen.as_ref().and_then(|chosen| output_id(&chosen.output));
+            let chosen = slot
+                .chosen
+                .as_ref()
+                .and_then(|chosen| output_id(&chosen.output));
             let running = slot.running.as_ref().map(|running| running.output);
             if [chosen, running]
                 .into_iter()

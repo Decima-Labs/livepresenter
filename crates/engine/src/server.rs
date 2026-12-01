@@ -219,6 +219,7 @@ async fn serve(
     tracing::info!(port, "API listening on 127.0.0.1");
 
     let media = Arc::clone(&shared.media);
+    let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -226,6 +227,7 @@ async fn serve(
             media.stop_imports();
         })
         .await;
+    passes.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -290,10 +292,7 @@ fn router(shared: Shared) -> Router {
         )
         .route(
             routes::DECKLINK_PROFILE,
-            guarded(
-                Access::Scope(Scope::OutputsAdmin),
-                post(decklink_profile),
-            ),
+            guarded(Access::Scope(Scope::OutputsAdmin), post(decklink_profile)),
         )
         .route(
             routes::TOKENS,

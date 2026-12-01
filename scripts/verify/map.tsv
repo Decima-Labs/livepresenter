@@ -100,9 +100,13 @@
 ^crates/(engine|api|cli)/	sync.sh
 ^Cargo\.(toml|lock)$	sync.sh
 ^scripts/verify/sync\.sh$	sync.sh
+^crates/(engine|api|cli)/	sync-records.sh
+^Cargo\.(toml|lock)$	sync-records.sh
+^scripts/verify/sync-records\.sh$	sync-records.sh
 ^crates/(engine|api|cli|mcp)/	screens.sh
 ^Cargo\.(toml|lock)$	screens.sh
 ^scripts/(verify/(screens\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	screens.sh
 ^crates/(engine|api|cli|mcp)/	layouts.sh
 ^Cargo\.(toml|lock)$	layouts.sh
 ^scripts/(verify/layouts\.sh|lgpl-ffmpeg\.sh)$	layouts.sh
+^scripts/(release|notarized|verify/signing)\.sh$	signing.sh

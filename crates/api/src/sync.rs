@@ -54,6 +54,21 @@ pub struct SyncCreated {
     pub code: String,
 }
 
+/// What one sync pass did. Songs, playlists and imported themes sync; the usage log, tokens,
+/// Bibles and media stay on each Mac.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncPass {
+    /// Changes made here, written to the folder.
+    pub pushed: u32,
+    /// Changes from other engines, taken into this library.
+    pub applied: u32,
+    /// Files in the folder that didn't open with the key, weren't where they were written, or
+    /// held something this library refuses; none of them changed anything, and each is tried
+    /// again next pass in case it was only half synced.
+    pub refused: u32,
+}
+
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,
     generator: &mut SchemaGenerator,
@@ -113,6 +128,16 @@ pub(crate) fn add_paths(
             "x-cli": "sync join",
             "requestBody": body(generator.subschema_for::<SyncJoin>().to_value()),
             "responses": ok("Whether it syncs", status),
+        }}),
+    );
+    paths.insert(
+        routes::SYNC_NOW.into(),
+        json!({ "post": {
+            "operationId": "sync_now",
+            "summary": "Sync the library with the folder now, rather than at the next pass; engines pass every 30 seconds",
+            "x-scope": "library:write",
+            "x-cli": "sync now",
+            "responses": ok("What the pass did", generator.subschema_for::<SyncPass>().to_value()),
         }}),
     );
 }

@@ -263,6 +263,10 @@ impl Client {
         self.post_json(routes::SYNC_JOIN, join)
     }
 
+    pub fn sync_now(&self) -> Result<crate::sync::SyncPass, ClientError> {
+        self.post_json(routes::SYNC_NOW, &serde_json::json!({}))
+    }
+
     pub fn sync_leave(&self) -> Result<crate::sync::SyncStatus, ClientError> {
         self.delete_json(routes::SYNC)
     }

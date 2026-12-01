@@ -36,10 +36,9 @@ pub use command::{
 };
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
-    DeckLinkOutput,
-    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
-    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference,
-    VideoConnection,
+    DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile,
+    DeckLinkProfileChoice, DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile,
+    Reference, VideoConnection,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -98,6 +97,7 @@ pub mod routes {
     pub const SYNC: &str = "/v1/sync";
     pub const SYNC_CREATE: &str = "/v1/sync/create";
     pub const SYNC_JOIN: &str = "/v1/sync/join";
+    pub const SYNC_NOW: &str = "/v1/sync/now";
 }
 
 pub mod home {
@@ -117,6 +117,7 @@ pub mod home {
     pub const LAYOUTS_FILE: &str = "layouts.json";
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const SYNC_FILE: &str = "sync.json";
+    pub const SYNC_STATE_FILE: &str = "sync-state.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 

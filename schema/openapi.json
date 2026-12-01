@@ -2981,6 +2981,36 @@
         ],
         "type": "object"
       },
+      "SyncPass": {
+        "additionalProperties": false,
+        "description": "What one sync pass did. Songs, playlists and imported themes sync; the usage log, tokens,\nBibles and media stay on each Mac.",
+        "properties": {
+          "applied": {
+            "description": "Changes from other engines, taken into this library.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pushed": {
+            "description": "Changes made here, written to the folder.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "refused": {
+            "description": "Files in the folder that didn't open with the key, weren't where they were written, or\nheld something this library refuses; none of them changed anything, and each is tried\nagain next pass in case it was only half synced.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pushed",
+          "applied",
+          "refused"
+        ],
+        "type": "object"
+      },
       "SyncStatus": {
         "oneOf": [
           {
@@ -6841,6 +6871,36 @@
         "x-cli": "sync join",
         "x-people-only": true,
         "x-scope": "admin"
+      }
+    },
+    "/v1/sync/now": {
+      "post": {
+        "operationId": "sync_now",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPass"
+                }
+              }
+            },
+            "description": "What the pass did"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Sync the library with the folder now, rather than at the next pass; engines pass every 30 seconds",
+        "x-cli": "sync now",
+        "x-scope": "library:write"
       }
     }
   },

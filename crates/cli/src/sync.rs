@@ -21,6 +21,8 @@ pub enum SyncAction {
     },
     /// Stop sharing the library; this engine keeps what it has
     Leave,
+    /// Sync songs, playlists and imported themes with the folder now, rather than within 30 seconds
+    Now,
 }
 
 pub fn run(action: SyncAction, client: &Client) -> Result<String> {
@@ -39,6 +41,7 @@ pub fn run(action: SyncAction, client: &Client) -> Result<String> {
             })?)?
         }
         SyncAction::Leave => serde_json::to_string(&client.sync_leave()?)?,
+        SyncAction::Now => serde_json::to_string(&client.sync_now()?)?,
     })
 }
 
