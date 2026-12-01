@@ -13,7 +13,9 @@ mod pass;
 
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
-use livepresenter_api::sync::{LIBRARY_FOLDER, SyncCreated, SyncPass, SyncStatus};
+use livepresenter_api::sync::{
+    LIBRARY_FOLDER, SyncConflict, SyncCreated, SyncLastPass, SyncPass, SyncStatus,
+};
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,15 @@ pub struct Sharing {
     /// Held for a whole pass, so two never interleave.
     memory: Mutex<pass::Memory>,
     memory_path: PathBuf,
+    /// What status shows of the passes, kept apart so status never waits for one.
+    report: Mutex<Report>,
+}
+
+#[derive(Default)]
+struct Report {
+    library: String,
+    last: Option<SyncLastPass>,
+    conflicts: Vec<SyncConflict>,
 }
 
 /// Never prints the key.
@@ -111,12 +122,18 @@ impl Sharing {
                 memory_path.display()
             )
         })?;
+        let report = Report {
+            library: memory.library().to_owned(),
+            last: None,
+            conflicts: memory.conflicts.iter().cloned().collect(),
+        };
         Ok(Self {
             path,
             state: Mutex::new(State {
                 joined,
                 on_disk: on_disk.as_deref().map(digest_bytes),
             }),
+            report: Mutex::new(report),
             memory: Mutex::new(memory),
             memory_path,
         })
@@ -126,14 +143,42 @@ impl Sharing {
     pub fn pass(&self, songs: &Songs, themes: &Themes) -> Result<SyncPass, Refusal> {
         let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
         let joined = self.lock().joined.clone().ok_or(Refusal::Off)?;
-        pass::run(&joined, &mut memory, &self.memory_path, songs, themes)
+        let result = pass::run(&joined, &mut memory, &self.memory_path, songs, themes);
+        let (done, problem) = match &result {
+            Ok(done) => (Some(done.clone()), None),
+            Err(refusal) => (None, Some(format!("{refusal:#}"))),
+        };
+        let conflicts = if memory.library() == joined.library {
+            memory.conflicts.iter().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        *self.report.lock().unwrap_or_else(PoisonError::into_inner) = Report {
+            library: joined.library,
+            last: Some(SyncLastPass {
+                at: jiff::Timestamp::now().to_string(),
+                done,
+                problem,
+            }),
+            conflicts,
+        };
+        result
     }
 
     pub fn status(&self) -> SyncStatus {
-        self.lock()
-            .joined
-            .as_ref()
-            .map_or(SyncStatus::Off, Joined::status)
+        let state = self.lock();
+        let Some(joined) = &state.joined else {
+            return SyncStatus::Off;
+        };
+        let report = self.report.lock().unwrap_or_else(PoisonError::into_inner);
+        let ours = report.library == joined.library;
+        SyncStatus::On {
+            library: joined.library.clone(),
+            device: joined.device.clone(),
+            folder: joined.folder.display().to_string(),
+            last_pass: report.last.clone().filter(|_| ours),
+            conflicts: if ours { report.conflicts.clone() } else { Vec::new() },
+        }
     }
 
     /// Makes a new library in a folder inside `folder`, and returns its code.
@@ -272,6 +317,8 @@ impl Joined {
             library: self.library.clone(),
             device: self.device.clone(),
             folder: self.folder.display().to_string(),
+            last_pass: None,
+            conflicts: Vec::new(),
         }
     }
 

@@ -1,0 +1,67 @@
+#!/bin/bash
+export LIVEPRESENTER_HEADLESS=1
+loop=app-sync
+usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, and says why a pass stopped"
+snap='return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||""}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+shared="$scratch/shared"
+home_b="$scratch/home-b"
+files="$scratch/files"
+mkdir -p "$shared" "$home_b" "$files"
+pid_b=""
+trap 'stop "$pid_b"; cleanup' EXIT
+a() { "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
+b() { LIVEPRESENTER_HOME="$home_b" "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
+song_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
+# footer <tag> <wait>: restarts the app, which loads the sync line at once rather than at its next
+# library refresh, and sets shown to the line once <wait> holds.
+footer() {
+  start_app "$1" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+  ask "$1" "await d.until(s=>$2,12000)"
+  shown="$(ui "$1" sync)"
+}
+
+start_engine
+"$engine" --home "$home_b" > "$evidence/engine-b.log" 2>&1 &
+pid_b=$!
+for _ in $(seq 1 300); do [ "$(field "$home_b/engine.json" pid 2>/dev/null)" = "$pid_b" ] && break; sleep 0.1; done
+
+footer off 's.state==="off"'
+off="$shown"
+[ "$off" = "Everything runs on this Mac" ] && ok "with sync off the footer says everything runs on this Mac" || fail "with sync off the footer says '$off'"
+
+"$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log" < /dev/null
+field "$files/created.json" code > "$files/code" 2>> "$log"
+LIVEPRESENTER_HOME="$home_b" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
+cat > "$files/song.json" <<'EOF'
+{"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"chorus","text":"Bring us in, bring us in\nHarbour lights are burning"}]}
+EOF
+a song add "$files/song.json"
+a sync now
+b sync now
+footer synced 's.sync.startsWith("Library synced")'
+synced="$shown"
+python3 -I -c 'import re,sys; sys.exit(0 if re.fullmatch(r"Library synced at \d{1,2}:\d{2}(\W*[AP]M)?", sys.argv[1]) else 1)' "$synced" \
+  && ok "once it shares a library the footer says when it last synced: $synced" || fail "after a pass the footer says '$synced'"
+
+song_as a "Harbour Lights (a)"
+song_as b "Harbour Lights (b)"
+a song update "$files/song-a.json"
+b song update "$files/song-b.json"
+a sync now
+b sync now
+a sync now
+footer conflict 's.sync.includes("two Macs")'
+conflict="$shown"
+[[ "$conflict" == *" · Harbour Lights (b) was changed on two Macs at once; another Mac's edit was kept" ]] \
+  && ok "after both engines change the song at once, the footer names it and says the other Mac's edit was kept" || fail "after the conflict the footer says '$conflict'"
+
+mv "$shared" "$scratch/moved"
+a sync now
+footer stopped 's.sync.startsWith("Library sync stopped")'
+stopped="$shown"
+[[ "$stopped" == "Library sync stopped at "*"isn't on this Mac now; check the service that syncs it · Harbour Lights (b)"* ]] \
+  && ok "when the folder is gone the footer says the pass stopped and why" || fail "with the folder gone the footer says '$stopped'"
+
+finish

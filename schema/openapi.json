@@ -2703,6 +2703,45 @@
         "description": "Stops the live video and shows its first frame again.",
         "type": "object"
       },
+      "SyncConflict": {
+        "additionalProperties": false,
+        "description": "One item two engines changed before either saw the other's edit.",
+        "properties": {
+          "at": {
+            "description": "When this engine saw it, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "dropped": {
+            "description": "The engine whose edit was dropped; it is gone unless someone makes it again.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kept": {
+            "description": "The engine whose edit every engine now holds.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SyncKind"
+          },
+          "title": {
+            "description": "The song's title, or the playlist's or theme's name, as it ended up; None once deleted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "kept",
+          "dropped",
+          "at"
+        ],
+        "type": "object"
+      },
       "SyncCreate": {
         "additionalProperties": false,
         "description": "Starts a new shared library in a folder this Mac syncs.",
@@ -2751,6 +2790,45 @@
         "required": [
           "folder",
           "code"
+        ],
+        "type": "object"
+      },
+      "SyncKind": {
+        "enum": [
+          "song",
+          "playlist",
+          "theme"
+        ],
+        "type": "string"
+      },
+      "SyncLastPass": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "When it finished, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "done": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncPass"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it did, or None when it stopped first."
+          },
+          "problem": {
+            "description": "Why it stopped; the next pass tries again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at"
         ],
         "type": "object"
       },
@@ -2803,6 +2881,13 @@
           {
             "additionalProperties": false,
             "properties": {
+              "conflicts": {
+                "description": "Items two engines changed at once, newest first, the last 20. Each kept one edit\nand dropped the other, on every engine alike.",
+                "items": {
+                  "$ref": "#/components/schemas/SyncConflict"
+                },
+                "type": "array"
+              },
               "device": {
                 "description": "This engine's id among them.",
                 "type": "string"
@@ -2810,6 +2895,17 @@
               "folder": {
                 "description": "The folder holding the library.",
                 "type": "string"
+              },
+              "last_pass": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SyncLastPass"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The last pass since the engine started, or None before its first."
               },
               "library": {
                 "description": "The shared library's id, the same on every engine that syncs it.",
@@ -2824,7 +2920,8 @@
               "state",
               "library",
               "device",
-              "folder"
+              "folder",
+              "conflicts"
             ],
             "type": "object"
           }
