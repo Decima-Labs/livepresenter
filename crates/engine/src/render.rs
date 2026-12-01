@@ -6,12 +6,11 @@ use glyphon::{
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
 use livepresenter_api::Live;
-use livepresenter_api::theme::{Align, FontFamily, Position, Rgb, Theme};
+use livepresenter_api::theme::{
+    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, LINE_SPACING, Position, Rgb, Theme,
+};
 use winit::window::Window;
 
-const CANVAS_WIDTH: u32 = 1920;
-const CANVAS_HEIGHT: u32 = 1080;
-const LINE_SPACING: f32 = 1.25;
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const BLANK: Rgb = Rgb([0, 0, 0]);

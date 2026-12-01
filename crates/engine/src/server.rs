@@ -281,7 +281,7 @@ async fn themes(axum::extract::State(shared): axum::extract::State<Shared>) -> J
 async fn theme_import(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
-    body: Result<Json<serde_json::Value>, JsonRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
     let theme: Theme = match object_body(body) {
         Ok(theme) => theme,
@@ -299,7 +299,7 @@ async fn theme_import(
         Err(error @ ImportError::Starter(_)) => {
             problem(ProblemCode::ThemeReadOnly, &error.to_string())
         }
-        Err(error @ ImportError::Exists(_)) => {
+        Err(error @ (ImportError::Exists(_) | ImportError::StarterName(_))) => {
             problem(ProblemCode::ThemeExists, &error.to_string())
         }
         Err(error @ ImportError::Full) => problem(ProblemCode::LibraryFull, &error.to_string()),
@@ -326,9 +326,9 @@ async fn theme_delete(
         Err(error) => return problem(ProblemCode::InvalidRequest, &error.to_string()),
     };
     match shared.themes.delete(&id) {
-        Ok(list) => {
+        Ok(theme) => {
             tracing::info!(by = caller.id, theme = id.as_str(), "deleted a theme");
-            Json(list).into_response()
+            Json(theme).into_response()
         }
         Err(error @ DeleteError::Starter(_)) => {
             problem(ProblemCode::ThemeReadOnly, &error.to_string())
@@ -443,16 +443,16 @@ fn problem(code: ProblemCode, detail: &str) -> Response {
 }
 
 fn object_body<T: serde::de::DeserializeOwned>(
-    body: Result<Json<serde_json::Value>, JsonRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Result<T, Box<Response>> {
     let Json(body) = body.map_err(|rejection| Box::new(rejected(&rejection)))?;
-    if !body.is_object() {
+    if !body.get().starts_with('{') {
         return Err(Box::new(problem(
             ProblemCode::InvalidRequest,
             "the body must be a JSON object",
         )));
     }
-    serde_json::from_value(body)
+    serde_json::from_str(body.get())
         .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
 }
 
@@ -491,10 +491,10 @@ async fn operation(
     kind: Kind,
     shared: axum::extract::State<Shared>,
     caller: Extension<Caller>,
-    body: Result<Json<serde_json::Value>, JsonRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
     match body.map_err(|rejection| rejected(&rejection)) {
-        Ok(Json(body)) => match kind.parse(body) {
+        Ok(Json(body)) => match kind.parse(body.get()) {
             Ok(command) => run(shared, caller, command).await,
             Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
         },
@@ -583,7 +583,7 @@ async fn arm_status(axum::extract::State(shared): axum::extract::State<Shared>) 
 async fn arm_open(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
-    body: Result<Json<serde_json::Value>, JsonRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
     let request: ArmRequest = match object_body(body) {
         Ok(request) => request,
@@ -633,7 +633,7 @@ async fn tokens(axum::extract::State(shared): axum::extract::State<Shared>) -> J
 async fn token_new(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
-    body: Result<Json<serde_json::Value>, JsonRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
     let new: NewToken = match object_body(body) {
         Ok(new) => new,

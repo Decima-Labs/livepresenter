@@ -611,9 +611,10 @@
         "type": "object"
       },
       "ThemeName": {
-        "description": "A theme's name as people see it; no control characters",
+        "description": "A theme's name as people see it: letters, digits, spaces and punctuation",
         "maxLength": 80,
         "minLength": 1,
+        "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N} !-/:-@\\[-`{-~‘’“”–—…]+(?<! )$",
         "type": "string"
       },
       "TokenInfo": {
@@ -1015,11 +1016,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ThemeList"
+                  "$ref": "#/components/schemas/Theme"
                 }
               }
             },
-            "description": "The themes left"
+            "description": "The theme that was deleted"
           },
           "default": {
             "content": {
