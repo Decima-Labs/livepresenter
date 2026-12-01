@@ -1,22 +1,27 @@
 //! Presentations in .pptx files, turned into one picture per slide without trusting the file. The
 //! zip is read by `crate::zip`, which refuses zip bombs and names outside the file; here links
 //! that climb out of the file or point at anything outside it are refused, and XML is parsed with
-//! no DTD and a node limit. Slides are drawn on the CPU from their own shapes.
+//! no DTD and a node limit. Slides are drawn on the CPU from their own shapes: fills and words.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use glyphon::cosmic_text::Align;
+use glyphon::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use livepresenter_api::library::MEDIA_PAGES_MAX;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use roxmltree::{Document, Node, ParsingOptions};
 
+use crate::render::SANS;
 use crate::zip::Zip;
 
 const XML_MAX_BYTES: u64 = 8 << 20;
 const XML_NODES_MAX: u32 = 200_000;
+const SLIDE_TEXT_MAX_CHARS: usize = 20_000;
 const IMPORT_WITHIN: Duration = Duration::from_secs(300);
+const EMU_PER_POINT: f32 = 12_700.0;
 /// The smallest and largest slide sides the .pptx format allows, in EMU.
 const SIDE_EMU: std::ops::RangeInclusive<u64> = 914_400..=51_206_400;
 const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -77,6 +82,8 @@ pub fn render(
     );
     let mut drawing = Drawing {
         zip,
+        fonts: crate::render::bundled_fonts(),
+        glyphs: SwashCache::new(),
         deadline: started + IMPORT_WITHIN,
     };
     (0_u32..).zip(&slides).try_for_each(|(number, slide)| {
@@ -97,6 +104,8 @@ pub fn render(
 
 struct Drawing {
     zip: Zip,
+    fonts: FontSystem,
+    glyphs: SwashCache,
     deadline: Instant,
 }
 
@@ -153,24 +162,140 @@ impl Drawing {
             .filter_map(|doc| tree(doc.root_element()))
             .flat_map(|tree| tree.children().filter(|n| n.has_tag_name("sp")))
             .collect();
+        let chars: usize = slide
+            .descendants()
+            .filter(|n| n.has_tag_name("t"))
+            .filter_map(|n| n.text())
+            .map(|t| t.chars().count())
+            .sum();
+        ensure!(
+            chars <= SLIDE_TEXT_MAX_CHARS,
+            "it holds more than {SLIDE_TEXT_MAX_CHARS} characters of words"
+        );
         let Some(shapes) = tree(slide.root_element()) else {
             return Ok(());
         };
         for shape in shapes.children().filter(|n| n.has_tag_name("sp")) {
             let frame = frame(shape).or_else(|| placeholder(shape, &places).and_then(frame));
-            if let (Some((x, y, w, h)), Some(fill)) =
-                (frame, child(shape, "spPr").and_then(solid_fill))
-            {
-                let rect = Rect {
-                    x: x * scale,
-                    y: y * scale,
-                    w: w * scale,
-                    h: h * scale,
-                };
+            let Some((x, y, w, h)) = frame else {
+                continue;
+            };
+            let rect = Rect {
+                x: x * scale,
+                y: y * scale,
+                w: w * scale,
+                h: h * scale,
+            };
+            if let Some(fill) = child(shape, "spPr").and_then(solid_fill) {
                 canvas.fill(rect, fill);
+            }
+            if let Some(body) = child(shape, "txBody") {
+                self.words(body, rect, scale, canvas);
             }
         }
         Ok(())
+    }
+
+    /// Lays out a shape's paragraphs in the bundled sans, keeping each run's size, colour and
+    /// weight and each paragraph's alignment; the deck's own fonts aren't loaded.
+    fn words(&mut self, body: Node<'_, '_>, rect: Rect, scale: f32, canvas: &mut Canvas) {
+        let props = child(body, "bodyPr");
+        let inset = |name, default: f32| {
+            props
+                .and_then(|p| p.attribute(name))
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(default)
+                * scale
+        };
+        let (left, top) = (inset("lIns", 91_440.0), inset("tIns", 45_720.0));
+        let (right, bottom) = (inset("rIns", 91_440.0), inset("bIns", 45_720.0));
+        let shrink = props
+            .and_then(|p| child(p, "normAutofit"))
+            .map_or(100_000.0, |fit| num(fit, "fontScale").max(1.0))
+            / 100_000.0;
+        let largest = real(canvas.height.into());
+        let mut spans: Vec<(String, Attrs<'static>)> = Vec::new();
+        let mut aligns = Vec::new();
+        for paragraph in body.children().filter(|n| n.has_tag_name("p")) {
+            let align = match child(paragraph, "pPr").and_then(|p| p.attribute("algn")) {
+                Some("ctr") => Align::Center,
+                Some("r") => Align::Right,
+                Some("just" | "dist") => Align::Justified,
+                _ => Align::Left,
+            };
+            if !aligns.is_empty() {
+                spans.push(("\n".into(), Attrs::new()));
+            }
+            aligns.push(align);
+            for run in paragraph.children().filter(Node::is_element) {
+                let props = child(run, "rPr");
+                let points = props.map_or(0.0, |p| num(p, "sz")) / 100.0;
+                let points = if points > 0.0 { points } else { 18.0 };
+                let size = (points * EMU_PER_POINT * scale * shrink.min(1.0)).clamp(1.0, largest);
+                let [red, green, blue] = props.and_then(solid_fill).unwrap_or([0, 0, 0]);
+                let bold = props.and_then(|p| p.attribute("b")) == Some("1");
+                let attrs = Attrs::new()
+                    .family(Family::Name(SANS))
+                    .color(Color::rgb(red, green, blue))
+                    .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
+                    .metrics(Metrics::new(size, size * 1.2));
+                match run.tag_name().name() {
+                    "r" | "fld" => {
+                        let text = child(run, "t")
+                            .and_then(|t| t.text())
+                            .unwrap_or_default()
+                            .chars()
+                            .map(|c| if c.is_control() { ' ' } else { c })
+                            .collect();
+                        spans.push((text, attrs));
+                    }
+                    "br" => {
+                        spans.push(("\n".into(), attrs));
+                        aligns.push(align);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let first = spans
+            .iter()
+            .find_map(|(_, attrs)| attrs.metrics_opt.map(Into::into))
+            .unwrap_or(Metrics::new(18.0, 21.6));
+        let mut buffer = Buffer::new(&mut self.fonts, first);
+        buffer.set_size(Some((rect.w - left - right).max(1.0)), None);
+        buffer.set_rich_text(
+            spans
+                .iter()
+                .map(|(text, attrs)| (text.as_str(), attrs.clone())),
+            &Attrs::new().family(Family::Name(SANS)),
+            Shaping::Advanced,
+            None,
+        );
+        for (line, align) in buffer.lines.iter_mut().zip(&aligns) {
+            line.set_align(Some(*align));
+        }
+        buffer.shape_until_scroll(&mut self.fonts, false);
+        let tall = buffer
+            .layout_runs()
+            .last()
+            .map_or(0.0, |run| run.line_top + run.line_height);
+        let room = rect.h - top - bottom;
+        let down = match props.and_then(|p| p.attribute("anchor")) {
+            Some("ctr") => (room - tall) / 2.0,
+            Some("b") => room - tall,
+            _ => 0.0,
+        };
+        let (left, top) = (whole(rect.x + left), whole(rect.y + top + down));
+        buffer.draw(
+            &mut self.fonts,
+            &mut self.glyphs,
+            Color::rgb(0, 0, 0),
+            |x, y, w, h, color| {
+                let at = (left + i64::from(x), top + i64::from(y));
+                canvas.cover(at, (w, h), color.as_rgba());
+            },
+        );
     }
 }
 
@@ -195,6 +320,15 @@ impl Canvas {
         for row in rows {
             for column in columns.clone() {
                 self.blend(column, row, [red, green, blue, 255]);
+            }
+        }
+    }
+
+    fn cover(&mut self, (x, y): (i64, i64), (w, h): (u32, u32), color: [u8; 4]) {
+        let columns = span(x, w.into(), self.width);
+        for row in span(y, h.into(), self.height) {
+            for column in columns.clone() {
+                self.blend(column, row, color);
             }
         }
     }
