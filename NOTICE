@@ -6,3 +6,8 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 The operator app bundles the Mona Sans (Copyright 2023 GitHub) and DM Mono
 (Copyright 2020 The DM Mono Project Authors) fonts, under the SIL Open Font
 License 1.1; see crates/app/ui/fonts/.
+
+The engine bundles the Mona Sans (Copyright 2022 The Mona Sans Project
+Authors), Source Serif 4 (Copyright 2014 The Source Serif 4 Project Authors)
+and DM Mono fonts, under the SIL Open Font License 1.1; see
+crates/engine/fonts/.

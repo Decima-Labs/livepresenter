@@ -1,6 +1,6 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/verify/themes.sh [--bin <dir>]: launches the built engine on a scratch home, lists the starter themes through the CLI and MCP, shows words in each and proves from the audience frame that the background, text colour and placement follow the theme"
+usage="usage: scripts/verify/themes.sh [--bin <dir>]: launches the built engine on a scratch home, lists the starter themes through the CLI and MCP, shows words in each and proves from the audience frame that the background, text colour, placement and bundled font follow the theme"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -57,14 +57,14 @@ listed="$(python3 -I - "$evidence/list.json" <<'PY'
 import json, sys
 themes = {t["id"]: t for t in json.load(open(sys.argv[1]))["themes"]}
 plain = {"id": "plain", "name": "Plain", "background": "#000000", "text": {"color": "#ffffff", "font": "sans", "size": 88, "align": "center", "position": "middle", "margin": 120}}
-fine = list(themes) == ["plain", "worship", "scripture", "lower-third"] and themes["plain"] == plain
+fine = list(themes) == ["plain", "lyrics", "bible-verse", "lower-third", "announcements", "stage-display"] and themes["plain"] == plain
 print("same" if fine else json.dumps(list(themes.values())))
 PY
 )"
-[ "$listed" = same ] && ok "theme list gives the four starter themes, plain first and matching the old look" || fail "theme list: $listed $(head -c 300 "$evidence/list.err")"
+[ "$listed" = same ] && ok "theme list gives the starter pack: plain first and matching the old look, then lyrics, Bible verse, lower third, announcements and stage display" || fail "theme list: $listed $(head -c 300 "$evidence/list.err")"
 
-"$cli" theme show scripture > "$evidence/show.json" 2> "$evidence/show.err"
-[ "$(field "$evidence/show.json" text font 2>/dev/null)" = serif ] && [ "$(field "$evidence/show.json" background 2>/dev/null)" = "#1c1917" ] && ok "theme show scripture prints one theme" || fail "theme show scripture: $(head -c 300 "$evidence/show.json") $(head -c 300 "$evidence/show.err")"
+"$cli" theme show bible-verse > "$evidence/show.json" 2> "$evidence/show.err"
+[ "$(field "$evidence/show.json" text font 2>/dev/null)" = serif ] && [ "$(field "$evidence/show.json" background 2>/dev/null)" = "#1c1917" ] && ok "theme show bible-verse prints one theme" || fail "theme show bible-verse: $(head -c 300 "$evidence/show.json") $(head -c 300 "$evidence/show.err")"
 
 "$cli" theme show missing > /dev/null 2> "$evidence/show-missing.err"
 code=$?
@@ -81,6 +81,7 @@ frame() {
 }
 
 # Each case: theme (empty for none), background, ink, then a Python test of the ink box [x0, y0, x1, y1].
+# The widths are the bundled fonts' own: a system font of the same kind sets these words wider or narrower.
 words="Great is thy faithfulness
 Morning by morning"
 check_theme() {
@@ -110,12 +111,14 @@ PY
 }
 
 centred='abs((x0 + x1) / 2 - 960) < 40 and abs((y0 + y1) / 2 - 540) < 60'
-check_theme plain "" "#000000" "#ffffff" "$centred" "words with no theme show white on black, centred, as before"
-check_theme worship worship "#0b1d3a" "#ffffff" "$centred and x1 - x0 < 1920 - 2 * 160" "worship shows white words centred on deep blue"
-check_theme scripture scripture "#1c1917" "#f5efe6" "195 <= x0 <= 230 and abs((y0 + y1) / 2 - 540) < 60" "scripture shows cream words from the left margin on warm black"
+check_theme plain "" "#000000" "#ffffff" "$centred and abs(x1 - x0 - 957) <= 6" "words with no theme show white on black, centred, in Mona Sans"
+check_theme lyrics lyrics "#0b1d3a" "#ffffff" "$centred and abs(x1 - x0 - 1045) <= 6" "lyrics shows white words centred on deep blue in Mona Sans"
+check_theme bible-verse bible-verse "#1c1917" "#f5efe6" "195 <= x0 <= 230 and abs((y0 + y1) / 2 - 540) < 60 and abs(x1 - x0 - 754) <= 6" "bible-verse shows cream words from the left margin on warm black in Source Serif 4"
 check_theme lower-third lower-third "#000000" "#ffffff" "abs((x0 + x1) / 2 - 960) < 40 and 1080 - 80 - 40 <= y1 <= 1080 - 80 and y0 > 700" "lower-third shows its words at the bottom, above the margin"
+check_theme announcements announcements "#eb1d24" "#ffffff" "$centred" "announcements shows white words centred on the brand red"
+check_theme stage-display stage-display "#000000" "#ffd60a" "55 <= x0 <= 90 and 55 <= y0 <= 120" "stage-display shows big yellow words from the top left for the people on stage"
 
-before="$(field "$evidence/live-lower-third.json" live 2>/dev/null)"
+before="$(field "$evidence/live-stage-display.json" live 2>/dev/null)"
 "$cli" live show "Should not show" --theme missing > /dev/null 2> "$evidence/live-missing.err"
 code=$?
 "$cli" live status > "$evidence/after-missing.json" 2>> "$log"
@@ -154,7 +157,7 @@ tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
 show = tools["live_show_text"]["inputSchema"]["properties"]
 call = replies[2]["result"]
 listed = json.loads(call["content"][0]["text"])
-fine = tools["themes"]["annotations"]["readOnlyHint"] and "theme" in show and not call.get("isError") and len(listed["themes"]) == 4
+fine = tools["themes"]["annotations"]["readOnlyHint"] and "theme" in show and not call.get("isError") and len(listed["themes"]) == 6
 print("same" if fine else json.dumps(replies))
 PY
 )"

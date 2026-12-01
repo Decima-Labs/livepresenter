@@ -211,12 +211,24 @@
         "type": "string"
       },
       "FontFamily": {
-        "enum": [
-          "sans",
-          "serif",
-          "monospace"
-        ],
-        "type": "string"
+        "description": "The fonts a theme can use, each bundled with the engine under the SIL Open Font License, so\na theme looks the same on every computer and never names a font someone has to buy.",
+        "oneOf": [
+          {
+            "const": "sans",
+            "description": "Mona Sans",
+            "type": "string"
+          },
+          {
+            "const": "serif",
+            "description": "Source Serif 4",
+            "type": "string"
+          },
+          {
+            "const": "monospace",
+            "description": "DM Mono",
+            "type": "string"
+          }
+        ]
       },
       "FontSize": {
         "description": "Pixels on a 1920 by 1080 canvas",
@@ -575,7 +587,7 @@
         "type": "object"
       },
       "ThemeId": {
-        "description": "A theme's id, such as worship",
+        "description": "A theme's id, such as lyrics",
         "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
         "type": "string"
       },

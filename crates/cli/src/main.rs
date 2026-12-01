@@ -68,7 +68,7 @@ enum LiveAction {
     /// Put words on every audience screen
     Show {
         text: String,
-        /// The theme to show them in, such as worship; see `livepresenter theme list`
+        /// The theme to show them in, such as lyrics; see `livepresenter theme list`
         #[arg(long)]
         theme: Option<String>,
     },
