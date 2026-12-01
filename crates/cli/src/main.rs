@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod playlists;
 mod songs;
 
 use std::io::{Read, Write};
@@ -58,7 +59,7 @@ enum Action {
     Song(songs::SongAction),
     /// Services' running orders
     #[command(subcommand)]
-    Playlist(ListAction),
+    Playlist(playlists::PlaylistAction),
     /// The Bible translations
     #[command(subcommand)]
     Bible(ListAction),
@@ -418,7 +419,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         Action::Song(action) => songs::run(action, client)?,
-        Action::Playlist(ListAction::List) => serde_json::to_string(&client.playlists()?)?,
+        Action::Playlist(action) => playlists::run(action, client)?,
         Action::Bible(ListAction::List) => serde_json::to_string(&client.bibles()?)?,
         Action::Media(ListAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Library(LibraryAction::Slides { cue }) => {

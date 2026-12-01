@@ -1,0 +1,150 @@
+//! The playlists' routes: a service's running order, built and reordered a cue at a time.
+
+use axum::extract::rejection::{JsonRejection, PathRejection};
+use axum::extract::{Extension, Path, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use livepresenter_api::library::{Playlist, PlaylistId};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
+use livepresenter_api::{ProblemCode, Scope, routes};
+
+use super::song_routes::refused;
+use super::{Access, Shared, guarded, object_body, problem};
+use crate::shelf::StoreError;
+use crate::tokens::Caller;
+
+type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
+type Id = Result<Path<String>, PathRejection>;
+
+pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
+    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    router
+        .route(routes::PLAYLISTS, write(post(create)))
+        .route(
+            routes::PLAYLIST,
+            guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(write(delete(remove))),
+        )
+        .route(routes::PLAYLIST_ITEMS, write(post(add)))
+        .route(routes::PLAYLIST_ITEM, write(delete(take_out)))
+        .route(routes::PLAYLIST_MOVE, write(post(reorder)))
+}
+
+fn playlist_id(id: Result<String, PathRejection>) -> Result<PlaylistId, Box<Response>> {
+    let id = id.map_err(|_| {
+        Box::new(problem(
+            ProblemCode::InvalidRequest,
+            "the playlist id isn't readable",
+        ))
+    })?;
+    PlaylistId::try_from(id)
+        .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
+}
+
+async fn show(State(shared): State<Shared>, id: Id) -> Response {
+    let id = match playlist_id(id.map(|Path(id)| id)) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    match shared.songs.playlist(&id) {
+        Some(playlist) => Json(playlist).into_response(),
+        None => problem(
+            ProblemCode::PlaylistNotFound,
+            &format!("no playlist is called {id}; see livepresenter playlist list"),
+        ),
+    }
+}
+
+async fn create(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let playlist: Playlist = match object_body(body) {
+        Ok(playlist) => playlist,
+        Err(response) => return *response,
+    };
+    logged(&caller, "created", shared.songs.playlist_create(playlist))
+}
+
+async fn remove(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Id,
+) -> Response {
+    match playlist_id(id.map(|Path(id)| id)) {
+        Ok(id) => logged(&caller, "deleted", shared.songs.playlist_delete(&id)),
+        Err(response) => *response,
+    }
+}
+
+async fn add(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Id,
+    body: Body,
+) -> Response {
+    let id = match playlist_id(id.map(|Path(id)| id)) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    match object_body::<PlaylistAdd>(body) {
+        Ok(add) => logged(&caller, "added to", shared.songs.playlist_add(&id, add)),
+        Err(response) => *response,
+    }
+}
+
+async fn take_out(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    path: Result<Path<(String, u32)>, PathRejection>,
+) -> Response {
+    let Ok(Path((id, at))) = path else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the path names a playlist and a place in it, counting from 0",
+        );
+    };
+    match playlist_id(Ok(id)) {
+        Ok(id) => logged(
+            &caller,
+            "removed from",
+            shared.songs.playlist_remove(&id, at),
+        ),
+        Err(response) => *response,
+    }
+}
+
+async fn reorder(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Id,
+    body: Body,
+) -> Response {
+    let id = match playlist_id(id.map(|Path(id)| id)) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    match object_body::<PlaylistMove>(body) {
+        Ok(step) => logged(&caller, "reordered", shared.songs.playlist_move(&id, step)),
+        Err(response) => *response,
+    }
+}
+
+fn logged(caller: &Caller, what: &str, outcome: Result<Playlist, StoreError>) -> Response {
+    match outcome {
+        Ok(playlist) => {
+            tracing::info!(by = caller.id, playlist = %playlist.id, "{what} a playlist");
+            Json(playlist).into_response()
+        }
+        Err(error) => refused(
+            &error,
+            [
+                ProblemCode::PlaylistExists,
+                ProblemCode::PlaylistNotFound,
+                ProblemCode::PlaylistLibraryFull,
+                ProblemCode::PlaylistStoreFailed,
+            ],
+        ),
+    }
+}

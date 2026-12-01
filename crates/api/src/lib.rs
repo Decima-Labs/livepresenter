@@ -9,6 +9,7 @@ pub mod command;
 pub mod devices;
 pub mod library;
 pub mod openapi;
+pub mod playlists;
 pub mod problem;
 pub mod songs;
 pub mod theme;
@@ -47,6 +48,10 @@ pub mod routes {
     pub const SONGS: &str = "/v1/library/songs";
     pub const SONG: &str = "/v1/library/songs/{id}";
     pub const PLAYLISTS: &str = "/v1/library/playlists";
+    pub const PLAYLIST: &str = "/v1/library/playlists/{id}";
+    pub const PLAYLIST_ITEMS: &str = "/v1/library/playlists/{id}/items";
+    pub const PLAYLIST_ITEM: &str = "/v1/library/playlists/{id}/items/{at}";
+    pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
     pub const BIBLES: &str = "/v1/library/bibles";
     pub const MEDIA: &str = "/v1/library/media";
     pub const SLIDES: &str = "/v1/library/slides";
@@ -60,6 +65,7 @@ pub mod home {
     pub const TOKENS_FILE: &str = "tokens.json";
     pub const THEMES_FILE: &str = "themes.json";
     pub const SONGS_FILE: &str = "songs.json";
+    pub const PLAYLISTS_FILE: &str = "playlists.json";
     pub const LOCK_FILE: &str = "engine.lock";
 
     #[must_use]
