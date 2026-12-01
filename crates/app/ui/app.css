@@ -132,7 +132,11 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .kvlist > div:last-child { border-bottom: 0; }
 .kvlist .k { font-weight: 600; }
 .kvlist .v { font-size: 12px; color: var(--text-3); }
-.program .frame { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.program .frame, .mini .frame { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.minis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mini { display: flex; flex-direction: column; gap: 5px; }
+.mini .slide { border-radius: 7px; box-shadow: 0 0 0 1px var(--line); }
+.mini .lbl { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
 
 .colhead { padding: 14px 12px 8px; display: flex; }
 .colfoot { padding: 10px; border-top: 1px solid var(--line); display: flex; gap: 6px; }
