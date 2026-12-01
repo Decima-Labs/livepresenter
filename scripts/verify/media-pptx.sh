@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that links percent-encoded or in other capitals are followed as PowerPoint does; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (links whose encoded dots or slashes climb out, a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
+usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that links percent-encoded or in other capitals are followed as PowerPoint does; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (links whose encoded dots or slashes climb out, a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, an external entity naming a local file, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -168,6 +168,18 @@ refused lying "a deck whose directory understates each part's size"
 refused encrypted "an encrypted deck"
 refused entities "a deck with a billion-laughs entity"
 refused wordy "a deck with a slide of 30000 characters"
+
+marker="ENTITY-MARKER-$RANDOM$RANDOM"
+printf '%s\n' "$marker" > "$scratch/marker.txt"
+python3 -I "$root/scripts/verify/make_pptx.py" external-entity "$files/external-entity.pptx" "$scratch/marker.txt" || { note "couldn't generate the external-entity deck"; exit 2; }
+"$cli" media import "$files/external-entity.pptx" --id external-entity > "$evidence/import-external-entity.json" 2> "$evidence/import-external-entity.err"
+code=$?
+if [ "$code" = 1 ] && grep -qF "(media_unreadable)" "$evidence/import-external-entity.err" && [ ! -e "$home/media/external-entity" ] \
+  && ! grep -rqF "$marker" "$home" "$evidence"; then
+  ok "a deck whose words are an external entity naming a local file is refused, and the file's words reach nothing"
+else
+  fail "an external entity: exit $code, the marker in $(grep -rlF "$marker" "$home" "$evidence" | tr '\n' ' ')"
+fi
 refused fills "a deck whose slide is covered by 100 full-page boxes"
 refused crowded "a deck with a slide of 10001 shapes"
 refused attributes "a deck with an element of 300 attributes"
