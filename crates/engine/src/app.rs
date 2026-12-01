@@ -47,6 +47,7 @@ impl Ticket {
 #[derive(Debug)]
 pub struct App {
     ready: Option<oneshot::Sender<()>>,
+    audience_window: bool,
     screen: Option<Screen>,
     state: State,
     failure: Option<anyhow::Error>,
@@ -54,14 +55,15 @@ pub struct App {
 
 #[derive(Debug)]
 struct Screen {
-    window: Arc<Window>,
+    window: Option<Arc<Window>>,
     renderer: Renderer,
 }
 
 impl App {
-    pub fn new(ready: oneshot::Sender<()>) -> Self {
+    pub fn new(ready: oneshot::Sender<()>, audience_window: bool) -> Self {
         Self {
             ready: Some(ready),
+            audience_window,
             screen: None,
             state: State::default(),
             failure: None,
@@ -73,11 +75,15 @@ impl App {
     }
 
     fn open_screen(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let attributes = Window::default_attributes()
-            .with_title(format!("{} · Audience", livepresenter_api::PRODUCT_NAME))
-            .with_inner_size(LogicalSize::new(1280.0, 720.0));
-        let window = Arc::new(event_loop.create_window(attributes)?);
-        let renderer = pollster::block_on(Renderer::new(Arc::clone(&window)))?;
+        let window = if self.audience_window {
+            let attributes = Window::default_attributes()
+                .with_title(format!("{} · Audience", livepresenter_api::PRODUCT_NAME))
+                .with_inner_size(LogicalSize::new(1280.0, 720.0));
+            Some(Arc::new(event_loop.create_window(attributes)?))
+        } else {
+            None
+        };
+        let renderer = pollster::block_on(Renderer::new(window.clone()))?;
         self.screen = Some(Screen { window, renderer });
         Ok(())
     }
@@ -97,7 +103,9 @@ impl App {
         };
         if let Some(screen) = &mut self.screen {
             screen.renderer.set_live(&self.state.live, look.as_ref());
-            screen.window.request_redraw();
+            if let Some(window) = &screen.window {
+                window.request_redraw();
+            }
         }
     }
 }
@@ -113,7 +121,7 @@ impl ApplicationHandler<UserEvent> for App {
             event_loop.exit();
             return;
         }
-        tracing::info!("audience screen ready");
+        tracing::info!(window = self.audience_window, "audience screen ready");
         if let Some(ready) = self.ready.take() {
             let _ = ready.send(());
         }
@@ -127,7 +135,9 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 screen.renderer.resize(size.width, size.height);
-                screen.window.request_redraw();
+                if let Some(window) = &screen.window {
+                    window.request_redraw();
+                }
             }
             WindowEvent::RedrawRequested => {
                 if let Err(error) = screen.renderer.present() {

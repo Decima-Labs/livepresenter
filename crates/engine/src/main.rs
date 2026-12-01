@@ -26,6 +26,12 @@ struct Args {
     home: Option<PathBuf>,
     #[arg(long, default_value_t = 0)]
     port: u16,
+    /// Show the audience screen in a window; without it the engine renders offscreen only
+    #[arg(long, env = "LIVEPRESENTER_AUDIENCE_WINDOW", value_parser = clap::builder::BoolishValueParser::new())]
+    audience_window: bool,
+    /// Never show a window or Dock icon, whatever else asks for one; every verify loop sets it
+    #[arg(long, env = livepresenter_api::HEADLESS_ENV, value_parser = clap::builder::BoolishValueParser::new())]
+    headless: bool,
 }
 
 fn main() -> Result<()> {
@@ -47,9 +53,16 @@ fn main() -> Result<()> {
     let home = home::Home::open(home_dir)?;
     tracing::info!(home = %home.dir().display(), product = livepresenter_api::PRODUCT_NAME, "engine starting");
 
-    let event_loop = EventLoop::<app::UserEvent>::with_user_event()
-        .build()
-        .context("creating the window event loop")?;
+    let audience_window = args.audience_window && !args.headless;
+    let mut builder = EventLoop::<app::UserEvent>::with_user_event();
+    #[cfg(target_os = "macos")]
+    if !audience_window {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder
+            .with_activation_policy(ActivationPolicy::Prohibited)
+            .with_default_menu(false);
+    }
+    let event_loop = builder.build().context("creating the window event loop")?;
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let server = server::spawn(
         server::Config {
@@ -65,7 +78,7 @@ fn main() -> Result<()> {
         event_loop.create_proxy(),
         ready_rx,
     )?;
-    let mut app = app::App::new(ready_tx);
+    let mut app = app::App::new(ready_tx, audience_window);
     let run = event_loop.run_app(&mut app);
     server.stop();
     home.remove_engine_file();

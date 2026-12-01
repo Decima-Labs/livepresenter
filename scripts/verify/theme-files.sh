@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/theme-files.sh [--bin <dir>]: launches the built engine on a scratch home, exports a starter theme to a file, imports a theme of its own and shows words in it, then proves bad, oversized, duplicate and starter-named files, a read-only token and a hand-edited library are refused, and that imports survive a restart and can be deleted"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do

@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/main-run.sh: checks origin/main on this Mac in a throwaway worktree with scripts/pre-pr.sh --all (every lint, the whole build, cargo deny and audit, gitleaks over all history, every loop); run it after each merge, and nightly"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
 root="$(git rev-parse --path-format=absolute --git-common-dir)/.."

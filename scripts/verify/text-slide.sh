@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/text-slide.sh [--bin <dir>]: launches the built engine on a scratch home, shows a text slide through the CLI and proves it reached the audience frame"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
@@ -64,6 +65,13 @@ status_of() {
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 if wait_for_engine; then ok "engine ready (pid $engine_pid)"; else fail "engine never wrote engine.json; see engine.log"; exit 1; fi
+swift "$root/scripts/verify/windows.swift" "$engine_pid" > "$evidence/engine-windows.json" 2>>"$log"
+registered="$(lsappinfo info -only pid -app "pid=$engine_pid" 2>/dev/null)"
+if python3 -I -c 'import json,sys; w=json.load(open(sys.argv[1])); sys.exit(0 if w=={"windows":[],"hidden":[]} else 1)' "$evidence/engine-windows.json" && [ -z "$registered" ]; then
+  ok "the headless engine has no window and no Dock icon"
+else
+  fail "the headless engine showed itself: windows $(cat "$evidence/engine-windows.json"), app registration '$registered'"
+fi
 port="$(port_of)"
 base="http://127.0.0.1:$port"
 token="$(cat "$home/api-token")"

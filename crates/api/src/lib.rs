@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 pub use theme::{Theme, ThemeFile, ThemeFileFormat, ThemeId, ThemeList};
 
 pub const PRODUCT_NAME: &str = "LivePresenter";
+/// Set to 1 and no program of ours opens a window or a Dock icon: the verify loops set it.
+pub const HEADLESS_ENV: &str = "LIVEPRESENTER_HEADLESS";
 pub const API_VERSION: u32 = 1;
 
 pub mod routes {

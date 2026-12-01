@@ -2,7 +2,7 @@
 ^crates/(engine|api|cli)/	text-slide.sh
 ^Cargo\.(toml|lock)$	text-slide.sh
 ^rust-toolchain\.toml$	text-slide.sh
-^scripts/verify/(text-slide\.sh|png_stats\.py)$	text-slide.sh
+^scripts/verify/(text-slide\.sh|png_stats\.py|windows\.swift)$	text-slide.sh
 ^crates/(engine|api|cli)/	scopes.sh
 ^Cargo\.(toml|lock)$	scopes.sh
 ^scripts/verify/scopes\.sh$	scopes.sh
