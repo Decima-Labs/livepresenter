@@ -8,7 +8,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::library::{
-    BibleList, Cue, MediaList, Playlist, PlaylistId, PlaylistList, SlideList, SongId, SongList,
+    BibleList, Cue, MediaId, MediaList, MediaSummary, Playlist, PlaylistId, PlaylistList,
+    SlideList, SongId, SongList,
 };
 use crate::playlists::{PlaylistAdd, PlaylistMove};
 use crate::songs::Song;
@@ -275,6 +276,10 @@ impl Client {
 
     pub fn media(&self) -> Result<MediaList, ClientError> {
         self.get_json(routes::MEDIA)
+    }
+
+    pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {
+        self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
     }
 
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {

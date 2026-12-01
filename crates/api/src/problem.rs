@@ -39,6 +39,7 @@ pub enum ProblemCode {
     PlaylistExists,
     PlaylistLibraryFull,
     PlaylistStoreFailed,
+    MediaStoreFailed,
 }
 
 impl ProblemCode {
@@ -74,7 +75,8 @@ impl ProblemCode {
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
             | Self::SongStoreFailed
-            | Self::PlaylistStoreFailed => 500,
+            | Self::PlaylistStoreFailed
+            | Self::MediaStoreFailed => 500,
             Self::ShuttingDown => 503,
             Self::RendererTimeout => 504,
         }
@@ -121,6 +123,7 @@ impl ProblemCode {
                 "There are as many playlists as there can be; delete one first"
             }
             Self::PlaylistStoreFailed => "The playlists couldn't be saved; nothing was changed",
+            Self::MediaStoreFailed => "The media library couldn't be saved; nothing was changed",
         }
     }
 }

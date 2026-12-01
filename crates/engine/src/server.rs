@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
-use livepresenter_api::library::{Cue, Slide, SlideList};
+use livepresenter_api::library::{Cue, MediaId, Slide, SlideList};
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
@@ -25,7 +25,7 @@ use winit::event_loop::EventLoopProxy;
 use crate::app::{Ticket, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::DeckLink;
-use crate::media::Media;
+use crate::media::{self, Media};
 use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
@@ -43,6 +43,7 @@ pub struct Config {
     pub themes: Themes,
     pub songs: Songs,
     pub bibles: Bibles,
+    pub media: Media,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
 }
@@ -110,7 +111,7 @@ pub fn spawn(
         themes: Arc::new(config.themes),
         songs: Arc::new(config.songs),
         bibles: Arc::new(config.bibles),
-        media: Arc::default(),
+        media: Arc::new(config.media),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -274,7 +275,52 @@ fn library_routes(router: Router<Shared>) -> Router<Shared> {
             routes::MEDIA,
             read(get(|s: Lib| async move { Json(s.media.list()) })),
         )
+        .route(
+            routes::MEDIA_ITEM,
+            guarded(
+                Access::Scope(Scope::LibraryWrite),
+                axum::routing::delete(media_delete),
+            ),
+        )
         .route(routes::SLIDES, read(post(slides)))
+}
+
+fn media_id(id: Result<Path<String>, PathRejection>) -> Result<MediaId, Box<Response>> {
+    let Ok(Path(id)) = id else {
+        return Err(Box::new(problem(
+            ProblemCode::InvalidRequest,
+            "the media id isn't readable",
+        )));
+    };
+    MediaId::try_from(id)
+        .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
+}
+
+async fn media_delete(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+) -> Response {
+    let id = match media_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    match shared.media.delete(&id) {
+        Ok(item) => {
+            tracing::info!(by = caller.id, media = %id, "deleted media");
+            Json(item).into_response()
+        }
+        Err(error @ media::DeleteError::Unknown(_)) => {
+            problem(ProblemCode::MediaNotFound, &error.to_string())
+        }
+        Err(media::DeleteError::Save(error)) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't save the media library"
+            );
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
 }
 
 #[derive(Debug)]
