@@ -7,7 +7,10 @@ use ureq::{Body, RequestBuilder};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongId, SongList};
+use crate::library::{
+    BibleList, Cue, MediaList, Playlist, PlaylistId, PlaylistList, SlideList, SongId, SongList,
+};
+use crate::playlists::{PlaylistAdd, PlaylistMove};
 use crate::songs::Song;
 use crate::{
     AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
@@ -222,6 +225,48 @@ impl Client {
 
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {
         self.get_json(routes::PLAYLISTS)
+    }
+
+    pub fn playlist(&self, id: &PlaylistId) -> Result<Playlist, ClientError> {
+        self.get_json(&routes::PLAYLIST.replace("{id}", &id.to_string()))
+    }
+
+    pub fn playlist_create(&self, playlist: &Playlist) -> Result<Playlist, ClientError> {
+        self.post_json(routes::PLAYLISTS, playlist)
+    }
+
+    pub fn playlist_delete(&self, id: &PlaylistId) -> Result<Playlist, ClientError> {
+        self.delete_json(&routes::PLAYLIST.replace("{id}", &id.to_string()))
+    }
+
+    pub fn playlist_add(
+        &self,
+        id: &PlaylistId,
+        add: &PlaylistAdd,
+    ) -> Result<Playlist, ClientError> {
+        self.post_json(
+            &routes::PLAYLIST_ITEMS.replace("{id}", &id.to_string()),
+            add,
+        )
+    }
+
+    pub fn playlist_remove(&self, id: &PlaylistId, at: u32) -> Result<Playlist, ClientError> {
+        self.delete_json(
+            &routes::PLAYLIST_ITEM
+                .replace("{id}", &id.to_string())
+                .replace("{at}", &at.to_string()),
+        )
+    }
+
+    pub fn playlist_move(
+        &self,
+        id: &PlaylistId,
+        step: PlaylistMove,
+    ) -> Result<Playlist, ClientError> {
+        self.post_json(
+            &routes::PLAYLIST_MOVE.replace("{id}", &id.to_string()),
+            &step,
+        )
     }
 
     pub fn bibles(&self) -> Result<BibleList, ClientError> {

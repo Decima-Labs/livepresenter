@@ -109,6 +109,22 @@ impl<T: Shelved> Shelf<T> {
         self.put(&mut store, item)
     }
 
+    /// Changes the item in place; `change` refusing leaves it as it was.
+    pub fn change(
+        &self,
+        id: &T::Id,
+        change: impl FnOnce(&mut T) -> Result<(), StoreError>,
+    ) -> Result<T, StoreError> {
+        let mut store = self.lock();
+        let mut item = store
+            .items
+            .get(id)
+            .cloned()
+            .ok_or_else(|| unknown::<T>(id))?;
+        change(&mut item)?;
+        self.put(&mut store, item)
+    }
+
     pub fn delete(&self, id: &T::Id) -> Result<T, StoreError> {
         let mut store = self.lock();
         let mut items = store.items.clone();

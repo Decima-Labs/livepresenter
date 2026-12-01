@@ -35,6 +35,10 @@ pub enum ProblemCode {
     SongExists,
     SongLibraryFull,
     SongStoreFailed,
+    PlaylistNotFound,
+    PlaylistExists,
+    PlaylistLibraryFull,
+    PlaylistStoreFailed,
 }
 
 impl ProblemCode {
@@ -53,20 +57,24 @@ impl ProblemCode {
             | Self::BibleNotFound
             | Self::PassageNotFound
             | Self::MediaNotFound
-            | Self::SlideNotFound => 404,
+            | Self::SlideNotFound
+            | Self::PlaylistNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
             | Self::LibraryFull
             | Self::SongExists
-            | Self::SongLibraryFull => 409,
+            | Self::SongLibraryFull
+            | Self::PlaylistExists
+            | Self::PlaylistLibraryFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
-            | Self::SongStoreFailed => 500,
+            | Self::SongStoreFailed
+            | Self::PlaylistStoreFailed => 500,
             Self::ShuttingDown => 503,
             Self::RendererTimeout => 504,
         }
@@ -107,6 +115,12 @@ impl ProblemCode {
                 "The song library is as large as it can be; delete a song first"
             }
             Self::SongStoreFailed => "The song library couldn't be saved; nothing was changed",
+            Self::PlaylistNotFound => "No playlist has that id",
+            Self::PlaylistExists => "A playlist already has that id; nothing was changed",
+            Self::PlaylistLibraryFull => {
+                "There are as many playlists as there can be; delete one first"
+            }
+            Self::PlaylistStoreFailed => "The playlists couldn't be saved; nothing was changed",
         }
     }
 }

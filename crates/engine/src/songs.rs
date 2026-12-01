@@ -1,9 +1,10 @@
-//! The song library, kept in the home's songs file, and the playlists.
+//! The song library and the playlists, each kept in its own file in the home.
 
 use std::path::Path;
 
 use anyhow::Result;
-use livepresenter_api::library::{PlaylistList, Slide, SongId, SongList};
+use livepresenter_api::library::{Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList};
+use livepresenter_api::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistMove};
 use livepresenter_api::songs::{SONGS_MAX, Song};
 use livepresenter_api::{SlideText, ThemeId, home};
 
@@ -15,7 +16,7 @@ const LYRICS_THEME: &str = "lyrics";
 pub struct Songs {
     lyrics: ThemeId,
     library: Shelf<Song>,
-    playlists: PlaylistList,
+    playlists: Shelf<Playlist>,
 }
 
 impl Shelved for Song {
@@ -29,6 +30,22 @@ impl Shelved for Song {
     }
 }
 
+impl Shelved for Playlist {
+    type Id = PlaylistId;
+    const NOUN: &'static str = "playlist";
+    const KEY: &'static str = "playlists";
+    const MAX: usize = PLAYLISTS_MAX;
+
+    fn id(&self) -> &PlaylistId {
+        &self.id
+    }
+
+    fn fault(&self) -> Option<String> {
+        (self.items.len() > PLAYLIST_ITEMS_MAX)
+            .then(|| format!("a playlist holds at most {PLAYLIST_ITEMS_MAX} items"))
+    }
+}
+
 impl Songs {
     /// # Errors
     /// The songs or playlists file can't be read, or isn't one this engine wrote.
@@ -36,7 +53,7 @@ impl Songs {
         Ok(Self {
             lyrics: ThemeId::try_from(LYRICS_THEME.to_owned())?,
             library: Shelf::open(home.join(home::SONGS_FILE))?,
-            playlists: PlaylistList::default(),
+            playlists: Shelf::open(home.join(home::PLAYLISTS_FILE))?,
         })
     }
 
@@ -79,6 +96,70 @@ impl Songs {
     }
 
     pub fn playlists(&self) -> PlaylistList {
-        self.playlists.clone()
+        PlaylistList {
+            playlists: self.playlists.all(),
+        }
     }
+
+    pub fn playlist(&self, id: &PlaylistId) -> Option<Playlist> {
+        self.playlists.find(id)
+    }
+
+    pub fn playlist_create(&self, playlist: Playlist) -> Result<Playlist, StoreError> {
+        self.playlists.add(playlist)
+    }
+
+    pub fn playlist_delete(&self, id: &PlaylistId) -> Result<Playlist, StoreError> {
+        self.playlists.delete(id)
+    }
+
+    /// Puts a cue in the running order at `at`, or at the end.
+    pub fn playlist_add(&self, id: &PlaylistId, add: PlaylistAdd) -> Result<Playlist, StoreError> {
+        self.playlists.change(id, |playlist| {
+            let at = add.at.map_or(playlist.items.len(), |at| at as usize);
+            if at > playlist.items.len() {
+                return Err(no_item(playlist, at));
+            }
+            playlist.items.insert(at, add.cue);
+            Ok(())
+        })
+    }
+
+    pub fn playlist_remove(&self, id: &PlaylistId, at: u32) -> Result<Playlist, StoreError> {
+        self.playlists.change(id, |playlist| {
+            let at = at as usize;
+            if at >= playlist.items.len() {
+                return Err(no_item(playlist, at));
+            }
+            playlist.items.remove(at);
+            Ok(())
+        })
+    }
+
+    /// Moves one cue to another place in the running order, shifting the ones between.
+    pub fn playlist_move(
+        &self,
+        id: &PlaylistId,
+        step: PlaylistMove,
+    ) -> Result<Playlist, StoreError> {
+        self.playlists.change(id, |playlist| {
+            let (from, to) = (step.from as usize, step.to as usize);
+            for at in [from, to] {
+                if at >= playlist.items.len() {
+                    return Err(no_item(playlist, at));
+                }
+            }
+            let cue = playlist.items.remove(from);
+            playlist.items.insert(to, cue);
+            Ok(())
+        })
+    }
+}
+
+fn no_item(playlist: &Playlist, at: usize) -> StoreError {
+    StoreError::Invalid(format!(
+        "{} has no place {at}; its items count from 0 and it holds {}",
+        playlist.id,
+        playlist.items.len()
+    ))
 }

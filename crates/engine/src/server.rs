@@ -30,6 +30,7 @@ use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 
+mod playlist_routes;
 mod song_routes;
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
@@ -229,7 +230,7 @@ fn router(shared: Shared) -> Router {
                 axum::routing::delete(token_revoke),
             ),
         );
-    router = song_routes::routes(library_routes(router));
+    router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
