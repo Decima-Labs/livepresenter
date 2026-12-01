@@ -7,6 +7,7 @@ mod messages;
 mod playlists;
 mod songs;
 mod stage;
+mod sync;
 mod timers;
 mod usage;
 
@@ -92,6 +93,9 @@ enum Action {
     /// What songs, passages and media open as
     #[command(subcommand)]
     Library(LibraryAction),
+    /// Sharing the library with other engines through a folder this Mac syncs
+    #[command(subcommand)]
+    Sync(sync::SyncAction),
     /// Whether the engine is up
     Health,
     /// Run any command written as JSON, read from standard input when not given
@@ -480,6 +484,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Stage(action) => stage::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
+        Action::Sync(action) => sync::run(action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?

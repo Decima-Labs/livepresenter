@@ -21,6 +21,7 @@ clap.workspace = true
 crc32fast.workspace = true
 getrandom.workspace = true
 glyphon.workspace = true
+hmac.workspace = true
 jiff.workspace = true
 http-body-util.workspace = true
 miniz_oxide.workspace = true

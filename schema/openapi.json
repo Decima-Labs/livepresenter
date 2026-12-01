@@ -1548,7 +1548,12 @@
           "macro_stopped",
           "decklink_choice_refused",
           "decklink_failed",
-          "decklink_store_failed"
+          "decklink_store_failed",
+          "sync_on",
+          "sync_off",
+          "sync_folder_refused",
+          "sync_wrong_code",
+          "sync_store_failed"
         ],
         "type": "string"
       },
@@ -2039,6 +2044,103 @@
         "additionalProperties": false,
         "description": "Stops the live video and shows its first frame again.",
         "type": "object"
+      },
+      "SyncCreate": {
+        "additionalProperties": false,
+        "description": "Starts a new shared library in a folder this Mac syncs.",
+        "properties": {
+          "folder": {
+            "description": "An absolute path to a folder that exists; the library goes in a new folder inside it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "type": "object"
+      },
+      "SyncCreated": {
+        "additionalProperties": false,
+        "description": "The new library, and its code, shown only here.",
+        "properties": {
+          "code": {
+            "description": "Type it on each other engine to join; anyone with it and the folder can read and change\nthe whole library. It is never shown again.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SyncStatus"
+          }
+        },
+        "required": [
+          "status",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SyncJoin": {
+        "additionalProperties": false,
+        "description": "Joins a shared library another engine started.",
+        "properties": {
+          "code": {
+            "description": "The code create showed.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The folder given to create, as this Mac sees it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SyncStatus": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "This engine keeps its library to itself.",
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "description": "This engine's id among them.",
+                "type": "string"
+              },
+              "folder": {
+                "description": "The folder holding the library.",
+                "type": "string"
+              },
+              "library": {
+                "description": "The shared library's id, the same on every engine that syncs it.",
+                "type": "string"
+              },
+              "state": {
+                "const": "on",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "library",
+              "device",
+              "folder"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TextStyle": {
         "additionalProperties": false,
@@ -5092,6 +5194,150 @@
         "summary": "Capture the stage screen as it looks now",
         "x-cli": "stage frame",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/sync": {
+      "delete": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "sync_leave",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            },
+            "description": "Whether it syncs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop sharing the library: this engine forgets the code and keeps its songs, playlists and themes",
+        "x-cli": "sync leave",
+        "x-people-only": true,
+        "x-scope": "admin"
+      },
+      "get": {
+        "operationId": "sync_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            },
+            "description": "Whether it syncs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether this engine shares its library through a synced folder, and which",
+        "x-cli": "sync status",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/sync/create": {
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "sync_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncCreated"
+                }
+              }
+            },
+            "description": "The library and its code"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with, once",
+        "x-cli": "sync create",
+        "x-people-only": true,
+        "x-scope": "admin"
+      }
+    },
+    "/v1/sync/join": {
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "sync_join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncJoin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            },
+            "description": "Whether it syncs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Join a shared library with the code it was started with; a wrong code changes nothing",
+        "x-cli": "sync join",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     }
   },

@@ -1,0 +1,101 @@
+//! Starting, joining and leaving a shared library. Only a person's admin token may, because the
+//! code these carry opens the whole library; the code is never logged.
+
+use std::sync::Arc;
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Extension, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use livepresenter_api::sync::{SyncCreate, SyncJoin};
+use livepresenter_api::{ProblemCode, Scope, routes};
+use serde::Serialize;
+
+use super::{Access, Shared, guarded, object_body, problem};
+use crate::sync::{Refusal, Sharing};
+use crate::tokens::Caller;
+
+type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
+
+pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
+    let admin = |route| guarded(Access::Person(Scope::Admin), route);
+    router
+        .route(
+            routes::SYNC,
+            guarded(Access::Scope(Scope::LibraryRead), get(status)).merge(admin(delete(leave))),
+        )
+        .route(routes::SYNC_CREATE, admin(post(create)))
+        .route(routes::SYNC_JOIN, admin(post(join)))
+}
+
+async fn status(State(shared): State<Shared>) -> Response {
+    Json(shared.sync.status()).into_response()
+}
+
+async fn create(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let create: SyncCreate = match object_body(body) {
+        Ok(create) => create,
+        Err(response) => return *response,
+    };
+    tracing::info!(by = caller.id, "starting a shared library");
+    off_thread(shared.sync.clone(), move |sync| sync.create(&create.folder)).await
+}
+
+async fn join(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let join: SyncJoin = match object_body(body) {
+        Ok(join) => join,
+        Err(response) => return *response,
+    };
+    tracing::info!(by = caller.id, "joining a shared library");
+    off_thread(shared.sync.clone(), move |sync| {
+        sync.join(&join.folder, &join.code)
+    })
+    .await
+}
+
+async fn leave(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
+    tracing::info!(by = caller.id, "leaving the shared library");
+    off_thread(shared.sync.clone(), Sharing::leave).await
+}
+
+/// The synced folder may be a network share that stalls, so its calls stay off the API's
+/// workers.
+async fn off_thread<T: Serialize + Send + 'static>(
+    sync: Arc<Sharing>,
+    work: impl FnOnce(&Sharing) -> Result<T, Refusal> + Send + 'static,
+) -> Response {
+    let Ok(answer) = tokio::task::spawn_blocking(move || work(&sync)).await else {
+        return problem(
+            ProblemCode::SyncStoreFailed,
+            "the sync call stopped before it finished",
+        );
+    };
+    match answer {
+        Ok(value) => Json(value).into_response(),
+        Err(refusal) => {
+            let code = match &refusal {
+                Refusal::On(_) => ProblemCode::SyncOn,
+                Refusal::Off => ProblemCode::SyncOff,
+                Refusal::Folder(_) => ProblemCode::SyncFolderRefused,
+                Refusal::WrongCode(_) => ProblemCode::SyncWrongCode,
+                Refusal::Store(error) => {
+                    tracing::error!(
+                        error = format!("{error:#}"),
+                        "the sync settings couldn't be saved"
+                    );
+                    ProblemCode::SyncStoreFailed
+                }
+            };
+            problem(code, &format!("{refusal:#}"))
+        }
+    }
+}
