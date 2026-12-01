@@ -6,6 +6,7 @@ use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::SongId;
 use livepresenter_api::songs::{Song, file_fault};
+use livepresenter_api::songselect::{self, SONGSELECT_MAX_BYTES, SongImport};
 
 const SONG_FILE_MAX_BYTES: u64 = 64 * 1024;
 
@@ -21,6 +22,13 @@ pub enum SongAction {
     Update { file: PathBuf },
     /// Delete a song
     Delete { id: String },
+    /// Add a song from a CCLI lyrics .txt or .usr file, as CCLI gives them to download
+    Import {
+        file: PathBuf,
+        /// The id to keep it under; made from its title when left out
+        #[arg(long)]
+        id: Option<String>,
+    },
 }
 
 pub fn run(action: SongAction, client: &Client) -> Result<String> {
@@ -33,6 +41,13 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
         }
         SongAction::Delete { id } => {
             serde_json::to_string(&client.song_delete(&SongId::try_from(id)?)?)?
+        }
+        SongAction::Import { file, id } => {
+            let import = SongImport {
+                file: read_songselect(&file)?,
+                id: id.map(SongId::try_from).transpose()?,
+            };
+            serde_json::to_string(&client.song_import(&import)?)?
         }
     })
 }
@@ -58,4 +73,17 @@ fn read_song(path: &Path) -> Result<Song> {
             error.column()
         )
     })
+}
+
+fn read_songselect(path: &Path) -> Result<String> {
+    let kind = std::fs::metadata(path).with_context(|| format!("opening {}", path.display()))?;
+    if !kind.is_file() {
+        bail!("{} isn't a file", path.display());
+    }
+    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(SONGSELECT_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", path.display()))?;
+    songselect::decode(&bytes).with_context(|| format!("{} can't be imported", path.display()))
 }

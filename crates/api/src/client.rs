@@ -14,6 +14,7 @@ use crate::library::{
 };
 use crate::playlists::{PlaylistAdd, PlaylistMove};
 use crate::songs::Song;
+use crate::songselect::SongImport;
 use crate::{
     AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
     ProblemCode, State, TokenList, home, routes,
@@ -208,6 +209,10 @@ impl Client {
 
     pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
         self.post_json(routes::SONGS, song)
+    }
+
+    pub fn song_import(&self, import: &SongImport) -> Result<Song, ClientError> {
+        self.post_json(routes::SONGSELECT_IMPORT, import)
     }
 
     pub fn song_update(&self, song: &Song) -> Result<Song, ClientError> {

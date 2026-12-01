@@ -7,6 +7,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::library::SongId;
 use livepresenter_api::songs::Song;
+use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
@@ -17,11 +18,14 @@ type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
-    router.route(routes::SONGS, write(post(add))).route(
-        routes::SONG,
-        guarded(Access::Scope(Scope::LibraryRead), get(show))
-            .merge(write(axum::routing::put(update).delete(delete))),
-    )
+    router
+        .route(routes::SONGS, write(post(add)))
+        .route(routes::SONGSELECT_IMPORT, write(post(import)))
+        .route(
+            routes::SONG,
+            guarded(Access::Scope(Scope::LibraryRead), get(show))
+                .merge(write(axum::routing::put(update).delete(delete))),
+        )
 }
 
 fn song_id(id: Result<Path<String>, PathRejection>) -> Result<SongId, Box<Response>> {
@@ -61,6 +65,33 @@ async fn add(
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "added a song");
+    }
+    stored(added)
+}
+
+/// Reads a `SongSelect` file into a song and adds it. The file is the caller's, so a refusal
+/// says which rule it broke and never what it held.
+async fn import(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let import: SongImport = match object_body(body) {
+        Ok(import) => import,
+        Err(response) => return *response,
+    };
+    let song = match songselect::parse(&import.file, import.id) {
+        Ok(song) => song,
+        Err(error) => {
+            return problem(
+                ProblemCode::InvalidRequest,
+                &format!("that file can't be imported: {error}"),
+            );
+        }
+    };
+    let added = shared.songs.add(song);
+    if let Ok(song) = &added {
+        tracing::info!(by = caller.id, song = %song.id, "imported a song from SongSelect");
     }
     stored(added)
 }

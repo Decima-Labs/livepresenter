@@ -147,20 +147,20 @@ pub struct Song {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Song")]
-struct SongFields {
-    id: SongId,
-    title: Label,
+pub(crate) struct SongFields {
+    pub(crate) id: SongId,
+    pub(crate) title: Label,
     #[serde(default)]
-    ccli: Option<u32>,
+    pub(crate) ccli: Option<u32>,
     #[serde(default)]
-    author: Option<Label>,
+    pub(crate) author: Option<Label>,
     #[serde(default)]
-    copyright: Option<Label>,
+    pub(crate) copyright: Option<Label>,
     #[serde(default)]
-    theme: Option<ThemeId>,
-    sections: Vec<Section>,
+    pub(crate) theme: Option<ThemeId>,
+    pub(crate) sections: Vec<Section>,
     #[serde(default)]
-    arrangement: Vec<SectionId>,
+    pub(crate) arrangement: Vec<SectionId>,
 }
 
 impl TryFrom<SongFields> for Song {
