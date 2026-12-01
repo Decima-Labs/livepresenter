@@ -15,6 +15,7 @@ pub mod problem;
 pub mod songs;
 pub mod songselect;
 pub mod theme;
+pub mod usage;
 
 use std::borrow::Cow;
 
@@ -55,6 +56,7 @@ pub mod routes {
     pub const PLAYLIST_ITEMS: &str = "/v1/library/playlists/{id}/items";
     pub const PLAYLIST_ITEM: &str = "/v1/library/playlists/{id}/items/{at}";
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
+    pub const USAGE: &str = "/v1/library/usage";
     pub const BIBLES: &str = "/v1/library/bibles";
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
@@ -70,6 +72,7 @@ pub mod home {
     pub const THEMES_FILE: &str = "themes.json";
     pub const SONGS_FILE: &str = "songs.json";
     pub const PLAYLISTS_FILE: &str = "playlists.json";
+    pub const USAGE_FILE: &str = "usage.json";
     pub const MEDIA_FILE: &str = "media.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";

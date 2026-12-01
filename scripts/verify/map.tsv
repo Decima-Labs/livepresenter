@@ -55,3 +55,6 @@
 ^crates/(engine|api|cli|mcp)/	songselect.sh
 ^Cargo\.(toml|lock)$	songselect.sh
 ^scripts/verify/songselect\.sh$	songselect.sh
+^crates/(engine|api|cli)/	usage.sh
+^Cargo\.(toml|lock)$	usage.sh
+^scripts/verify/usage\.sh$	usage.sh

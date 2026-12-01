@@ -812,10 +812,22 @@ async fn run(
         Ok(picture) => picture,
         Err(response) => return *response,
     };
+    let song = match &live {
+        Live::Cue {
+            cue: Cue::Song { song },
+            ..
+        } => Some(song.clone()),
+        _ => None,
+    };
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Show(live, look, picture, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
-        Ok(state) => Json::<State>(state).into_response(),
+        Ok(state) => {
+            if let Some(song) = song {
+                shared.songs.log_use(&song);
+            }
+            Json::<State>(state).into_response()
+        }
         Err(response) => response,
     }
 }

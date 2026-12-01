@@ -1,11 +1,13 @@
-//! The song library and the playlists, each kept in its own file in the home.
+//! The song library, the playlists and the CCLI usage log, each kept in its own file in the home.
 
+use std::fmt;
 use std::path::Path;
 
 use anyhow::Result;
 use livepresenter_api::library::{Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList};
 use livepresenter_api::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistMove};
 use livepresenter_api::songs::{SONGS_MAX, Song};
+use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
 
 use crate::shelf::{Shelf, Shelved, StoreError};
@@ -17,6 +19,7 @@ pub struct Songs {
     lyrics: ThemeId,
     library: Shelf<Song>,
     playlists: Shelf<Playlist>,
+    usage: Shelf<SongUse>,
 }
 
 impl Shelved for Song {
@@ -25,8 +28,8 @@ impl Shelved for Song {
     const KEY: &'static str = "songs";
     const MAX: usize = SONGS_MAX;
 
-    fn id(&self) -> &SongId {
-        &self.id
+    fn id(&self) -> SongId {
+        self.id.clone()
     }
 }
 
@@ -36,8 +39,8 @@ impl Shelved for Playlist {
     const KEY: &'static str = "playlists";
     const MAX: usize = PLAYLISTS_MAX;
 
-    fn id(&self) -> &PlaylistId {
-        &self.id
+    fn id(&self) -> PlaylistId {
+        self.id.clone()
     }
 
     fn fault(&self) -> Option<String> {
@@ -46,14 +49,40 @@ impl Shelved for Playlist {
     }
 }
 
+/// A song on a day: the log keeps one use of each, so cueing a song again that day adds nothing.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UseKey(Day, SongId);
+
+impl fmt::Display for UseKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} on {}", self.1, self.0)
+    }
+}
+
+impl Shelved for SongUse {
+    type Id = UseKey;
+    const NOUN: &'static str = "logged song";
+    const KEY: &'static str = "uses";
+    const MAX: usize = USAGE_MAX;
+
+    fn id(&self) -> UseKey {
+        UseKey(self.day.clone(), self.song.clone())
+    }
+
+    fn fault(&self) -> Option<String> {
+        SongUse::fault(self)
+    }
+}
+
 impl Songs {
     /// # Errors
-    /// The songs or playlists file can't be read, or isn't one this engine wrote.
+    /// The songs, playlists or usage file can't be read, or isn't one this engine wrote.
     pub fn open(home: &Path) -> Result<Self> {
         Ok(Self {
             lyrics: ThemeId::try_from(LYRICS_THEME.to_owned())?,
             library: Shelf::open(home.join(home::SONGS_FILE))?,
             playlists: Shelf::open(home.join(home::PLAYLISTS_FILE))?,
+            usage: Shelf::open(home.join(home::USAGE_FILE))?,
         })
     }
 
@@ -93,6 +122,36 @@ impl Songs {
                 })
                 .collect(),
         )
+    }
+
+    pub fn usage(&self) -> UsageList {
+        UsageList {
+            uses: self.usage.all(),
+        }
+    }
+
+    /// Logs the song as shown live today, with its details as they are now. A song already
+    /// logged today is left alone, and a log that can't take it never stops the song showing.
+    pub fn log_use(&self, id: &SongId) {
+        let Some(song) = self.find(id) else { return };
+        let Ok(day) = Day::try_from(jiff::ZonedDateTime::now().date().to_string()) else {
+            tracing::warn!("the clock's date can't be written as a day; the song wasn't logged");
+            return;
+        };
+        let entry = SongUse {
+            day,
+            song: song.id,
+            title: song.title,
+            ccli: song.ccli,
+            author: song.author,
+            copyright: song.copyright,
+        };
+        if self.usage.find(&entry.id()).is_some() {
+            return;
+        }
+        if let Err(error) = self.usage.add(entry) {
+            tracing::warn!(song = %id, %error, "the CCLI usage log couldn't take a song shown live");
+        }
     }
 
     pub fn playlists(&self) -> PlaylistList {

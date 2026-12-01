@@ -22,10 +22,18 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         .route(routes::SONGS, write(post(add)))
         .route(routes::SONGSELECT_IMPORT, write(post(import)))
         .route(
+            routes::USAGE,
+            guarded(Access::Scope(Scope::LibraryRead), get(usage)),
+        )
+        .route(
             routes::SONG,
             guarded(Access::Scope(Scope::LibraryRead), get(show))
                 .merge(write(axum::routing::put(update).delete(delete))),
         )
+}
+
+async fn usage(State(shared): State<Shared>) -> Response {
+    Json(shared.songs.usage()).into_response()
 }
 
 fn song_id(id: Result<Path<String>, PathRejection>) -> Result<SongId, Box<Response>> {

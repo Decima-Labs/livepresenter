@@ -2539,6 +2539,7 @@ dependencies = [
  "getrandom 0.3.4",
  "glyphon",
  "http-body-util",
+ "jiff 1.0.3",
  "libc",
  "livepresenter-api",
  "livepresenter-decklink-sys",

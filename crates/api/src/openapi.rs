@@ -272,6 +272,7 @@ fn add_resources(
     crate::playlists::add_paths(paths, generator, problems);
     crate::bible::add_paths(paths, generator, problems);
     crate::songselect::add_paths(paths, generator, problems);
+    crate::usage::add_paths(paths, generator, problems);
     paths.insert(
         routes::DECKLINK.into(),
         json!({ "get": {
