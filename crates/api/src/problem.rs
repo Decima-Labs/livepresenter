@@ -183,3 +183,44 @@ impl Problem {
         }
     }
 }
+
+/// The one way the engine and MCP server say why JSON doesn't fit a request: serde's message with the parts that
+/// quote the body cut out, so a refusal never carries control, bidi or invisible characters, or
+/// anything else the caller sent.
+#[must_use]
+pub fn json_fault(error: &serde_json::Error) -> String {
+    const QUOTING: [&str; 5] = [
+        "unknown field",
+        "unknown variant",
+        "invalid type",
+        "invalid value",
+        "invalid length",
+    ];
+    let full = error.to_string();
+    let at = format!(" at line {} column {}", error.line(), error.column());
+    let message = full.strip_suffix(&at).unwrap_or(&full);
+    let quoting = QUOTING.iter().find(|start| message.starts_with(*start));
+    let detail = match quoting {
+        Some(start)
+            if message.ends_with("there are no fields")
+                || message.ends_with("there are no variants") =>
+        {
+            (*start).to_owned()
+        }
+        Some(start) => message
+            .rfind(", expected ")
+            .and_then(|tail| message.get(tail..))
+            .map_or_else(|| (*start).to_owned(), |tail| format!("{start}{tail}")),
+        None => message.to_owned(),
+    };
+    let safe = detail.chars().count() <= 300
+        && !detail
+            .chars()
+            .any(|c| c.is_control() || crate::hides_or_reorders(c));
+    let detail = match (safe, quoting) {
+        (true, _) => detail.as_str(),
+        (false, Some(start)) => start,
+        (false, None) => "the JSON doesn't fit this request",
+    };
+    format!("{detail}{at}")
+}

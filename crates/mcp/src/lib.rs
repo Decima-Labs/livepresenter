@@ -199,7 +199,10 @@ fn answer(connect: &impl Fn() -> Result<Client, ClientError>, line: &[u8]) -> Op
             return Some(error(
                 &Value::Null,
                 PARSE_ERROR,
-                &format!("that line isn't JSON with each key once: {failure}"),
+                &format!(
+                    "that line isn't JSON with each key once: {}",
+                    livepresenter_api::problem::json_fault(&failure)
+                ),
             ));
         }
     };
@@ -288,7 +291,8 @@ fn call(
         .get("name")
         .and_then(Value::as_str)
         .ok_or("tools/call needs the tool's name")?;
-    let tool = Tool::by_name(name).ok_or_else(|| format!("no tool is called {name}"))?;
+    let tool = Tool::by_name(name)
+        .ok_or_else(|| "no tool has that name; tools/list names them all".to_owned())?;
     let arguments = match params.get("arguments") {
         None | Some(Value::Null) => Value::Object(Map::new()),
         Some(arguments @ Value::Object(_)) => arguments.clone(),
@@ -320,7 +324,10 @@ fn call(
         }
         Tool::Command(kind) => match kind.parse(&arguments.to_string()) {
             Ok(command) => as_text(client.send(&command)),
-            Err(failure) => refused(&format!("those aren't {name}'s arguments: {failure}")),
+            Err(failure) => refused(&format!(
+                "those aren't {name}'s arguments: {}",
+                livepresenter_api::problem::json_fault(&failure)
+            )),
         },
         Tool::Song(tool) => tool.call(&client, &arguments),
         Tool::Playlist(tool) => tool.call(&client, &arguments),
@@ -420,7 +427,7 @@ impl<'de> Visitor<'de> for Strict {
         let mut object = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if object.contains_key(&key) {
-                return Err(de::Error::custom(format!("the key {key:?} appears twice")));
+                return Err(de::Error::custom("a key appears twice in one object"));
             }
             let value = map.next_value_seed(self)?;
             object.insert(key, value);

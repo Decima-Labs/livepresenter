@@ -748,44 +748,11 @@ fn rejected(rejection: &JsonRejection) -> Response {
     }
 }
 
-/// The one way JSON that doesn't fit a request is refused: serde's message with the parts that
-/// quote the body cut out, so a refusal never carries control, bidi or invisible characters, or
-/// anything else the caller sent.
 fn json_refused(error: &serde_json::Error) -> Response {
-    const QUOTING: [&str; 5] = [
-        "unknown field",
-        "unknown variant",
-        "invalid type",
-        "invalid value",
-        "invalid length",
-    ];
-    let full = error.to_string();
-    let at = format!(" at line {} column {}", error.line(), error.column());
-    let message = full.strip_suffix(&at).unwrap_or(&full);
-    let quoting = QUOTING.iter().find(|start| message.starts_with(*start));
-    let detail = match quoting {
-        Some(start)
-            if message.ends_with("there are no fields")
-                || message.ends_with("there are no variants") =>
-        {
-            (*start).to_owned()
-        }
-        Some(start) => message
-            .rfind(", expected ")
-            .and_then(|tail| message.get(tail..))
-            .map_or_else(|| (*start).to_owned(), |tail| format!("{start}{tail}")),
-        None => message.to_owned(),
-    };
-    let safe = detail.chars().count() <= 300
-        && !detail
-            .chars()
-            .any(|c| c.is_control() || livepresenter_api::hides_or_reorders(c));
-    let detail = match (safe, quoting) {
-        (true, _) => detail.as_str(),
-        (false, Some(start)) => start,
-        (false, None) => "the body doesn't fit this request",
-    };
-    problem(ProblemCode::InvalidRequest, &format!("{detail}{at}"))
+    problem(
+        ProblemCode::InvalidRequest,
+        &livepresenter_api::problem::json_fault(error),
+    )
 }
 
 async fn health() -> Json<Health> {
