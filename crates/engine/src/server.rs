@@ -913,6 +913,7 @@ async fn run(
     let turn = Arc::clone(&shared.live).lock_owned().await;
     match command {
         Command::Live(LiveCmd::Play(_)) => play(shared, turn).await,
+        Command::Live(LiveCmd::Seek(to)) => seek(shared, turn, to.position_ms).await,
         Command::Live(LiveCmd::RunMacro(on)) => {
             macro_routes::run(shared, &caller, &on.r#macro, turn).await
         }
@@ -946,6 +947,11 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         }
         Command::Live(LiveCmd::Pause(_)) => return pause(&shared).await,
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
+        Command::Live(LiveCmd::Seek(to)) => return seek_now(&shared, to.position_ms).await,
+        Command::Live(LiveCmd::SetLoop(set)) => {
+            shared.player.looping().store(set.on, Ordering::Release);
+            return playback(&shared, None, Rewind::Hold).await;
+        }
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
         Command::Live(LiveCmd::ClearMessage(_)) => return message(&shared, None).await,
         Command::Live(LiveCmd::Freeze(_)) => return screens(&shared, ScreenOp::Freeze).await,
@@ -1115,19 +1121,57 @@ async fn play_now(shared: &Shared) -> Response {
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
-    let library = Arc::clone(&shared.media);
-    let started =
-        tokio::task::spawn_blocking(move || player.play(&media, || library.playback(&media)))
-            .await
-            .unwrap_or_else(|error| {
-                Err(media::ImportError::Save(anyhow::anyhow!(
-                    "starting a video stopped: {error}"
-                )))
-            });
+    let start = starter(shared, &media);
+    let started = tokio::task::spawn_blocking(move || player.play(&media, start))
+        .await
+        .unwrap_or_else(|error| {
+            Err(media::ImportError::Save(anyhow::anyhow!(
+                "starting a video stopped: {error}"
+            )))
+        });
     if let Err(error) = started {
         return import_refused(error);
     }
-    playback(shared, true, Rewind::Hold).await
+    playback(shared, Some(true), Rewind::Hold).await
+}
+
+/// Starts the live video again from a point in it, in its own task as `play` does.
+async fn seek(shared: Shared, turn: tokio::sync::OwnedMutexGuard<()>, at_ms: u64) -> Response {
+    let task = tokio::spawn(async move {
+        let _turn = turn;
+        seek_now(&shared, at_ms).await
+    });
+    task.await.unwrap_or_else(|error| {
+        tracing::error!(%error, "moving a video stopped");
+        problem(ProblemCode::MediaStoreFailed, "see the engine log")
+    })
+}
+
+async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
+    let media = match live_video(shared).await {
+        Ok((_, media)) => media,
+        Err(response) => return response,
+    };
+    let player = Arc::clone(&shared.player);
+    let start = starter(shared, &media);
+    let at = Duration::from_millis(at_ms);
+    let started = tokio::task::spawn_blocking(move || player.seek(&media, at, start))
+        .await
+        .unwrap_or_else(|error| {
+            Err(media::ImportError::Save(anyhow::anyhow!(
+                "moving a video stopped: {error}"
+            )))
+        });
+    match started {
+        Ok(playing) => playback(shared, Some(playing), Rewind::To(at_ms)).await,
+        Err(error) => import_refused(error),
+    }
+}
+
+fn starter(shared: &Shared, media: &MediaId) -> crate::video::Starter {
+    let library = Arc::clone(&shared.media);
+    let media = media.clone();
+    Arc::new(move |from| library.playback(&media, from))
 }
 
 async fn pause(shared: &Shared) -> Response {
@@ -1135,7 +1179,7 @@ async fn pause(shared: &Shared) -> Response {
         return response;
     }
     shared.player.pause();
-    playback(shared, false, Rewind::Hold).await
+    playback(shared, Some(false), Rewind::Hold).await
 }
 
 async fn stop(shared: &Shared) -> Response {
@@ -1145,10 +1189,10 @@ async fn stop(shared: &Shared) -> Response {
     };
     shared.player.stop();
     let first = picture(shared, &live).await.unwrap_or(None);
-    playback(shared, false, Rewind::ToStart(first)).await
+    playback(shared, Some(false), Rewind::ToStart(first)).await
 }
 
-async fn playback(shared: &Shared, playing: bool, rewind: Rewind) -> Response {
+async fn playback(shared: &Shared, playing: Option<bool>, rewind: Rewind) -> Response {
     let event = |reply| UserEvent::Playback(playing, rewind, reply);
     match ask(&shared.proxy, None, event).await {
         Ok(state) => Json::<State>(state).into_response(),

@@ -30,7 +30,9 @@ pub use auth::{
     AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo, TokenKind,
     TokenList, TokenName,
 };
-pub use command::{Clear, Command, Kind, LiveCmd, Pause, Play, Scope, ShowCue, ShowText, Stop};
+pub use command::{
+    Clear, Command, Kind, LiveCmd, Pause, Play, Scope, Seek, SetLoop, ShowCue, ShowText, Stop,
+};
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
     DeckLinkReport, DeckLinkStatus, Duplex, PixelFormat, VideoConnection,
@@ -286,6 +288,10 @@ pub struct Playback {
     pub playing: bool,
     /// How far into the video the frame on screen is, in milliseconds.
     pub position_ms: u64,
+    /// The video starts again from its first frame when it ends, rather than stopping; see
+    /// `POST /v1/live/set-loop`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub looping: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

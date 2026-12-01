@@ -83,6 +83,7 @@ fn main() -> Result<()> {
         event_loop.create_proxy(),
     )?;
     let decklink_feed = decklink.feed();
+    let looping = player.looping();
     let server = server::spawn(
         server::Config {
             port: args.port,
@@ -108,7 +109,7 @@ fn main() -> Result<()> {
         event_loop.create_proxy(),
         ready_rx,
     )?;
-    let mut app = app::App::new(ready_tx, audience_window, on_screen, decklink_feed);
+    let mut app = app::App::new(ready_tx, audience_window, on_screen, decklink_feed, looping);
     let run = event_loop.run_app(&mut app);
     server.stop();
     home.remove_engine_file();

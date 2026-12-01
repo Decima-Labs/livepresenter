@@ -181,12 +181,22 @@ impl Tools {
     }
 
     /// Starts decoding `file`'s first video stream, with `VideoToolbox` where the Mac can, as
-    /// `width` x `height` RGBA frames at a steady `rate` on the child's standard output.
-    pub fn stream(&self, file: &Path, width: u32, height: u32, rate: (u32, u32)) -> Result<Child> {
+    /// `width` x `height` RGBA frames at a steady `rate` on the child's standard output, starting
+    /// `from` a point in it.
+    pub fn stream(
+        &self,
+        file: &Path,
+        width: u32,
+        height: u32,
+        rate: (u32, u32),
+        from: Duration,
+    ) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
         command
             .args(["-nostdin", "-loglevel", "error", "-hwaccel", "videotoolbox"])
             .args(input_options())
+            .arg("-ss")
+            .arg(format!("{:.3}", from.as_secs_f64()))
             .arg("-i")
             .arg(file_url(file)?)
             .args(["-map", "0:v:0", "-vf"])
