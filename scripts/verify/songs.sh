@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file are handled, and that songs survive a restart"
+usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -161,6 +161,39 @@ expect reader-delete 5 "(scope_missing)" "a library:read token can't delete a so
 "$cli" tokens new "Stage display" --kind device --scope live:view > "$evidence/mint-viewer.out" 2>&1
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 expect viewer-show 5 "(scope_missing)" "a token without library:read can't read a song (exit 5)" --token "$viewer" song show harbour-lights
+
+"$cli" tokens new "Assistant" --kind agent --scope library:read --scope library:write > "$evidence/mint-agent.out" 2>&1
+agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
+python3 -I - "$files/other.json" > "$evidence/mcp.in" <<'PY'
+import json, sys
+other = json.load(open(sys.argv[1]))
+for message in [
+    {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "loop", "version": "1"}}},
+    {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "song", "arguments": {"id": "harbour-lights"}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "song_add", "arguments": {"song": other}}},
+    {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "song_delete", "arguments": {"id": "other-song"}}},
+    {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "song_add", "arguments": {"song": {"id": "x"}}}},
+]:
+    print(json.dumps(message))
+PY
+"$cli" mcp serve --token "$agent" < "$evidence/mcp.in" > "$evidence/mcp.out" 2> "$evidence/mcp.err"
+mcp="$(python3 -I - "$evidence/mcp.out" <<'PY'
+import json, sys
+r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
+tools = {t["name"] for t in r[1]["result"]["tools"]}
+text = lambda i: r[i]["result"]["content"][0]["text"]
+checks = [
+    {"songs", "song", "song_add", "song_update", "song_delete"} <= tools,
+    json.loads(text(2))["title"] == "Harbour Lights",
+    json.loads(text(3))["id"] == "other-song",
+    json.loads(text(4))["id"] == "other-song",
+    r[5]["result"].get("isError") is True,
+]
+print("ok" if all(checks) else json.dumps([checks, sorted(tools)]))
+PY
+)"
+[ "$mcp" = ok ] && ok "an assistant reads, adds and deletes songs through MCP, and a bad song is an error" || fail "MCP songs: $mcp $(head -c 300 "$evidence/mcp.err")"
 
 stop_engine
 start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }
