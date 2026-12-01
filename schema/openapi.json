@@ -58,6 +58,119 @@
         ],
         "type": "object"
       },
+      "BibleId": {
+        "description": "The id of a Bible translation, such as kjv",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "BibleList": {
+        "additionalProperties": false,
+        "properties": {
+          "bibles": {
+            "items": {
+              "$ref": "#/components/schemas/BibleSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "bibles"
+        ],
+        "type": "object"
+      },
+      "BibleSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/BibleId"
+          },
+          "license": {
+            "$ref": "#/components/schemas/Label",
+            "description": "Who may copy it, such as \"Public domain\"."
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "license"
+        ],
+        "type": "object"
+      },
+      "Book": {
+        "description": "The 66 books of the Protestant canon, by their OSIS ids.",
+        "enum": [
+          "Gen",
+          "Exod",
+          "Lev",
+          "Num",
+          "Deut",
+          "Josh",
+          "Judg",
+          "Ruth",
+          "1Sam",
+          "2Sam",
+          "1Kgs",
+          "2Kgs",
+          "1Chr",
+          "2Chr",
+          "Ezra",
+          "Neh",
+          "Esth",
+          "Job",
+          "Ps",
+          "Prov",
+          "Eccl",
+          "Song",
+          "Isa",
+          "Jer",
+          "Lam",
+          "Ezek",
+          "Dan",
+          "Hos",
+          "Joel",
+          "Amos",
+          "Obad",
+          "Jonah",
+          "Mic",
+          "Nah",
+          "Hab",
+          "Zeph",
+          "Hag",
+          "Zech",
+          "Mal",
+          "Matt",
+          "Mark",
+          "Luke",
+          "John",
+          "Acts",
+          "Rom",
+          "1Cor",
+          "2Cor",
+          "Gal",
+          "Eph",
+          "Phil",
+          "Col",
+          "1Thess",
+          "2Thess",
+          "1Tim",
+          "2Tim",
+          "Titus",
+          "Phlm",
+          "Heb",
+          "Jas",
+          "1Pet",
+          "2Pet",
+          "1John",
+          "2John",
+          "3John",
+          "Jude",
+          "Rev"
+        ],
+        "type": "string"
+      },
       "Clear": {
         "additionalProperties": false,
         "type": "object"
@@ -94,6 +207,30 @@
                 "type": "object"
               },
               {
+                "description": "Puts one slide of a song, passage or media item on the screens.",
+                "properties": {
+                  "cue": {
+                    "$ref": "#/components/schemas/Cue"
+                  },
+                  "slide": {
+                    "default": 0,
+                    "description": "Which of the cue's slides, counting from 0; see `POST /v1/library/slides`.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "show_cue",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "cue"
+                ],
+                "type": "object"
+              },
+              {
                 "properties": {
                   "type": {
                     "const": "clear",
@@ -114,6 +251,66 @@
             },
             "required": [
               "area"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Cue": {
+        "description": "Something the operator can cue: it opens as one or more slides.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "song",
+                "type": "string"
+              },
+              "song": {
+                "$ref": "#/components/schemas/SongId"
+              }
+            },
+            "required": [
+              "kind",
+              "song"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "bible": {
+                "$ref": "#/components/schemas/BibleId"
+              },
+              "kind": {
+                "const": "scripture",
+                "type": "string"
+              },
+              "passage": {
+                "$ref": "#/components/schemas/Passage"
+              }
+            },
+            "required": [
+              "kind",
+              "bible",
+              "passage"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "media",
+                "type": "string"
+              },
+              "media": {
+                "$ref": "#/components/schemas/MediaId"
+              }
+            },
+            "required": [
+              "kind",
+              "media"
             ],
             "type": "object"
           }
@@ -321,6 +518,12 @@
         ],
         "type": "object"
       },
+      "Label": {
+        "description": "A one-line name, with no control characters, bidi overrides or zero-width spaces",
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string"
+      },
       "Live": {
         "oneOf": [
           {
@@ -356,6 +559,34 @@
               "theme"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One slide of a song, passage or media item.",
+            "properties": {
+              "cue": {
+                "$ref": "#/components/schemas/Cue"
+              },
+              "index": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slide": {
+                "$ref": "#/components/schemas/Slide"
+              },
+              "type": {
+                "const": "cue",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "cue",
+              "index",
+              "slide"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -378,6 +609,54 @@
         "required": [
           "id",
           "grant"
+        ],
+        "type": "object"
+      },
+      "MediaId": {
+        "description": "The id of a video, image or presentation, such as welcome-loop",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "MediaKind": {
+        "enum": [
+          "video",
+          "image",
+          "presentation"
+        ],
+        "type": "string"
+      },
+      "MediaList": {
+        "additionalProperties": false,
+        "properties": {
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/MediaSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "media"
+        ],
+        "type": "object"
+      },
+      "MediaSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
         ],
         "type": "object"
       },
@@ -410,6 +689,83 @@
         "required": [
           "name",
           "grant"
+        ],
+        "type": "object"
+      },
+      "Number": {
+        "maximum": 200,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "Passage": {
+        "additionalProperties": false,
+        "description": "Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.",
+        "properties": {
+          "book": {
+            "$ref": "#/components/schemas/Book"
+          },
+          "chapter": {
+            "$ref": "#/components/schemas/Number"
+          },
+          "verses": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verses"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "book",
+          "chapter"
+        ],
+        "type": "object"
+      },
+      "Playlist": {
+        "additionalProperties": false,
+        "description": "A service's running order.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/PlaylistId"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Cue"
+            },
+            "type": "array"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "items"
+        ],
+        "type": "object"
+      },
+      "PlaylistId": {
+        "description": "The id of a playlist, such as sunday-0900",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "PlaylistList": {
+        "additionalProperties": false,
+        "properties": {
+          "playlists": {
+            "items": {
+              "$ref": "#/components/schemas/Playlist"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "playlists"
         ],
         "type": "object"
       },
@@ -472,7 +828,12 @@
           "theme_exists",
           "theme_read_only",
           "library_full",
-          "theme_store_failed"
+          "theme_store_failed",
+          "song_not_found",
+          "bible_not_found",
+          "passage_not_found",
+          "media_not_found",
+          "slide_not_found"
         ],
         "type": "string"
       },
@@ -492,6 +853,26 @@
           "admin"
         ],
         "type": "string"
+      },
+      "ShowCue": {
+        "additionalProperties": false,
+        "description": "Puts one slide of a song, passage or media item on the screens.",
+        "properties": {
+          "cue": {
+            "$ref": "#/components/schemas/Cue"
+          },
+          "slide": {
+            "default": 0,
+            "description": "Which of the cue's slides, counting from 0; see `POST /v1/library/slides`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cue"
+        ],
+        "type": "object"
       },
       "ShowText": {
         "additionalProperties": false,
@@ -516,10 +897,137 @@
         ],
         "type": "object"
       },
+      "Slide": {
+        "description": "One slide of a cue, as the audience screens show it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "text",
+                "type": "string"
+              },
+              "text": {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              "theme": {
+                "$ref": "#/components/schemas/ThemeId"
+              }
+            },
+            "required": [
+              "kind",
+              "text",
+              "theme"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A still page of media, such as one slide of an imported presentation.",
+            "properties": {
+              "kind": {
+                "const": "page",
+                "type": "string"
+              },
+              "media": {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              "page": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "media",
+              "page"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "video",
+                "type": "string"
+              },
+              "media": {
+                "$ref": "#/components/schemas/MediaId"
+              }
+            },
+            "required": [
+              "kind",
+              "media"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SlideList": {
+        "additionalProperties": false,
+        "properties": {
+          "slides": {
+            "items": {
+              "$ref": "#/components/schemas/Slide"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "slides"
+        ],
+        "type": "object"
+      },
       "SlideText": {
         "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates, line separators and zero-width spaces are refused.",
         "maxLength": 2000,
         "type": "string"
+      },
+      "SongId": {
+        "description": "The id of a song in the library, such as amazing-grace",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "SongList": {
+        "additionalProperties": false,
+        "properties": {
+          "songs": {
+            "items": {
+              "$ref": "#/components/schemas/SongSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "songs"
+        ],
+        "type": "object"
+      },
+      "SongSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "ccli": {
+            "description": "The song's CCLI number, which the usage report names it by.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/SongId"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
       },
       "State": {
         "additionalProperties": false,
@@ -664,6 +1172,22 @@
         "minLength": 1,
         "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N}._' -]+(?<! )$",
         "type": "string"
+      },
+      "Verses": {
+        "additionalProperties": false,
+        "properties": {
+          "first": {
+            "$ref": "#/components/schemas/Number"
+          },
+          "last": {
+            "$ref": "#/components/schemas/Number"
+          }
+        },
+        "required": [
+          "first",
+          "last"
+        ],
+        "type": "object"
       },
       "VideoConnection": {
         "enum": [
@@ -928,6 +1452,166 @@
         "security": [],
         "summary": "Say whether the engine is up; needs no token",
         "x-cli": "health"
+      }
+    },
+    "/v1/library/bibles": {
+      "get": {
+        "operationId": "bibles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BibleList"
+                }
+              }
+            },
+            "description": "the Bible translations"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the Bible translations",
+        "x-cli": "bible list",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/media": {
+      "get": {
+        "operationId": "media",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaList"
+                }
+              }
+            },
+            "description": "the videos, images and presentations"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the videos, images and presentations",
+        "x-cli": "media list",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/playlists": {
+      "get": {
+        "operationId": "playlists",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistList"
+                }
+              }
+            },
+            "description": "the playlists, each a service's running order"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the playlists, each a service's running order",
+        "x-cli": "playlist list",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/slides": {
+      "post": {
+        "operationId": "slides",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Cue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlideList"
+                }
+              }
+            },
+            "description": "The slides"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say what slides a song, Bible passage or media item opens as, in order",
+        "x-cli": "library slides",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/songs": {
+      "get": {
+        "operationId": "songs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongList"
+                }
+              }
+            },
+            "description": "the songs in the library"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the songs in the library",
+        "x-cli": "song list",
+        "x-scope": "library:read"
       }
     },
     "/v1/library/themes": {
@@ -1243,6 +1927,46 @@
         },
         "summary": "Clear the audience screens",
         "x-cli": "live clear",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/show-cue": {
+      "post": {
+        "operationId": "live_show_cue",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowCue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put one slide of a song, Bible passage or media item on every audience screen",
+        "x-cli": "live cue",
         "x-scope": "live:control"
       }
     },

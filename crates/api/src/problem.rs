@@ -27,6 +27,11 @@ pub enum ProblemCode {
     ThemeReadOnly,
     LibraryFull,
     ThemeStoreFailed,
+    SongNotFound,
+    BibleNotFound,
+    PassageNotFound,
+    MediaNotFound,
+    SlideNotFound,
 }
 
 impl ProblemCode {
@@ -39,7 +44,13 @@ impl ProblemCode {
             | Self::PeopleOnly
             | Self::ForeignHost
             | Self::BrowserRequest => 403,
-            Self::NotFound | Self::ThemeNotFound => 404,
+            Self::NotFound
+            | Self::ThemeNotFound
+            | Self::SongNotFound
+            | Self::BibleNotFound
+            | Self::PassageNotFound
+            | Self::MediaNotFound
+            | Self::SlideNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists | Self::ThemeReadOnly | Self::LibraryFull => 409,
             Self::BodyTooLarge => 413,
@@ -76,6 +87,11 @@ impl ProblemCode {
             Self::ThemeReadOnly => "The starter themes can't be changed or deleted",
             Self::LibraryFull => "The library holds as many themes as it can; delete one first",
             Self::ThemeStoreFailed => "The theme file couldn't be saved; nothing was changed",
+            Self::SongNotFound => "No song has that id",
+            Self::BibleNotFound => "No Bible translation has that id",
+            Self::PassageNotFound => "That translation has no such passage",
+            Self::MediaNotFound => "No video, image or presentation has that id",
+            Self::SlideNotFound => "The cue has no slide with that number",
         }
     }
 }

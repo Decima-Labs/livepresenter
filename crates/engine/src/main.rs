@@ -1,10 +1,13 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod bibles;
 mod decklink;
 mod home;
+mod media;
 mod render;
 mod server;
+mod songs;
 mod themes;
 mod tokens;
 

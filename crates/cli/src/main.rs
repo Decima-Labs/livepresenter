@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
-    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, ThemeFile,
+    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowCue, ShowText, SlideText, ThemeFile,
     ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
 
@@ -51,6 +51,21 @@ enum Action {
     /// How words look on the screens
     #[command(subcommand)]
     Theme(ThemeAction),
+    /// The songs in the library
+    #[command(subcommand)]
+    Song(ListAction),
+    /// Services' running orders
+    #[command(subcommand)]
+    Playlist(ListAction),
+    /// The Bible translations
+    #[command(subcommand)]
+    Bible(ListAction),
+    /// Videos, images and presentations
+    #[command(subcommand)]
+    Media(ListAction),
+    /// What songs, passages and media open as
+    #[command(subcommand)]
+    Library(LibraryAction),
     /// Whether the engine is up
     Health,
     /// Run any command written as JSON, read from standard input when not given
@@ -65,6 +80,18 @@ enum Action {
 }
 
 #[derive(Debug, Subcommand)]
+enum ListAction {
+    /// List them as JSON
+    List,
+}
+
+#[derive(Debug, Subcommand)]
+enum LibraryAction {
+    /// Print the slides a cue opens as, such as '{"kind":"song","song":"amazing-grace"}'
+    Slides { cue: String },
+}
+
+#[derive(Debug, Subcommand)]
 enum LiveAction {
     /// Put words on every audience screen
     Show {
@@ -72,6 +99,14 @@ enum LiveAction {
         /// The theme to show them in, such as lyrics; see `livepresenter theme list`
         #[arg(long)]
         theme: Option<String>,
+    },
+    /// Put one slide of a song, passage or media item on every audience screen
+    Cue {
+        /// The cue as JSON, such as '{"kind":"song","song":"amazing-grace"}'
+        cue: String,
+        /// Which slide, counting from 0; see `livepresenter library slides`
+        #[arg(long, default_value_t = 0)]
+        slide: u32,
     },
     /// Clear the audience screens
     Clear,
@@ -281,7 +316,7 @@ fn exit_code(error: &anyhow::Error) -> u8 {
                 | ProblemCode::AiNotArmed
                 | ProblemCode::PeopleOnly,
             ) => 5,
-            Some(ProblemCode::NotFound | ProblemCode::ThemeNotFound) => 3,
+            Some(code) if code.status() == 404 => 3,
             _ if *status == 409 => 4,
             _ => 1,
         },
@@ -374,6 +409,21 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
+        Action::Live(LiveAction::Cue { cue, slide }) => {
+            let cue =
+                serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
+            let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide }));
+            serde_json::to_string(&client.send(&command)?)?
+        }
+        Action::Song(ListAction::List) => serde_json::to_string(&client.songs()?)?,
+        Action::Playlist(ListAction::List) => serde_json::to_string(&client.playlists()?)?,
+        Action::Bible(ListAction::List) => serde_json::to_string(&client.bibles()?)?,
+        Action::Media(ListAction::List) => serde_json::to_string(&client.media()?)?,
+        Action::Library(LibraryAction::Slides { cue }) => {
+            let cue =
+                serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
+            serde_json::to_string(&client.slides(&cue)?)?
+        }
         Action::Theme(ThemeAction::List) => serde_json::to_string(&client.themes()?)?,
         Action::Theme(ThemeAction::Show { id }) => {
             serde_json::to_string(&client.theme(&ThemeId::try_from(id)?)?)?

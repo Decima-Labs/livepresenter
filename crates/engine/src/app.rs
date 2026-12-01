@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::Result;
-use livepresenter_api::{Clear, Command, Live, LiveCmd, ShowText, State, Theme};
+use livepresenter_api::{Live, State, Theme};
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -14,7 +14,7 @@ use crate::render::Renderer;
 
 #[derive(Debug)]
 pub enum UserEvent {
-    Command(Command, Option<Theme>, Ticket, oneshot::Sender<State>),
+    Show(Live, Option<Theme>, Ticket, oneshot::Sender<State>),
     State(oneshot::Sender<State>),
     Frame(oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
@@ -88,21 +88,10 @@ impl App {
         Ok(())
     }
 
-    fn apply(&mut self, command: Command, look: Option<Theme>) {
-        let look = match command {
-            Command::Live(LiveCmd::ShowText(ShowText { text, .. })) => look.inspect(|theme| {
-                self.state.live = Live::Text {
-                    text,
-                    theme: theme.id.clone(),
-                };
-            }),
-            Command::Live(LiveCmd::Clear(Clear {})) => {
-                self.state.live = Live::Nothing;
-                None
-            }
-        };
+    fn apply(&mut self, live: Live, look: Option<&Theme>) {
+        self.state.live = live;
         if let Some(screen) = &mut self.screen {
-            screen.renderer.set_live(&self.state.live, look.as_ref());
+            screen.renderer.set_live(&self.state.live, look);
             if let Some(window) = &screen.window {
                 window.request_redraw();
             }
@@ -150,9 +139,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Command(command, look, ticket, reply) => {
+            UserEvent::Show(live, look, ticket, reply) => {
                 if ticket.take() {
-                    self.apply(command, look);
+                    self.apply(live, look.as_ref());
                     let _ = reply.send(self.state.clone());
                 } else {
                     tracing::warn!("skipped a command its caller had already given up on");

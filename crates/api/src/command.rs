@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
+use crate::library::Cue;
 use crate::theme::ThemeId;
 
 #[derive(
@@ -52,6 +53,7 @@ pub enum Command {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LiveCmd {
     ShowText(ShowText),
+    ShowCue(ShowCue),
     Clear(Clear),
 }
 
@@ -62,6 +64,16 @@ pub struct ShowText {
     /// The theme to show the words in; the plain theme when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeId>,
+}
+
+/// Puts one slide of a song, passage or media item on the screens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShowCue {
+    pub cue: Cue,
+    /// Which of the cue's slides, counting from 0; see `POST /v1/library/slides`.
+    #[serde(default)]
+    pub slide: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -116,6 +128,13 @@ impl Kind {
                 cli: "live show",
                 summary: "Put words on every audience screen",
             },
+            Self::Live(LiveKind::ShowCue) => Operation {
+                id: "live_show_cue",
+                path: "/v1/live/show-cue",
+                scope: Scope::LiveControl,
+                cli: "live cue",
+                summary: "Put one slide of a song, Bible passage or media item on every audience screen",
+            },
             Self::Live(LiveKind::Clear) => Operation {
                 id: "live_clear",
                 path: "/v1/live/clear",
@@ -132,6 +151,7 @@ impl Kind {
         Ok(match self {
             Self::Live(kind) => Command::Live(match kind {
                 LiveKind::ShowText => LiveCmd::ShowText(serde_json::from_str(body)?),
+                LiveKind::ShowCue => LiveCmd::ShowCue(serde_json::from_str(body)?),
                 LiveKind::Clear => LiveCmd::Clear(serde_json::from_str(body)?),
             }),
         })
@@ -141,6 +161,7 @@ impl Kind {
     pub fn request_schema(self, generator: &mut SchemaGenerator) -> Schema {
         match self {
             Self::Live(LiveKind::ShowText) => generator.subschema_for::<ShowText>(),
+            Self::Live(LiveKind::ShowCue) => generator.subschema_for::<ShowCue>(),
             Self::Live(LiveKind::Clear) => generator.subschema_for::<Clear>(),
         }
     }
