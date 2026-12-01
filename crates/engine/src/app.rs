@@ -10,11 +10,17 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
-use crate::render::Renderer;
+use crate::render::{Picture, Renderer};
 
 #[derive(Debug)]
 pub enum UserEvent {
-    Show(Live, Option<Theme>, Ticket, oneshot::Sender<State>),
+    Show(
+        Live,
+        Option<Theme>,
+        Option<Picture>,
+        Ticket,
+        oneshot::Sender<State>,
+    ),
     State(oneshot::Sender<State>),
     Frame(oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
@@ -88,10 +94,10 @@ impl App {
         Ok(())
     }
 
-    fn apply(&mut self, live: Live, look: Option<&Theme>) {
+    fn apply(&mut self, live: Live, look: Option<&Theme>, picture: Option<&Picture>) {
         self.state.live = live;
         if let Some(screen) = &mut self.screen {
-            screen.renderer.set_live(&self.state.live, look);
+            screen.renderer.set_live(&self.state.live, look, picture);
             if let Some(window) = &screen.window {
                 window.request_redraw();
             }
@@ -139,9 +145,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Show(live, look, ticket, reply) => {
+            UserEvent::Show(live, look, picture, ticket, reply) => {
                 if ticket.take() {
-                    self.apply(live, look.as_ref());
+                    self.apply(live, look.as_ref(), picture.as_ref());
                     let _ = reply.send(self.state.clone());
                 } else {
                     tracing::warn!("skipped a command its caller had already given up on");

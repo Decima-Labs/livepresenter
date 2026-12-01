@@ -29,6 +29,7 @@ use crate::app::{Ticket, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::DeckLink;
 use crate::media::{self, Media};
+use crate::render::Picture;
 use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
@@ -807,8 +808,12 @@ async fn run(
         Ok(shown) => shown,
         Err(response) => return *response,
     };
+    let picture = match picture(&shared, &live).await {
+        Ok(picture) => picture,
+        Err(response) => return *response,
+    };
     let ticket = Ticket::default();
-    let event = |reply| UserEvent::Show(live, look, ticket.clone(), reply);
+    let event = |reply| UserEvent::Show(live, look, picture, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
@@ -849,6 +854,37 @@ fn resolve(shared: &Shared, command: Command) -> Result<(Live, Option<Theme>), B
             Ok((live, look))
         }
         Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None)),
+    }
+}
+
+/// The page a live media slide shows, read and decoded off the async workers. A video shows its
+/// first frame.
+async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Response>> {
+    let (media, page) = match live {
+        Live::Cue {
+            slide: Slide::Page { media, page },
+            ..
+        } => (media.clone(), *page),
+        Live::Cue {
+            slide: Slide::Video { media },
+            ..
+        } => (media.clone(), 0),
+        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => return Ok(None),
+    };
+    let library = Arc::clone(&shared.media);
+    let read = tokio::task::spawn_blocking(move || library.page(&media, page))
+        .await
+        .map_err(|error| anyhow::anyhow!("reading a media page stopped: {error}"))
+        .and_then(|read| read);
+    match read {
+        Ok(picture) => Ok(Some(picture)),
+        Err(error) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't show a media page");
+            Err(Box::new(problem(
+                ProblemCode::MediaStoreFailed,
+                "the media library couldn't read that page; delete the item and import it again",
+            )))
+        }
     }
 }
 
