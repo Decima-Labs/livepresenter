@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -56,7 +56,7 @@ build() {
 }
 build "$shims/fake.dylib" "$shim_src/fake.c" || { fail "the fake shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"; exit 1; }
 build "$shims/abi1.dylib" -DLP_FAKE_ABI=1 "$shim_src/fake.c" || fail "the wrong-ABI fake doesn't compile"
-printf 'unsigned lp_dl_abi_version(void) { return 4; }\n' > "$shims/partial.c"
+printf 'unsigned lp_dl_abi_version(void) { return 5; }\n' > "$shims/partial.c"
 build "$shims/partial.dylib" "$shims/partial.c" || fail "the partial shim doesn't compile"
 printf 'not a library\n' > "$shims/text.dylib"
 cp "$shims/fake.dylib" "$shims/writable.dylib" && chmod 666 "$shims/writable.dylib"
@@ -116,7 +116,7 @@ else
   expect_unavailable bundled "no DeckLink shim at $bin/liblivepresenter_decklink.dylib" "no shim beside the engine"
 fi
 expect_unavailable no-driver "Desktop Video isn't installed" "a machine without Desktop Video" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
-expect_unavailable abi "speaks ABI version 1, but this engine needs 4" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
+expect_unavailable abi "speaks ABI version 1, but this engine needs 5" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
 expect_unavailable partial "has no lp_dl_endpoint_count" "a shim missing a function" LIVEPRESENTER_DECKLINK_SHIM="$shims/partial.dylib"
 expect_unavailable text "couldn't load the DeckLink shim" "a file that isn't a library" LIVEPRESENTER_DECKLINK_SHIM="$shims/text.dylib"
 expect_unavailable folder "refused the DeckLink shim at $shims: it isn't a file" "a folder named as the shim" LIVEPRESENTER_DECKLINK_SHIM="$shims"
@@ -328,6 +328,7 @@ wait_frame() {
 status_is() { python3 -I -c '
 import json, sys
 got = json.load(open(sys.argv[1]))["audience"]
+got and got.pop("health", None)
 want = json.loads(sys.argv[2])
 print("same" if got == want else json.dumps(got))
 ' "$evidence/$1.out" "$2" 2>/dev/null; }
@@ -412,7 +413,7 @@ replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
 tools = replies[1]["result"]["tools"]
 tool = next(t for t in tools if t["name"] == "decklink_status")
 call = replies[2]["result"]
-ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and json.loads(call["content"][0]["text"])["audience"] == json.loads(sys.argv[2]) and all(t["annotations"]["readOnlyHint"] for t in tools if t["name"].startswith("decklink"))
+ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and {k: v for k, v in json.loads(call["content"][0]["text"])["audience"].items() if k != "health"} == json.loads(sys.argv[2]) and all(t["annotations"]["readOnlyHint"] for t in tools if t["name"].startswith("decklink"))
 print("same" if ok else json.dumps(replies))
 PY
 )"
@@ -458,6 +459,7 @@ overlay() {
 overlay_is() { python3 -I -c '
 import json, sys
 got = json.load(open(sys.argv[1]))["overlay"]
+got and got.pop("health", None)
 want = json.loads(sys.argv[2])
 print("same" if got == want else json.dumps(got))
 ' "$evidence/$1.out" "$2" 2>/dev/null; }
@@ -597,6 +599,80 @@ else
   fail "the engine didn't restart with a changed profile"
 fi
 rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame "${frames:?}"/*.profile
+
+health_is() { python3 -I -c '
+import json, sys
+a = json.load(open(sys.argv[1]))["audience"]
+h = a.get("health")
+print("none" if h is None else " ".join(str(h[k]) for k in ("reference", "reference_mode", "frames_completed", "frames_late", "frames_dropped")), a["running"])
+' "$evidence/$1.out" 2>/dev/null; }
+show_words() {
+  local i
+  for i in 1 2 3 4 5 6 7 8 9; do
+    "$cli" live show "Health check $i" > /dev/null 2>> "$log"
+    sleep 0.1
+  done
+}
+if start_engine health "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_DROP_EVERY=3; then
+  audience health-set set --output "$eight" --connection sdi --mode Hp59
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  show_words
+  audience health-show show
+  got="$(health_is health-show)"
+  read -r reference mode completed late dropped running <<< "$got"
+  [ "$reference" = none ] && [ "$mode" = None ] && [ "$late" = 0 ] && [ "${dropped:-0}" -ge 2 ] && [ "${completed:-0}" -ge $((dropped * 2 - 2)) ] && [ "$running" = True ] && ok "a running SDI output with nothing on its reference input says none, and counts the frames the card dropped ($got)" || fail "the health of a dropping output: $got $(head -c 300 "$evidence/health-show.out")"
+  stop_engine
+else
+  fail "the engine didn't start to read an output's health"
+fi
+if start_engine health-locked "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=locked:Hp59; then
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  audience health-locked-show show
+  got="$(health_is health-locked-show)"
+  [[ "$got" == "locked Hp59 "*" 0 0 True" ]] && ok "an output locked to its reference says so, with the reference's mode, and a fresh start counts no drops ($got)" || fail "a locked output: $got"
+  "$cli" tokens new "Assistant" --kind agent --scope live:view > "$evidence/mint-health-agent.out" 2>&1
+  agent="$(field "$evidence/mint-health-agent.out" token 2>/dev/null)"
+  printf '%s\n' \
+    '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \
+    '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"decklink_status","arguments":{}}}' \
+    > "$evidence/mcp-health.in"
+  "$cli" mcp serve --token "$agent" < "$evidence/mcp-health.in" > "$evidence/mcp-health.out" 2> "$evidence/mcp-health.err"
+  python3 -I -c 'import json, sys; r = {x["id"]: x for x in map(json.loads, open(sys.argv[1]))}; h = json.loads(r[1]["result"]["content"][0]["text"])["audience"]["health"]; sys.exit(0 if h["reference"] == "locked" and h["reference_mode"] == "Hp59" else 1)' "$evidence/mcp-health.out" 2>/dev/null && ok "an assistant reads the reference lock through decklink_status" || fail "MCP health: $(head -c 300 "$evidence/mcp-health.out")"
+  stop_engine
+else
+  fail "the engine didn't start with a locked reference"
+fi
+if start_engine health-unlocked "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=unlocked; then
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  audience health-unlocked-show show
+  got="$(health_is health-unlocked-show)"
+  [[ "$got" == "unlocked None "*" True" ]] && ok "a reference signal the output isn't locked to shows as unlocked ($got)" || fail "an unlocked reference: $got"
+  stop_engine
+else
+  fail "the engine didn't start with an unlocked reference"
+fi
+if start_engine health-bogus "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=bogus; then
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  audience health-bogus-show show
+  got="$(health_is health-bogus-show)"
+  [ "$got" = "none True" ] && "$cli" health > /dev/null 2>&1 && grep -q "reference 9 isn't in the ABI" "$evidence/engine-health-bogus.log" && ok "a reference value outside the ABI shows no health, logs why, and the output carries on" || fail "a bogus reference: $got $(grep -i health "$evidence/engine-health-bogus.log" | tail -c 300)"
+  audience health-yuv set --output "$yuv" --connection hdmi --mode Hp59
+  stop_engine
+else
+  fail "the engine didn't start with a bogus reference"
+fi
+if start_engine health-hdmi "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  wait_frame "$yuv" "1920 1080 Hp59 2 2 *" > /dev/null
+  audience health-hdmi-show show
+  got="$(health_is health-hdmi-show)"
+  [[ "$got" == "unsupported None "*" True" ]] && ok "an HDMI-only card says it has no reference input ($got)" || fail "an HDMI-only card's reference: $got"
+  audience health-off off
+  [ "$(health_is health-off 2>/dev/null)" = "" ] && [ "$(field "$evidence/health-off.out" audience 2>/dev/null)" = None ] && ok "with nothing running there is no health to show" || fail "health after off: $(head -c 300 "$evidence/health-off.out")"
+  stop_engine
+else
+  fail "the engine didn't start with an HDMI-only output"
+fi
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
 
 for edit in shared:'{"audience":{"output":"000000000000003c","connection":"sdi","mode":"Hp59","format":"bgra_8bit"},"overlay":{"output":"000000000000003C","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}' \
             yuv-key:'{"overlay":{"output":"000000000000003d","connection":"sdi","mode":"Hp59","format":"yuv_10bit","keying":"external"}}' \
