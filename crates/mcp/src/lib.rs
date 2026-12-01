@@ -34,6 +34,7 @@ enum Reading {
     AudienceFrame,
     DeckLinkDevices,
     Themes,
+    Messages,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +53,7 @@ impl Tool {
             Reading::AudienceFrame,
             Reading::DeckLinkDevices,
             Reading::Themes,
+            Reading::Messages,
         ]
         .into_iter()
         .map(Self::Read)
@@ -68,6 +70,7 @@ impl Tool {
             Self::Read(Reading::AudienceFrame) => "audience_frame",
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
             Self::Read(Reading::Themes) => "themes",
+            Self::Read(Reading::Messages) => "messages",
             Self::Command(kind) => kind.operation().id,
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
@@ -93,6 +96,9 @@ impl Tool {
             Self::Read(Reading::AudienceFrame) => read("See the audience screen as a PNG image"),
             Self::Read(Reading::DeckLinkDevices) => read(
                 "List the Blackmagic DeckLink cards and their outputs, or say why none can be used",
+            ),
+            Self::Read(Reading::Messages) => read(
+                "List the stored messages, such as a page for a child's parent, with each blank in braces that live_show_message fills in",
             ),
             Self::Read(Reading::Themes) => read(
                 "List the themes words can be shown in, with their colours, font and placement",
@@ -308,6 +314,7 @@ fn call(
                 Reading::AiArmStatus => as_text(client.ai_arm()),
                 Reading::DeckLinkDevices => as_text(client.decklink()),
                 Reading::Themes => as_text(client.themes()),
+                Reading::Messages => as_text(client.messages()),
                 Reading::AudienceFrame => match client.audience_frame() {
                     Ok(png) => json!({ "content": [{
                         "type": "image",

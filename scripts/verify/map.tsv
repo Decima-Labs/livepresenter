@@ -64,3 +64,6 @@
 ^crates/(engine|api|cli)/	propresenter.sh
 ^Cargo\.(toml|lock)$	propresenter.sh
 ^scripts/verify/propresenter\.sh$	propresenter.sh
+^crates/(engine|api|cli|mcp)/	messages.sh
+^Cargo\.(toml|lock)$	messages.sh
+^scripts/verify/messages\.sh$	messages.sh

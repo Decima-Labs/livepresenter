@@ -206,6 +206,11 @@
         "additionalProperties": false,
         "type": "object"
       },
+      "ClearMessage": {
+        "additionalProperties": false,
+        "description": "Takes the message down, leaving what is live under it.",
+        "type": "object"
+      },
       "Command": {
         "oneOf": [
           {
@@ -304,6 +309,40 @@
                 "properties": {
                   "type": {
                     "const": "stop",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
+                "properties": {
+                  "message": {
+                    "$ref": "#/components/schemas/MessageId"
+                  },
+                  "type": {
+                    "const": "show_message",
+                    "type": "string"
+                  },
+                  "values": {
+                    "$ref": "#/components/schemas/MessageValues",
+                    "default": {}
+                  }
+                },
+                "required": [
+                  "type",
+                  "message"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Takes the message down, leaving what is live under it.",
+                "properties": {
+                  "type": {
+                    "const": "clear_message",
                     "type": "string"
                   }
                 },
@@ -736,6 +775,63 @@
         ],
         "type": "object"
       },
+      "Message": {
+        "additionalProperties": false,
+        "description": "A stored message, such as \"Parent of {Child}, please come to {Room}\".",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MessageId"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "text": {
+            "$ref": "#/components/schemas/MessageText"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "text"
+        ],
+        "type": "object"
+      },
+      "MessageId": {
+        "description": "The id of a message shown over the screens, such as child-page",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "MessageList": {
+        "additionalProperties": false,
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "type": "object"
+      },
+      "MessageText": {
+        "description": "One line, with each blank written as its name in braces, such as \"Parent of {Child}, please come to {Room}\". A name is letters, digits, spaces or underscores, starting with a letter; braces appear only around blanks, and no control or invisible characters are allowed.",
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string"
+      },
+      "MessageValues": {
+        "additionalProperties": {
+          "maxLength": 60,
+          "minLength": 1,
+          "type": "string"
+        },
+        "description": "Each blank's value by its name, such as {\"Child\": \"Sam B\", \"Room\": \"Nursery\"}; one line each, with no control or invisible characters",
+        "maxProperties": 8,
+        "type": "object"
+      },
       "MintedToken": {
         "additionalProperties": false,
         "properties": {
@@ -999,7 +1095,11 @@
           "bible_library_full",
           "bible_store_failed",
           "media_busy",
-          "no_video_live"
+          "no_video_live",
+          "message_not_found",
+          "message_exists",
+          "message_library_full",
+          "message_store_failed"
         ],
         "type": "string"
       },
@@ -1062,6 +1162,23 @@
         ],
         "type": "object"
       },
+      "ShowMessage": {
+        "additionalProperties": false,
+        "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/MessageId"
+          },
+          "values": {
+            "$ref": "#/components/schemas/MessageValues",
+            "default": {}
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
       "ShowText": {
         "additionalProperties": false,
         "properties": {
@@ -1081,6 +1198,23 @@
           }
         },
         "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "ShownMessage": {
+        "additionalProperties": false,
+        "description": "The message on the audience screens, as filled in.",
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/MessageId"
+          },
+          "text": {
+            "$ref": "#/components/schemas/SlideText"
+          }
+        },
+        "required": [
+          "message",
           "text"
         ],
         "type": "object"
@@ -1369,6 +1503,17 @@
         "properties": {
           "live": {
             "$ref": "#/components/schemas/Live"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShownMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The message shown over what is live; present only while one is up."
           },
           "video": {
             "anyOf": [
@@ -2140,6 +2285,162 @@
         },
         "summary": "Add a video or image to the media library, sent as the body; the engine decides which it is from the file itself",
         "x-cli": "media import",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/messages": {
+      "get": {
+        "operationId": "messages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageList"
+                }
+              }
+            },
+            "description": "The messages"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the messages that can be shown over the audience screens",
+        "x-cli": "message list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "message_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "The message as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a message; one with the id of a message already there is refused",
+        "x-cli": "message add",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/messages/{id}": {
+      "delete": {
+        "operationId": "message_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MessageId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "The message that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a message; one on the screens stays up until cleared",
+        "x-cli": "message delete",
+        "x-scope": "library:write"
+      },
+      "put": {
+        "operationId": "message_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MessageId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "The message as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace a message; the id in the body must be the one in the path",
+        "x-cli": "message update",
         "x-scope": "library:write"
       }
     },
@@ -3019,6 +3320,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/clear-message": {
+      "post": {
+        "operationId": "live_clear_message",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the message off the audience screens, leaving what is live under it",
+        "x-cli": "message clear",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/pause": {
       "post": {
         "operationId": "live_pause",
@@ -3136,6 +3477,46 @@
         },
         "summary": "Put one slide of a song, Bible passage or media item on every audience screen",
         "x-cli": "live cue",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/show-message": {
+      "post": {
+        "operationId": "live_show_message",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a stored message, with its blanks filled in, over whatever the audience screens show",
+        "x-cli": "message show",
         "x-scope": "live:control"
       }
     },

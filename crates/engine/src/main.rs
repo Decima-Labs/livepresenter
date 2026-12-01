@@ -6,6 +6,7 @@ mod decklink;
 mod ffmpeg;
 mod home;
 mod media;
+mod messages;
 mod render;
 mod server;
 mod shelf;
@@ -83,6 +84,7 @@ fn main() -> Result<()> {
             songs: songs::Songs::open(home.dir())?,
             bibles: bibles::Bibles::open(&home.dir().join(bibles::DIR))?,
             media: media::Media::open(home.dir())?,
+            messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
             engine_file: home.engine_file(),
             decklink: decklink::DeckLink::start(),
             player,

@@ -9,6 +9,7 @@ pub mod client;
 pub mod command;
 pub mod devices;
 pub mod library;
+pub mod messages;
 pub mod openapi;
 pub mod playlists;
 pub mod problem;
@@ -63,6 +64,8 @@ pub mod routes {
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
     pub const SLIDES: &str = "/v1/library/slides";
+    pub const MESSAGES: &str = "/v1/library/messages";
+    pub const MESSAGE: &str = "/v1/library/messages/{id}";
 }
 
 pub mod home {
@@ -76,6 +79,7 @@ pub mod home {
     pub const PLAYLISTS_FILE: &str = "playlists.json";
     pub const USAGE_FILE: &str = "usage.json";
     pub const MEDIA_FILE: &str = "media.json";
+    pub const MESSAGES_FILE: &str = "messages.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 
@@ -222,6 +226,9 @@ pub struct State {
     /// Where the live video is; present only while a video is live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<Playback>,
+    /// The message shown over what is live; present only while one is up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<messages::ShownMessage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
