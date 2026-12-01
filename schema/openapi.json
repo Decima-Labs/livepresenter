@@ -331,6 +331,64 @@
         ],
         "type": "string"
       },
+      "BoxStyle": {
+        "additionalProperties": false,
+        "description": "How words in a box differ from the theme's; whatever is left out is the theme's.",
+        "properties": {
+          "align": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Align"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "color": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rgb"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "font": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FontFamily"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Position"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the words sit in the box's height."
+          },
+          "size": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FontSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Clear": {
         "additionalProperties": false,
         "type": "object"
@@ -669,6 +727,95 @@
           }
         ]
       },
+      "Content": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Where the words of the slide shown in this layout go; a layout has at most one.",
+            "properties": {
+              "kind": {
+                "const": "words",
+                "type": "string"
+              },
+              "style": {
+                "$ref": "#/components/schemas/BoxStyle"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Words that stay the same on every slide, such as a heading.",
+            "properties": {
+              "kind": {
+                "const": "text",
+                "type": "string"
+              },
+              "style": {
+                "$ref": "#/components/schemas/BoxStyle"
+              },
+              "text": {
+                "$ref": "#/components/schemas/SlideText"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "fill": {
+                "$ref": "#/components/schemas/Rgb"
+              },
+              "kind": {
+                "const": "shape",
+                "type": "string"
+              },
+              "opacity": {
+                "$ref": "#/components/schemas/Opacity"
+              },
+              "shape": {
+                "$ref": "#/components/schemas/ShapeKind"
+              }
+            },
+            "required": [
+              "kind",
+              "shape",
+              "fill",
+              "opacity"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A still from the media library: an image, or a presentation's first page.",
+            "properties": {
+              "fit": {
+                "$ref": "#/components/schemas/Fit"
+              },
+              "kind": {
+                "const": "media",
+                "type": "string"
+              },
+              "media": {
+                "$ref": "#/components/schemas/MediaId"
+              }
+            },
+            "required": [
+              "kind",
+              "media",
+              "fit"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CountdownSeconds": {
         "description": "How long the countdown runs, in seconds",
         "maximum": 86400,
@@ -985,6 +1132,20 @@
         ],
         "type": "string"
       },
+      "Fit": {
+        "oneOf": [
+          {
+            "const": "fit",
+            "description": "The whole picture, inside the box.",
+            "type": "string"
+          },
+          {
+            "const": "fill",
+            "description": "The box covered, cropping what spills over.",
+            "type": "string"
+          }
+        ]
+      },
       "FontFamily": {
         "description": "The fonts a theme can use, each bundled with the engine under the SIL Open Font License, so\na theme looks the same on every computer and never names a font someone has to buy.",
         "oneOf": [
@@ -1010,6 +1171,43 @@
         "maximum": 240,
         "minimum": 16,
         "type": "integer"
+      },
+      "Frame": {
+        "additionalProperties": false,
+        "description": "A box on the 1920 by 1080 canvas, in pixels from its top left corner, scaled with the screen.",
+        "properties": {
+          "height": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "x": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "y": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "type": "object"
       },
       "Freeze": {
         "additionalProperties": false,
@@ -1101,6 +1299,23 @@
         ],
         "type": "object"
       },
+      "Item": {
+        "additionalProperties": false,
+        "description": "One thing on the slide and the box it fills.",
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/Content"
+          },
+          "frame": {
+            "$ref": "#/components/schemas/Frame"
+          }
+        },
+        "required": [
+          "frame",
+          "content"
+        ],
+        "type": "object"
+      },
       "Label": {
         "description": "A one-line name, with no control characters, bidi overrides or marks, zero-width spaces or other invisible characters",
         "maxLength": 200,
@@ -1128,6 +1343,56 @@
           "slide",
           "media",
           "message"
+        ],
+        "type": "object"
+      },
+      "Layout": {
+        "additionalProperties": false,
+        "description": "Things placed on a slide, drawn in order over the theme's background, so a later item covers\nan earlier one.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/LayoutId"
+          },
+          "items": {
+            "$ref": "#/components/schemas/LayoutItems"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "items"
+        ],
+        "type": "object"
+      },
+      "LayoutId": {
+        "description": "The id of a layout, such as welcome-card",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "LayoutItems": {
+        "description": "Drawn in order, each over the ones before; at most one is the words",
+        "items": {
+          "$ref": "#/components/schemas/Item"
+        },
+        "maxItems": 32,
+        "minItems": 1,
+        "type": "array"
+      },
+      "LayoutList": {
+        "additionalProperties": false,
+        "properties": {
+          "layouts": {
+            "items": {
+              "$ref": "#/components/schemas/Layout"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "layouts"
         ],
         "type": "object"
       },
@@ -1451,6 +1716,12 @@
         "minimum": 1,
         "type": "integer"
       },
+      "Opacity": {
+        "description": "Percent: 0 is clear, 100 solid",
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
+      },
       "Passage": {
         "additionalProperties": false,
         "description": "Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.",
@@ -1704,6 +1975,10 @@
           "macro_library_full",
           "macro_store_failed",
           "macro_stopped",
+          "layout_not_found",
+          "layout_exists",
+          "layout_library_full",
+          "layout_store_failed",
           "decklink_choice_refused",
           "decklink_failed",
           "decklink_store_failed",
@@ -1815,6 +2090,13 @@
           }
         },
         "type": "object"
+      },
+      "ShapeKind": {
+        "enum": [
+          "rectangle",
+          "ellipse"
+        ],
+        "type": "string"
       },
       "ShowCue": {
         "additionalProperties": false,
@@ -3322,6 +3604,200 @@
         },
         "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
         "x-cli": "song import",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/layouts": {
+      "get": {
+        "operationId": "layouts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutList"
+                }
+              }
+            },
+            "description": "The layouts"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the layouts: where words, text, shapes and pictures sit on a slide",
+        "x-cli": "layout list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "layout_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Layout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Layout"
+                }
+              }
+            },
+            "description": "The layout as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a layout; one with the id of a layout already there is refused",
+        "x-cli": "layout add",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/layouts/{id}": {
+      "delete": {
+        "operationId": "layout_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayoutId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Layout"
+                }
+              }
+            },
+            "description": "The layout that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a layout",
+        "x-cli": "layout delete",
+        "x-scope": "library:write"
+      },
+      "get": {
+        "operationId": "layout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayoutId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Layout"
+                }
+              }
+            },
+            "description": "The layout"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read one layout",
+        "x-cli": "layout show",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "layout_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayoutId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Layout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Layout"
+                }
+              }
+            },
+            "description": "The layout as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace a layout; the id in the body must be the one in the path",
+        "x-cli": "layout update",
         "x-scope": "library:write"
       }
     },

@@ -42,6 +42,7 @@ enum Reading {
     Messages,
     Timers,
     Macros,
+    Layouts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,7 @@ impl Tool {
             Reading::Messages,
             Reading::Timers,
             Reading::Macros,
+            Reading::Layouts,
         ]
         .into_iter()
         .map(Self::Read)
@@ -92,6 +94,7 @@ impl Tool {
             Self::Read(Reading::Messages) => "messages",
             Self::Read(Reading::Timers) => "timers",
             Self::Read(Reading::Macros) => "macros",
+            Self::Read(Reading::Layouts) => "layouts",
             Self::Command(kind) => kind.operation().id,
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
@@ -125,6 +128,9 @@ impl Tool {
             Self::Read(Reading::DeckLinkDevices) => read(
                 "List the Blackmagic DeckLink cards and their outputs, or say why none can be used",
             ),
+            Self::Read(Reading::Layouts) => {
+                read("List the layouts: where a slide's words, fixed text, shapes and pictures sit")
+            }
             Self::Read(Reading::Macros) => read(
                 "List the stored macros, each a list of commands that live_run_macro runs in order",
             ),
@@ -359,6 +365,7 @@ fn call(
                 Reading::Messages => as_text(client.messages()),
                 Reading::Timers => as_text(client.timers()),
                 Reading::Macros => as_text(client.macros()),
+                Reading::Layouts => as_text(client.layouts()),
                 Reading::Stage => as_text(client.stage(None)),
                 Reading::AudienceFrame => as_image(client.audience_frame()),
                 Reading::StreamFrame => as_image(client.stream_frame()),

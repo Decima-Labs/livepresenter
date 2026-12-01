@@ -66,6 +66,10 @@ pub enum ProblemCode {
     MacroLibraryFull,
     MacroStoreFailed,
     MacroStopped,
+    LayoutNotFound,
+    LayoutExists,
+    LayoutLibraryFull,
+    LayoutStoreFailed,
     DecklinkChoiceRefused,
     DecklinkFailed,
     DecklinkStoreFailed,
@@ -92,7 +96,8 @@ impl ProblemCode {
             | Self::PlaylistNotFound
             | Self::MessageNotFound
             | Self::TimerNotFound
-            | Self::MacroNotFound => 404,
+            | Self::MacroNotFound
+            | Self::LayoutNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -113,7 +118,9 @@ impl ProblemCode {
             | Self::TimerLibraryFull
             | Self::TimerCantHold
             | Self::MacroExists
-            | Self::MacroLibraryFull => 409,
+            | Self::MacroLibraryFull
+            | Self::LayoutExists
+            | Self::LayoutLibraryFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -131,6 +138,7 @@ impl ProblemCode {
             | Self::TimerStoreFailed
             | Self::MacroStoreFailed
             | Self::MacroStopped
+            | Self::LayoutStoreFailed
             | Self::DecklinkStoreFailed => 500,
             Self::ShuttingDown
             | Self::MediaToolsMissing
@@ -220,6 +228,12 @@ impl ProblemCode {
             Self::MacroLibraryFull => "There are as many macros as there can be; delete one first",
             Self::MacroStoreFailed => "The macros couldn't be saved; nothing was changed",
             Self::MacroStopped => "The macro stopped part way; the commands before it stay done",
+            Self::LayoutNotFound => "No layout has that id",
+            Self::LayoutExists => "A layout already has that id; nothing was changed",
+            Self::LayoutLibraryFull => {
+                "There are as many layouts as there can be; delete one first"
+            }
+            Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
             Self::DecklinkChoiceRefused => {
                 "No DeckLink output offers that connection, mode and format; nothing was changed"
             }

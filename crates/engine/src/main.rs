@@ -5,6 +5,7 @@ mod bibles;
 mod decklink;
 mod ffmpeg;
 mod home;
+mod layouts;
 mod macros;
 mod media;
 mod messages;
@@ -99,6 +100,7 @@ fn main() -> Result<()> {
             messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
+            layouts: shelf::Shelf::open(home.dir().join(livepresenter_api::home::LAYOUTS_FILE))?,
             engine_file: home.engine_file(),
             decklink,
             player,

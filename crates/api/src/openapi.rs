@@ -275,6 +275,7 @@ fn add_resources(
     crate::messages::add_paths(paths, generator, problems);
     crate::timers::add_paths(paths, generator, problems);
     crate::macros::add_paths(paths, generator, problems);
+    crate::layouts::add_paths(paths, generator, problems);
     crate::stage::add_paths(paths, generator, problems);
     crate::screens::add_paths(paths, problems);
     crate::devices::add_paths(paths, generator, problems);

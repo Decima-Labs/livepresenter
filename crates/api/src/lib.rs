@@ -8,6 +8,7 @@ pub mod bible;
 pub mod client;
 pub mod command;
 pub mod devices;
+pub mod layouts;
 pub mod library;
 pub mod macros;
 pub mod messages;
@@ -84,6 +85,8 @@ pub mod routes {
     pub const TIMER: &str = "/v1/library/timers/{id}";
     pub const MACROS: &str = "/v1/library/macros";
     pub const MACRO: &str = "/v1/library/macros/{id}";
+    pub const LAYOUTS: &str = "/v1/library/layouts";
+    pub const LAYOUT: &str = "/v1/library/layouts/{id}";
 }
 
 pub mod home {
@@ -100,6 +103,7 @@ pub mod home {
     pub const MESSAGES_FILE: &str = "messages.json";
     pub const TIMERS_FILE: &str = "timers.json";
     pub const MACROS_FILE: &str = "macros.json";
+    pub const LAYOUTS_FILE: &str = "layouts.json";
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
