@@ -60,6 +60,7 @@ pub enum ProblemCode {
     TimerStoreFailed,
     TimerCantHold,
     BibleBusy,
+    BibleBundled,
 }
 
 impl ProblemCode {
@@ -93,6 +94,7 @@ impl ProblemCode {
             | Self::MediaExists
             | Self::MediaFull
             | Self::BibleExists
+            | Self::BibleBundled
             | Self::BibleLibraryFull
             | Self::NoVideoLive
             | Self::MessageExists
@@ -187,6 +189,9 @@ impl ProblemCode {
                 "A time-of-day timer counts to its time and can't be held; reset it to take it away"
             }
             Self::BibleBusy => "Another translation is being imported; try again once it finishes",
+            Self::BibleBundled => {
+                "That translation comes with LivePresenter and can't be replaced or deleted"
+            }
         }
     }
 }

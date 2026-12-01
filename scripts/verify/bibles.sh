@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bibles.sh [--bin <dir>]: puts a made-up translation in a scratch home, launches the built engine and opens passages from it: the slides, their labels and splits, the frame of the fullest one, missing passages, and broken Bible files that must stop the engine"
+usage="usage: scripts/verify/bibles.sh [--bin <dir>]: puts a made-up translation in a scratch home, launches the built engine and opens passages from it and from the bundled translations: the slides, their labels and splits, the frame of the fullest one, missing passages, and broken Bible files that must stop the engine"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -21,8 +21,9 @@ done
 evidence="$root/evidence/bibles/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
 home="$(mktemp -d "${TMPDIR:-/tmp}/bibles-home.XXXXXX")"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
-export LIVEPRESENTER_HOME="$home"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR
+bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
+export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
@@ -62,7 +63,30 @@ done
 [ -n "$ready" ] && ok "engine ready with a made-up translation in its home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" bible list > "$evidence/bible-list.json" 2>> "$log"
-[ "$(field "$evidence/bible-list.json" bibles)" = '[{"id": "loop", "name": "Loop Made-Up Translation", "license": "Made up for this loop"}]' ] && ok "bible list names the translation with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
+[ "$(python3 -I -c 'import json,sys; print("; ".join(f"{b['"'"'id'"'"']} {b['"'"'name'"'"']} / {b['"'"'license'"'"']}" for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json")" = "asv American Standard Version / Public domain; bsb Berean Standard Bible / Public domain; kjv King James Version / Public domain outside the UK; loop Loop Made-Up Translation / Made up for this loop; lsv Literal Standard Version / © 2020 Covenant Press, CC BY-SA 4.0; web World English Bible / Public domain; ylt Young's Literal Translation / Public domain" ] && ok "bible list names the bundled translations and the imported one, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
+
+bundled() {
+  local id="$1" words="$2"
+  "$cli" bible lookup "$id" John 3:16 > "$evidence/bundled-$id.json" 2> "$evidence/bundled-$id.err"
+  [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["verses"][0]["text"])' "$evidence/bundled-$id.json" 2>/dev/null)" = "$words" ] && ok "the bundled $id reads John 3:16 as published" || fail "bundled $id John 3:16: $(head -c 300 "$evidence/bundled-$id.json") $(head -c 300 "$evidence/bundled-$id.err")"
+  refuse() {
+    "$cli" "$@" > /dev/null 2> "$evidence/bundled-$id-$1.err"
+    local code=$?
+    [ "$code" = 4 ] && grep -qF "(bible_bundled)" "$evidence/bundled-$id-$1.err" || fail "$id can be changed with $*: exit $code $(head -c 300 "$evidence/bundled-$id-$1.err")"
+  }
+  local before="$failures"
+  refuse bible delete "$id"
+  refuse bible import --id "$id" --name Mine --license x "$evidence/bible-list.json"
+  [ "$failures" = "$before" ] && ok "the bundled $id can't be deleted or replaced by an import (exit 4, bible_bundled)"
+}
+bundled asv "For God so loved the world, that he gave his only begotten Son, that whosoever believeth on him should not perish, but have eternal life."
+bundled bsb "For God so loved the world that He gave His one and only Son, that everyone who believes in Him shall not perish but have eternal life."
+bundled kjv "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life."
+bundled lsv "for God so loved the world that He gave the only begotten Son, that everyone who is believing in Him may not perish, but may have continuous life."
+bundled web "For God so loved the world, that he gave his only born Son, that whoever believes in him should not perish, but have eternal life."
+bundled ylt "for God did so love the world, that His Son — the only begotten — He gave, that every one who is believing in him may not perish, but may have life age-during."
+[ "$(ls "$bundled_dir" | tr '\n' ' ')" = "asv.lpb asv.txt bsb.lpb bsb.txt kjv.lpb kjv.txt lsv.lpb lsv.txt web.lpb web.txt ylt.lpb ylt.txt " ] && grep -qF "CC BY-SA 4.0" "$bundled_dir/lsv.txt" \
+  && ok "each bundled translation has its source and licence beside it" || fail "the bundled folder: $(ls "$bundled_dir")"
 
 passage() {
   local verses=""
@@ -140,9 +164,9 @@ sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0
 stop_engine
 
 broken() {
-  local kind="$1" what="$2"
+  local kind="$1" what="$2" file="${3:-loop}"
   rm -f "${home:?}/bibles/"*.lpb
-  python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb" "$kind"
+  python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/$file.lpb" "$kind"
   "$engine" --home "$home" > "$evidence/broken-$kind.log" 2>&1 &
   engine_pid=$!
   local exited=""
@@ -164,6 +188,29 @@ broken garbage "a file that isn't a Bible file"
 broken misnamed "a translation whose id isn't its file name"
 broken bomb "a book that inflates past 2 MiB"
 broken control "a verse holding a control character"
+broken bundled "a translation with the id of one that comes with LivePresenter" kjv
+
+rm -f "${home:?}/bibles/"*.lpb
+app="$home/LivePresenter.app/Contents"
+mkdir -p "$app/MacOS" "$app/Resources"
+cp "$engine" "$app/MacOS/livepresenterd"
+cp -R "$bundled_dir" "$app/Resources/bibles"
+env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/in-app.log" 2>&1 &
+engine_pid=$!
+for i in $(seq 1 300); do
+  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
+  sleep 0.1
+done
+[ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web ylt" ] \
+  && ok "an engine inside the app finds the bundled translations in its Resources" || fail "the engine inside the app: $(tail -c 300 "$evidence/in-app.log")"
+stop_engine
+printf 'LPBIBLE1 not really' > "$app/Resources/bibles/kjv.lpb"
+env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/broken-bundled.log" 2>&1 &
+engine_pid=$!
+for i in $(seq 1 100); do kill -0 "$engine_pid" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$engine_pid" 2>/dev/null && { stop_engine; code=running; } || { wait "$engine_pid"; code=$?; engine_pid=""; }
+[ "$code" != running ] && [ "$code" != 0 ] && grep -qF "reinstall LivePresenter" "$evidence/broken-bundled.log" \
+  && ok "a broken bundled translation stops the engine and says to reinstall" || fail "a broken bundled translation: exit $code $(tail -c 300 "$evidence/broken-bundled.log")"
 
 if [ "$failures" -eq 0 ]; then
   note "bibles: passed; evidence in ${evidence#"$root"/}"

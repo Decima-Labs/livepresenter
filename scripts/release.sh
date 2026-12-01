@@ -66,14 +66,16 @@ cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p l
 read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "the LGPL FFmpeg isn't ready; scripts/lgpl-ffmpeg.sh says why"
 [ -n "$cache" ] || fail "scripts/lgpl-ffmpeg.sh named no FFmpeg"
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
+bibles="$(scripts/bundled-bibles.sh --bin target/release)" || fail "the bundled Bible translations aren't ready; scripts/bundled-bibles.sh says why"
 
 step "assembling LivePresenter.app"
 app="$work/LivePresenter.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts" "$app/Contents/Resources/licenses"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts" "$app/Contents/Resources/licenses" "$app/Contents/Resources/bibles"
 cp target/release/livepresenter-app target/release/livepresenterd target/release/livepresenter target/release/lp "$app/Contents/MacOS/"
 cp "$cache/bin/ffmpeg" "$cache/bin/ffprobe" "$app/Contents/MacOS/"
 cp crates/app/ui/fonts/*.woff2 crates/app/ui/fonts/OFL-*.txt "$app/Contents/Resources/fonts/"
 cp LICENSE NOTICE "$app/Contents/Resources/licenses/"
+cp "$bibles"/*.lpb "$bibles"/*.txt "$app/Contents/Resources/bibles/"
 for ofl in crates/engine/fonts/OFL-*.txt; do cp "$ofl" "$app/Contents/Resources/licenses/engine-$(basename "$ofl")"; done
 cp "$work/ffmpeg-$ffmpeg_version/COPYING.LGPLv2.1" "$app/Contents/Resources/licenses/FFmpeg-COPYING.LGPLv2.1" 2>/dev/null \
   || tar -xOf "$source_tarball" "ffmpeg-$ffmpeg_version/COPYING.LGPLv2.1" > "$app/Contents/Resources/licenses/FFmpeg-COPYING.LGPLv2.1"
@@ -165,12 +167,13 @@ fi
 "$shipped/Contents/MacOS/ffmpeg" -hide_banner -version | head -1 >&2
 "$shipped/Contents/MacOS/livepresenter" --version >&2
 scripts/verify/text-slide.sh --bin "$shipped/Contents/MacOS" || fail "the shipped engine and CLI failed the text-slide loop"
+[ "$(ls "$shipped/Contents/Resources/bibles")" = "$(ls "$bibles")" ] || fail "the shipped app is missing bundled translations or their licences"
 
 (cd "$out" && shasum -a 256 "LivePresenter-$version.dmg" "ffmpeg-$ffmpeg_version.tar.xz" > SHA256SUMS)
 cat > "$out/notes.md" <<NOTES
 LivePresenter $version for Macs with Apple Silicon, macOS $minimum_macos or newer.
 
-Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg and the fonts.
+Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg, the fonts, and six Bible translations: KJV, WEB, ASV, YLT, BSB and LSV. Each one's source and licence is beside it in \`LivePresenter.app/Contents/Resources/bibles\`.
 
 ### Not included: install these yourself if you need them
 

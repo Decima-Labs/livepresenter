@@ -1,0 +1,25 @@
+King James Version (kjv.lpb)
+
+Licence: public domain outside the United Kingdom. In the UK the text is under the Crown's
+letters patent, held by Cambridge University Press, Oxford University Press and Collins, which
+covers printing it there or bringing printed copies in.
+
+Source: https://ebible.org/Scriptures/eng-kjv_usfm.zip
+sha256 9d37aa78180ceefd5e4aeeaedceccf16f21484e5eb17d5662e8beff31bc3d8a5,
+source files dated 15 Nov 2026.
+
+The licence, as copr.htm in that zip states it:
+
+  The King James Version or Authorized Version of the Holy Bible, using the standardized text
+  of 1769, with Apocrypha/Deuterocanon. Public Domain.
+  Letters patent issued by King James with no expiration date means that to print this
+  translation in the United Kingdom or import printed copies into the UK, you need permission.
+  Currently, the Cambridge University Press, the Oxford University Press, and Collins have the
+  exclusive right to print this Bible translation in the UK. This royal decree has no effect
+  outside of the UK, where this work is firmly in the Public Domain.
+  You may copy the King James Version of the Holy Bible freely.
+
+Built by scripts/bundled-bibles.sh, which imports every .usfm file in the zip with
+livepresenter bible import. It keeps the verse words of the 66 books of the Protestant canon,
+31,102 verses, unchanged. The 14 books of the Apocrypha, footnotes, headings and Strong's
+numbers are left out.

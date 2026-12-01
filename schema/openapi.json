@@ -1373,7 +1373,8 @@
           "timer_library_full",
           "timer_store_failed",
           "timer_cant_hold",
-          "bible_busy"
+          "bible_busy",
+          "bible_bundled"
         ],
         "type": "string"
       },
