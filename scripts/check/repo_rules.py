@@ -121,15 +121,25 @@ def headless_loops(files: list[pathlib.Path], problems: list[str]) -> None:
                             "nothing it starts shows a window or Dock icon on this Mac")
 
 
+QUOTED_FAULT = {
+    "crates/engine/src/": re.compile(r"custom\(format!"),
+    "crates/mcp/src/": re.compile(r"custom\(format!|\{(failure|key)(:\?)?\}"),
+}
+
+
 def no_echoed_rejections(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         name = rel(path)
-        if path.suffix != ".rs" or not name.startswith("crates/engine/src/"):
+        quoted = next((rule for start, rule in QUOTED_FAULT.items() if name.startswith(start)), None)
+        if path.suffix != ".rs" or quoted is None:
             continue
         for number, line in enumerate(path.read_text().splitlines(), 1):
             if "body_text()" in line:
                 problems.append(f"{name}:{number}: a rejection's body_text() quotes what the caller sent; refuse "
                                 "with server::rejected or json_refused, or a fixed detail of your own")
+            if quoted.search(line):
+                problems.append(f"{name}:{number}: a serde error formatted into a refusal quotes what the caller "
+                                "sent; pass it through livepresenter_api::problem::json_fault, or use fixed text")
 
 
 def main() -> int:

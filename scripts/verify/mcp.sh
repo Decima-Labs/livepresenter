@@ -132,7 +132,7 @@ check "ping answers" "$out" 4 'r["result"] == {}'
 check "a line that isn't JSON gets a parse error" "$out" null 'r["error"]["code"] == -32700'
 python3 -I -c 'import json,sys; codes=[json.loads(l).get("error",{}).get("code") for l in open(sys.argv[1])]; sys.exit(0 if -32600 in codes and not any(json.loads(l).get("id")==5 for l in open(sys.argv[1])) else 1)' "$out" && ok "a batch is refused as one invalid request, and its ping isn't run" || fail "a batch wasn't refused: $(cat "$out")"
 check "an unknown method is method-not-found" "$out" 6 'r["error"]["code"] == -32601'
-check "an unknown tool is invalid params" "$out" 7 'r["error"]["code"] == -32602 and "erase_everything" in r["error"]["message"]'
+check "an unknown tool is invalid params" "$out" 7 'r["error"]["code"] == -32602 and "no tool has that name" in r["error"]["message"] and "erase_everything" not in r["error"]["message"]'
 check "the arm status says AI may not run the screens" "$out" 8 'json.loads(r["result"]["content"][0]["text"])["armed"] is False'
 check "a read given arguments is refused" "$out" 9 'r["result"].get("isError") is True'
 [ "$(python3 -I -c 'import json,sys; print(sum(1 for l in open(sys.argv[1]) if l.strip()))' "$out")" = 11 ] && ok "every request got one reply and the notification none" || fail "$(wc -l < "$out") replies to 10 requests, a bad line and a batch"
@@ -159,7 +159,7 @@ sys.exit(0 if c["type"] == "image" and c["mimeType"] == "image/png" else 1)' "$o
   && python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame.png" > "$evidence/frame.json" 2>>"$log" \
   && python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["lit_pixels"] > 0 else 1)' "$evidence/frame.json" \
   && ok "audience_frame returns the screen as a PNG with the words lit: $(cat "$evidence/frame.json")" || fail "audience_frame didn't return a lit PNG: $(head -c 300 "$evidence/frame.json" 2>/dev/null)"
-check "a show with the wrong field is refused as a tool error" "$out" 4 'r["result"].get("isError") is True and "words" in r["result"]["content"][0]["text"]'
+check "a show with the wrong field is refused as a tool error" "$out" 4 'r["result"].get("isError") is True and "unknown field, expected `text` or `theme`" in r["result"]["content"][0]["text"] and "words" not in r["result"]["content"][0]["text"]'
 check "slide text rules hold through MCP (a right-to-left override is refused)" "$out" 5 'r["result"].get("isError") is True'
 check "the assistant clears the screens" "$out" 6 'json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "nothing"}'
 check "nothing is live after the clear" "$out" 7 'json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "nothing"}'
@@ -199,6 +199,21 @@ check "a message that isn't JSON-RPC 2.0 is refused" "$out" 3 'r["error"]["code"
 check "a message with no jsonrpc member is refused" "$out" 4 'r["error"]["code"] == -32600'
 python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]; dup=[r for r in rs if r.get("error",{}).get("code")==-32700 and "appears twice" in r["error"]["message"]]; sys.exit(0 if len(dup)==2 and not any(r.get("id") in (5,6,99) for r in rs) else 1)' "$out" && ok "a repeated key is a parse error, so no check reads one message and the engine another" || fail "repeated keys weren't refused: $(cat "$out")"
 check "the smuggled show changed nothing" "$out" 7 'json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "nothing"}'
+
+hostile='QUOTEME\u001b[31m‮'
+session echo "$live_token" \
+  "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\",\"params\":{\"$hostile\":1,\"$hostile\":2}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"$hostile\"}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"live_show_text\",\"arguments\":{\"text\":\"x\",\"$hostile\":1}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"live_show_text\",\"arguments\":{\"text\":[\"$hostile\"]}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{\"name\":\"song\",\"arguments\":{\"$hostile\":1}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"playlist_show\",\"arguments\":{\"id\":\"$hostile\"}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":17,\"$hostile\" QUOTEME"
+if [ "$(grep -c . "$evidence/echo.out")" -ge 6 ] && ! grep -q QUOTEME "$evidence/echo.out"; then
+  ok "no MCP refusal quotes what was sent: a repeated key, a tool name, arguments or a broken line"
+else
+  fail "an MCP refusal quotes what was sent: $(grep -m2 QUOTEME "$evidence/echo.out" | head -c 400)"
+fi
 
 (cd "$(dirname "$home")" && "$cli" --home "./$(basename "$home")" mcp install --name "Relative assistant" > "$home/install-relative.json" 2>>"$log")
 python3 -I -c 'import json,os,sys; h=json.load(open(sys.argv[1]))["mcpServers"]["livepresenter"]["env"]["LIVEPRESENTER_HOME"]; print(h); sys.exit(0 if os.path.isabs(h) and os.path.realpath(h) == os.path.realpath(sys.argv[2]) else 1)' "$home/install-relative.json" "$home" > "$evidence/relative-home.txt" 2>&1 && ok "install given a relative --home prints it absolute, so the assistant finds it from any folder" || fail "install printed LIVEPRESENTER_HOME $(cat "$evidence/relative-home.txt")"
