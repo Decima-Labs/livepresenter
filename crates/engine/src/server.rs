@@ -770,6 +770,9 @@ async fn decklink_audience(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     let choice: livepresenter_api::DeckLinkAudienceChoice = match object_body(body) {
         Ok(choice) => choice,
         Err(response) => return *response,
@@ -787,6 +790,9 @@ async fn decklink_audience_off(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     tracing::info!(by = caller.id, "turning the DeckLink audience output off");
     decklink_answer(shared.decklink.choose(Role::Audience, None).await)
 }
@@ -796,6 +802,9 @@ async fn decklink_overlay(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     let choice: livepresenter_api::DeckLinkOverlayChoice = match object_body(body) {
         Ok(choice) => choice,
         Err(response) => return *response,
@@ -813,6 +822,9 @@ async fn decklink_overlay_off(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     tracing::info!(
         by = caller.id,
         "turning the DeckLink Words Overlay output off"
@@ -825,6 +837,9 @@ async fn decklink_profile(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     let choice: livepresenter_api::DeckLinkProfileChoice = match object_body(body) {
         Ok(choice) => choice,
         Err(response) => return *response,
@@ -1022,6 +1037,11 @@ fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Resp
     if !caller.grant.allows(scope) {
         return Some(scope_missing(caller, scope));
     }
+    unarmed_agent(shared, caller, scope)
+}
+
+/// Refuses an agent using a scope that needs a person's AI window while none is open.
+fn unarmed_agent(shared: &Shared, caller: &Caller, scope: Scope) -> Option<Response> {
     if caller.grant.kind() == TokenKind::Agent && scope.agents_need_arm() && !armed(shared) {
         tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
         return Some(problem(
