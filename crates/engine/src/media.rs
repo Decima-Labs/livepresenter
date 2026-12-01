@@ -282,7 +282,14 @@ impl Media {
         let Some(deleted) = next.items.remove(id) else {
             return Err(DeleteError::Unknown(id.to_string()));
         };
-        self.save(&mut next).map_err(DeleteError::Save)?;
+        let saved = match self.save(&mut next) {
+            Err(error) if disk_full(&error) => {
+                empty_dir(&self.folder(id));
+                self.save(&mut next)
+            }
+            saved => saved,
+        };
+        saved.map_err(DeleteError::Save)?;
         *store = next;
         remove_dir(&self.folder(id));
         Ok(summary(&deleted))
@@ -392,6 +399,35 @@ fn create_private_dir(dir: &Path) -> Result<()> {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::AlreadyExists && dir.is_dir() => Ok(()),
         Err(error) => Err(error).with_context(|| format!("creating {}", dir.display())),
+    }
+}
+
+/// Whether `error` came from a disk with no room left.
+fn disk_full(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == ErrorKind::StorageFull)
+            || cause.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOSPC)
+    })
+}
+
+/// Removes what a folder holds but keeps the folder, so a disk too full to save the media file
+/// gets room back while the item it still lists keeps a folder, as loading requires.
+fn empty_dir(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        if let Err(error) = removed {
+            tracing::warn!(file = %path.display(), %error, "couldn't free a media file");
+        }
     }
 }
 
