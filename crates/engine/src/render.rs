@@ -13,7 +13,7 @@ use livepresenter_api::layouts::{BoxStyle, Content};
 use livepresenter_api::library::Slide;
 use livepresenter_api::screens::{Layers, NoteText, StageShows};
 use livepresenter_api::stage::StageView;
-use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Rgb, Theme};
+use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Rgb, TextStyle, Theme};
 use winit::window::Window;
 
 pub use placed::Placed;
@@ -22,6 +22,9 @@ use placed::TextBox;
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const BLANK: Rgb = Rgb([0, 0, 0]);
+/// The starter theme whose text style the Words Overlay always uses, so a stream's lower third
+/// stays put whatever theme the audience screen has.
+const OVERLAY_THEME: &str = "lower-third";
 /// A message sits in a band along the bottom of the screen, dark enough to read over any slide.
 const BAND: [u8; 4] = [16, 18, 24, 224];
 const MESSAGE_SIZE: f32 = 52.0;
@@ -67,6 +70,8 @@ pub struct Renderer {
     page: Option<Page>,
     /// A layout's shapes and pictures, drawn in order under the words.
     extras: Vec<Page>,
+    keyed: TextBox,
+    keyed_style: TextStyle,
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
@@ -82,6 +87,9 @@ struct Page {
 #[derive(Debug, Clone, Copy)]
 pub enum Draw<'a> {
     Feed(Layers),
+    /// The Words Overlay: the slide's words alone in the lower-third style over a clear
+    /// background, so their alpha can key them over other video.
+    Keyed(Layers),
     Stage(&'a StageView),
 }
 
@@ -191,6 +199,12 @@ impl Renderer {
         let overlay =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let message = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        let keyed = TextBox::new(&mut font_system);
+        let keyed_style = livepresenter_api::theme::starter_pack()
+            .into_iter()
+            .find(|theme| theme.id.as_str() == OVERLAY_THEME)
+            .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
+            .text;
         let pages = PageDrawing::new(&device, format);
         Ok(Self {
             device,
@@ -208,6 +222,8 @@ impl Renderer {
             pages,
             page: None,
             extras: Vec::new(),
+            keyed,
+            keyed_style,
             overlay,
             message,
             band: None,
@@ -274,21 +290,28 @@ impl Renderer {
         let (Some(text), Some(look)) = (text, scene.look.as_ref()) else {
             self.background = BLANK;
             self.words.clear();
+            self.keyed.clear();
             return;
         };
         let style = &look.text;
         self.background = look.background;
         let fs = &mut self.font_system;
+        let keyed_rect = inside_margin(&self.keyed_style);
+        self.keyed.lay_out(
+            fs,
+            text.as_str(),
+            &self.keyed_style,
+            &BoxStyle::default(),
+            keyed_rect,
+        );
         let Some(placed) = &scene.placed else {
-            let margin = f32::from(style.margin.get());
-            let rect = [
-                margin,
-                margin,
-                canvas_width() - 2.0 * margin,
-                canvas_height() - 2.0 * margin,
-            ];
-            self.words
-                .lay_out(fs, text.as_str(), style, &BoxStyle::default(), rect);
+            self.words.lay_out(
+                fs,
+                text.as_str(),
+                style,
+                &BoxStyle::default(),
+                inside_margin(style),
+            );
             return;
         };
         self.words.clear();
@@ -357,7 +380,7 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = (target.config.width, target.config.height);
-        self.draw(&view, width, height, layers)?;
+        self.draw(&view, width, height, layers, false)?;
         self.queue.present(frame);
         Ok(())
     }
@@ -371,6 +394,13 @@ impl Renderer {
     /// The audience screen drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
     pub fn capture_bgra(&mut self, width: u32, height: u32, layers: Layers) -> Result<Vec<u8>> {
         let (pixels, bgra) = self.render_offscreen(width, height, Draw::Feed(layers))?;
+        Ok(if bgra { pixels } else { swap_red_blue(pixels) })
+    }
+
+    /// The Words Overlay drawn at `width` by `height`, as 8-bit BGRA rows with no padding whose
+    /// alpha is the key: clear where there are no words.
+    pub fn capture_overlay(&mut self, width: u32, height: u32, layers: Layers) -> Result<Vec<u8>> {
+        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Keyed(layers))?;
         Ok(if bgra { pixels } else { swap_red_blue(pixels) })
     }
 
@@ -400,7 +430,8 @@ impl Renderer {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         match what {
             Draw::Stage(stage) => self.draw_stage(&view, stage)?,
-            Draw::Feed(layers) => self.draw(&view, width, height, layers)?,
+            Draw::Feed(layers) => self.draw(&view, width, height, layers, false)?,
+            Draw::Keyed(layers) => self.draw(&view, width, height, layers, true)?,
         }
 
         let row_bytes = width * 4;
@@ -462,8 +493,10 @@ impl Renderer {
         width: u32,
         height: u32,
         layers: Layers,
+        keyed: bool,
     ) -> Result<()> {
         let scale = f32_from(width) / canvas_width();
+        let boxes: &[TextBox] = if keyed { &[] } else { &self.boxes };
         self.viewport
             .update(&self.queue, Resolution { width, height });
         self.glyphs
@@ -473,13 +506,24 @@ impl Renderer {
                 &mut self.font_system,
                 &mut self.atlas,
                 &self.viewport,
-                std::iter::once(&self.words)
-                    .chain(&self.boxes)
+                std::iter::once(if keyed { &self.keyed } else { &self.words })
+                    .chain(boxes)
                     .map(|words| words.area(scale, width, height)),
                 &mut self.swash_cache,
             )
             .context("preparing the slide text")?;
-        self.prepare_message(scale, width, height)?;
+        let message = layers.message && !keyed;
+        if message {
+            self.prepare_message(scale, width, height)?;
+        }
+        let clear = if keyed {
+            wgpu::Color::TRANSPARENT
+        } else {
+            clear_color(
+                if layers.slide { self.background } else { BLANK },
+                self.format,
+            )
+        };
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -491,22 +535,19 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color(
-                            if layers.slide { self.background } else { BLANK },
-                            self.format,
-                        )),
+                        load: wgpu::LoadOp::Clear(clear),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
-            if let Some(page) = self.page.as_ref().filter(|_| layers.media) {
+            if let Some(page) = self.page.as_ref().filter(|_| layers.media && !keyed) {
                 pass.set_pipeline(&self.pages.pipeline);
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
             if layers.slide {
-                for extra in &self.extras {
+                for extra in self.extras.iter().filter(|_| !keyed) {
                     pass.set_pipeline(&self.pages.pipeline);
                     pass.set_bind_group(0, &extra.bind, &[]);
                     pass.draw(0..4, 0..1);
@@ -515,7 +556,7 @@ impl Renderer {
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the slide text")?;
             }
-            if let Some(band) = self.band.as_ref().filter(|_| layers.message) {
+            if let Some(band) = self.band.as_ref().filter(|_| message) {
                 pass.set_pipeline(&self.pages.pipeline);
                 pass.set_bind_group(0, &band.bind, &[]);
                 pass.draw(0..4, 0..1);
@@ -929,6 +970,17 @@ fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
         b: decode(blue),
         a: 1.0,
     }
+}
+
+/// The canvas less `style`'s margin on every side, as x, y, width and height.
+fn inside_margin(style: &TextStyle) -> [f32; 4] {
+    let margin = f32::from(style.margin.get());
+    [
+        margin,
+        margin,
+        canvas_width() - 2.0 * margin,
+        canvas_height() - 2.0 * margin,
+    ]
 }
 
 fn canvas_width() -> f32 {
