@@ -48,6 +48,7 @@ pub enum ProblemCode {
     BibleExists,
     BibleLibraryFull,
     BibleStoreFailed,
+    MediaBusy,
 }
 
 impl ProblemCode {
@@ -90,7 +91,7 @@ impl ProblemCode {
             | Self::PlaylistStoreFailed
             | Self::MediaStoreFailed
             | Self::BibleStoreFailed => 500,
-            Self::ShuttingDown | Self::MediaToolsMissing => 503,
+            Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -147,6 +148,9 @@ impl ProblemCode {
                 "There are as many translations as there can be; delete one first"
             }
             Self::BibleStoreFailed => "The translation couldn't be saved; nothing was changed",
+            Self::MediaBusy => {
+                "As many files as the engine takes at once are arriving; try again shortly"
+            }
         }
     }
 }

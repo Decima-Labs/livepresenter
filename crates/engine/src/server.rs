@@ -41,6 +41,7 @@ const BODY_LIMIT_BYTES: usize = 64 * 1024;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
 const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
+const UPLOADS_AT_ONCE: usize = 4;
 
 #[derive(Debug)]
 pub struct Config {
@@ -86,6 +87,7 @@ struct Shared {
     bibles: Arc<Bibles>,
     media: Arc<Media>,
     importing: Arc<tokio::sync::Mutex<()>>,
+    uploads: Arc<tokio::sync::Semaphore>,
 }
 
 pub fn spawn(
@@ -120,6 +122,7 @@ pub fn spawn(
         bibles: Arc::new(config.bibles),
         media: Arc::new(config.media),
         importing: Arc::default(),
+        uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -332,7 +335,12 @@ async fn media_import(
     if let Err(error) = shared.media.check_new(&id) {
         return import_refused(error);
     }
-    let _one_at_a_time = shared.importing.lock().await;
+    let Ok(_arriving) = Arc::clone(&shared.uploads).try_acquire_owned() else {
+        return problem(
+            ProblemCode::MediaBusy,
+            &format!("{UPLOADS_AT_ONCE} files are already arriving; try again once one finishes"),
+        );
+    };
     let mut staging = match shared.media.stage() {
         Ok(staging) => staging,
         Err(error) => return import_refused(error),
@@ -347,6 +355,7 @@ async fn media_import(
             );
         }
     }
+    let _one_at_a_time = shared.importing.lock().await;
     let store = Arc::clone(&shared.media);
     let wanted = id.clone();
     match tokio::task::spawn_blocking(move || store.import(&staging, &wanted, name)).await {

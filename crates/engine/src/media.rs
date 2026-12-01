@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use anyhow::{Context, Result, bail};
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
-    Label, MEDIA_ITEMS_MAX, MediaId, MediaKind, MediaList, MediaSummary, Slide,
+    Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MediaId, MediaKind, MediaList, MediaSummary, Slide,
 };
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
@@ -334,8 +334,15 @@ fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
     let mut items = BTreeMap::new();
     for item in file.media {
         let id = item.id.clone();
-        if item.pages == 0 || (item.kind != MediaKind::Presentation && item.pages != 1) {
+        if !(1..=MEDIA_PAGES_MAX).contains(&item.pages)
+            || (item.kind != MediaKind::Presentation && item.pages != 1)
+        {
             bail!("{id} has the wrong number of pages");
+        }
+        if !(1..=PAGE_MAX_WIDTH).contains(&item.width)
+            || !(1..=PAGE_MAX_HEIGHT).contains(&item.height)
+        {
+            bail!("{id}'s pages aren't 1 to {PAGE_MAX_WIDTH} by 1 to {PAGE_MAX_HEIGHT} pixels");
         }
         if !dir.join(id.to_string()).is_dir() {
             bail!("{id}'s folder is missing");

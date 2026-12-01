@@ -85,6 +85,9 @@ pub(crate) fn replace_own_file(path: &Path, on_disk: Option<&str>, bytes: &[u8])
     };
     match renameat_with(CWD, &staging, CWD, path, flags) {
         Ok(()) => {}
+        Err(Errno::NOTSUP) => {
+            return replace_without_exchange(path, on_disk, &staging, bytes);
+        }
         Err(Errno::EXIST | Errno::NOENT) => {
             remove_if_present(&staging)?;
             return Err(changed());
@@ -101,6 +104,30 @@ pub(crate) fn replace_own_file(path: &Path, on_disk: Option<&str>, bytes: &[u8])
         return Err(changed());
     }
     remove_if_present(&staging)?;
+    Ok(digest_bytes(bytes))
+}
+
+/// For a volume such as HFS+ with no atomic exchange: checks the file once more, then renames
+/// over it, so a hand edit can be lost only within that instant rather than every save failing.
+fn replace_without_exchange(
+    path: &Path,
+    on_disk: Option<&str>,
+    staging: &Path,
+    bytes: &[u8],
+) -> Result<String> {
+    if read_if_present(path)?
+        .as_deref()
+        .map(digest_bytes)
+        .as_deref()
+        != on_disk
+    {
+        remove_if_present(staging)?;
+        bail!(
+            "{} changed since the engine read it; restart the engine to load it",
+            path.display()
+        );
+    }
+    fs::rename(staging, path).with_context(|| format!("moving {} into place", path.display()))?;
     Ok(digest_bytes(bytes))
 }
 
