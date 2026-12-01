@@ -17,7 +17,38 @@
   </header>
 
   <main class="view" id="run" aria-label="Run">
-    <section class="col center" aria-label="Words">
+    <section class="col libcol" aria-label="Library">
+      <div class="colhead">
+        <div class="seg-ctl" role="group" aria-label="Shelf" id="shelves">
+          <button type="button" data-shelf="playlists" aria-pressed="true">Services</button>
+          <button type="button" data-shelf="songs" aria-pressed="false">Songs</button>
+          <button type="button" data-shelf="bibles" aria-pressed="false">Bible</button>
+          <button type="button" data-shelf="media" aria-pressed="false">Media</button>
+        </div>
+      </div>
+      <div class="scroll"><div class="shelf" id="shelf"></div></div>
+      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button></div>
+    </section>
+
+    <section class="col center" aria-label="Item" id="cuePane" hidden>
+      <div class="itemhead">
+        <div>
+          <h1 id="cueTitle"></h1>
+          <div class="meta" id="cueMeta"></div>
+        </div>
+      </div>
+      <div class="scroll body">
+        <div class="field" id="refField" hidden>
+          <label for="ref">Passage</label>
+          <input class="input" id="ref" autocomplete="off" spellcheck="false" placeholder="John 3:16-18 or Ps 23">
+        </div>
+        <div class="vslides" id="cueSlides"></div>
+        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span></div>
+      </div>
+      <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="spacer"></span><span class="small">Click a slide to put it on every screen</span></div>
+    </section>
+
+    <section class="col center" aria-label="Words" id="wordsPane">
       <div class="itemhead">
         <div>
           <h1>Words</h1>

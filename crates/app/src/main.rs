@@ -18,13 +18,23 @@ fn main() -> Result<(), tauri::Error> {
         engine::live,
         engine::send,
         engine::themes,
+        engine::songs,
+        engine::playlists,
+        engine::bibles,
+        engine::media,
+        engine::slides,
         drive::drive_report
     ]);
     #[cfg(not(debug_assertions))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         engine::live,
         engine::send,
-        engine::themes
+        engine::themes,
+        engine::songs,
+        engine::playlists,
+        engine::bibles,
+        engine::media,
+        engine::slides
     ]);
     builder
         .setup(|app| {

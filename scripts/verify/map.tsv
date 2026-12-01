@@ -33,7 +33,10 @@
 ^scripts/verify/(songs\.sh|png_stats\.py)$	songs.sh
 ^crates/(app|api|engine|cli)/	app-live.sh
 ^Cargo\.(toml|lock)$	app-live.sh
-^scripts/verify/(app-live\.sh|slow_engine\.py|windows\.swift)$	app-live.sh
+^scripts/verify/(app-live\.sh|app_drive\.sh|slow_engine\.py|windows\.swift)$	app-live.sh
+^crates/(app|api|engine|cli)/	app-library.sh
+^Cargo\.(toml|lock)$	app-library.sh
+^scripts/(verify/(app-library\.sh|app_drive\.sh|make_bible\.py|windows\.swift)|lgpl-ffmpeg\.sh)$	app-library.sh
 ^crates/(engine|api|cli|mcp)/	playlists.sh
 ^Cargo\.(toml|lock)$	playlists.sh
 ^scripts/verify/playlists\.sh$	playlists.sh
