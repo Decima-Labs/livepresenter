@@ -19,6 +19,7 @@ mod themes;
 mod timers;
 mod tokens;
 mod video;
+mod xml;
 mod zip;
 
 use std::io::IsTerminal;
