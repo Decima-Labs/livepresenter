@@ -255,6 +255,11 @@ pub fn encode(summary: &BibleSummary, text: &Text) -> Result<Vec<u8>, FormatErro
     Ok(out)
 }
 
+/// The summary at the head of a file, read without opening the books.
+pub fn summary(bytes: &[u8]) -> Result<BibleSummary, FormatError> {
+    header(bytes).map(|(summary, _)| summary)
+}
+
 fn header(bytes: &[u8]) -> Result<(BibleSummary, &[u8]), FormatError> {
     let mut reader = bytes;
     let mut magic = [0_u8; 8];

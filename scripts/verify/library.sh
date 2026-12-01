@@ -21,8 +21,9 @@ done
 evidence="$root/evidence/library/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
 home="$(mktemp -d "${TMPDIR:-/tmp}/library-home.XXXXXX")"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
-export LIVEPRESENTER_HOME="$home"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR
+bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "library: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
+export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
@@ -53,11 +54,14 @@ for i in $(seq 1 300); do
 done
 [ -n "$ready" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
-for area in song:songs playlist:playlists bible:bibles media:media; do
+for area in song:songs playlist:playlists media:media; do
   verb="${area%%:*}" key="${area#*:}"
   "$cli" "$verb" list > "$evidence/$verb-list.json" 2> "$evidence/$verb-list.err"
   [ "$(field "$evidence/$verb-list.json" "$key" 2>/dev/null)" = "[]" ] && ok "$verb list answers with an empty $key list" || fail "$verb list: $(head -c 300 "$evidence/$verb-list.json") $(head -c 300 "$evidence/$verb-list.err")"
 done
+
+"$cli" bible list > "$evidence/bible-list.json" 2> "$evidence/bible-list.err"
+[ "$(python3 -I -c 'import json,sys; print(" ".join(b["id"] + ":" + str(bool(b["license"])) for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json" 2>/dev/null)" = "asv:True bsb:True kjv:True lsv:True web:True ylt:True" ] && ok "bible list answers with only the six translations that come with LivePresenter, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json") $(head -c 300 "$evidence/bible-list.err")"
 
 missing() {
   local cue="$1" code_want="$2" what="$3"
@@ -66,7 +70,7 @@ missing() {
   [ "$code" = 3 ] && grep -qF "($code_want)" "$evidence/slides-$code_want.err" && ok "$what" || fail "$what: exit $code $(head -c 300 "$evidence/slides-$code_want.err")"
 }
 missing '{"kind":"song","song":"amazing-grace"}' song_not_found "the slides of a song the library lacks: exit 3, song_not_found"
-missing '{"kind":"scripture","bible":"kjv","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":18}}}' bible_not_found "the slides of a passage in a translation the library lacks: exit 3, bible_not_found"
+missing '{"kind":"scripture","bible":"nkjv","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":18}}}' bible_not_found "the slides of a passage in a translation the library lacks: exit 3, bible_not_found"
 missing '{"kind":"media","media":"welcome-loop"}' media_not_found "the slides of media the library lacks: exit 3, media_not_found"
 
 "$cli" live show "Before the cue" > "$evidence/before.json" 2>> "$log"

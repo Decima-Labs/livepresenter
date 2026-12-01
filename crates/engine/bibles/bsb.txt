@@ -1,0 +1,16 @@
+Berean Standard Bible (bsb.lpb)
+
+Licence: public domain.
+
+Source: https://ebible.org/Scriptures/engbsb_usfm.zip
+sha256 75ca91d5a5c69ca4cbdeabdb03ea1a458db20cf3966abe15d86df086acf7fbc4,
+source files dated 30 Oct 2026.
+
+The licence, as copr.htm in that zip states it:
+
+  The Holy Bible in English: Berean Standard Bible. Public Domain.
+  Contributor: BSB Publishing, LLC
+
+Built by scripts/bundled-bibles.sh, which imports every .usfm file in the zip with
+livepresenter bible import. It keeps the verse words of the 66 books of the Protestant canon,
+31,086 verses, unchanged. Any other books, footnotes and headings are left out.

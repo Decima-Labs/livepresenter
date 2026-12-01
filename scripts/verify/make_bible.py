@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes a made-up translation as a LivePresenter Bible file (.lpb), the way the engine stores
 one, so a loop can drive scripture without shipping real text. With a second argument it writes a
-broken file of that kind instead: garbage, misnamed, bomb or control."""
+broken file of that kind instead: garbage, misnamed, bomb, control, or bundled (a good file
+with the id of a translation that comes with LivePresenter)."""
 
 import json
 import struct
@@ -54,6 +55,8 @@ def main() -> None:
         data = lpb({**SUMMARY, "id": "other"}, books)
     elif kind == "bomb":
         data = lpb(SUMMARY, [(JOHN, b"1\n" + b"a" * (3 * 1024 * 1024))])
+    elif kind == "bundled":
+        data = lpb({**SUMMARY, "id": "kjv"}, books)
     elif kind == "control":
         data = lpb(SUMMARY, [(JOHN, f"1\n{MARKER}\x07bell".encode())])
     else:

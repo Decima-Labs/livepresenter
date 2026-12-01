@@ -1,5 +1,5 @@
-//! The Bible translations: the ones people import, kept one file each in the home's bibles
-//! folder, and the passages they open as.
+//! The Bible translations: the ones that come with LivePresenter, the ones people import, kept
+//! one file each in the home's bibles folder, and the passages they open as.
 
 mod books;
 mod format;
@@ -12,7 +12,7 @@ mod xml;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::bible::{
@@ -31,6 +31,25 @@ pub const FILE_EXTENSION: &str = "lpb";
 /// How many translations a church can import; each is about a megabyte on disk.
 pub const IMPORTED_MAX: usize = 50;
 
+/// Where the translations that come with LivePresenter are, when not in the app's Resources.
+pub const BUNDLED_DIR_ENV: &str = "LIVEPRESENTER_BIBLES_DIR";
+
+/// The folder of translations that come with LivePresenter, each free to redistribute with
+/// its source and licence in the `.txt` beside it: `LIVEPRESENTER_BIBLES_DIR`, else the app's
+/// `Contents/Resources/bibles`. `None` when there is none, as in a development build.
+pub fn bundled_dir() -> Option<PathBuf> {
+    let dir = match std::env::var_os(BUNDLED_DIR_ENV) {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::current_exe()
+            .ok()?
+            .parent()?
+            .parent()?
+            .join("Resources")
+            .join(DIR),
+    };
+    dir.is_dir().then_some(dir)
+}
+
 #[derive(Debug)]
 pub struct Bibles {
     dir: PathBuf,
@@ -40,7 +59,33 @@ pub struct Bibles {
 #[derive(Debug, Clone)]
 struct Entry {
     summary: BibleSummary,
-    text: Arc<Text>,
+    text: Arc<OnceLock<Arc<Text>>>,
+    /// A bundled translation's file, opened on first use so six of them don't slow every start.
+    bundled: Option<Arc<[u8]>>,
+}
+
+impl Entry {
+    fn imported(summary: BibleSummary, text: Text) -> Self {
+        Self {
+            summary,
+            text: Arc::new(OnceLock::from(Arc::new(text))),
+            bundled: None,
+        }
+    }
+
+    /// The words, opening a bundled file the first time; `None` only if a bundled file is
+    /// broken, which the bundled-Bible loop rules out for every one shipped.
+    fn text(&self) -> Option<Arc<Text>> {
+        if let Some(text) = self.text.get() {
+            return Some(Arc::clone(text));
+        }
+        let (_, text) = format::decode(self.bundled.as_deref()?)
+            .inspect_err(
+                |e| tracing::error!(id = %self.summary.id, "a bundled translation won't open: {e}"),
+            )
+            .ok()?;
+        Some(Arc::clone(self.text.get_or_init(|| Arc::new(text))))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,18 +119,24 @@ pub enum StoreError {
     Full,
     #[error("no translation is called {0}; see livepresenter bible list")]
     Unknown(String),
+    #[error("{0} comes with LivePresenter and can't be replaced or deleted; give yours another id")]
+    Bundled(String),
     #[error(transparent)]
     Save(anyhow::Error),
 }
 
 impl Bibles {
-    /// Loads every translation in `dir`, which it creates when missing.
+    /// Loads the translations in `bundled` and every one in `dir`, which it creates when missing.
     ///
     /// # Errors
-    /// A file there can't be read or isn't one this engine wrote.
-    pub fn open(dir: &Path) -> Result<Self> {
+    /// A file in either can't be read or isn't one this engine wrote, or one in `dir` has a
+    /// bundled one's id.
+    pub fn open(dir: &Path, bundled: Option<&Path>) -> Result<Self> {
         crate::home::create_private_dir(dir)?;
-        let mut store = BTreeMap::new();
+        let mut store = match bundled {
+            Some(bundled) => open_bundled(bundled)?,
+            None => BTreeMap::new(),
+        };
         let listing =
             std::fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))?;
         for item in listing {
@@ -119,19 +170,19 @@ impl Bibles {
                 ))
                 .with_context(move_aside);
             }
-            store.insert(
-                id,
-                Entry {
-                    summary,
-                    text: Arc::new(text),
-                },
-            );
+            if store.contains_key(&id) {
+                return Err(anyhow::anyhow!(
+                    "a translation that comes with LivePresenter has its id"
+                ))
+                .with_context(move_aside);
+            }
+            store.insert(id, Entry::imported(summary, text));
         }
-        if store.len() > IMPORTED_MAX {
+        if imported(&store) > IMPORTED_MAX {
             bail!(
                 "{} holds {} translations; an engine keeps at most {IMPORTED_MAX}",
                 dir.display(),
-                store.len()
+                imported(&store)
             );
         }
         Ok(Self {
@@ -152,17 +203,17 @@ impl Bibles {
 
     pub fn slides(&self, id: &BibleId, passage: &Passage) -> Result<Vec<Slide>, Missing> {
         let entry = self.lock().get(id).cloned().ok_or(Missing::Bible)?;
-        let verses = entry
-            .text
+        let text = entry.text().ok_or(Missing::Bible)?;
+        let verses = text
             .chapter(passage.book, passage.chapter.get())
             .ok_or(Missing::Passage)?;
         slides::slides(id, passage, verses).ok_or(Missing::Passage)
     }
 
     fn text(&self, id: &BibleId) -> Result<Arc<Text>, FindError> {
-        self.lock()
-            .get(id)
-            .map(|entry| Arc::clone(&entry.text))
+        let entry = self.lock().get(id).cloned();
+        entry
+            .and_then(|entry| entry.text())
             .ok_or_else(|| FindError::Bible(id.clone()))
     }
 
@@ -241,14 +292,7 @@ impl Bibles {
     /// # Errors
     /// The id is taken or the library is full.
     pub fn room_for(&self, id: &BibleId) -> Result<(), StoreError> {
-        let store = self.lock();
-        if store.contains_key(id) {
-            return Err(StoreError::Exists(id.to_string()));
-        }
-        if store.len() >= IMPORTED_MAX {
-            return Err(StoreError::Full);
-        }
-        Ok(())
+        vacant(&self.lock(), id)
     }
 
     /// Reads a translation from a file other Bible software writes, and keeps it.
@@ -272,12 +316,7 @@ impl Bibles {
             skipped_books: parsed.skipped_books,
         };
         let mut store = self.lock();
-        if store.contains_key(&summary.id) {
-            return Err(StoreError::Exists(summary.id.to_string()));
-        }
-        if store.len() >= IMPORTED_MAX {
-            return Err(StoreError::Full);
-        }
+        vacant(&store, &summary.id)?;
         let path = self.path(&summary.id);
         crate::home::replace_own_file(&path, None, &file).map_err(|error| {
             if path.exists() {
@@ -286,13 +325,7 @@ impl Bibles {
                 StoreError::Save(error)
             }
         })?;
-        store.insert(
-            summary.id.clone(),
-            Entry {
-                summary,
-                text: Arc::new(parsed.text),
-            },
-        );
+        store.insert(summary.id.clone(), Entry::imported(summary, parsed.text));
         Ok(imported)
     }
 
@@ -300,8 +333,12 @@ impl Bibles {
     /// No translation has that id, or its file can't be removed.
     pub fn delete(&self, id: &BibleId) -> Result<BibleSummary, StoreError> {
         let mut store = self.lock();
-        if !store.contains_key(id) {
-            return Err(StoreError::Unknown(id.to_string()));
+        match store.get(id) {
+            None => return Err(StoreError::Unknown(id.to_string())),
+            Some(entry) if entry.bundled.is_some() => {
+                return Err(StoreError::Bundled(id.to_string()));
+            }
+            Some(_) => {}
         }
         let path = self.path(id);
         match std::fs::remove_file(&path) {
@@ -325,6 +362,58 @@ impl Bibles {
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<BibleId, Entry>> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Reads only each file's summary; the words open on first use.
+fn open_bundled(dir: &Path) -> Result<BTreeMap<BibleId, Entry>> {
+    let mut store = BTreeMap::new();
+    let listing = std::fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))?;
+    for item in listing {
+        let path = item
+            .with_context(|| format!("listing {}", dir.display()))?
+            .path();
+        if path.extension().and_then(|e| e.to_str()) != Some(FILE_EXTENSION) {
+            continue;
+        }
+        let broken = || {
+            format!(
+                "{} is a broken translation that comes with LivePresenter; reinstall LivePresenter",
+                path.display()
+            )
+        };
+        let bytes: Arc<[u8]> = std::fs::read(&path).with_context(broken)?.into();
+        let summary = format::summary(&bytes).with_context(broken)?;
+        if path.file_stem().and_then(|stem| stem.to_str()) != Some(summary.id.to_string().as_str())
+        {
+            bail!("{}", broken());
+        }
+        store.insert(
+            summary.id.clone(),
+            Entry {
+                summary,
+                text: Arc::default(),
+                bundled: Some(bytes),
+            },
+        );
+    }
+    Ok(store)
+}
+
+fn imported(store: &BTreeMap<BibleId, Entry>) -> usize {
+    store
+        .values()
+        .filter(|entry| entry.bundled.is_none())
+        .count()
+}
+
+/// Whether a translation called `id` could be added to the store.
+fn vacant(store: &BTreeMap<BibleId, Entry>, id: &BibleId) -> Result<(), StoreError> {
+    match store.get(id) {
+        Some(entry) if entry.bundled.is_some() => Err(StoreError::Bundled(id.to_string())),
+        Some(_) => Err(StoreError::Exists(id.to_string())),
+        None if imported(store) >= IMPORTED_MAX => Err(StoreError::Full),
+        None => Ok(()),
     }
 }
 

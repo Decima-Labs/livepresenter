@@ -1,0 +1,15 @@
+Young's Literal Translation (ylt.lpb)
+
+Licence: public domain.
+
+Source: https://ebible.org/Scriptures/engylt_usfm.zip
+sha256 c526b4e362fef13916a14765a7e331267f6a1227db58549fc61d3288a930a12b,
+source files dated 12 Dec 2025.
+
+The licence, as copr.htm in that zip states it:
+
+  Young's Literal Translation of the Holy Bible. Public Domain. Translation by: Robert Young.
+
+Built by scripts/bundled-bibles.sh, which imports every .usfm file in the zip with
+livepresenter bible import. It keeps the verse words of the 66 books of the Protestant canon,
+31,102 verses, unchanged. Any other books, footnotes and headings are left out.

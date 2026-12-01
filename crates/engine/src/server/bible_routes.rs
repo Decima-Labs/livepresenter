@@ -220,6 +220,7 @@ fn stored(error: &StoreError) -> Response {
         StoreError::Exists(_) => ProblemCode::BibleExists,
         StoreError::Full => ProblemCode::BibleLibraryFull,
         StoreError::Unknown(_) => ProblemCode::BibleNotFound,
+        StoreError::Bundled(_) => ProblemCode::BibleBundled,
         StoreError::Save(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't save a Bible file");
             return problem(ProblemCode::BibleStoreFailed, "see the engine log");

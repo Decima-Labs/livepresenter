@@ -85,7 +85,10 @@ fn main() -> Result<()> {
             )?,
             themes: themes::Themes::open(home.dir().join(livepresenter_api::home::THEMES_FILE))?,
             songs: songs::Songs::open(home.dir())?,
-            bibles: bibles::Bibles::open(&home.dir().join(bibles::DIR))?,
+            bibles: bibles::Bibles::open(
+                &home.dir().join(bibles::DIR),
+                bibles::bundled_dir().as_deref(),
+            )?,
             media: media::Media::open(home.dir())?,
             messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
