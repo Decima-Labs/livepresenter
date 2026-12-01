@@ -151,6 +151,19 @@ refuse_xml() {
 }
 refuse_xml laughs "line 2: a DOCTYPE isn't read" "a billion-laughs DOCTYPE"
 refuse_xml external "line 1: a DOCTYPE isn't read" "a DOCTYPE naming an external file"
+marker="ENTITY-MARKER-$RANDOM$RANDOM"
+printf '%s\n' "$marker" > "$files/marker.txt"
+for dialect in osis zefania; do
+  python3 -I "$make_xml" "$files/external-$dialect.xml" "external-$dialect" "$files/marker.txt"
+  "$cli" bible import --id "entity-$dialect" --name Entity --license x "$files/external-$dialect.xml" > "$evidence/entity-$dialect.out" 2> "$evidence/entity-$dialect.err"
+  code=$?
+  if [ "$code" = 1 ] && grep -qF "(bible_file_rejected)" "$evidence/entity-$dialect.err" && ! grep -rqF "$marker" "$home" "$evidence" \
+    && ! "$cli" bible list 2>/dev/null | grep -qF "entity-$dialect"; then
+    ok "$dialect whose verse is an external entity naming a local file is refused, and the file's words reach nothing"
+  else
+    fail "an external entity in $dialect: exit $code, the marker in $(grep -rlF "$marker" "$home" "$evidence" | tr '\n' ' ')"
+  fi
+done
 refuse_xml entity "line 1: an entity other than XML's own five" "an undeclared entity in a verse"
 refuse_xml attribute-entity "line 1: an entity other than XML's own five" "an undeclared entity in an osisID"
 refuse_xml bad-char-ref "line 1: an entity other than XML's own five" "a character reference past Unicode"

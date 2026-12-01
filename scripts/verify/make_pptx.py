@@ -260,6 +260,12 @@ def main():
             + parts["ppt/slides/slide1.xml"].split("?>", 1)[1].replace("<p:spTree>", "<p:spTree>&l9;")
         )
         write(parts, out)
+    elif kind == "external-entity":
+        parts["ppt/slides/slide1.xml"] = (
+            f'<?xml version="1.0"?><!DOCTYPE p:sld [<!ENTITY x SYSTEM "file://{sys.argv[3]}">]>'
+            + slide(words("&x;")).split("?>", 1)[1]
+        )
+        write(parts, out)
     elif kind == "wordy":
         parts["ppt/slides/slide4.xml"] = slide(words("W " * 15_000, 100))
         write(parts, out)

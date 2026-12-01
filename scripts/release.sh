@@ -31,9 +31,24 @@ fi
 keychain="${LIVEPRESENTER_SIGN_KEYCHAIN:-$HOME/Library/Keychains/livepresenter-signing.keychain-db}"
 [ -f "$keychain" ] || fail "no keychain at $keychain; set LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds the Developer ID Application certificate"
 password_file="${LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE:-$HOME/.config/livepresenter-signing/keychain-password}"
+unlocked=false
+work=""
+released=false
+finish() {
+  local status=$?
+  # bash 3.2 hands this trap a 0 after an unbound variable or a ${name:?} error
+  if [ "$status" -eq 0 ] && ! "$released"; then status=1; fi
+  if "$unlocked"; then security lock-keychain "$keychain" || echo "release: couldn't lock $keychain again; lock it with security lock-keychain" >&2; fi
+  if [ -n "$work" ]; then rm -rf "${work:?}"; fi
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 if [ -e "$password_file" ] || [ -L "$password_file" ]; then
   [ ! -L "$password_file" ] && [ -f "$password_file" ] || fail "$password_file must be a plain file, not a link or anything else"
   [ "$(stat -f %Su:%Lp "$password_file")" = "$(id -un):600" ] || fail "$password_file must be yours and readable by you alone: chmod 600 it"
+  unlocked=true
   # On stdin, not -p, so the password never sits in an argv that ps shows
   security unlock-keychain "$keychain" < "$password_file" >/dev/null || fail "couldn't unlock $keychain with the password in $password_file"
 fi
@@ -52,7 +67,6 @@ out="$root/dist/$version"
 rm -rf "${out:?}"
 mkdir -p "$out"
 work="$(mktemp -d "${TMPDIR:-/tmp}/release.XXXXXX")"
-trap 'rm -rf "${work:?}"' EXIT
 
 step "building the engine, app and CLI for release"
 cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p livepresenter-app --features livepresenter-app/custom-protocol
@@ -175,8 +189,10 @@ step "built, signed, notarized and stapled dist/$version: $(cd "$out" && ls | tr
 
 if "$dry_run"; then
   step "dry run: published nothing"
+  released=true
   exit 0
 fi
 gh release create "v$version" -R "$repo" --target "$sha" --title "LivePresenter $version" --notes-file "$out/notes.md" \
   "$dmg" "$out/ffmpeg-$ffmpeg_version.tar.xz" "$out/SHA256SUMS"
 step "published https://github.com/$repo/releases/tag/v$version"
+released=true

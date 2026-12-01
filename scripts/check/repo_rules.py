@@ -142,11 +142,32 @@ def no_echoed_rejections(files: list[pathlib.Path], problems: list[str]) -> None
                                 "sent; pass it through livepresenter_api::problem::json_fault, or use fixed text")
 
 
+XML_HELPER = "crates/engine/src/xml.rs"
+XML_PARSE = re.compile(r"\b(ParsingOptions|parse_with_options)\b|\bDocument::parse\b|\bDocument\s+as\b"
+                       r"|\broxmltree::Document\b|\broxmltree\s+as\b|\btype\s+\w+\b.*=.*\bDocument\b")
+XML_STREAM = "crates/engine/src/bibles/xml.rs"
+XML_READ = re.compile(r"\bquick_xml(::|\s+as\b)|\bReader::from_(str|reader|file)\b")
+
+
+def one_xml_parser(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".rs":
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if name != XML_HELPER and XML_PARSE.search(line):
+                problems.append(f"{name}:{number}: build XML trees only through crate::xml::parse in {XML_HELPER}, "
+                                "which refuses DTDs and every external entity")
+            if name != XML_STREAM and XML_READ.search(line):
+                problems.append(f"{name}:{number}: stream XML only through {XML_STREAM}, which refuses any DOCTYPE; "
+                                f"build a tree with crate::xml::parse in {XML_HELPER} instead")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops,
-                  no_echoed_rejections):
+                  no_echoed_rejections, one_xml_parser):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
