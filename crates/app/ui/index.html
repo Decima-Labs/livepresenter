@@ -116,6 +116,7 @@
       <div class="tools">
         <button class="btn" type="button" id="pageBtn"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16v10H8l-4 4z"/></svg>Page a parent</button>
         <button class="btn" type="button" id="timersBtn"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>Timers</button>
+        <button class="btn" type="button" id="macrosBtn"><svg class="i" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>Macros</button>
       </div>
     </aside>
   </main>
@@ -139,6 +140,15 @@
       <p class="small">Started timers show on the stage screen.</p>
     </div>
     <footer><span class="err" id="timerErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetMacros" aria-labelledby="macH">
+    <header><h2 id="macH">Macros</h2><span class="small">One press, several changes</span><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="kvlist" id="macroList"></div>
+      <div class="empty-state" id="macroEmpty" hidden><b id="macroEmptyHead"></b><span id="macroEmptyWhy"></span></div>
+    </div>
+    <footer><span class="err" id="macroErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
 
   <footer class="status" aria-label="Engine">

@@ -43,6 +43,9 @@
 ^crates/(app|api|engine|cli)/	app-screens.sh
 ^Cargo\.(toml|lock)$	app-screens.sh
 ^scripts/verify/(app-screens\.sh|app_drive\.sh|windows\.swift)$	app-screens.sh
+^crates/(app|api|engine|cli)/	app-macros.sh
+^Cargo\.(toml|lock)$	app-macros.sh
+^scripts/verify/(app-macros\.sh|app_drive\.sh|windows\.swift)$	app-macros.sh
 ^crates/(app|api|engine|cli)/	app-video.sh
 ^Cargo\.(toml|lock)$	app-video.sh
 ^scripts/(verify/(app-video\.sh|app_drive\.sh|windows\.swift)|lgpl-ffmpeg\.sh)$	app-video.sh

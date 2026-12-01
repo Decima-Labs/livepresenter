@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
+use livepresenter_api::macros::MacroList;
 use livepresenter_api::messages::MessageList;
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::{Command, State, ThemeList, home};
@@ -127,6 +128,11 @@ pub fn messages(engine: tauri::State<'_, Engine>) -> Result<MessageList, Fault> 
 #[tauri::command(async)]
 pub fn timers(engine: tauri::State<'_, Engine>) -> Result<TimerList, Fault> {
     Ok(engine.client()?.timers()?)
+}
+
+#[tauri::command(async)]
+pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
+    Ok(engine.client()?.macros()?)
 }
 
 #[tauri::command(async)]

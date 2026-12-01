@@ -67,6 +67,7 @@ const app = {
   // The Page a parent and Timers sheets' lists: null until they load, then { list } or { fault }.
   messages: null,
   timerList: null,
+  macroList: null,
   msgPick: null,
   msgValues: {},
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
@@ -412,6 +413,7 @@ function renderLive() {
   renderShelf();
   renderMessage();
   renderTimers();
+  renderMacros();
   renderPageFill();
   renderStage();
   renderWordsMini();
@@ -440,6 +442,7 @@ function renderMessage() {
   $("#msgClear").disabled = app.link !== "up" || app.sending;
   $("#pageBtn").disabled = app.link !== "up";
   $("#timersBtn").disabled = app.link !== "up";
+  $("#macrosBtn").disabled = app.link !== "up";
 }
 
 function emptyInto(prefix, empty) {
@@ -503,6 +506,64 @@ async function openTimers() {
     app.timerList = { fault };
   }
   renderTimers();
+}
+
+// A macro step in a few words, from its command type, like "start timer".
+function stepWords(command) {
+  const words = String(command?.type ?? "step").replaceAll("_", " ");
+  const what = command?.timer ?? command?.message ?? command?.text;
+  return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
+}
+
+// Freeze and All screens are pinned at the top: they are the switches in the live column.
+const PINNED_MACROS = [
+  { id: "freeze", name: "Freeze", what: "Screens hold what they show", on: () => app.screens.frozen, tog: "#freezeTog" },
+  { id: "all-screens", name: "All screens", what: "Slides go to Stage as well", on: () => app.screens.look.stage === "audience", tog: "#allTog" },
+];
+
+function renderMacros() {
+  if (!$("#sheetMacros").open) return;
+  const list = app.macroList;
+  const macros = list?.list ?? [];
+  emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
+    : !macros.length ? ["No macros of your own yet", "Add one with livepresenter macro add, its commands as JSON on standard input."] : null);
+  const busy = app.link !== "up" || app.sending || app.live === null;
+  const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy]);
+  if (app.drawn.macros === key) return;
+  app.drawn.macros = key;
+  const line = (id, name, what, run, note) => {
+    const button = el("button", { className: "btn sm", type: "button", disabled: busy }, "Run");
+    button.addEventListener("click", run);
+    const row = el("div", {},
+      el("div", { className: "grow" }, el("div", { className: "k" }, name, ...(note ? [el("span", { className: "small" }, ` · ${note}`)] : [])), el("div", { className: "v" }, what)),
+      button);
+    row.dataset.macro = id;
+    return row;
+  };
+  $("#macroList").replaceChildren(
+    ...PINNED_MACROS.map((m) => line(m.id, m.name, m.what, () => { $(m.tog).click(); $("#sheetMacros").close(); }, m.on() ? "pinned · on" : "pinned")),
+    ...macros.map((m) => line(m.id, m.name, m.commands.map(stepWords).join(", "), () => runMacro(m.id))));
+}
+
+async function runMacro(id) {
+  const fault = await send({ area: "live", type: "run_macro", macro: id });
+  sheetError($("#macroErr"), fault);
+  if (!fault) $("#sheetMacros").close();
+}
+
+async function openMacros() {
+  if (app.link !== "up") return;
+  app.macroList = null;
+  app.drawn.macros = "";
+  sheetError($("#macroErr"), null);
+  $("#sheetMacros").showModal();
+  renderMacros();
+  try {
+    app.macroList = { list: (await invoke("macros")).macros };
+  } catch (fault) {
+    app.macroList = { fault };
+  }
+  renderMacros();
 }
 
 function pickedMessage() {
@@ -967,6 +1028,7 @@ $("#pageBtn").addEventListener("click", openPage);
 $("#pageShow").addEventListener("click", showPage);
 $("#timersBtn").addEventListener("click", openTimers);
 $("#timerChip").addEventListener("click", openTimers);
+$("#macrosBtn").addEventListener("click", openMacros);
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
