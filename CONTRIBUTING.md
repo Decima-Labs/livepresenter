@@ -113,7 +113,7 @@ The engine checks `Command::required_scope()` for every command, on both the com
 
 There is no CI. GitHub runs no jobs for this repo; it only keeps Dependabot, secret scanning with push protection, and CodeQL's default setup. Everything else runs on a maintainer's Mac.
 
-Open a pull request against `main`. The `pre-pr` ruleset (`.github/rulesets/pre-pr.json`, applied by `scripts/apply-repo-settings.sh`) has no bypass, so GitHub refuses to merge a head without the `pre-pr` status, even with `--admin`. A Dependabot pull request merges only after a maintainer runs `pre-pr.sh` on its branch. A maintainer merges with a merge commit:
+Open a pull request against `main`. The `pre-pr` ruleset (`.github/rulesets/pre-pr.json`, applied by `scripts/apply-repo-settings.sh`) has no bypass, so GitHub refuses to merge a head without the `pre-pr` status, even with `--admin`. A Dependabot pull request merges only after a maintainer runs `pre-pr.sh` on its branch. No mode, lander or batch merge script is exempt: if a merge tool skips `pre-pr.sh`, the guard refuses it, and the fix is to run `pre-pr.sh`, never to work around the guard. A maintainer merges with a merge commit:
 
 ```sh
 gh pr merge --merge --admin --match-head-commit <sha>
