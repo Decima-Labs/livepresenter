@@ -70,6 +70,8 @@ const app = {
   macroList: null,
   // The file the operator picked to import: { name, size, kind, bytes, preview, fault, busy }.
   importing: null,
+  mode: "run",
+  pane: "screens",
   msgPick: null,
   msgValues: {},
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
@@ -919,6 +921,7 @@ async function loadWords(key) {
 }
 
 function renderWordsMini() {
+  renderSetup();
   const url = app.link === "up" ? app.words : null;
   if (unchanged("words", url)) return;
   const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
@@ -928,6 +931,7 @@ function renderWordsMini() {
 }
 
 function renderStage() {
+  renderSetup();
   const url = app.link === "up" ? app.stage : null;
   if (unchanged("stage", url)) return;
   const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
@@ -1095,6 +1099,62 @@ function clearAll() {
 function setAppearance(mode) {
   if (mode) document.documentElement.dataset.theme = mode;
   else delete document.documentElement.dataset.theme;
+  for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.setAttribute("aria-pressed", String(button.dataset.appearance === (mode ?? "")));
+}
+
+function chooseAppearance(mode) {
+  if (mode) localStorage.setItem("appearance", mode);
+  else localStorage.removeItem("appearance");
+  setAppearance(mode || null);
+}
+
+function setMode(mode) {
+  app.mode = mode;
+  for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
+  for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  renderSetup();
+}
+
+function showPane(pane) {
+  app.pane = pane;
+  for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
+  for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
+}
+
+const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
+const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
+
+// What each of the engine's three screens shows, with the picture it sends now.
+function renderSetup() {
+  if (app.mode !== "setup") return;
+  const up = app.link === "up";
+  const { look } = app.screens;
+  const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
+  if (unchanged("setup", JSON.stringify([up, look, pictures]))) return;
+  const card = (screen, name, what, controls) => {
+    const picture = slide(null, null, up ? "" : "Not connected");
+    if (up && pictures[screen]) picture.append(el("img", { className: "frame", src: pictures[screen], alt: "" }));
+    const article = el("article", { className: "scard" }, picture,
+      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), controls));
+    article.dataset.screen = screen;
+    return article;
+  };
+  const layers = (screen) => el("div", { className: "checks", role: "group", ariaLabel: `${screen} shows` },
+    ...Object.entries(LAYER_NAMES).map(([layer, label]) => {
+      const button = el("button", { type: "button", className: "check", disabled: !up }, label);
+      button.dataset.layer = layer;
+      button.setAttribute("aria-pressed", String(look[screen][layer]));
+      button.addEventListener("click", () => send({ area: "live", type: "set_look", [screen]: { ...look[screen], [layer]: !look[screen][layer] } }));
+      return button;
+    }));
+  const stage = el("select", { className: "input", disabled: !up, ariaLabel: "The stage screen shows" },
+    ...Object.entries(STAGE_SHOWS).map(([value, label]) => el("option", { value, selected: look.stage === value }, label)));
+  stage.addEventListener("change", () => send({ area: "live", type: "set_look", stage: stage.value }));
+  $("#screenCards").replaceChildren(
+    card("audience", "Audience", "The screens in the room", layers("audience")),
+    card("stream", "Words overlay", "The stream's words, over a clear background for keying", layers("stream")),
+    card("stage", "Stage", "What the people on stage see", stage),
+  );
 }
 
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
@@ -1175,12 +1235,10 @@ $("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPp
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
-$("#themeBtn").addEventListener("click", () => {
-  const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
-  const mode = dark ? "light" : "dark";
-  localStorage.setItem("appearance", mode);
-  setAppearance(mode);
-});
+$("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle(document.documentElement).colorScheme === "dark" ? "light" : "dark"));
+for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
+for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
+for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
 
 setAppearance(localStorage.getItem("appearance"));
 renderLink();
