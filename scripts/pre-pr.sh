@@ -13,23 +13,24 @@ cd "$root"
 
 [ "$(git config core.hooksPath || true)" = ".githooks" ] || { echo "pre-pr: run scripts/setup.sh first so the commit and push hooks are on" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "pre-pr: commit or stash every change first; the check proves exactly what will be pushed" >&2; exit 1; }
+sha="$(git rev-parse HEAD)"
 
 if "$all"; then base="$(git hash-object -t tree /dev/null)"
-elif git rev-parse -q --verify origin/main >/dev/null; then base="$(git merge-base HEAD origin/main)"
-elif git rev-parse -q --verify main >/dev/null && [ "$(git rev-parse main)" != "$(git rev-parse HEAD)" ]; then base="$(git merge-base HEAD main)"
+elif git rev-parse -q --verify origin/main >/dev/null; then base="$(git merge-base "$sha" origin/main)"
+elif git rev-parse -q --verify main >/dev/null && [ "$(git rev-parse main)" != "$sha" ]; then base="$(git merge-base "$sha" main)"
 else base="$(git hash-object -t tree /dev/null)"
 fi
-changed="$(git diff --name-only "$base" HEAD)"
+changed="$(git diff --name-only "$base" "$sha")"
 [ -n "$changed" ] || { echo "pre-pr: nothing changed since $base" >&2; exit 1; }
 if ! "$all"; then
-  size="$(git diff --numstat "$base" HEAD -- . ':!Cargo.lock' ':!schema/' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}')"
+  size="$(git diff --numstat "$base" "$sha" -- . ':!Cargo.lock' ':!schema/' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}')"
   [ "$size" -le 1000 ] || { echo "pre-pr: this change touches $size lines, not counting Cargo.lock and schema/; split it into pull requests that each do one thing, 1000 lines at most" >&2; exit 1; }
   message="$(mktemp)"
   trap 'rm -f "${message:?}"' EXIT
   while IFS= read -r commit; do
     git log -1 --format=%B "$commit" > "$message"
     .githooks/commit-msg "$message" || { echo "pre-pr: commit ${commit:0:9} has that subject; reword it with git rebase -i $base" >&2; exit 1; }
-  done < <(git rev-list --no-merges "$base..HEAD")
+  done < <(git rev-list --no-merges "$base..$sha")
 fi
 
 export RUSTC_WRAPPER="${RUSTC_WRAPPER:-$(command -v sccache || true)}"
@@ -52,7 +53,7 @@ step "repo rules" python3 -I scripts/check/repo_rules.py
 if [ "$base" = "$(git hash-object -t tree /dev/null)" ]; then
   step "secrets (gitleaks, all history)" gitleaks git --redact --no-banner --config .gitleaks.toml .
 else
-  step "secrets (gitleaks, $base..HEAD)" gitleaks git --redact --no-banner --config .gitleaks.toml --log-opts="$base..HEAD" .
+  step "secrets (gitleaks, $base..$sha)" gitleaks git --redact --no-banner --config .gitleaks.toml --log-opts="$base..$sha" .
 fi
 
 packages=()
@@ -116,12 +117,15 @@ for loop in "${loops[@]+"${loops[@]}"}"; do
   step "loop $loop" "scripts/verify/$loop"
 done
 
-git rev-parse HEAD > "$(git rev-parse --git-path pre-pr-passed)"
-echo "pre-pr: passed for $(git rev-parse --short HEAD): ${timings[*]/%/;}" >&2
+[ "$(git rev-parse HEAD)" = "$sha" ] || { echo "pre-pr: HEAD moved from ${sha:0:9} while the checks ran, so nothing was marked or pushed; run scripts/pre-pr.sh again on the commit you mean to push" >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "pre-pr: the tree changed while the checks ran, so they didn't see ${sha:0:9} alone and nothing was marked or pushed; commit or undo the change, then run scripts/pre-pr.sh again" >&2; exit 1; }
+echo "$sha" > "$(git rev-parse --git-path pre-pr-passed)"
+echo "pre-pr: passed for ${sha:0:9}: ${timings[*]/%/;}" >&2
 "$all" && exit 0
 branch="$(git symbolic-ref -q --short HEAD)" || { echo "pre-pr: check out a branch so the pass can be pushed and marked" >&2; exit 1; }
-git push -q -u origin "HEAD:refs/heads/$branch"
+git push -q origin "$sha:refs/heads/$branch"
+git branch -q --set-upstream-to "origin/$branch" "$branch"
 repo="$(git remote get-url origin | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')"
-gh api "repos/$repo/statuses/$(git rev-parse HEAD)" --silent -f state=success -f context=pre-pr \
+gh api "repos/$repo/statuses/$sha" --silent -f state=success -f context=pre-pr \
   -f description="scripts/pre-pr.sh passed on this commit"
-echo "pre-pr: pushed $branch and marked $(git rev-parse --short HEAD) passed, the status the pre-pr ruleset needs before main takes it" >&2
+echo "pre-pr: pushed $branch and marked ${sha:0:9} passed, the status the pre-pr ruleset needs before main takes it" >&2

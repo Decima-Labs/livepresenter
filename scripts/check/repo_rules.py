@@ -143,18 +143,24 @@ def no_echoed_rejections(files: list[pathlib.Path], problems: list[str]) -> None
 
 
 XML_HELPER = "crates/engine/src/xml.rs"
-XML_PARSE = re.compile(r"\b(ParsingOptions|parse_with_options)\b|\bDocument::parse\b")
+XML_PARSE = re.compile(r"\b(ParsingOptions|parse_with_options)\b|\bDocument::parse\b|\bDocument\s+as\b"
+                       r"|\broxmltree::Document\b|\broxmltree\s+as\b|\btype\s+\w+\b.*=.*\bDocument\b")
+XML_STREAM = "crates/engine/src/bibles/xml.rs"
+XML_READ = re.compile(r"\bquick_xml(::|\s+as\b)|\bReader::from_(str|reader|file)\b")
 
 
 def one_xml_parser(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         name = rel(path)
-        if path.suffix != ".rs" or name == XML_HELPER:
+        if path.suffix != ".rs":
             continue
         for number, line in enumerate(path.read_text().splitlines(), 1):
-            if XML_PARSE.search(line):
+            if name != XML_HELPER and XML_PARSE.search(line):
                 problems.append(f"{name}:{number}: build XML trees only through crate::xml::parse in {XML_HELPER}, "
                                 "which refuses DTDs and every external entity")
+            if name != XML_STREAM and XML_READ.search(line):
+                problems.append(f"{name}:{number}: stream XML only through {XML_STREAM}, which refuses any DOCTYPE; "
+                                f"build a tree with crate::xml::parse in {XML_HELPER} instead")
 
 
 def main() -> int:
