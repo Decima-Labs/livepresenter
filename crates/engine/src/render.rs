@@ -6,13 +6,13 @@ use glyphon::{
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
 use livepresenter_api::Live;
+use livepresenter_api::theme::{Align, FontFamily, Position, Rgb, Theme};
 use winit::window::Window;
 
 const CANVAS_WIDTH: u32 = 1920;
 const CANVAS_HEIGHT: u32 = 1080;
-const MARGIN: f32 = 120.0;
-const FONT_SIZE: f32 = 88.0;
-const LINE_HEIGHT: f32 = 112.0;
+const LINE_SPACING: f32 = 1.25;
+const BLANK: Rgb = Rgb([0, 0, 0]);
 
 pub struct Renderer {
     device: wgpu::Device,
@@ -25,6 +25,10 @@ pub struct Renderer {
     atlas: TextAtlas,
     glyphs: TextRenderer,
     words: Buffer,
+    background: Rgb,
+    text_color: Rgb,
+    position: Position,
+    margin: f32,
 }
 
 impl std::fmt::Debug for Renderer {
@@ -38,7 +42,7 @@ impl std::fmt::Debug for Renderer {
 }
 
 impl Renderer {
-    pub async fn new(window: Arc<Window>, live: &Live) -> Result<Self> {
+    pub async fn new(window: Arc<Window>) -> Result<Self> {
         let size = window.inner_size();
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -84,8 +88,8 @@ impl Renderer {
         let mut atlas = TextAtlas::new(&device, &queue, &cache, format);
         let glyphs =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
-        let words = Buffer::new(&mut font_system, Metrics::new(FONT_SIZE, LINE_HEIGHT));
-        let mut renderer = Self {
+        let words = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        Ok(Self {
             device,
             queue,
             surface,
@@ -96,24 +100,51 @@ impl Renderer {
             atlas,
             glyphs,
             words,
-        };
-        renderer.set_live(live);
-        Ok(renderer)
+            background: BLANK,
+            text_color: BLANK,
+            position: Position::Middle,
+            margin: 0.0,
+        })
     }
 
-    pub fn set_live(&mut self, live: &Live) {
-        let text = match live {
-            Live::Nothing => "",
-            Live::Text { text } => text.as_str(),
+    /// Lays out what is live in its theme. With nothing live, or no theme, the screen is black.
+    pub fn set_live(&mut self, live: &Live, look: Option<&Theme>) {
+        let (Live::Text { text, .. }, Some(look)) = (live, look) else {
+            self.background = BLANK;
+            self.words
+                .set_text("", &Attrs::new(), Shaping::Advanced, None);
+            return;
         };
+        let text = text.as_str();
+        let style = &look.text;
+        let size = f32::from(style.size.get());
+        let margin = f32::from(style.margin.get());
+        self.background = look.background;
+        self.text_color = style.color;
+        self.position = style.position;
+        self.margin = margin;
         let fs = &mut self.font_system;
         self.words
-            .set_size(Some(canvas_width() - 2.0 * MARGIN), Some(canvas_height()));
+            .set_metrics(Metrics::new(size, size * LINE_SPACING));
+        self.words.set_size(
+            Some((canvas_width() - 2.0 * margin).max(size)),
+            Some((canvas_height() - 2.0 * margin).max(size * LINE_SPACING)),
+        );
+        let family = match style.font {
+            FontFamily::Sans => Family::SansSerif,
+            FontFamily::Serif => Family::Serif,
+            FontFamily::Monospace => Family::Monospace,
+        };
+        let align = match style.align {
+            Align::Left => glyphon::cosmic_text::Align::Left,
+            Align::Center => glyphon::cosmic_text::Align::Center,
+            Align::Right => glyphon::cosmic_text::Align::Right,
+        };
         self.words.set_text(
             text,
-            &Attrs::new().family(Family::SansSerif),
+            &Attrs::new().family(family),
             Shaping::Advanced,
-            Some(glyphon::cosmic_text::Align::Center),
+            Some(align),
         );
         self.words.shape_until_scroll(fs, false);
     }
@@ -233,6 +264,12 @@ impl Renderer {
             .layout_runs()
             .map(|run| run.line_top + run.line_height)
             .fold(0.0_f32, f32::max);
+        let top = match self.position {
+            Position::Top => self.margin,
+            Position::Middle => (canvas_height() - text_height) / 2.0,
+            Position::Bottom => canvas_height() - self.margin - text_height,
+        };
+        let Rgb([red, green, blue]) = self.text_color;
         self.viewport
             .update(&self.queue, Resolution { width, height });
         self.glyphs
@@ -244,8 +281,8 @@ impl Renderer {
                 &self.viewport,
                 [TextArea {
                     buffer: &self.words,
-                    left: MARGIN * scale,
-                    top: (canvas_height() - text_height) / 2.0 * scale,
+                    left: self.margin * scale,
+                    top: top * scale,
                     scale,
                     bounds: TextBounds {
                         left: 0,
@@ -253,7 +290,7 @@ impl Renderer {
                         right: i32::try_from(width).unwrap_or(i32::MAX),
                         bottom: i32::try_from(height).unwrap_or(i32::MAX),
                     },
-                    default_color: Color::rgb(255, 255, 255),
+                    default_color: Color::rgb(red, green, blue),
                     custom_glyphs: &[],
                 }],
                 &mut self.swash_cache,
@@ -270,7 +307,10 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(clear_color(
+                            self.background,
+                            self.surface_config.format,
+                        )),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -283,6 +323,28 @@ impl Renderer {
         self.queue.submit([encoder.finish()]);
         self.atlas.trim();
         Ok(())
+    }
+}
+
+/// A render pass clears in linear light when the target is sRGB, so a theme's sRGB colour is
+/// decoded first; otherwise the screen would show a lighter shade than the theme names.
+fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
+    let decode = |channel: u8| {
+        let value = f64::from(channel) / 255.0;
+        if !format.is_srgb() {
+            value
+        } else if value <= 0.040_45 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let [red, green, blue] = channels;
+    wgpu::Color {
+        r: decode(red),
+        g: decode(green),
+        b: decode(blue),
+        a: 1.0,
     }
 }
 

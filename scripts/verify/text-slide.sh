@@ -76,7 +76,7 @@ words="It's well — with my soul
 Ünïcødé line two"
 if "$cli" --home "$home" live show "$words" > "$evidence/show.json" 2>>"$log"; then ok "livepresenter live show"; else fail "livepresenter live show exited non-zero"; fi
 "$cli" --home "$home" live status > "$evidence/state.json" 2>>"$log"
-if python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if s["live"]=={"type":"text","text":sys.argv[2]} else 1)' "$evidence/state.json" "$words"; then
+if python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if s["live"]=={"type":"text","text":sys.argv[2],"theme":"plain"} else 1)' "$evidence/state.json" "$words"; then
   ok "state read back holds the exact words"
 else
   fail "state read back is $(cat "$evidence/state.json")"
@@ -107,7 +107,7 @@ else
 fi
 
 is_live() { python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["live"]==json.loads(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
-if "$lp" --home "$home" run '{"area":"live","type":"show_text","text":"Amazing grace"}' > "$evidence/run.json" 2>>"$log" && is_live "$evidence/run.json" '{"type":"text","text":"Amazing grace"}'; then
+if "$lp" --home "$home" run '{"area":"live","type":"show_text","text":"Amazing grace"}' > "$evidence/run.json" 2>>"$log" && is_live "$evidence/run.json" '{"type":"text","text":"Amazing grace","theme":"plain"}'; then
   ok "lp run takes a command as JSON and shows it"
 else
   fail "lp run '{show_text}' answered $(cat "$evidence/run.json")"
@@ -127,7 +127,7 @@ if [ "$code" = 1 ] && grep -q "at most 1 MiB" "$evidence/run-huge.txt"; then ok 
 route() {
   curl -s -o "$evidence/route.json" -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "$2" "$base$1"
 }
-if [ "$(route /v1/live/show-text '{"text":"Holy, holy, holy"}')" = 200 ] && python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["live"]=={"type":"text","text":"Holy, holy, holy"} else 1)' "$evidence/route.json"; then
+if [ "$(route /v1/live/show-text '{"text":"Holy, holy, holy"}')" = 200 ] && python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["live"]=={"type":"text","text":"Holy, holy, holy","theme":"plain"} else 1)' "$evidence/route.json"; then
   ok "POST /v1/live/show-text puts the words live"
 else
   fail "POST /v1/live/show-text answered $(cat "$evidence/route.json")"

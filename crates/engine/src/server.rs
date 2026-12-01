@@ -13,9 +13,10 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
+use livepresenter_api::LiveCmd;
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
-    Scope, State, TokenKind, TokenList, routes,
+    Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
@@ -62,6 +63,7 @@ struct Shared {
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
+    themes: Arc<[Theme]>,
 }
 
 pub fn spawn(
@@ -91,6 +93,7 @@ pub fn spawn(
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         decklink: Arc::new(config.decklink),
+        themes: livepresenter_api::theme::starter_pack().into(),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -171,6 +174,14 @@ async fn serve(
         )
         .route(routes::ME, guarded(Access::AnyToken, get(me)))
         .route(
+            routes::THEMES,
+            guarded(Access::Scope(Scope::LibraryRead), get(themes)),
+        )
+        .route(
+            routes::THEME,
+            guarded(Access::Scope(Scope::LibraryRead), get(theme)),
+        )
+        .route(
             routes::DECKLINK,
             guarded(Access::Scope(Scope::LiveView), get(decklink)),
         )
@@ -249,6 +260,45 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
             next.run(request).await
         },
     ))
+}
+
+async fn themes(axum::extract::State(shared): axum::extract::State<Shared>) -> Json<ThemeList> {
+    Json(ThemeList {
+        themes: shared.themes.to_vec(),
+    })
+}
+
+async fn theme(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    id: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Ok(Path(id)) = id else {
+        return problem(ProblemCode::InvalidRequest, "the theme id isn't readable");
+    };
+    match ThemeId::try_from(id) {
+        Ok(id) => match find_theme(&shared, &id) {
+            Ok(theme) => Json(theme).into_response(),
+            Err(response) => *response,
+        },
+        Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+    }
+}
+
+fn find_theme(shared: &Shared, id: &ThemeId) -> Result<Theme, Box<Response>> {
+    shared
+        .themes
+        .iter()
+        .find(|theme| &theme.id == id)
+        .cloned()
+        .ok_or_else(|| {
+            Box::new(problem(
+                ProblemCode::ThemeNotFound,
+                &format!(
+                    "no theme is called {}; see livepresenter theme list",
+                    id.as_str()
+                ),
+            ))
+        })
 }
 
 async fn decklink(
@@ -411,8 +461,18 @@ async fn run(
         token = caller.id,
         "command received"
     );
+    let look = match &command {
+        Command::Live(LiveCmd::ShowText(show)) => {
+            let id = show.theme.clone().unwrap_or_else(ThemeId::plain);
+            match find_theme(&shared, &id) {
+                Ok(theme) => Some(theme),
+                Err(response) => return *response,
+            }
+        }
+        Command::Live(LiveCmd::Clear(_)) => None,
+    };
     let ticket = Ticket::default();
-    let event = |reply| UserEvent::Command(command, ticket.clone(), reply);
+    let event = |reply| UserEvent::Command(command, look, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,

@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::{
-    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, TokenKind,
+    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, ThemeId, TokenKind,
     TokenName,
 };
 
@@ -47,6 +47,9 @@ enum Action {
     /// The outputs the engine can drive
     #[command(subcommand)]
     Output(OutputAction),
+    /// How words look on the screens
+    #[command(subcommand)]
+    Theme(ThemeAction),
     /// Whether the engine is up
     Health,
     /// Run any command written as JSON, read from standard input when not given
@@ -63,7 +66,12 @@ enum Action {
 #[derive(Debug, Subcommand)]
 enum LiveAction {
     /// Put words on every audience screen
-    Show { text: String },
+    Show {
+        text: String,
+        /// The theme to show them in, such as worship; see `livepresenter theme list`
+        #[arg(long)]
+        theme: Option<String>,
+    },
     /// Clear the audience screens
     Clear,
     /// Print what is live
@@ -94,6 +102,14 @@ enum McpAction {
         #[arg(long)]
         allow_live: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum ThemeAction {
+    /// List the themes
+    List,
+    /// Print one theme as JSON
+    Show { id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -253,7 +269,7 @@ fn exit_code(error: &anyhow::Error) -> u8 {
                 | ProblemCode::AiNotArmed
                 | ProblemCode::PeopleOnly,
             ) => 5,
-            Some(ProblemCode::NotFound) => 3,
+            Some(ProblemCode::NotFound | ProblemCode::ThemeNotFound) => 3,
             _ if *status == 409 => 4,
             _ => 1,
         },
@@ -284,9 +300,10 @@ fn home_dir(home: Option<PathBuf>, token: Option<&str>) -> Result<PathBuf> {
 
 fn run(action: Action, client: &Client) -> Result<String> {
     Ok(match action {
-        Action::Live(LiveAction::Show { text }) => {
+        Action::Live(LiveAction::Show { text, theme }) => {
             let text = SlideText::try_from(text)?;
-            let command = Command::Live(LiveCmd::ShowText(ShowText { text }));
+            let theme = theme.map(ThemeId::try_from).transpose()?;
+            let command = Command::Live(LiveCmd::ShowText(ShowText { text, theme }));
             serde_json::to_string(&client.send(&command)?)?
         }
         Action::Live(LiveAction::Clear) => {
@@ -311,6 +328,10 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
+        Action::Theme(ThemeAction::List) => serde_json::to_string(&client.themes()?)?,
+        Action::Theme(ThemeAction::Show { id }) => {
+            serde_json::to_string(&client.theme(&ThemeId::try_from(id)?)?)?
+        }
         Action::Output(OutputAction::Decklink(DeckLinkAction::List)) => {
             serde_json::to_string(&client.decklink()?)?
         }

@@ -9,6 +9,7 @@ pub mod command;
 pub mod devices;
 pub mod openapi;
 pub mod problem;
+pub mod theme;
 
 use std::borrow::Cow;
 
@@ -21,6 +22,7 @@ pub use devices::{DeckLinkCard, DeckLinkOutput, DeckLinkReport, Duplex, VideoCon
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+pub use theme::{Theme, ThemeId, ThemeList};
 
 pub const PRODUCT_NAME: &str = "LivePresenter";
 pub const API_VERSION: u32 = 1;
@@ -36,6 +38,8 @@ pub mod routes {
     pub const ME: &str = "/v1/auth/me";
     pub const TOKEN: &str = "/v1/auth/tokens/{id}";
     pub const DECKLINK: &str = "/v1/devices/decklink";
+    pub const THEMES: &str = "/v1/library/themes";
+    pub const THEME: &str = "/v1/library/themes/{id}";
 }
 
 pub mod home {
@@ -129,6 +133,7 @@ pub enum Live {
     Nothing,
     Text {
         text: SlideText,
+        theme: ThemeId,
     },
 }
 

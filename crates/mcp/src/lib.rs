@@ -30,6 +30,7 @@ enum Reading {
     AiArmStatus,
     AudienceFrame,
     DeckLinkDevices,
+    Themes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,7 @@ impl Tool {
             Reading::AiArmStatus,
             Reading::AudienceFrame,
             Reading::DeckLinkDevices,
+            Reading::Themes,
         ]
         .into_iter()
         .map(Self::Read)
@@ -58,6 +60,7 @@ impl Tool {
             Self::Read(Reading::AiArmStatus) => "ai_arm_status",
             Self::Read(Reading::AudienceFrame) => "audience_frame",
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
+            Self::Read(Reading::Themes) => "themes",
             Self::Command(kind) => kind.operation().id,
         }
     }
@@ -79,6 +82,9 @@ impl Tool {
             Self::Read(Reading::AudienceFrame) => read("See the audience screen as a PNG image"),
             Self::Read(Reading::DeckLinkDevices) => read(
                 "List the Blackmagic DeckLink cards and their outputs, or say why none can be used",
+            ),
+            Self::Read(Reading::Themes) => read(
+                "List the themes words can be shown in, with their colours, font and placement",
             ),
             Self::Command(kind) => {
                 let operation = kind.operation();
@@ -290,6 +296,7 @@ fn call(
                 Reading::LiveStatus => as_text(client.state()),
                 Reading::AiArmStatus => as_text(client.ai_arm()),
                 Reading::DeckLinkDevices => as_text(client.decklink()),
+                Reading::Themes => as_text(client.themes()),
                 Reading::AudienceFrame => match client.audience_frame() {
                     Ok(png) => json!({ "content": [{
                         "type": "image",
