@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that stop still works on a video deleted while it played, and that play, pause and stop refuse a body that isn't a JSON object"
+usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that a jump in a video's timestamps doesn't balloon its decoder, that a pipe swapped in for a video's original is refused at once, that stop still works on a video deleted while it played, and that play, pause and stop refuse a body that isn't a JSON object"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -66,6 +66,7 @@ decoders() { pgrep -f "file:$home/media/" 2>/dev/null; }
 
 make -f lavfi -i "color=c=black:s=640x360:r=30:d=8,format=gbrp,geq=r='min(N\,255)':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/ramp.mp4"
 make -f lavfi -i "testsrc2=s=1920x1080:r=60:d=8" -c:v h264_videotoolbox -b:v 8M -pix_fmt yuv420p "$files/big.mp4"
+make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -vf "setpts='if(gte(N,30),PTS+80000/TB,PTS)'" -fps_mode passthrough -c:v mpeg4 "$files/gap.mkv"
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
@@ -164,6 +165,33 @@ after="$(rss)"
 "$cli" live stop > /dev/null 2>> "$log"
 [ "$before" -gt 0 ] && [ $((after - before)) -lt 150 ] \
   && ok "a 1080p60 video plays without the engine's memory growing (${before} then ${after} MiB)" || fail "memory while a 1080p60 video plays: ${before} MiB then ${after} MiB three seconds later"
+
+# decoder_mib <id>: the resident memory of the decoders reading that item, in MiB
+decoder_mib() { ps -o rss= -p "$(pgrep -d, -f "file:$home/media/$1/" || echo 0)" 2>/dev/null | awk '{n += $1} END {print int(n / 1024)}'; }
+"$cli" media import "$files/gap.mkv" --id gap > /dev/null 2>> "$log" || fail "importing gap.mkv"
+cue gap && "$cli" live play > /dev/null 2>> "$log"
+peak=0
+for _ in $(seq 1 8); do
+  sleep 0.25
+  now="$(decoder_mib gap)"
+  [ "$now" -gt "$peak" ] && peak="$now"
+  [ "$peak" -gt 500 ] && break
+done
+"$cli" live stop > /dev/null 2>> "$log"
+[ "$peak" -lt 300 ] && ok "a video with a jump in its timestamps decodes without its memory growing (${peak} MiB at most)" || fail "a jump in a video's timestamps: its decoder reached ${peak} MiB within two seconds"
+
+rm -f "${home:?}/media/big/source" && mkfifo "$home/media/big/source"
+cue big
+"$cli" live play > /dev/null 2> "$evidence/play-fifo.err" &
+player=$!
+sleep 1
+started=$(date +%s)
+"$cli" live show "Notice" > /dev/null 2> "$evidence/show-fifo.err"
+shown=$?
+took=$(( $(date +%s) - started ))
+wait "$player"
+[ "$shown" -eq 0 ] && [ "$took" -le 2 ] && grep -qF "(media_unreadable)" "$evidence/play-fifo.err" \
+  && ok "a video whose original was swapped for a pipe is refused at once, and words still go live" || fail "a pipe in place of a video's original: show took ${took}s (exit $shown), play said $(head -c 300 "$evidence/play-fifo.err")"
 
 cue ramp && "$cli" live play > /dev/null 2>> "$log"
 sleep 0.5
