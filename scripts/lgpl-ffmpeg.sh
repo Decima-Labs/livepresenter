@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+usage="usage: scripts/lgpl-ffmpeg.sh: builds LivePresenter's LGPL FFmpeg once into ~/Library/Caches/livepresenter, checks its licence, and prints its version, source SHA-256 and folder on one line; the release bundles it and the media loop runs it"
+[ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
+
+ffmpeg_version="9.1"
+ffmpeg_sha256="1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+# The app's own minimum in scripts/release.sh; one cache serves the release and the loops.
+minimum_macos="13.0"
+
+fail() { echo "lgpl-ffmpeg: $*" >&2; exit 1; }
+
+cache="$HOME/Library/Caches/livepresenter/ffmpeg-$ffmpeg_version-${ffmpeg_sha256:0:12}"
+source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
+if [ ! -x "$cache/bin/ffmpeg" ] || [ ! -x "$cache/bin/ffprobe" ]; then
+  echo "lgpl-ffmpeg: building FFmpeg $ffmpeg_version under the LGPL (once; cached in $cache)" >&2
+  work="$(mktemp -d "${TMPDIR:-/tmp}/lgpl-ffmpeg.XXXXXX")"
+  trap 'rm -rf "${work:?}"' EXIT
+  rm -rf "${cache:?}"
+  mkdir -p "$cache"
+  curl -sfL "https://ffmpeg.org/releases/ffmpeg-$ffmpeg_version.tar.xz" -o "$source_tarball"
+  [ "$(shasum -a 256 "$source_tarball" | cut -d' ' -f1)" = "$ffmpeg_sha256" ] || { rm -rf "${cache:?}"; fail "FFmpeg's tarball doesn't match its pinned SHA-256; don't build it"; }
+  tar -xf "$source_tarball" -C "$work"
+  (
+    cd "$work/ffmpeg-$ffmpeg_version" &&
+    ./configure --prefix="$cache" --disable-autodetect --disable-doc --disable-debug --disable-ffplay \
+      --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-bzlib --enable-iconv --extra-libs=-liconv \
+      --extra-cflags="-mmacosx-version-min=$minimum_macos" --extra-ldflags="-mmacosx-version-min=$minimum_macos" > "$cache/configure.log" &&
+    make -j"$(sysctl -n hw.ncpu)" > "$cache/make.log" 2>&1 &&
+    make install > "$cache/install.log" 2>&1
+  ) || fail "FFmpeg didn't build; the last lines of $cache/make.log say why"
+fi
+licence="$("$cache/bin/ffmpeg" -hide_banner -L 2>&1 | tr -s ' \n' '  ')"
+buildconf="$("$cache/bin/ffmpeg" -hide_banner -buildconf 2>&1)"
+[[ "$licence" == *"GNU Lesser General Public License"* ]] || fail "the cached FFmpeg isn't LGPL; delete $cache and run again"
+! grep -qE -- "--enable-(gpl|nonfree|version3)" <<<"$buildconf" || fail "the cached FFmpeg was configured with GPL, LGPLv3 or non-free parts; delete $cache"
+echo "$ffmpeg_version $ffmpeg_sha256 $cache"

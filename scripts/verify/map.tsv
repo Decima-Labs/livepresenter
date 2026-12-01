@@ -42,4 +42,4 @@
 ^scripts/verify/(bibles\.sh|make_bible\.py|png_stats\.py)$	bibles.sh
 ^crates/(engine|api|cli)/	media.sh
 ^Cargo\.(toml|lock)$	media.sh
-^scripts/verify/media\.sh$	media.sh
+^scripts/(verify/media\.sh|lgpl-ffmpeg\.sh)$	media.sh

@@ -3,6 +3,7 @@
 mod app;
 mod bibles;
 mod decklink;
+mod ffmpeg;
 mod home;
 mod media;
 mod render;

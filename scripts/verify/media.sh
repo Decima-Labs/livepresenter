@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home holding a media library and drives it: listing, the slides each item opens as, deleting, its scope, a restart, and a broken media file stopping the engine"
+usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, deleting, keeping the library across a restart, opening a presentation as its pages, and a broken media file stopping the engine"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -17,12 +17,17 @@ cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
   [ -x "$binary" ] || { echo "media: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "media: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+ffmpeg="$ffmpeg_cache/bin/ffmpeg"
+ffprobe="$ffmpeg_cache/bin/ffprobe"
 
 evidence="$root/evidence/media/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/media.XXXXXX")"
 home="$scratch/home"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+files="$scratch/files"
+mkdir -p "$files"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
@@ -40,24 +45,141 @@ trap cleanup EXIT
 
 {
   echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
-  shasum -a 256 "$engine" "$cli"
+  shasum -a 256 "$engine" "$cli" "$ffmpeg" "$ffprobe"
 } > "$evidence/revision.txt"
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
-ids() { python3 -I -c 'import json,sys; print(",".join(f"{m["id"]}:{m["kind"]}" for m in json.load(open(sys.argv[1]))["media"]))' "$1"; }
 
-# start_engine <home> <log name>
+# start_engine <home> <ffmpeg dir> <log name>
 start_engine() {
-  "$engine" --home "$1" > "$evidence/$2.log" 2>&1 &
+  LIVEPRESENTER_FFMPEG_DIR="$2" "$engine" --home "$1" > "$evidence/$3.log" 2>&1 &
   engine_pid=$!
   for _ in $(seq 1 300); do
-    [ -f "$1/engine.json" ] && [ "$(field "$1/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ok "engine ready (pid $engine_pid, $2)"; return 0; }
+    [ -f "$1/engine.json" ] && [ "$(field "$1/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ok "engine ready (pid $engine_pid, $3)"; return 0; }
     kill -0 "$engine_pid" 2>/dev/null || break
     sleep 0.1
   done
-  fail "the engine never started; $(tail -c 300 "$evidence/$2.log")"
+  fail "the engine never started; $(tail -c 300 "$evidence/$3.log")"
   exit 1
 }
+
+# The colour of a picture's centre as six hex digits.
+centre() {
+  "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$1" -vf "crop=2:2:(iw-2)/2:(ih-2)/2,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p
+}
+size() { "$ffprobe" -hide_banner -loglevel error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "file:$1"; }
+near() { python3 -I -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(0 if len(a) == len(b) == 3 and all(abs(p - q) <= 24 for p, q in zip(a, b)) else 1)' "$1" "$2"; }
+
+make() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@" || { note "couldn't generate test media: $*"; exit 2; }; }
+make -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
+make -f lavfi -i color=c=0x0000FF:s=5000x3000 -frames:v 1 -c:v mjpeg -q:v 3 "$files/wide.jpg"
+make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
+make -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.avi"
+printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n' > "$files/list.m3u8"
+printf 'not a picture\n' > "$files/notes.txt"
+cp "$files/green.mp4" "$files/green-no-extension"
+
+start_engine "$home" "$ffmpeg_cache/bin" engine
+
+import() {
+  local file="$1" id="$2"; shift 2
+  "$cli" media import "$files/$file" --id "$id" "$@" > "$evidence/import-$id.json" 2> "$evidence/import-$id.err"
+}
+
+import red.png red --name "Red card" && [ "$(field "$evidence/import-red.json" kind)" = image ] && [ "$(field "$evidence/import-red.json" name)" = "Red card" ] \
+  && ok "a PNG imports as an image under its name" || fail "importing a PNG: $(head -c 300 "$evidence/import-red.json") $(head -c 300 "$evidence/import-red.err")"
+page="$home/media/red/page-0.png"
+[ -f "$page" ] && [ "$(size "$page")" = 640x360 ] && near "$(centre "$page")" ff0000 && [ ! -e "$home/media/red/source" ] \
+  && ok "the image is kept as a red 640x360 page PNG, without its original" || fail "the stored page: $(ls -la "$home/media/red" 2>&1 | head -c 300) size $(size "$page" 2>&1) centre $(centre "$page" 2>&1)"
+[ "$(stat -f %Lp "$home/media")" = 700 ] && [ "$(stat -f %Lp "$home/media/red")" = 700 ] && [ "$(stat -f %Lp "$page")" = 600 ] \
+  && ok "the media folders and page are private to you" || fail "media permissions: $(stat -f '%Lp %N' "$home/media" "$home/media/red" "$page" 2>&1)"
+
+import wide.jpg wide && [ "$(field "$evidence/import-wide.json" kind)" = image ] && [ "$(size "$home/media/wide/page-0.png")" = 3600x2160 ] && near "$(centre "$home/media/wide/page-0.png")" 0000ff \
+  && ok "a 5000x3000 JPEG is kept as a blue page scaled into 4K UHD (3600x2160), named after its file" || fail "importing a large JPEG: $(head -c 300 "$evidence/import-wide.err") size $(size "$home/media/wide/page-0.png" 2>&1)"
+[ "$(field "$evidence/import-wide.json" name)" = wide ] || fail "the name without --name: $(head -c 300 "$evidence/import-wide.json")"
+
+import green-no-extension green && [ "$(field "$evidence/import-green.json" kind)" = video ] && cmp -s "$files/green.mp4" "$home/media/green/source" && near "$(centre "$home/media/green/page-0.png")" 00ff00 \
+  && ok "an H.264 MP4 with no extension imports as a video, kept byte for byte with a green first frame" || fail "importing a video: $(head -c 300 "$evidence/import-green.json") $(head -c 300 "$evidence/import-green.err")"
+
+refused() {
+  local file="$1" id="$2" want="$3" what="$4"
+  import "$file" "$id"
+  local code=$?
+  [ "$code" = 1 ] && grep -qF "($want)" "$evidence/import-$id.err" && [ ! -e "$home/media/$id" ] && ok "$what" || fail "$what: exit $code $(head -c 300 "$evidence/import-$id.err")"
+}
+refused clip.avi avi media_unreadable "an AVI, a container outside the list, is refused as media_unreadable"
+refused list.m3u8 playlist media_unreadable "an HLS playlist naming /etc/passwd is refused as media_unreadable"
+refused notes.txt notes media_unreadable "a text file is refused as media_unreadable"
+grep -q "passwd\|root:" "$evidence/import-playlist.err" && fail "the playlist's refusal quotes what it names" || ok "the playlist's refusal names nothing it pointed at"
+
+import red.png red
+code=$?
+[ "$code" = 4 ] && grep -qF "(media_exists)" "$evidence/import-red.err" && ok "importing over an id already used exits 4, media_exists" || fail "a repeated id: exit $code $(head -c 300 "$evidence/import-red.err")"
+leftovers="$(find "$home/media" -maxdepth 1 -name '.import-*' | wc -l | tr -d ' ')"
+[ "$leftovers" = 0 ] && ok "refused imports leave no files behind" || fail "$leftovers import folder(s) left in $home/media"
+
+port="$(field "$home/engine.json" port)"
+token="$(cat "$home/api-token")"
+post() {
+  curl -s -o "$evidence/post-$1.json" -w '%{http_code}' --max-time 10 -H "Authorization: Bearer $token" -H 'Content-Type: application/octet-stream' "${@:2}"
+}
+code="$(post traversal --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/..%2F..%2Fescape?name=x")"
+[ "$code" = 422 ] && [ ! -e "$scratch/escape" ] && [ ! -e "$home/escape" ] && ok "an id that climbs out of the media folder is refused: 422" || fail "a climbing id: $code $(head -c 300 "$evidence/post-traversal.json")"
+code="$(post noname --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/noname")"
+[ "$code" = 422 ] && ok "an import without ?name= is refused: 422" || fail "no name: $code $(head -c 300 "$evidence/post-noname.json")"
+code="$(post empty --data-binary '' "http://127.0.0.1:$port/v1/library/media/empty?name=Empty")"
+[ "$code" = 422 ] && ok "an empty body is refused: 422" || fail "an empty body: $code $(head -c 300 "$evidence/post-empty.json")"
+code="$(post huge -H 'Content-Length: 4294967297' --data-binary 'x' "http://127.0.0.1:$port/v1/library/media/huge?name=Huge")"
+[ "$code" = 413 ] && grep -qF body_too_large "$evidence/post-huge.json" && ok "a body declared larger than 4 GiB is refused before it's read: 413" || fail "an oversized body: $code $(head -c 300 "$evidence/post-huge.json")"
+
+"$cli" media list > "$evidence/list.json" 2> "$evidence/list.err"
+[ "$(python3 -I -c 'import json,sys; print(",".join(f"{m["id"]}:{m["kind"]}" for m in json.load(open(sys.argv[1]))["media"]))' "$evidence/list.json")" = "green:video,red:image,wide:image" ] \
+  && ok "media list names the three imports and their kinds" || fail "media list: $(head -c 300 "$evidence/list.json") $(head -c 300 "$evidence/list.err")"
+"$cli" library slides '{"kind":"media","media":"red"}' > "$evidence/slides-red.json" 2>> "$log"
+"$cli" library slides '{"kind":"media","media":"green"}' > "$evidence/slides-green.json" 2>> "$log"
+[ "$(field "$evidence/slides-red.json" slides)" = '[{"kind": "page", "media": "red", "page": 0}]' ] && [ "$(field "$evidence/slides-green.json" slides)" = '[{"kind": "video", "media": "green"}]' ] \
+  && ok "an image opens as one page and a video as one video slide" || fail "slides: $(cat "$evidence/slides-red.json" "$evidence/slides-green.json" | head -c 300)"
+
+"$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
+reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
+"$cli" --token "$reader" media import "$files/red.png" --id reader > /dev/null 2> "$evidence/reader.err"
+code=$?
+"$cli" --token "$reader" media delete red > /dev/null 2> "$evidence/reader-delete.err"
+code2=$?
+[ "$code" = 5 ] && [ "$code2" = 5 ] && [ ! -e "$home/media/reader" ] && ok "a library:read token can neither import nor delete (exit 5)" || fail "a library:read token: import exit $code, delete exit $code2 $(head -c 300 "$evidence/reader.err")"
+
+"$cli" media delete red > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
+  && ok "media delete removes the item and its folder" || fail "delete: $(head -c 300 "$evidence/delete.json") $(head -c 300 "$evidence/delete.err")"
+"$cli" media delete red > /dev/null 2> "$evidence/delete-again.err"
+code=$?
+[ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/delete-again.err" && ok "deleting it again exits 3, media_not_found" || fail "a second delete: exit $code $(head -c 300 "$evidence/delete-again.err")"
+
+stop_engine
+start_engine "$home" "$ffmpeg_cache/bin" engine-restart
+"$cli" media list > "$evidence/list-restart.json" 2>> "$log"
+[ "$(python3 -I -c 'import json,sys; print(",".join(m["id"] for m in json.load(open(sys.argv[1]))["media"]))' "$evidence/list-restart.json")" = "green,wide" ] \
+  && ok "the library is the same after a restart" || fail "after a restart: $(head -c 300 "$evidence/list-restart.json")"
+stop_engine
+
+gpl="$scratch/gpl-ffmpeg"
+mkdir -p "$gpl"
+for tool in ffmpeg ffprobe; do
+  printf '#!/bin/sh\ncase "$2" in -L) echo "GNU Lesser General Public License";; -buildconf) echo "  --enable-gpl";; esac\n' > "$gpl/$tool"
+  chmod +x "$gpl/$tool"
+done
+start_engine "$scratch/gpl-home" "$gpl" engine-gpl
+"$cli" --home "$scratch/gpl-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/gpl.err"
+code=$?
+grep -qF "(media_tools_missing)" "$evidence/gpl.err" && grep -qF -- "--enable-gpl" "$evidence/gpl.err" && [ ! -e "$scratch/gpl-home/media/red" ] \
+  && ok "an FFmpeg built with --enable-gpl is refused: media_tools_missing, naming the part" || fail "a GPL FFmpeg: exit $code $(head -c 300 "$evidence/gpl.err")"
+stop_engine
+start_engine "$scratch/bare-home" "$scratch/nowhere" engine-bare
+"$cli" --home "$scratch/bare-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/bare.err"
+code=$?
+"$cli" --home "$scratch/bare-home" media list > "$evidence/bare-list.json" 2>> "$log"
+grep -qF "(media_tools_missing)" "$evidence/bare.err" && [ "$(field "$evidence/bare-list.json" media)" = "[]" ] \
+  && ok "with no FFmpeg the engine stays up, lists media, and refuses imports as media_tools_missing" || fail "no FFmpeg: exit $code $(head -c 300 "$evidence/bare.err")"
+stop_engine
 
 # library <home> <media.json body>: a home holding a media file and a folder for each item.
 library() {
@@ -71,52 +193,14 @@ library() {
 }
 item() { printf '{"id":"%s","name":"%s","kind":"%s","pages":%s,"width":1920,"height":1080}' "$@"; }
 
-library "$home" "{\"media\":[$(item red "Red card" image 1),$(item welcome-loop "Welcome loop" video 1),$(item sermon "Sermon slides" presentation 3)]}"
-start_engine "$home" engine
-
-"$cli" media list > "$evidence/list.json" 2> "$evidence/list.err"
-[ "$(ids "$evidence/list.json")" = "red:image,sermon:presentation,welcome-loop:video" ] \
-  && ok "media list names the three items and their kinds" || fail "media list: $(head -c 300 "$evidence/list.json") $(head -c 300 "$evidence/list.err")"
-for cue in red welcome-loop sermon; do
-  "$cli" library slides "{\"kind\":\"media\",\"media\":\"$cue\"}" > "$evidence/slides-$cue.json" 2>> "$log"
-done
-[ "$(field "$evidence/slides-red.json" slides)" = '[{"kind": "page", "media": "red", "page": 0}]' ] \
-  && [ "$(field "$evidence/slides-welcome-loop.json" slides)" = '[{"kind": "video", "media": "welcome-loop"}]' ] \
-  && [ "$(field "$evidence/slides-sermon.json" slides)" = '[{"kind": "page", "media": "sermon", "page": 0}, {"kind": "page", "media": "sermon", "page": 1}, {"kind": "page", "media": "sermon", "page": 2}]' ] \
-  && ok "an image opens as one page, a video as one video slide and a three-page presentation as three pages" || fail "slides: $(cat "$evidence"/slides-*.json | head -c 400)"
-
-"$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
-reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
-"$cli" --token "$reader" media delete red > /dev/null 2> "$evidence/reader.err"
-code=$?
-[ "$code" = 5 ] && grep -qF "(scope_missing)" "$evidence/reader.err" && [ -d "$home/media/red" ] && ok "a library:read token can't delete (exit 5)" || fail "a library:read token deleting: exit $code $(head -c 300 "$evidence/reader.err")"
-
-"$cli" media delete red > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
-  && ok "media delete returns the item and removes its folder" || fail "delete: $(head -c 300 "$evidence/delete.json") $(head -c 300 "$evidence/delete.err")"
-"$cli" media delete red > /dev/null 2> "$evidence/delete-again.err"
-code=$?
-[ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/delete-again.err" && ok "deleting it again exits 3, media_not_found" || fail "a second delete: exit $code $(head -c 300 "$evidence/delete-again.err")"
-"$cli" media delete Not_An_Id > /dev/null 2> "$evidence/delete-bad.err"
-code=$?
-[ "$code" != 0 ] && ok "a malformed id is refused (exit $code)" || fail "a malformed id was accepted"
-port="$(field "$home/engine.json" port)"
-token="$(cat "$home/api-token")"
-code="$(curl -s -o "$evidence/delete-climb.json" -w '%{http_code}' --max-time 10 -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/library/media/..%2Fmedia.json")"
-[ "$code" = 422 ] && [ -f "$home/media.json" ] && ok "an id that climbs out of the media folder is refused: 422" || fail "a climbing id: $code $(head -c 300 "$evidence/delete-climb.json")"
-[ "$(stat -f %Lp "$home/media.json")" = 600 ] && ok "the media file stays private to you after a save" || fail "media.json is $(stat -f %Lp "$home/media.json")"
-
-stop_engine
-start_engine "$home" engine-restart
-"$cli" media list > "$evidence/list-restart.json" 2>> "$log"
-[ "$(ids "$evidence/list-restart.json")" = "sermon:presentation,welcome-loop:video" ] \
-  && ok "the library is the same after a restart" || fail "after a restart: $(head -c 300 "$evidence/list-restart.json")"
-stop_engine
-
-empty="$scratch/empty"
-start_engine "$empty" engine-empty
-"$cli" --home "$empty" media list > "$evidence/list-empty.json" 2>> "$log"
-[ "$(field "$evidence/list-empty.json" media)" = "[]" ] && [ "$(stat -f %Lp "$empty/media")" = 700 ] \
-  && ok "a new home lists no media and gets a private media folder" || fail "a new home: $(head -c 300 "$evidence/list-empty.json") $(stat -f %Lp "$empty/media" 2>&1)"
+deck="$scratch/deck-home"
+library "$deck" "{\"media\":[$(item sermon "Sermon slides" presentation 3)]}"
+mkdir -p "$deck/media/.import-0123456789abcdef0123456789abcdef"
+start_engine "$deck" "$ffmpeg_cache/bin" engine-deck
+"$cli" --home "$deck" library slides '{"kind":"media","media":"sermon"}' > "$evidence/slides-sermon.json" 2>> "$log"
+[ "$(field "$evidence/slides-sermon.json" slides)" = '[{"kind": "page", "media": "sermon", "page": 0}, {"kind": "page", "media": "sermon", "page": 1}, {"kind": "page", "media": "sermon", "page": 2}]' ] \
+  && ok "a three-page presentation opens as three pages" || fail "presentation slides: $(head -c 300 "$evidence/slides-sermon.json")"
+[ ! -e "$deck/media/.import-0123456789abcdef0123456789abcdef" ] && ok "an import a crash left half-done is swept away at start" || fail "a half-done import survived a start"
 stop_engine
 
 broken() {

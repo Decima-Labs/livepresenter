@@ -404,8 +404,16 @@ pub struct MediaSummary {
     pub kind: MediaKind,
 }
 
+/// The largest file the media library takes.
+pub const MEDIA_FILE_MAX_BYTES: u64 = 4 << 30;
 /// The most items the media library holds.
 pub const MEDIA_ITEMS_MAX: usize = 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaImport {
+    pub name: Label,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

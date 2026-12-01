@@ -39,6 +39,10 @@ pub enum ProblemCode {
     PlaylistExists,
     PlaylistLibraryFull,
     PlaylistStoreFailed,
+    MediaExists,
+    MediaFull,
+    MediaUnreadable,
+    MediaToolsMissing,
     MediaStoreFailed,
 }
 
@@ -67,17 +71,19 @@ impl ProblemCode {
             | Self::SongExists
             | Self::SongLibraryFull
             | Self::PlaylistExists
-            | Self::PlaylistLibraryFull => 409,
+            | Self::PlaylistLibraryFull
+            | Self::MediaExists
+            | Self::MediaFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
-            Self::InvalidRequest => 422,
+            Self::InvalidRequest | Self::MediaUnreadable => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
             | Self::SongStoreFailed
             | Self::PlaylistStoreFailed
             | Self::MediaStoreFailed => 500,
-            Self::ShuttingDown => 503,
+            Self::ShuttingDown | Self::MediaToolsMissing => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -123,6 +129,10 @@ impl ProblemCode {
                 "There are as many playlists as there can be; delete one first"
             }
             Self::PlaylistStoreFailed => "The playlists couldn't be saved; nothing was changed",
+            Self::MediaExists => "A media item already has that id; nothing was changed",
+            Self::MediaFull => "The media library holds as many items as it can; delete one first",
+            Self::MediaUnreadable => "The file isn't a video or image LivePresenter can read",
+            Self::MediaToolsMissing => "This engine has no LGPL FFmpeg to read media with",
             Self::MediaStoreFailed => "The media library couldn't be saved; nothing was changed",
         }
     }

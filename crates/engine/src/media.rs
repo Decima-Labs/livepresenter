@@ -1,28 +1,38 @@
 //! Videos, images and presentations, kept in the home: the media file lists them and the media
-//! folder holds each one's files under its id: a page PNG per still, and a video's own bytes
-//! beside its first frame.
+//! folder holds each one's files under its id. FFmpeg reads every imported file in its own
+//! process, and the engine keeps only what it wrote from that: a page PNG per still, and a
+//! video's own bytes beside its first frame.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
     Label, MEDIA_ITEMS_MAX, MediaId, MediaKind, MediaList, MediaSummary, Slide,
 };
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 
+use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
 use crate::tokens::{digest_bytes, read_if_present};
+
+/// A page is never stored larger than the canvas's largest output, 4K UHD.
+pub const PAGE_MAX_WIDTH: u32 = 3840;
+pub const PAGE_MAX_HEIGHT: u32 = 2160;
+const SOURCE: &str = "source";
+const STAGING_PREFIX: &str = ".import-";
 
 #[derive(Debug)]
 pub struct Media {
     index: PathBuf,
     dir: PathBuf,
     store: Mutex<Store>,
+    tools: OnceLock<Result<Tools, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -49,11 +59,38 @@ struct IndexFile {
 }
 
 #[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("an item called {0} is already in the media library; delete it first to replace it")]
+    Exists(String),
+    #[error("the media library already holds {MEDIA_ITEMS_MAX} items; delete one first")]
+    Full,
+    #[error("{0}")]
+    Unreadable(String),
+    #[error("{0}")]
+    NoTools(String),
+    #[error(transparent)]
+    Save(anyhow::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
 pub enum DeleteError {
     #[error("nothing in the media library is called {0}; see livepresenter media list")]
     Unknown(String),
     #[error(transparent)]
     Save(anyhow::Error),
+}
+
+/// An import's folder while it's being received and checked, removed unless it's kept.
+#[derive(Debug)]
+pub struct Staging {
+    dir: PathBuf,
+    pub file: fs::File,
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        remove_dir(&self.dir);
+    }
 }
 
 impl Media {
@@ -76,6 +113,16 @@ impl Media {
             Some(bytes) => load(bytes, &dir).with_context(move_aside)?,
             None => BTreeMap::new(),
         };
+        for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
+            let entry = entry.with_context(|| format!("reading {}", dir.display()))?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(STAGING_PREFIX)
+            {
+                remove_dir(&entry.path());
+            }
+        }
         Ok(Self {
             index,
             dir,
@@ -83,6 +130,7 @@ impl Media {
                 items,
                 on_disk: on_disk.as_deref().map(digest_bytes),
             }),
+            tools: OnceLock::new(),
         })
     }
 
@@ -107,6 +155,127 @@ impl Media {
         })
     }
 
+    /// Refuses an import that can't be kept, before its file is sent.
+    pub fn check_new(&self, id: &MediaId) -> Result<(), ImportError> {
+        let store = self.lock();
+        if store.items.contains_key(id) {
+            return Err(ImportError::Exists(id.to_string()));
+        }
+        if store.items.len() >= MEDIA_ITEMS_MAX {
+            return Err(ImportError::Full);
+        }
+        Ok(())
+    }
+
+    /// A private folder to receive an import's file in.
+    pub fn stage(&self) -> Result<Staging, ImportError> {
+        let mut random = [0_u8; 16];
+        getrandom::fill(&mut random)
+            .map_err(|error| ImportError::Save(anyhow::anyhow!("no system randomness: {error}")))?;
+        let dir = self.dir.join(format!(
+            "{STAGING_PREFIX}{}",
+            random
+                .iter()
+                .fold(String::new(), |hex, b| hex + &format!("{b:02x}"))
+        ));
+        create_private_dir(&dir).map_err(ImportError::Save)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(dir.join(SOURCE));
+        let staging = |file| Staging {
+            dir: dir.clone(),
+            file,
+        };
+        match file {
+            Ok(file) => Ok(staging(file)),
+            Err(error) => {
+                remove_dir(&dir);
+                Err(ImportError::Save(
+                    anyhow::Error::from(error).context("creating an import's file"),
+                ))
+            }
+        }
+    }
+
+    /// Reads the staged file with FFmpeg, keeps it as `id` if it's a video or image, and saves
+    /// the library. Blocks for as long as FFmpeg takes.
+    pub fn import(
+        &self,
+        staging: &Staging,
+        id: &MediaId,
+        name: Label,
+    ) -> Result<MediaSummary, ImportError> {
+        let tools = self.tools()?;
+        let source = staging.dir.join(SOURCE);
+        let unreadable = |error: anyhow::Error| ImportError::Unreadable(format!("{error:#}"));
+        let probe = tools.probe(&source).map_err(unreadable)?;
+        let kind = if probe.format.ends_with("_pipe") {
+            if !IMAGE_CODECS.contains(&probe.codec.as_str()) {
+                return Err(ImportError::Unreadable(format!(
+                    "{} images aren't supported",
+                    probe.codec
+                )));
+            }
+            MediaKind::Image
+        } else {
+            if !VIDEO_CODECS.contains(&probe.codec.as_str()) {
+                return Err(ImportError::Unreadable(format!(
+                    "{} video isn't supported",
+                    probe.codec
+                )));
+            }
+            MediaKind::Video
+        };
+        let (width, height) = fit(probe.width, probe.height);
+        let rgba = tools.picture(&source, width, height).map_err(unreadable)?;
+        let png = crate::render::encode_png(&rgba, width, height).map_err(ImportError::Save)?;
+        crate::home::write_private(&staging.dir.join(page_file(0)), &png)
+            .map_err(ImportError::Save)?;
+        if kind == MediaKind::Image {
+            fs::remove_file(&source)
+                .context("removing an image's original")
+                .map_err(ImportError::Save)?;
+        }
+        self.keep(
+            staging,
+            Item {
+                id: id.clone(),
+                name,
+                kind,
+                pages: 1,
+                width,
+                height,
+            },
+        )
+    }
+
+    fn keep(&self, staging: &Staging, item: Item) -> Result<MediaSummary, ImportError> {
+        let mut store = self.lock();
+        if store.items.contains_key(&item.id) {
+            return Err(ImportError::Exists(item.id.to_string()));
+        }
+        if store.items.len() >= MEDIA_ITEMS_MAX {
+            return Err(ImportError::Full);
+        }
+        let folder = self.folder(&item.id);
+        // A folder the media file doesn't name is one a failed delete left behind.
+        remove_dir(&folder);
+        renameat_with(CWD, &staging.dir, CWD, &folder, RenameFlags::NOREPLACE)
+            .with_context(|| format!("moving an import into {}", folder.display()))
+            .map_err(ImportError::Save)?;
+        let mut next = store.clone();
+        let kept = summary(&item);
+        next.items.insert(item.id.clone(), item);
+        if let Err(error) = self.save(&mut next) {
+            remove_dir(&folder);
+            return Err(ImportError::Save(error));
+        }
+        *store = next;
+        Ok(kept)
+    }
+
     pub fn delete(&self, id: &MediaId) -> Result<MediaSummary, DeleteError> {
         let mut store = self.lock();
         let mut next = store.clone();
@@ -117,6 +286,20 @@ impl Media {
         *store = next;
         remove_dir(&self.folder(id));
         Ok(summary(&deleted))
+    }
+
+    fn tools(&self) -> Result<Tools, ImportError> {
+        self.tools
+            .get_or_init(|| {
+                let found = Tools::find();
+                match &found {
+                    Ok(_) => tracing::info!("media import is on, with an LGPL FFmpeg"),
+                    Err(why) => tracing::warn!(why, "media import is off"),
+                }
+                found
+            })
+            .clone()
+            .map_err(ImportError::NoTools)
     }
 
     fn folder(&self, id: &MediaId) -> PathBuf {
@@ -170,6 +353,28 @@ fn summary(item: &Item) -> MediaSummary {
         name: item.name.clone(),
         kind: item.kind,
     }
+}
+
+fn page_file(page: u32) -> String {
+    format!("page-{page}.png")
+}
+
+/// The largest size within 4K UHD with the picture's shape, never larger than the picture.
+fn fit(width: u32, height: u32) -> (u32, u32) {
+    let (w, h) = (u64::from(width), u64::from(height));
+    let (most_w, most_h) = (u64::from(PAGE_MAX_WIDTH), u64::from(PAGE_MAX_HEIGHT));
+    if w <= most_w && h <= most_h {
+        return (width, height);
+    }
+    let (w, h) = if w * most_h >= h * most_w {
+        (most_w, (h * most_w / w).max(1))
+    } else {
+        ((w * most_h / h).max(1), most_h)
+    };
+    (
+        u32::try_from(w).unwrap_or(PAGE_MAX_WIDTH),
+        u32::try_from(h).unwrap_or(PAGE_MAX_HEIGHT),
+    )
 }
 
 fn create_private_dir(dir: &Path) -> Result<()> {
