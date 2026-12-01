@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
+use livepresenter_api::library::MediaId;
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
     Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowCue, ShowText, SlideText, ThemeFile,
@@ -65,7 +66,7 @@ enum Action {
     Bible(ListAction),
     /// Videos, images and presentations
     #[command(subcommand)]
-    Media(ListAction),
+    Media(MediaAction),
     /// What songs, passages and media open as
     #[command(subcommand)]
     Library(LibraryAction),
@@ -86,6 +87,14 @@ enum Action {
 enum ListAction {
     /// List them as JSON
     List,
+}
+
+#[derive(Debug, Subcommand)]
+enum MediaAction {
+    /// List them as JSON
+    List,
+    /// Delete an item and its files
+    Delete { id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -421,7 +430,10 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Bible(ListAction::List) => serde_json::to_string(&client.bibles()?)?,
-        Action::Media(ListAction::List) => serde_json::to_string(&client.media()?)?,
+        Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
+        Action::Media(MediaAction::Delete { id }) => {
+            serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
+        }
         Action::Library(LibraryAction::Slides { cue }) => {
             let cue =
                 serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;

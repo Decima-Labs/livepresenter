@@ -54,6 +54,7 @@ pub mod routes {
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
     pub const BIBLES: &str = "/v1/library/bibles";
     pub const MEDIA: &str = "/v1/library/media";
+    pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
     pub const SLIDES: &str = "/v1/library/slides";
 }
 
@@ -66,6 +67,8 @@ pub mod home {
     pub const THEMES_FILE: &str = "themes.json";
     pub const SONGS_FILE: &str = "songs.json";
     pub const PLAYLISTS_FILE: &str = "playlists.json";
+    pub const MEDIA_FILE: &str = "media.json";
+    pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 
     #[must_use]

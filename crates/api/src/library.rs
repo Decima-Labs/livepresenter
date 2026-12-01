@@ -404,6 +404,9 @@ pub struct MediaSummary {
     pub kind: MediaKind,
 }
 
+/// The most items the media library holds.
+pub const MEDIA_ITEMS_MAX: usize = 1000;
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MediaList {

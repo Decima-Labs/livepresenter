@@ -2,4 +2,4 @@ allow-unwrap-in-tests = false
 disallowed-methods = [
   { path = "std::process::exit", reason = "return an error from main so destructors and logs run" },
 ]
-doc-valid-idents = ["DeckLink", "ProPresenter", ".."]
+doc-valid-idents = ["DeckLink", "FFmpeg", "LivePresenter", "ProPresenter", ".."]

@@ -883,7 +883,8 @@
           "playlist_not_found",
           "playlist_exists",
           "playlist_library_full",
-          "playlist_store_failed"
+          "playlist_store_failed",
+          "media_store_failed"
         ],
         "type": "string"
       },
@@ -1656,6 +1657,47 @@
         "summary": "List the videos, images and presentations",
         "x-cli": "media list",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/library/media/{id}": {
+      "delete": {
+        "operationId": "media_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a media item and its files",
+        "x-cli": "media delete",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/playlists": {

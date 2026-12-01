@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use crate::auth::{AiArm, ArmRequest, Me, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
 use crate::library::SongId;
-use crate::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
+use crate::library::{BibleList, Cue, MediaList, MediaSummary, PlaylistList, SlideList, SongList};
 use crate::problem::Problem;
 use crate::songs::Song;
 use crate::{
@@ -331,6 +331,21 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             }}),
         );
     }
+    let item = generator.subschema_for::<MediaSummary>().to_value();
+    let id = json!({ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" } });
+    paths.insert(
+        routes::MEDIA_ITEM.into(),
+        json!({
+            "delete": {
+                "operationId": "media_delete",
+                "summary": "Delete a media item and its files",
+                "x-scope": "library:write",
+                "x-cli": "media delete",
+                "parameters": [id],
+                "responses": ok("The item that was deleted", item),
+            },
+        }),
+    );
     paths.insert(
         routes::SLIDES.into(),
         json!({ "post": {
