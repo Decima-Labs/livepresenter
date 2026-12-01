@@ -69,6 +69,11 @@ pub enum ProblemCode {
     DecklinkChoiceRefused,
     DecklinkFailed,
     DecklinkStoreFailed,
+    SyncOn,
+    SyncOff,
+    SyncFolderRefused,
+    SyncWrongCode,
+    SyncStoreFailed,
     DecklinkUnfinished,
 }
 
@@ -113,13 +118,17 @@ impl ProblemCode {
             | Self::TimerLibraryFull
             | Self::TimerCantHold
             | Self::MacroExists
-            | Self::MacroLibraryFull => 409,
+            | Self::MacroLibraryFull
+            | Self::SyncOn
+            | Self::SyncOff => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
             | Self::MediaUnreadable
             | Self::BibleFileRejected
-            | Self::DecklinkChoiceRefused => 422,
+            | Self::DecklinkChoiceRefused
+            | Self::SyncFolderRefused
+            | Self::SyncWrongCode => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -131,7 +140,8 @@ impl ProblemCode {
             | Self::TimerStoreFailed
             | Self::MacroStoreFailed
             | Self::MacroStopped
-            | Self::DecklinkStoreFailed => 500,
+            | Self::DecklinkStoreFailed
+            | Self::SyncStoreFailed => 500,
             Self::ShuttingDown
             | Self::MediaToolsMissing
             | Self::MediaBusy
@@ -232,6 +242,13 @@ impl ProblemCode {
             Self::DecklinkStoreFailed => {
                 "The DeckLink settings couldn't be saved; nothing was changed"
             }
+            Self::SyncOn => "This engine already shares a library; leave it first",
+            Self::SyncOff => "This engine doesn't share a library",
+            Self::SyncFolderRefused => {
+                "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
+            }
+            Self::SyncWrongCode => "That isn't the library's code; nothing was changed",
+            Self::SyncStoreFailed => "The sync settings couldn't be saved; nothing was changed",
         }
     }
 }

@@ -35,6 +35,7 @@ use crate::media::{self, Media};
 use crate::messages::Messages;
 use crate::render::Picture;
 use crate::songs::Songs;
+use crate::sync::Sharing;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
@@ -46,6 +47,7 @@ mod message_routes;
 mod playlist_routes;
 mod song_routes;
 mod stage_routes;
+mod sync_routes;
 mod timer_routes;
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
@@ -65,6 +67,7 @@ pub struct Config {
     pub messages: Messages,
     pub timers: Timers,
     pub macros: Macros,
+    pub sync: Sharing,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub player: Arc<Player>,
@@ -104,6 +107,7 @@ struct Shared {
     messages: Arc<Messages>,
     timers: Arc<Timers>,
     macros: Arc<Macros>,
+    sync: Arc<Sharing>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
@@ -145,6 +149,7 @@ pub fn spawn(
         messages: Arc::new(config.messages),
         timers: Arc::new(config.timers),
         macros: Arc::new(config.macros),
+        sync: Arc::new(config.sync),
         player: config.player,
         live: Arc::default(),
         importing: Arc::default(),
@@ -285,7 +290,7 @@ fn router(shared: Shared) -> Router {
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router);
-    router = stage_routes::routes(router);
+    router = sync_routes::routes(stage_routes::routes(router));
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,

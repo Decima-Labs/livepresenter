@@ -19,6 +19,7 @@ pub mod screens;
 pub mod songs;
 pub mod songselect;
 pub mod stage;
+pub mod sync;
 pub mod theme;
 pub mod timers;
 pub mod usage;
@@ -86,6 +87,9 @@ pub mod routes {
     pub const TIMER: &str = "/v1/library/timers/{id}";
     pub const MACROS: &str = "/v1/library/macros";
     pub const MACRO: &str = "/v1/library/macros/{id}";
+    pub const SYNC: &str = "/v1/sync";
+    pub const SYNC_CREATE: &str = "/v1/sync/create";
+    pub const SYNC_JOIN: &str = "/v1/sync/join";
 }
 
 pub mod home {
@@ -103,6 +107,7 @@ pub mod home {
     pub const TIMERS_FILE: &str = "timers.json";
     pub const MACROS_FILE: &str = "macros.json";
     pub const DECKLINK_FILE: &str = "decklink.json";
+    pub const SYNC_FILE: &str = "sync.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 

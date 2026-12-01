@@ -226,6 +226,28 @@ impl Client {
         self.delete_json(routes::DECKLINK_AUDIENCE)
     }
 
+    pub fn sync_status(&self) -> Result<crate::sync::SyncStatus, ClientError> {
+        self.get_json(routes::SYNC)
+    }
+
+    pub fn sync_create(
+        &self,
+        create: &crate::sync::SyncCreate,
+    ) -> Result<crate::sync::SyncCreated, ClientError> {
+        self.post_json(routes::SYNC_CREATE, create)
+    }
+
+    pub fn sync_join(
+        &self,
+        join: &crate::sync::SyncJoin,
+    ) -> Result<crate::sync::SyncStatus, ClientError> {
+        self.post_json(routes::SYNC_JOIN, join)
+    }
+
+    pub fn sync_leave(&self) -> Result<crate::sync::SyncStatus, ClientError> {
+        self.delete_json(routes::SYNC)
+    }
+
     pub fn themes(&self) -> Result<crate::ThemeList, ClientError> {
         self.get_json(routes::THEMES)
     }
