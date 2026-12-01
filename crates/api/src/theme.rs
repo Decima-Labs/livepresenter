@@ -1,0 +1,381 @@
+use std::borrow::Cow;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Serialize};
+
+pub const THEME_ID_MAX_CHARS: usize = 40;
+pub const THEME_NAME_MAX_CHARS: usize = 80;
+pub const FONT_SIZE_MIN: u16 = 16;
+pub const FONT_SIZE_MAX: u16 = 240;
+pub const MARGIN_MAX: u16 = 480;
+
+/// How words look on the audience screens: the background, and the font, size, colour and place
+/// of the text. Sizes are pixels on a 1920 by 1080 canvas and scale with the screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Theme {
+    pub id: ThemeId,
+    pub name: ThemeName,
+    pub background: Rgb,
+    pub text: TextStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextStyle {
+    pub color: Rgb,
+    pub font: FontFamily,
+    pub size: FontSize,
+    pub align: Align,
+    pub position: Position,
+    pub margin: Margin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeList {
+    pub themes: Vec<Theme>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FontFamily {
+    Sans,
+    Serif,
+    Monospace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    Top,
+    Middle,
+    Bottom,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ThemeError {
+    #[error(
+        "a theme id is 1 to {THEME_ID_MAX_CHARS} lowercase letters, digits and dashes, starting with a letter or digit"
+    )]
+    Id,
+    #[error("a theme name is 1 to {THEME_NAME_MAX_CHARS} characters with no control characters")]
+    Name,
+    #[error("a colour is written #rrggbb, such as #0b1d3a")]
+    Color,
+    #[error("a font size is {FONT_SIZE_MIN} to {FONT_SIZE_MAX} pixels")]
+    FontSize,
+    #[error("a margin is 0 to {MARGIN_MAX} pixels")]
+    Margin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ThemeId(String);
+
+impl ThemeId {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The theme words use when a command names none.
+    #[must_use]
+    pub fn plain() -> Self {
+        Self(DEFAULT_THEME.to_owned())
+    }
+}
+
+impl TryFrom<String> for ThemeId {
+    type Error = ThemeError;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        let mut chars = id.chars();
+        let first_ok = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+        let rest_ok = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if first_ok && rest_ok && id.len() <= THEME_ID_MAX_CHARS {
+            Ok(Self(id))
+        } else {
+            Err(ThemeError::Id)
+        }
+    }
+}
+
+impl From<ThemeId> for String {
+    fn from(id: ThemeId) -> Self {
+        id.0
+    }
+}
+
+impl JsonSchema for ThemeId {
+    fn schema_name() -> Cow<'static, str> {
+        "ThemeId".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+            "description": "A theme's id, such as worship",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ThemeName(String);
+
+impl ThemeName {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ThemeName {
+    type Error = ThemeError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        let count = name.chars().count();
+        if (1..=THEME_NAME_MAX_CHARS).contains(&count) && !name.chars().any(char::is_control) {
+            Ok(Self(name))
+        } else {
+            Err(ThemeError::Name)
+        }
+    }
+}
+
+impl From<ThemeName> for String {
+    fn from(name: ThemeName) -> Self {
+        name.0
+    }
+}
+
+impl JsonSchema for ThemeName {
+    fn schema_name() -> Cow<'static, str> {
+        "ThemeName".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": THEME_NAME_MAX_CHARS,
+            "description": "A theme's name as people see it; no control characters",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Rgb(pub [u8; 3]);
+
+impl TryFrom<String> for Rgb {
+    type Error = ThemeError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let hex = text.strip_prefix('#').ok_or(ThemeError::Color)?;
+        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(ThemeError::Color);
+        }
+        let channel = |at: usize| {
+            hex.get(at..at + 2)
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                .ok_or(ThemeError::Color)
+        };
+        Ok(Self([channel(0)?, channel(2)?, channel(4)?]))
+    }
+}
+
+impl From<Rgb> for String {
+    fn from(Rgb([r, g, b]): Rgb) -> Self {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
+impl JsonSchema for Rgb {
+    fn schema_name() -> Cow<'static, str> {
+        "Rgb".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "An sRGB colour written #rrggbb",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct FontSize(u16);
+
+impl FontSize {
+    #[must_use]
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u16> for FontSize {
+    type Error = ThemeError;
+
+    fn try_from(size: u16) -> Result<Self, Self::Error> {
+        if (FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&size) {
+            Ok(Self(size))
+        } else {
+            Err(ThemeError::FontSize)
+        }
+    }
+}
+
+impl From<FontSize> for u16 {
+    fn from(size: FontSize) -> Self {
+        size.0
+    }
+}
+
+impl JsonSchema for FontSize {
+    fn schema_name() -> Cow<'static, str> {
+        "FontSize".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": FONT_SIZE_MIN,
+            "maximum": FONT_SIZE_MAX,
+            "description": "Pixels on a 1920 by 1080 canvas",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct Margin(u16);
+
+impl Margin {
+    #[must_use]
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u16> for Margin {
+    type Error = ThemeError;
+
+    fn try_from(margin: u16) -> Result<Self, Self::Error> {
+        if margin <= MARGIN_MAX {
+            Ok(Self(margin))
+        } else {
+            Err(ThemeError::Margin)
+        }
+    }
+}
+
+impl From<Margin> for u16 {
+    fn from(margin: Margin) -> Self {
+        margin.0
+    }
+}
+
+impl JsonSchema for Margin {
+    fn schema_name() -> Cow<'static, str> {
+        "Margin".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": 0,
+            "maximum": MARGIN_MAX,
+            "description": "Pixels kept clear at each edge of a 1920 by 1080 canvas",
+        })
+    }
+}
+
+const DEFAULT_THEME: &str = "plain";
+
+/// The themes every engine ships with. They can't be changed or removed, so a show file that
+/// names one always renders.
+#[must_use]
+pub fn starter_pack() -> Vec<Theme> {
+    let theme = |id: &str,
+                 name: &str,
+                 background: [u8; 3],
+                 color: [u8; 3],
+                 font,
+                 size,
+                 align,
+                 position,
+                 margin| Theme {
+        id: ThemeId(id.to_owned()),
+        name: ThemeName(name.to_owned()),
+        background: Rgb(background),
+        text: TextStyle {
+            color: Rgb(color),
+            font,
+            size: FontSize(size),
+            align,
+            position,
+            margin: Margin(margin),
+        },
+    };
+    vec![
+        theme(
+            DEFAULT_THEME,
+            "Plain",
+            [0, 0, 0],
+            [255, 255, 255],
+            FontFamily::Sans,
+            88,
+            Align::Center,
+            Position::Middle,
+            120,
+        ),
+        theme(
+            "worship",
+            "Worship",
+            [11, 29, 58],
+            [255, 255, 255],
+            FontFamily::Sans,
+            96,
+            Align::Center,
+            Position::Middle,
+            160,
+        ),
+        theme(
+            "scripture",
+            "Scripture",
+            [28, 25, 23],
+            [245, 239, 230],
+            FontFamily::Serif,
+            72,
+            Align::Left,
+            Position::Middle,
+            200,
+        ),
+        theme(
+            "lower-third",
+            "Lower third",
+            [0, 0, 0],
+            [255, 255, 255],
+            FontFamily::Sans,
+            64,
+            Align::Center,
+            Position::Bottom,
+            80,
+        ),
+    ]
+}

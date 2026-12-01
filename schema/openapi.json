@@ -35,6 +35,14 @@
         ],
         "type": "object"
       },
+      "Align": {
+        "enum": [
+          "left",
+          "center",
+          "right"
+        ],
+        "type": "string"
+      },
       "ArmRequest": {
         "additionalProperties": false,
         "properties": {
@@ -62,6 +70,17 @@
                 "properties": {
                   "text": {
                     "$ref": "#/components/schemas/SlideText"
+                  },
+                  "theme": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ThemeId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The theme to show the words in; the plain theme when left out."
                   },
                   "type": {
                     "const": "show_text",
@@ -191,6 +210,20 @@
         ],
         "type": "string"
       },
+      "FontFamily": {
+        "enum": [
+          "sans",
+          "serif",
+          "monospace"
+        ],
+        "type": "string"
+      },
+      "FontSize": {
+        "description": "Pixels on a 1920 by 1080 canvas",
+        "maximum": 240,
+        "minimum": 16,
+        "type": "integer"
+      },
       "Grant": {
         "oneOf": [
           {
@@ -297,6 +330,9 @@
               "text": {
                 "$ref": "#/components/schemas/SlideText"
               },
+              "theme": {
+                "$ref": "#/components/schemas/ThemeId"
+              },
               "type": {
                 "const": "text",
                 "type": "string"
@@ -304,11 +340,18 @@
             },
             "required": [
               "type",
-              "text"
+              "text",
+              "theme"
             ],
             "type": "object"
           }
         ]
+      },
+      "Margin": {
+        "description": "Pixels kept clear at each edge of a 1920 by 1080 canvas",
+        "maximum": 480,
+        "minimum": 0,
+        "type": "integer"
       },
       "Me": {
         "additionalProperties": false,
@@ -358,6 +401,14 @@
         ],
         "type": "object"
       },
+      "Position": {
+        "enum": [
+          "top",
+          "middle",
+          "bottom"
+        ],
+        "type": "string"
+      },
       "Problem": {
         "properties": {
           "code": {
@@ -404,8 +455,14 @@
           "renderer_timeout",
           "shutting_down",
           "frame_failed",
-          "token_store_failed"
+          "token_store_failed",
+          "theme_not_found"
         ],
+        "type": "string"
+      },
+      "Rgb": {
+        "description": "An sRGB colour written #rrggbb",
+        "pattern": "^#[0-9a-fA-F]{6}$",
         "type": "string"
       },
       "Scope": {
@@ -425,6 +482,17 @@
         "properties": {
           "text": {
             "$ref": "#/components/schemas/SlideText"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme to show the words in; the plain theme when left out."
           }
         },
         "required": [
@@ -448,6 +516,89 @@
           "live"
         ],
         "type": "object"
+      },
+      "TextStyle": {
+        "additionalProperties": false,
+        "properties": {
+          "align": {
+            "$ref": "#/components/schemas/Align"
+          },
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "font": {
+            "$ref": "#/components/schemas/FontFamily"
+          },
+          "margin": {
+            "$ref": "#/components/schemas/Margin"
+          },
+          "position": {
+            "$ref": "#/components/schemas/Position"
+          },
+          "size": {
+            "$ref": "#/components/schemas/FontSize"
+          }
+        },
+        "required": [
+          "color",
+          "font",
+          "size",
+          "align",
+          "position",
+          "margin"
+        ],
+        "type": "object"
+      },
+      "Theme": {
+        "additionalProperties": false,
+        "description": "How words look on the audience screens: the background, and the font, size, colour and place\nof the text. Sizes are pixels on a 1920 by 1080 canvas and scale with the screen.",
+        "properties": {
+          "background": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ThemeId"
+          },
+          "name": {
+            "$ref": "#/components/schemas/ThemeName"
+          },
+          "text": {
+            "$ref": "#/components/schemas/TextStyle"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "background",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ThemeId": {
+        "description": "A theme's id, such as worship",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+        "type": "string"
+      },
+      "ThemeList": {
+        "additionalProperties": false,
+        "properties": {
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/Theme"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "themes"
+        ],
+        "type": "object"
+      },
+      "ThemeName": {
+        "description": "A theme's name as people see it; no control characters",
+        "maxLength": 80,
+        "minLength": 1,
+        "type": "string"
       },
       "TokenInfo": {
         "additionalProperties": false,
@@ -760,6 +911,76 @@
         "security": [],
         "summary": "Say whether the engine is up; needs no token",
         "x-cli": "health"
+      }
+    },
+    "/v1/library/themes": {
+      "get": {
+        "operationId": "themes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeList"
+                }
+              }
+            },
+            "description": "The themes"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the themes words can be shown in",
+        "x-cli": "theme list",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/themes/{id}": {
+      "get": {
+        "operationId": "theme",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Theme"
+                }
+              }
+            },
+            "description": "The theme"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read one theme",
+        "x-cli": "theme show",
+        "x-scope": "library:read"
       }
     },
     "/v1/live": {

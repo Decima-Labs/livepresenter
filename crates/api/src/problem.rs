@@ -22,6 +22,7 @@ pub enum ProblemCode {
     ShuttingDown,
     FrameFailed,
     TokenStoreFailed,
+    ThemeNotFound,
 }
 
 impl ProblemCode {
@@ -34,7 +35,7 @@ impl ProblemCode {
             | Self::PeopleOnly
             | Self::ForeignHost
             | Self::BrowserRequest => 403,
-            Self::NotFound => 404,
+            Self::NotFound | Self::ThemeNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
@@ -65,6 +66,7 @@ impl ProblemCode {
             Self::ShuttingDown => "The engine is shutting down",
             Self::FrameFailed => "The frame couldn't be captured",
             Self::TokenStoreFailed => "The token file couldn't be saved; nothing was changed",
+            Self::ThemeNotFound => "No theme has that id",
         }
     }
 }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::Result;
-use livepresenter_api::{Clear, Command, Live, LiveCmd, ShowText, State};
+use livepresenter_api::{Clear, Command, Live, LiveCmd, ShowText, State, Theme};
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -14,7 +14,7 @@ use crate::render::Renderer;
 
 #[derive(Debug)]
 pub enum UserEvent {
-    Command(Command, Ticket, oneshot::Sender<State>),
+    Command(Command, Option<Theme>, Ticket, oneshot::Sender<State>),
     State(oneshot::Sender<State>),
     Frame(oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
@@ -77,18 +77,26 @@ impl App {
             .with_title(format!("{} · Audience", livepresenter_api::PRODUCT_NAME))
             .with_inner_size(LogicalSize::new(1280.0, 720.0));
         let window = Arc::new(event_loop.create_window(attributes)?);
-        let renderer = pollster::block_on(Renderer::new(Arc::clone(&window), &self.state.live))?;
+        let renderer = pollster::block_on(Renderer::new(Arc::clone(&window)))?;
         self.screen = Some(Screen { window, renderer });
         Ok(())
     }
 
-    fn apply(&mut self, command: Command) {
-        self.state.live = match command {
-            Command::Live(LiveCmd::ShowText(ShowText { text })) => Live::Text { text },
-            Command::Live(LiveCmd::Clear(Clear {})) => Live::Nothing,
+    fn apply(&mut self, command: Command, look: Option<Theme>) {
+        let look = match command {
+            Command::Live(LiveCmd::ShowText(ShowText { text, .. })) => look.inspect(|theme| {
+                self.state.live = Live::Text {
+                    text,
+                    theme: theme.id.clone(),
+                };
+            }),
+            Command::Live(LiveCmd::Clear(Clear {})) => {
+                self.state.live = Live::Nothing;
+                None
+            }
         };
         if let Some(screen) = &mut self.screen {
-            screen.renderer.set_live(&self.state.live);
+            screen.renderer.set_live(&self.state.live, look.as_ref());
             screen.window.request_redraw();
         }
     }
@@ -132,9 +140,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Command(command, ticket, reply) => {
+            UserEvent::Command(command, look, ticket, reply) => {
                 if ticket.take() {
-                    self.apply(command);
+                    self.apply(command, look);
                     let _ = reply.send(self.state.clone());
                 } else {
                     tracing::warn!("skipped a command its caller had already given up on");

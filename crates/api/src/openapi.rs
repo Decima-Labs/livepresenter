@@ -5,7 +5,9 @@ use serde_json::{Map, Value, json};
 use crate::auth::{AiArm, ArmRequest, Me, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
 use crate::problem::Problem;
-use crate::{API_VERSION, Command, DeckLinkReport, Health, PRODUCT_NAME, State, routes};
+use crate::{
+    API_VERSION, Command, DeckLinkReport, Health, PRODUCT_NAME, State, Theme, ThemeList, routes,
+};
 
 #[must_use]
 pub fn document() -> Value {
@@ -69,7 +71,7 @@ pub fn document() -> Value {
     );
     add_commands(&mut paths, &mut generator, &state_ok);
     add_auth(&mut paths, &mut generator, &problems);
-    add_devices(&mut paths, &mut generator, &problems);
+    add_resources(&mut paths, &mut generator, &problems);
     paths.insert(
         routes::AUDIENCE_FRAME.into(),
         json!({ "get": {
@@ -207,7 +209,38 @@ fn add_auth(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pro
     );
 }
 
-fn add_devices(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, problems: &Value) {
+fn add_resources(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    let ok = |description: &str, schema: Value| {
+        json!({
+            "200": { "description": description, "content": { "application/json": { "schema": schema } } },
+            "default": problems,
+        })
+    };
+    paths.insert(
+        routes::THEMES.into(),
+        json!({ "get": {
+            "operationId": "themes",
+            "summary": "List the themes words can be shown in",
+            "x-scope": "library:read",
+            "x-cli": "theme list",
+            "responses": ok("The themes", generator.subschema_for::<ThemeList>().to_value()),
+        }}),
+    );
+    paths.insert(
+        routes::THEME.into(),
+        json!({ "get": {
+            "operationId": "theme",
+            "summary": "Read one theme",
+            "x-scope": "library:read",
+            "x-cli": "theme show",
+            "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+            "responses": ok("The theme", generator.subschema_for::<Theme>().to_value()),
+        }}),
+    );
     paths.insert(
         routes::DECKLINK.into(),
         json!({ "get": {

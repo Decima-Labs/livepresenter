@@ -173,6 +173,14 @@ impl Client {
         self.get_json(routes::DECKLINK)
     }
 
+    pub fn themes(&self) -> Result<crate::ThemeList, ClientError> {
+        self.get_json(routes::THEMES)
+    }
+
+    pub fn theme(&self, id: &crate::ThemeId) -> Result<crate::Theme, ClientError> {
+        self.get_json(&routes::THEME.replace("{id}", id.as_str()))
+    }
+
     pub fn me(&self) -> Result<Me, ClientError> {
         self.get_json(routes::ME)
     }

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Reads an 8-bit RGBA PNG with the standard library and prints, as JSON, its size, how many
-pixels are lit (any channel above 128) and the bounding box of the lit pixels."""
+pixels are lit (any channel above 128) and the bounding box of the lit pixels. It also prints
+the background (the top-left pixel), and for the ink (pixels far from the background) its most
+common colour and its bounding box."""
+
+from collections import Counter
 
 import json
 import struct
@@ -49,13 +53,21 @@ def decode(data: bytes) -> tuple[int, int, list[bytearray]]:
 
 def main() -> None:
     width, height, rows = decode(open(sys.argv[1], "rb").read())
-    lit, box = 0, None
+    lit, box, ink_box, inks = 0, None, None, Counter()
+    background = tuple(rows[0][:3]) if rows else (0, 0, 0)
     for y, row in enumerate(rows):
         for x in range(width):
-            if row[x * 4] > 128 or row[x * 4 + 1] > 128 or row[x * 4 + 2] > 128:
+            pixel = tuple(row[x * 4:x * 4 + 3])
+            if max(pixel) > 128:
                 lit += 1
                 box = [x, y, x, y] if box is None else [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
-    print(json.dumps({"width": width, "height": height, "lit_pixels": lit, "lit_box": box}))
+            if sum(abs(a - b) for a, b in zip(pixel, background)) > 96:
+                inks[pixel] += 1
+                ink_box = [x, y, x, y] if ink_box is None else [min(ink_box[0], x), min(ink_box[1], y), max(ink_box[2], x), max(ink_box[3], y)]
+    hex_of = lambda rgb: "#%02x%02x%02x" % rgb
+    ink = hex_of(inks.most_common(1)[0][0]) if inks else None
+    print(json.dumps({"width": width, "height": height, "lit_pixels": lit, "lit_box": box,
+                      "background": hex_of(background), "ink": ink, "ink_pixels": sum(inks.values()), "ink_box": ink_box}))
 
 
 main()

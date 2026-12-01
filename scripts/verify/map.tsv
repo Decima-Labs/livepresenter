@@ -19,3 +19,6 @@
 ^crates/(engine|api|cli|mcp|decklink-sys)/	decklink.sh
 ^Cargo\.(toml|lock)$	decklink.sh
 ^scripts/verify/decklink\.sh$	decklink.sh
+^crates/(engine|api|cli|mcp)/	themes.sh
+^Cargo\.(toml|lock)$	themes.sh
+^scripts/verify/(themes\.sh|png_stats\.py)$	themes.sh

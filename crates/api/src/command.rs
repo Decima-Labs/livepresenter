@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
+use crate::theme::ThemeId;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -58,6 +59,9 @@ pub enum LiveCmd {
 #[serde(deny_unknown_fields)]
 pub struct ShowText {
     pub text: SlideText,
+    /// The theme to show the words in; the plain theme when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

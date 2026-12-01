@@ -147,7 +147,7 @@ session armed "$live_token" "$init" "$inited" \
   "$(call 6 live_clear)" \
   "$(call 7 live_status)"
 out="$evidence/armed.out"
-check "once armed, the assistant shows words" "$out" 1 'r["result"].get("isError") is not True and json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "text", "text": "Amazing grace"}'
+check "once armed, the assistant shows words" "$out" 1 'r["result"].get("isError") is not True and json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "text", "text": "Amazing grace", "theme": "plain"}'
 check "live_status reads them back" "$out" 2 'json.loads(r["result"]["content"][0]["text"])["live"]["text"] == "Amazing grace"'
 python3 -I -c '
 import base64, json, sys
