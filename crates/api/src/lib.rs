@@ -60,6 +60,7 @@ pub mod routes {
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
     pub const USAGE: &str = "/v1/library/usage";
     pub const BIBLES: &str = "/v1/library/bibles";
+    pub const BIBLE: &str = "/v1/library/bibles/{id}";
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
     pub const SLIDES: &str = "/v1/library/slides";

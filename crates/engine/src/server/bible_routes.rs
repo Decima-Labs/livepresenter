@@ -1,16 +1,17 @@
-//! The Bible translations' routes: importing one from a file.
+//! The Bible translations' routes: importing one from a file, and deleting one.
 
 use std::time::Duration;
 
 use axum::BoxError;
 use axum::body::Body;
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Extension, Query, State};
+use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::{Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{delete, post};
 use axum::{Json, Router};
 use http_body_util::{BodyExt, Limited};
 use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport};
+use livepresenter_api::library::BibleId;
 use livepresenter_api::{ProblemCode, Scope, routes};
 use tokio::sync::Semaphore;
 
@@ -40,7 +41,9 @@ async fn collect_or_drain(mut body: Limited<Body>, keep: bool) -> Result<Vec<u8>
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
-    router.route(routes::BIBLES, write(post(import)))
+    router
+        .route(routes::BIBLES, write(post(import)))
+        .route(routes::BIBLE, write(delete(remove)))
 }
 
 async fn import(
@@ -108,11 +111,38 @@ async fn import(
     }
 }
 
+async fn remove(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Ok(Path(id)) = id else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the translation id isn't readable",
+        );
+    };
+    let Ok(id) = BibleId::try_from(id) else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "a translation id is 1 to 64 lowercase letters, digits and dashes",
+        );
+    };
+    match shared.bibles.delete(&id) {
+        Ok(bible) => {
+            tracing::info!(by = caller.id, bible = %id, "deleted a Bible translation");
+            Json(bible).into_response()
+        }
+        Err(error) => stored(&error),
+    }
+}
+
 fn stored(error: &StoreError) -> Response {
     let code = match error {
         StoreError::Rejected(_) => ProblemCode::BibleFileRejected,
         StoreError::Exists(_) => ProblemCode::BibleExists,
         StoreError::Full => ProblemCode::BibleLibraryFull,
+        StoreError::Unknown(_) => ProblemCode::BibleNotFound,
         StoreError::Save(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't save a Bible file");
             return problem(ProblemCode::BibleStoreFailed, "see the engine log");
