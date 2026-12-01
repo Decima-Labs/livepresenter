@@ -542,16 +542,6 @@ impl Client {
         self.media_send(id, name, file)
     }
 
-    /// Sends a file already in memory to the media library, as `media_import` does.
-    pub fn media_import_bytes(
-        &self,
-        id: &MediaId,
-        name: &Label,
-        file: &[u8],
-    ) -> Result<MediaSummary, ClientError> {
-        self.media_send(id, name, file)
-    }
-
     fn media_send(
         &self,
         id: &MediaId,
