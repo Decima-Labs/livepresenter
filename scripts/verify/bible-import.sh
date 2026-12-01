@@ -96,7 +96,7 @@ for (chapter, verse), text in want.items():
     got = run.stdout and json.loads(run.stdout)["slides"]
     if got != [{"kind": "text", "theme": "bible-verse", "text": f"{text}\n\n{book} {chapter}:{verse} {bible.upper()}"}]:
         problems.append(f"{chapter}:{verse} {got or run.stderr[:200]}")
-missing = {"WANT": (1, 5), "EDGES_WANT": (1, 3)}[name]
+missing = {"WANT": (1, 5), "EDGES_WANT": (1, 3), "PASS_WANT": (1, 5)}[name]
 if slides(*missing).returncode != 3:
     problems.append(f"{missing} should be missing")
 open(out, "w").write(json.dumps(problems))
@@ -141,7 +141,7 @@ for dialect in osis zefania; do
   [ "$check" = same ] && ok "each $dialect verse opens as its words alone: no notes, headings or titles; milestone, poetry and joined verses read; entities resolved; bidi and zero-width characters gone" || fail "$dialect verses: $check"
   "$cli" bible delete "$dialect" > /dev/null 2>&1
 done
-expect two-osis 1 "a second root element" "two OSIS files in one import are refused, quoting neither" bible import --id two --name Two --license x "$files/good.osis" "$files/good.osis"
+expect two-osis 1 "isn't USFM: only USFM books" "two OSIS files in one import are refused before sending, quoting neither" bible import --id two --name Two --license x "$files/good.osis" "$files/good.osis"
 
 refuse_xml() {
   local kind="$1" want="$2" what="$3"
@@ -178,6 +178,40 @@ import flood "$files/flood.xml" > "$evidence/import-flood.json" 2> "$evidence/im
 "$cli" bible delete flood > /dev/null 2>&1
 rm -f "${files:?}/flood.xml"
 
+python3 -I "$make_xml" "$files/pass.osis" pass
+import pass "$files/pass.osis" > "$evidence/import-pass.json" 2> "$evidence/import-pass.err" || fail "pass: $(head -c 300 "$evidence/import-pass.err")"
+check="$(verses "$evidence/verses-pass.json" pass PASS_WANT John "$make_xml")"
+[ "$check" = same ] && ok "OSIS poetry lines don't glue words, !a and !b parts join, a milestone closed inside a heading ends there, and an unclosed one ends with its chapter" || fail "pass verses: $check"
+"$cli" bible delete pass > /dev/null 2>&1
+refuse_xml after-chapter "line 1: a verse starts before its chapter" "a Zefania verse after its chapter closes"
+refuse_xml after-book "line 1: a verse starts before its chapter" "a Zefania chapter after its book closes"
+refuse_xml empty-chapters "over 40000 verses" "chapters 198 to 200 of 66 books holding only verse 200, which a restart counts as 52,602 verses,"
+refuse_xml trailing-words "a second root element, or words after the first" "words after the root element"
+refuse_xml empty-root "line 2: a second root element" "a self-closing root followed by another"
+refuse_xml blank-lead "line 4: an entity other than XML's own five" "a fault after three blank lines, named by its real line,"
+python3 -I "$make_xml" "$files/late-bom.xml" late-bom
+import late-bom "$files/late-bom.xml" > "$evidence/import-late-bom.json" 2> "$evidence/import-late-bom.err"
+[ "$(field "$evidence/import-late-bom.json" verses 2>/dev/null)" = 1 ] && ok "a byte-order mark after blank lines is read past" || fail "late BOM: $(head -c 300 "$evidence/import-late-bom.err")"
+"$cli" bible delete late-bom > /dev/null 2>&1
+python3 -I "$make" "$files/join.usfm" good
+expect mixed 1 "isn't USFM: only USFM books" "a USFM and an OSIS file given to one import are refused before sending" bible import --id mixed --name Mixed --license x "$files/join.usfm" "$files/good.osis"
+python3 -I "$make_xml" "$files/huge.xml" one-huge-verse
+peak="$(python3 -I - "$engine_pid" "$cli" "$files/huge.xml" "$evidence/huge" <<'PY'
+import subprocess, sys, time
+pid, cli, path, out = sys.argv[1:]
+run = subprocess.Popen([cli, "bible", "import", "--id", "huge", "--name", "Huge", "--license", "x", path], stdout=open(out + ".out", "w"), stderr=open(out + ".err", "w"))
+peak = 0
+while run.poll() is None:
+    rss = subprocess.run(["ps", "-o", "rss=", "-p", pid], capture_output=True, text=True).stdout.strip()
+    peak = max(peak, int(rss or 0))
+    time.sleep(0.02)
+print(peak // 1024)
+PY
+)"
+grep -qF "a verse is over 1500 characters" "$evidence/huge.err" && [ "$peak" -le 250 ] \
+  && ok "a 30 MB file of one verse is refused with the engine at ${peak} MB at most" || fail "one huge verse: engine peaked at ${peak} MB; $(head -c 300 "$evidence/huge.err")"
+rm -f "${files:?}/huge.xml"
+
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"
 raw() {
@@ -198,7 +232,19 @@ raw_refused bidi 422 "invisible" "a name with a bidi override" "id=raw&name=Evil
 dd if=/dev/zero of="$files/big.usfm" bs=1048576 count=33 2> /dev/null
 raw_refused big 413 "33554432" "a body over 32 MiB" "id=raw&name=Raw&license=x" "$files/big.usfm"
 expect cli-big 1 "more than a Bible file can be" "the CLI refuses files over 32 MiB before sending them" bible import --id raw --name Raw --license x "$files/big.usfm"
+dd if=/dev/zero of="$files/big.usfm" bs=1048576 count=32 2> /dev/null
+expect cli-limit 1 "(bible_file_rejected)" "the CLI sends a file of exactly 32 MiB, which the engine reads and refuses for what it holds" bible import --id raw --name Raw --license x "$files/big.usfm"
 rm -f "${files:?}/big.usfm"
+
+python3 -I "$make" "$files/slow.usfm" headings-line
+curl -s -o "$evidence/raw-slow.json" --max-time 60 --limit-rate 20k -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/octet-stream" --data-binary "@$files/slow.usfm" "http://127.0.0.1:$port/v1/library/bibles?id=slow&name=Slow&license=x" & slow=$!
+sleep 1
+start="$(python3 -I -c 'import time; print(time.time())')"
+code="$(raw busy "id=busy&name=Busy&license=x" "$files/good.usfm")"
+took="$(python3 -I -c 'import sys, time; print(round(time.time() - float(sys.argv[1]), 1))' "$start")"
+[ "$code" = 503 ] && grep -qF bible_busy "$evidence/raw-busy.json" && python3 -I -c 'import sys; sys.exit(float(sys.argv[1]) > 2)' "$took" \
+  && ok "a second import while one uploads slowly is refused in ${took}s: 503 bible_busy" || fail "a second import during a slow one: $code in ${took}s $(head -c 300 "$evidence/raw-busy.json")"
+kill "$slow" 2>/dev/null; wait "$slow" 2>/dev/null
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
@@ -213,8 +259,9 @@ import race "$files/race.usfm" > "$evidence/race-a.out" 2> "$evidence/race-a.err
 import race "$files/race.usfm" > "$evidence/race-b.out" 2> "$evidence/race-b.err" & b=$!
 wait "$a"; code_a=$?
 wait "$b"; code_b=$?
-[ "$(printf '%s\n' "$code_a" "$code_b" | sort | tr '\n' ' ')" = "0 4 " ] && [ "$(ls "$home/bibles" | tr '\n' ' ')" = "made.lpb race.lpb " ] \
-  && ok "two imports of one id at once: one lands, the other exits 4, one file" || fail "race: exits $code_a $code_b, files $(ls -a "$home/bibles" | tr '\n' ' ')"
+codes="$(printf '%s\n' "$code_a" "$code_b" | sort | tr '\n' ' ')"
+{ [ "$codes" = "0 4 " ] || { [ "$codes" = "0 1 " ] && grep -qF "(bible_busy)" "$evidence/race-a.err" "$evidence/race-b.err"; }; } && [ "$(ls "$home/bibles" | tr '\n' ' ')" = "made.lpb race.lpb " ] \
+  && ok "two imports of one id at once: one lands, the other exits 4 or is told the importer is busy, one file" || fail "race: exits $code_a $code_b, files $(ls -a "$home/bibles" | tr '\n' ' ')"
 
 python3 -I "$make" "$files/edges.usfm" edges
 import edges "$files/edges.usfm" > "$evidence/import-edges.json" 2> "$evidence/import-edges.err" || fail "edges: $(head -c 300 "$evidence/import-edges.err")"

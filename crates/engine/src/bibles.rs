@@ -166,6 +166,9 @@ impl Bibles {
         let summary = BibleSummary::from(about);
         let file = format::encode(&summary, &parsed.text)
             .map_err(|error| StoreError::Rejected(error.to_string()))?;
+        // The engine reads every translation back when it starts, so one it can't read back
+        // would keep it from starting.
+        format::decode(&file).map_err(|error| StoreError::Rejected(error.to_string()))?;
         let imported = BibleImported {
             bible: summary.clone(),
             books: count(parsed.text.book_count()),
