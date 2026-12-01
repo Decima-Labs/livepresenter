@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::SlideText;
 use crate::library::TimerId;
 use crate::routes;
+use crate::screens::{NoteText, StageShows};
 use crate::timers::TimerReading;
 
 /// What the stage screen shows now.
@@ -25,6 +26,12 @@ pub struct StageView {
     pub timer: Option<TimerReading>,
     /// The time of day on the engine's clock, such as 9:05 AM.
     pub clock: String,
+    /// What the stage screen's look has it show.
+    #[serde(default)]
+    pub shows: StageShows,
+    /// The note for the stage, drawn in place of the words while it shows notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<NoteText>,
 }
 
 /// Which timer the stage screen shows.

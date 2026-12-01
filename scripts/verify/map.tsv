@@ -91,3 +91,6 @@
 ^crates/(engine|api|cli)/	sync.sh
 ^Cargo\.(toml|lock)$	sync.sh
 ^scripts/verify/sync\.sh$	sync.sh
+^crates/(engine|api|cli|mcp)/	screens.sh
+^Cargo\.(toml|lock)$	screens.sh
+^scripts/(verify/(screens\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	screens.sh

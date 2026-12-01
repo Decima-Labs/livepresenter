@@ -27,7 +27,7 @@ use livepresenter_api::{Live, LiveCmd, ShowCue, ShowText};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
-use crate::app::{Rewind, Ticket, TimerOp, UserEvent};
+use crate::app::{Rewind, ScreenOp, Shot, Ticket, TimerOp, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::{DeckLink, Refusal};
 use crate::macros::Macros;
@@ -237,6 +237,10 @@ fn router(shared: Shared) -> Router {
         .route(
             routes::AUDIENCE_FRAME,
             guarded(Access::Scope(Scope::LiveView), get(audience_frame)),
+        )
+        .route(
+            routes::STREAM_FRAME,
+            guarded(Access::Scope(Scope::LiveView), get(stream_frame)),
         )
         .route(routes::OPENAPI, guarded(Access::AnyToken, get(openapi)))
         .route(
@@ -740,6 +744,7 @@ fn decklink_answer(answer: Result<livepresenter_api::DeckLinkStatus, Refusal>) -
         Err(Refusal::Choice(why)) => problem(ProblemCode::DecklinkChoiceRefused, &why),
         Err(Refusal::Failed(why)) => problem(ProblemCode::DecklinkFailed, &why),
         Err(Refusal::Store(why)) => problem(ProblemCode::DecklinkStoreFailed, &why),
+        Err(Refusal::Unfinished(why)) => problem(ProblemCode::DecklinkUnfinished, &why),
     }
 }
 
@@ -943,6 +948,17 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
         Command::Live(LiveCmd::ClearMessage(_)) => return message(&shared, None).await,
+        Command::Live(LiveCmd::Freeze(_)) => return screens(&shared, ScreenOp::Freeze).await,
+        Command::Live(LiveCmd::Unfreeze(_)) => return screens(&shared, ScreenOp::Unfreeze).await,
+        Command::Live(LiveCmd::SetLook(change)) => {
+            return screens(&shared, ScreenOp::Look(change)).await;
+        }
+        Command::Live(LiveCmd::StageNote(note)) => {
+            return screens(&shared, ScreenOp::Note(Some(note.text))).await;
+        }
+        Command::Live(LiveCmd::ClearStageNote(_)) => {
+            return screens(&shared, ScreenOp::Note(None)).await;
+        }
         Command::Live(LiveCmd::StartTimer(on)) => {
             return timer_routes::start(&shared, &on.timer).await;
         }
@@ -1007,6 +1023,15 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
             message(shared, Some(shown)).await
         }
         Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+    }
+}
+
+async fn screens(shared: &Shared, op: ScreenOp) -> Response {
+    let ticket = Ticket::default();
+    let event = |reply| UserEvent::Screens(op, ticket.clone(), reply);
+    match ask(&shared.proxy, Some(&ticket), event).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
     }
 }
 
@@ -1303,7 +1328,15 @@ async fn token_revoke(
 }
 
 async fn audience_frame(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
-    match ask(&shared.proxy, None, |reply| UserEvent::Frame(None, reply)).await {
+    frame(&shared, Shot::Audience).await
+}
+
+async fn stream_frame(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
+    frame(&shared, Shot::Stream).await
+}
+
+async fn frame(shared: &Shared, shot: Shot) -> Response {
+    match ask(&shared.proxy, None, |reply| UserEvent::Frame(shot, reply)).await {
         Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
         Ok(Err(message)) => {
             tracing::error!(error = message, "frame capture failed");

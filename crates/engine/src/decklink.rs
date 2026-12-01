@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use livepresenter_api::{
@@ -23,9 +23,13 @@ use crate::tokens::{digest_bytes, read_if_present};
 
 pub const SHIM_ENV: &str = "LIVEPRESENTER_DECKLINK_SHIM";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
-const MOST_WAITING: usize = 32;
+const RETRY_EVERY: Duration = Duration::from_secs(2);
+const MOST_READERS: usize = 64;
+const MOST_CHANGES: usize = 4;
 const STUCK: &str =
     "the DeckLink shim isn't answering; restart the engine once Desktop Video is working";
+const UNFINISHED: &str =
+    "the DeckLink card hasn't finished that change; read the output's status to see where it ended";
 const OFF: &str = "DeckLink output is off; see the engine log";
 /// Formats a mode may offer, best first: BGRA needs no conversion, and 10-bit keeps more of the
 /// picture than 8-bit YUV when the card converts.
@@ -41,8 +45,35 @@ const PREFERRED: [PixelFormat; 4] = [
 /// it, and a request made meanwhile says the shim isn't answering.
 #[derive(Debug)]
 pub struct DeckLink {
-    requests: SyncSender<Request>,
+    queue: Arc<Queue>,
     feed: Arc<Feed>,
+}
+
+/// What waits for the shim's thread. Readers wait in lists the thread answers together, so however
+/// many read at once they cost one wake-up and one enumeration, and can't crowd out a change.
+#[derive(Debug)]
+struct Queue {
+    waiting: Mutex<Waiting>,
+    wake: SyncSender<()>,
+}
+
+type Answer<T> = oneshot::Sender<T>;
+
+#[derive(Debug, Default)]
+struct Waiting {
+    reports: Vec<Answer<DeckLinkReport>>,
+    statuses: Vec<Answer<DeckLinkStatus>>,
+    changes: VecDeque<Change>,
+}
+
+type Change = (
+    Option<DeckLinkAudienceChoice>,
+    Answer<Result<DeckLinkStatus, Refusal>>,
+);
+
+enum Unanswered {
+    NotTaken(&'static str),
+    Late,
 }
 
 /// What the renderer hands the audience output: the size to draw at while one is running, and
@@ -52,7 +83,7 @@ pub struct DeckLink {
 pub struct Feed {
     size: AtomicU64,
     latest: Mutex<Option<Frame>>,
-    wake: SyncSender<Request>,
+    queue: Arc<Queue>,
 }
 
 #[derive(Debug)]
@@ -60,17 +91,6 @@ pub struct Frame {
     pub bgra: Vec<u8>,
     pub width: u32,
     pub height: u32,
-}
-
-#[derive(Debug)]
-enum Request {
-    Report(oneshot::Sender<DeckLinkReport>),
-    Status(oneshot::Sender<DeckLinkStatus>),
-    Choose(
-        Option<DeckLinkAudienceChoice>,
-        oneshot::Sender<Result<DeckLinkStatus, Refusal>>,
-    ),
-    Frame,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -81,6 +101,8 @@ pub enum Refusal {
     Failed(String),
     #[error("{0}")]
     Store(String),
+    #[error("{0}")]
+    Unfinished(String),
 }
 
 /// The settings kept in the home: where the audience screen goes out.
@@ -113,6 +135,7 @@ struct Worker {
     audience: Option<Chosen>,
     running: Option<Running>,
     problem: Option<String>,
+    tried: Instant,
     feed: Arc<Feed>,
     proxy: EventLoopProxy<UserEvent>,
 }
@@ -141,11 +164,15 @@ impl DeckLink {
             Some(bytes) => load(bytes).with_context(move_aside)?,
             None => Saved::default(),
         };
-        let (requests, waiting) = sync_channel(MOST_WAITING);
+        let (wake, woken) = sync_channel(1);
+        let queue = Arc::new(Queue {
+            waiting: Mutex::default(),
+            wake,
+        });
         let feed = Arc::new(Feed {
             size: AtomicU64::new(0),
             latest: Mutex::new(None),
-            wake: requests.clone(),
+            queue: Arc::clone(&queue),
         });
         let worker = Worker {
             shim: Err(OFF.into()),
@@ -154,16 +181,18 @@ impl DeckLink {
             audience: saved.audience,
             running: None,
             problem: None,
+            tried: Instant::now(),
             feed: Arc::clone(&feed),
             proxy,
         };
+        let served = Arc::clone(&queue);
         let started = std::thread::Builder::new()
             .name("decklink".into())
-            .spawn(move || serve(worker, &waiting));
+            .spawn(move || serve(worker, &served, &woken));
         if let Err(error) = started {
             tracing::warn!(%error, "DeckLink output is off: no thread to run the shim on");
         }
-        Ok(Self { requests, feed })
+        Ok(Self { queue, feed })
     }
 
     pub fn feed(&self) -> Arc<Feed> {
@@ -171,47 +200,85 @@ impl DeckLink {
     }
 
     pub async fn report(&self) -> DeckLinkReport {
-        self.ask(Request::Report)
+        self.ask(|waiting, answer| reader(waiting, answer, |w| &mut w.reports))
             .await
-            .unwrap_or_else(|why| unavailable(why.into()))
+            .unwrap_or_else(|unanswered| unavailable(unanswered.why().into()))
     }
 
     /// # Errors
     /// The shim isn't answering.
     pub async fn status(&self) -> Result<DeckLinkStatus, Refusal> {
-        self.ask(Request::Status)
+        self.ask(|waiting, answer| reader(waiting, answer, |w| &mut w.statuses))
             .await
-            .map_err(|why| Refusal::Failed(why.into()))
+            .map_err(|unanswered| Refusal::Failed(unanswered.why().into()))
     }
 
     /// Sends the audience screen to `choice`, or stops sending it when None.
     ///
     /// # Errors
-    /// No output offers the choice, the card wouldn't start, or the choice couldn't be kept; the
-    /// output that was running before is then started again.
+    /// No output offers the choice, the card wouldn't start or stop, or the choice couldn't be
+    /// kept; the output that was running before then carries on. A change the card is still
+    /// making when the answer is due is `Unfinished`.
     pub async fn choose(
         &self,
         choice: Option<DeckLinkAudienceChoice>,
     ) -> Result<DeckLinkStatus, Refusal> {
-        self.ask(|reply| Request::Choose(choice, reply))
-            .await
-            .map_err(|why| Refusal::Failed(why.into()))?
+        self.ask(|waiting, answer| {
+            let room = waiting.changes.len() < MOST_CHANGES;
+            if room {
+                waiting.changes.push_back((choice, answer));
+            }
+            room
+        })
+        .await
+        .map_err(|unanswered| match unanswered {
+            Unanswered::NotTaken(why) => Refusal::Failed(why.into()),
+            Unanswered::Late => Refusal::Unfinished(UNFINISHED.into()),
+        })?
     }
 
     async fn ask<T>(
         &self,
-        make: impl FnOnce(oneshot::Sender<T>) -> Request,
-    ) -> Result<T, &'static str> {
+        add: impl FnOnce(&mut Waiting, Answer<T>) -> bool,
+    ) -> Result<T, Unanswered> {
         let (reply, answer) = oneshot::channel();
-        match self.requests.try_send(make(reply)) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => return Err(STUCK),
-            Err(TrySendError::Disconnected(_)) => return Err(OFF),
+        if !add(&mut self.queue.lock(), reply) {
+            return Err(Unanswered::NotTaken(STUCK));
+        }
+        if let Err(TrySendError::Disconnected(())) = self.queue.wake.try_send(()) {
+            return Err(Unanswered::NotTaken(OFF));
         }
         match tokio::time::timeout(ANSWER_WITHIN, answer).await {
             Ok(Ok(answer)) => Ok(answer),
-            Ok(Err(_)) | Err(_) => Err(STUCK),
+            Ok(Err(_)) | Err(_) => Err(Unanswered::Late),
         }
+    }
+}
+
+impl Unanswered {
+    const fn why(&self) -> &'static str {
+        match self {
+            Self::NotTaken(why) => why,
+            Self::Late => STUCK,
+        }
+    }
+}
+
+fn reader<T>(
+    waiting: &mut Waiting,
+    answer: Answer<T>,
+    list: impl FnOnce(&mut Waiting) -> &mut Vec<Answer<T>>,
+) -> bool {
+    let room = waiting.reports.len() + waiting.statuses.len() < MOST_READERS;
+    if room {
+        list(waiting).push(answer);
+    }
+    room
+}
+
+impl Queue {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -225,10 +292,8 @@ impl Feed {
     }
 
     pub fn send(&self, frame: Frame) {
-        let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
-        if latest.replace(frame).is_none() && self.wake.try_send(Request::Frame).is_err() {
-            latest.take();
-        }
+        *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
+        let _ = self.queue.wake.try_send(());
     }
 
     fn set_size(&self, size: Option<(u32, u32)>) {
@@ -278,45 +343,60 @@ fn unavailable(why: String) -> DeckLinkReport {
 }
 
 /// Answers every caller still waiting for a list with one enumeration, so callers who gave up
-/// don't each cost a call into the shim, and sends only the newest frame each time round.
-fn serve(mut worker: Worker, requests: &Receiver<Request>) {
+/// don't each cost a call into the shim, and sends only the newest frame each time round. A kept
+/// choice that isn't running is tried again on a timer, never by a read, so a read reports an
+/// outage rather than hiding it.
+fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
     worker.shim = load_shim();
     worker.bring_up();
-    while let Ok(first) = requests.recv() {
-        let mut lists = Vec::new();
-        for request in std::iter::once(first).chain(requests.try_iter()) {
-            match request {
-                Request::Report(reply) => lists.push(reply),
-                Request::Status(reply) => {
-                    if !reply.is_closed() {
-                        let _ = reply.send(worker.status());
-                    }
-                }
-                Request::Choose(choice, reply) => {
-                    if !reply.is_closed() {
-                        let _ = reply.send(worker.choose(choice));
-                    }
-                }
-                Request::Frame => {}
+    loop {
+        let wait = worker.retry_in();
+        let woke = match wait {
+            Some(wait) => woken.recv_timeout(wait),
+            None => woken.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        if woke == Err(RecvTimeoutError::Disconnected) {
+            return;
+        }
+        if worker.retry_in() == Some(Duration::ZERO) {
+            worker.bring_up();
+        }
+        let Waiting {
+            mut reports,
+            statuses,
+            changes,
+        } = std::mem::take(&mut *queue.lock());
+        for (choice, reply) in changes {
+            if !reply.is_closed() {
+                let _ = reply.send(worker.choose(choice));
+            }
+        }
+        if !statuses.is_empty() {
+            let status = worker.status();
+            for reply in statuses {
+                let _ = reply.send(status.clone());
             }
         }
         worker.send_frame();
-        lists.retain(|reply| !reply.is_closed());
-        if lists.is_empty() {
+        reports.retain(|reply| !reply.is_closed());
+        if reports.is_empty() {
             continue;
         }
         let report = report(&mut worker.shim);
-        for reply in lists {
+        for reply in reports {
             let _ = reply.send(report.clone());
         }
     }
 }
 
 impl Worker {
-    fn status(&mut self) -> DeckLinkStatus {
-        if self.running.is_none() {
-            self.bring_up();
-        }
+    /// How long until the kept choice should be tried again, when it isn't running.
+    fn retry_in(&self) -> Option<Duration> {
+        (self.audience.is_some() && self.running.is_none() && self.shim.is_ok())
+            .then(|| RETRY_EVERY.saturating_sub(self.tried.elapsed()))
+    }
+
+    fn status(&self) -> DeckLinkStatus {
         DeckLinkStatus {
             audience: self.audience.clone().map(|chosen| DeckLinkAudience {
                 output: chosen.output,
@@ -331,6 +411,7 @@ impl Worker {
 
     /// Starts the kept choice, if there is one, noting why when it can't be.
     fn bring_up(&mut self) {
+        self.tried = Instant::now();
         let Some(chosen) = self.audience.clone() else {
             return;
         };
@@ -340,9 +421,13 @@ impl Worker {
             mode: chosen.mode,
             format: Some(chosen.format),
         };
+        let was = self.problem.clone();
         let started = self
             .offered(&wanted)
             .and_then(|offered| self.start(&offered));
+        if let (Ok(()), Some(was)) = (&started, was) {
+            tracing::info!(was, "the DeckLink audience output is running again");
+        }
         if let Err(refusal) = started {
             let why = refusal.to_string();
             if self.problem.as_deref() != Some(why.as_str()) {
@@ -356,9 +441,13 @@ impl Worker {
         &mut self,
         choice: Option<DeckLinkAudienceChoice>,
     ) -> Result<DeckLinkStatus, Refusal> {
+        self.unchanged_on_disk()?;
         let Some(choice) = choice else {
-            self.save(None)?;
-            self.halt();
+            self.halt()?;
+            if let Err(refusal) = self.save(None) {
+                self.bring_up();
+                return Err(refusal);
+            }
             self.audience = None;
             self.problem = None;
             tracing::info!("stopped sending the audience screen to DeckLink");
@@ -368,14 +457,15 @@ impl Worker {
         if self.audience.as_ref() == Some(&offered.chosen) && self.running.is_some() {
             return Ok(self.status());
         }
-        self.halt();
+        self.halt()?;
         if let Err(refusal) = self.start(&offered) {
             self.bring_up();
             return Err(refusal);
         }
         if let Err(refusal) = self.save(Some(offered.chosen.clone())) {
-            self.halt();
-            self.bring_up();
+            if self.halt().is_ok() {
+                self.bring_up();
+            }
             return Err(refusal);
         }
         tracing::info!(
@@ -470,16 +560,32 @@ impl Worker {
         Ok(())
     }
 
-    fn halt(&mut self) {
-        self.feed.set_size(None);
-        self.feed.take();
-        let Some(running) = self.running.take() else {
-            return;
-        };
-        if let Ok(shim) = &mut self.shim
+    /// Stops the running output. One the card won't stop stays running, so nothing claims it's off
+    /// while it's still on air.
+    fn halt(&mut self) -> Result<(), Refusal> {
+        if let (Some(running), Ok(shim)) = (&self.running, &mut self.shim)
             && let Err(error) = shim.stop(running.output)
         {
             tracing::warn!(%error, "couldn't stop the DeckLink audience output");
+            return Err(Refusal::Failed(format!(
+                "the running output wouldn't stop ({error}), so it carries on"
+            )));
+        }
+        self.running = None;
+        self.feed.set_size(None);
+        self.feed.take();
+        Ok(())
+    }
+
+    /// Refuses a change before it touches the output when the settings file was changed by hand,
+    /// since the change couldn't be kept.
+    fn unchanged_on_disk(&self) -> Result<(), Refusal> {
+        match read_if_present(&self.path) {
+            Ok(bytes) if bytes.as_deref().map(digest_bytes) == self.on_disk => Ok(()),
+            _ => Err(Refusal::Store(
+                "decklink.json was changed outside the engine; move it aside and restart the engine"
+                    .into(),
+            )),
         }
     }
 
@@ -518,12 +624,23 @@ impl Worker {
             frame.height,
             frame.width.saturating_mul(4),
         );
-        if let Err(error @ (OutputError::Gone | OutputError::Failed(_))) = sent {
-            tracing::warn!(%error, "the DeckLink audience output stopped");
-            self.problem = Some(error.to_string());
-            self.running = None;
-            self.feed.set_size(None);
+        if let Err(error) = sent {
+            self.lose(&error);
         }
+    }
+
+    /// Stops an output that refused a frame and says why until it is started again.
+    fn lose(&mut self, error: &OutputError) {
+        tracing::warn!(%error, "the DeckLink audience output stopped taking frames");
+        if let (Some(running), Ok(shim)) = (self.running.take(), &mut self.shim)
+            && let Err(error) = shim.stop(running.output)
+        {
+            tracing::warn!(%error, "couldn't stop the DeckLink output that stopped taking frames");
+        }
+        self.feed.set_size(None);
+        self.feed.take();
+        self.problem = Some(error.to_string());
+        self.tried = Instant::now();
     }
 }
 

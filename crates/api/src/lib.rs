@@ -15,6 +15,7 @@ pub mod openapi;
 pub mod playlists;
 pub mod problem;
 pub mod propresenter;
+pub mod screens;
 pub mod songs;
 pub mod songselect;
 pub mod stage;
@@ -51,6 +52,7 @@ pub mod routes {
     pub const AUDIENCE_FRAME: &str = "/v1/screens/audience/frame.png";
     pub const STAGE: &str = "/v1/screens/stage";
     pub const STAGE_FRAME: &str = "/v1/screens/stage/frame.png";
+    pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";
@@ -272,6 +274,10 @@ pub struct State {
     /// The timers that have been started, as the stage shows them; present only while one is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timers: Vec<timers::TimerReading>,
+    /// What each screen shows, whether they are frozen and the note for the stage; absent while
+    /// every screen shows everything, unfrozen, with no note.
+    #[serde(default, skip_serializing_if = "screens::Screens::is_default")]
+    pub screens: screens::Screens,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
