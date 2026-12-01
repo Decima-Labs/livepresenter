@@ -306,7 +306,7 @@ impl TryFrom<String> for Label {
         let one_line = !label.contains(['\n', '\t']);
         if (1..=LABEL_MAX_CHARS).contains(&count)
             && one_line
-            && !label.trim().is_empty()
+            && crate::shows_something(&label)
             && SlideText::try_from(label.clone()).is_ok()
         {
             Ok(Self(label))

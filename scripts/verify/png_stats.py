@@ -70,4 +70,5 @@ def main() -> None:
                       "background": hex_of(background), "ink": ink, "ink_pixels": sum(inks.values()), "ink_box": ink_box}))
 
 
-main()
+if __name__ == "__main__":
+    main()
