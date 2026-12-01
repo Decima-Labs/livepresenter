@@ -28,7 +28,7 @@
         </div>
       </div>
       <div class="scroll"><div class="shelf" id="shelf"></div></div>
-      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button></div>
+      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="importBtn" title="Import a SongSelect, ProPresenter or PowerPoint file">Import</button><input type="file" id="importFile" accept=".usr,.txt,.pro,.pptx" hidden></div>
     </section>
 
     <section class="col center" aria-label="Item" id="cuePane" hidden>
@@ -149,6 +149,25 @@
       <div class="empty-state" id="macroEmpty" hidden><b id="macroEmptyHead"></b><span id="macroEmptyWhy"></span></div>
     </div>
     <footer><span class="err" id="macroErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetSong" aria-labelledby="songH">
+    <header><h2 id="songH">Import a SongSelect file</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="banner file"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg><span><b id="songFileName"></b><br><span class="small" id="songFileKind"></span></span></div>
+      <div class="kvlist" id="songFacts"></div>
+      <div class="empty-state" id="songEmpty" hidden><b id="songEmptyHead"></b><span id="songEmptyWhy"></span></div>
+    </div>
+    <footer><span class="err" id="songErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="songImport" disabled>Import song</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetPptx" aria-labelledby="pptxH">
+    <header><h2 id="pptxH">Import PowerPoint</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="banner file"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg><span><b id="pptxFileName"></b><br><span class="small" id="pptxFileSize"></span></span></div>
+      <p class="small">Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a service.</p>
+    </div>
+    <footer><span class="err" id="pptxErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pptxImport">Add to Media</button></footer>
   </dialog>
 
   <footer class="status" aria-label="Engine">
