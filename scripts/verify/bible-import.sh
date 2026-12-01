@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports a made-up USFM translation through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them"
+usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports a made-up USFM translation through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them, and deletes one"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -155,6 +155,7 @@ rm -f "${files:?}/big.usfm"
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
 expect reader-import 5 "(scope_missing)" "a library:read token can't import a translation (exit 5)" --token "$reader" bible import --id raw --name Raw --license x "$files/good.usfm"
+expect reader-delete 5 "(scope_missing)" "a library:read token can't delete one (exit 5)" --token "$reader" bible delete made
 
 [ "$(ls "$home/bibles")" = "made.lpb" ] && [ "$("$cli" bible list | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))')" = made ] \
   && ok "no refused import left a file or a translation behind" || fail "the library changed after refusals: $(ls -a "$home/bibles")"
@@ -200,6 +201,16 @@ code="$(raw full-slow "id=one-more&name=M&license=x" "$files/headings-line.usfm"
 took="$(python3 -I -c 'import sys, time; print(round(time.time() - float(sys.argv[1]), 1))' "$start")"
 [ "$code" = 409 ] && python3 -I -c 'import sys; sys.exit(float(sys.argv[1]) > 2)' "$took" \
   && ok "a full library refuses a slow file in ${took}s, before reading it" || fail "a full library took ${took}s to answer $code"
+
+expect delete 0 '{"id":"made","name":"Loop made","license":"Made up for this loop"}' "bible delete returns the translation it removed" bible delete made
+[ ! -e "$home/bibles/made.lpb" ] && ok "its file is gone" || fail "made.lpb is still there"
+expect delete-again 3 "(bible_not_found)" "deleting it again exits 3, bible_not_found" bible delete made
+expect slides-deleted 3 "(bible_not_found)" "its verses no longer open" library slides '{"kind":"scripture","bible":"made","passage":{"book":"John","chapter":1}}'
+code="$(curl -s -o "$evidence/raw-delete-bad.json" -w '%{http_code}' --max-time 5 -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/library/bibles/QUOTEME%1B%E2%80%AE")"
+[ "$code" = 422 ] && ! grep -qF QUOTEME "$evidence/raw-delete-bad.json" && ok "deleting a malformed id answers 422 without quoting it" || fail "bad delete id: $code $(head -c 300 "$evidence/raw-delete-bad.json")"
+code="$(curl -s -o "$evidence/raw-delete-climb.json" -w '%{http_code}' --max-time 5 -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/library/bibles/..%2Fapi-token")"
+[ "$code" = 422 ] && [ -f "$home/api-token" ] && ok "deleting a path-climbing id answers 422 and touches nothing" || fail "climbing delete id: $code"
+import one-more "$files/tiny.usfm" > /dev/null 2> "$evidence/one-more.err" && ok "the freed place takes a new translation" || fail "after a delete: $(head -c 300 "$evidence/one-more.err")"
 [ "$(ls "$home/bibles" | wc -l | tr -d ' ')" = 50 ] && ok "the library keeps 50 translations" || fail "files: $(ls "$home/bibles" | wc -l)"
 
 if [ "$failures" -eq 0 ]; then

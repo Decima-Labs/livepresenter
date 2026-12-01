@@ -52,6 +52,8 @@ pub enum StoreError {
         "the library holds {IMPORTED_MAX} translations, the most an engine keeps; delete one first"
     )]
     Full,
+    #[error("no translation is called {0}; see livepresenter bible list")]
+    Unknown(String),
     #[error(transparent)]
     Save(anyhow::Error),
 }
@@ -192,6 +194,29 @@ impl Bibles {
             },
         );
         Ok(imported)
+    }
+
+    /// # Errors
+    /// No translation has that id, or its file can't be removed.
+    pub fn delete(&self, id: &BibleId) -> Result<BibleSummary, StoreError> {
+        let mut store = self.lock();
+        if !store.contains_key(id) {
+            return Err(StoreError::Unknown(id.to_string()));
+        }
+        let path = self.path(id);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(StoreError::Save(
+                    anyhow::Error::from(error).context(format!("removing {}", path.display())),
+                ));
+            }
+        }
+        store
+            .remove(id)
+            .map(|entry| entry.summary)
+            .ok_or_else(|| StoreError::Unknown(id.to_string()))
     }
 
     fn path(&self, id: &BibleId) -> PathBuf {
