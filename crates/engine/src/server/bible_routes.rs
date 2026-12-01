@@ -1,22 +1,26 @@
-//! The Bible translations' routes: importing one from a file, and deleting one.
+//! The Bible translations' routes: importing one from a file, deleting one, and finding verses
+//! in one by reference or by their words.
 
 use std::time::Duration;
 
 use axum::BoxError;
 use axum::body::Body;
-use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, post};
 use axum::{Json, Router};
 use http_body_util::{BodyExt, Limited};
-use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport};
+use livepresenter_api::bible::{
+    BIBLE_FILE_MAX_BYTES, BibleImport, BibleLookup, BibleSearch, SEARCH_HITS_DEFAULT,
+    SEARCH_HITS_MAX,
+};
 use livepresenter_api::library::BibleId;
 use livepresenter_api::{ProblemCode, Scope, routes};
 use tokio::sync::Semaphore;
 
-use super::{Access, Shared, guarded, problem};
-use crate::bibles::StoreError;
+use super::{Access, Shared, guarded, object_body, problem};
+use crate::bibles::{FindError, StoreError};
 use crate::tokens::Caller;
 
 /// One import at a time: each holds up to 32 MiB and a core while it parses, and the engine
@@ -42,9 +46,86 @@ async fn collect_or_drain(mut body: Limited<Body>, keep: bool) -> Result<Vec<u8>
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
     router
         .route(routes::BIBLES, write(post(import)))
         .route(routes::BIBLE, write(delete(remove)))
+        .route(routes::BIBLE_LOOKUP, read(post(lookup)))
+        .route(routes::BIBLE_SEARCH, read(post(search)))
+}
+
+type JsonBody = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
+
+async fn lookup(
+    State(shared): State<Shared>,
+    id: Result<Path<String>, PathRejection>,
+    body: JsonBody,
+) -> Response {
+    let id = match bible_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let asked: BibleLookup = match object_body(body) {
+        Ok(asked) => asked,
+        Err(response) => return *response,
+    };
+    match shared.bibles.lookup(&id, asked.reference.as_str()) {
+        Ok(verses) => Json(verses).into_response(),
+        Err(error) => found(&error),
+    }
+}
+
+async fn search(
+    State(shared): State<Shared>,
+    id: Result<Path<String>, PathRejection>,
+    body: JsonBody,
+) -> Response {
+    let id = match bible_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let asked: BibleSearch = match object_body(body) {
+        Ok(asked) => asked,
+        Err(response) => return *response,
+    };
+    let limit = asked.limit.unwrap_or(SEARCH_HITS_DEFAULT);
+    if !(1..=SEARCH_HITS_MAX).contains(&limit) {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!("limit is how many verses to answer with, 1 to {SEARCH_HITS_MAX}"),
+        );
+    }
+    let bibles = shared.bibles.clone();
+    let hits =
+        tokio::task::spawn_blocking(move || bibles.search(&id, asked.words.as_str(), limit)).await;
+    match hits {
+        Ok(Ok(hits)) => Json(hits).into_response(),
+        Ok(Err(error)) => found(&error),
+        Err(error) => {
+            tracing::error!(%error, "a Bible search stopped");
+            problem(ProblemCode::BibleStoreFailed, "see the engine log")
+        }
+    }
+}
+
+fn found(error: &FindError) -> Response {
+    let code = match error {
+        FindError::Bible(_) => ProblemCode::BibleNotFound,
+        FindError::Passage(..) => ProblemCode::PassageNotFound,
+        FindError::Reference(_) | FindError::Search(_) => ProblemCode::InvalidRequest,
+    };
+    problem(code, &error.to_string())
+}
+
+fn bible_id(id: Result<Path<String>, PathRejection>) -> Result<BibleId, Box<Response>> {
+    id.ok()
+        .and_then(|Path(id)| BibleId::try_from(id).ok())
+        .ok_or_else(|| {
+            Box::new(problem(
+                ProblemCode::InvalidRequest,
+                "a translation id is 1 to 64 lowercase letters, digits and dashes",
+            ))
+        })
 }
 
 async fn import(
@@ -120,17 +201,9 @@ async fn remove(
     Extension(caller): Extension<Caller>,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
-    let Ok(Path(id)) = id else {
-        return problem(
-            ProblemCode::InvalidRequest,
-            "the translation id isn't readable",
-        );
-    };
-    let Ok(id) = BibleId::try_from(id) else {
-        return problem(
-            ProblemCode::InvalidRequest,
-            "a translation id is 1 to 64 lowercase letters, digits and dashes",
-        );
+    let id = match bible_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
     };
     match shared.bibles.delete(&id) {
         Ok(bible) => {

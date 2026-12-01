@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport};
+use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport, BibleLookup, BibleSearch};
 use livepresenter_api::client::Client;
 use livepresenter_api::library::{BibleId, Label};
 
@@ -27,6 +27,25 @@ pub enum BibleAction {
     },
     /// Delete a translation
     Delete { id: String },
+    /// Print the verses a reference such as John 3:16-18 names, with the passage that cues them, as JSON
+    Lookup {
+        /// The translation, such as kjv
+        id: String,
+        /// Such as John 3:16-18, 1 Cor 13 or Jude 3; quotes are optional
+        #[arg(required = true)]
+        reference: Vec<String>,
+    },
+    /// Print the verses, in canon order, that have every one of some words, as JSON
+    Search {
+        /// The translation, such as kjv
+        id: String,
+        /// Up to 8 words, in any order and case; each matches words starting with it
+        #[arg(required = true)]
+        words: Vec<String>,
+        /// How many verses to print, 1 to 200
+        #[arg(long, default_value_t = livepresenter_api::bible::SEARCH_HITS_DEFAULT)]
+        limit: u16,
+    },
 }
 
 pub fn run(action: BibleAction, client: &Client) -> Result<String> {
@@ -45,6 +64,19 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
             };
             serde_json::to_string(&client.bible_import(&about, &read_files(&files)?)?)?
         }
+        BibleAction::Lookup { id, reference } => serde_json::to_string(&client.bible_lookup(
+            &BibleId::try_from(id)?,
+            &BibleLookup {
+                reference: Label::try_from(reference.join(" "))?,
+            },
+        )?)?,
+        BibleAction::Search { id, words, limit } => serde_json::to_string(&client.bible_search(
+            &BibleId::try_from(id)?,
+            &BibleSearch {
+                words: Label::try_from(words.join(" "))?,
+                limit: Some(limit),
+            },
+        )?)?,
         BibleAction::Delete { id } => {
             serde_json::to_string(&client.bible_delete(&BibleId::try_from(id)?)?)?
         }

@@ -139,3 +139,128 @@ pub fn by_number(number: u16) -> Option<Book> {
     let at = usize::from(number).checked_sub(1)?;
     CANON.get(at).map(|info| info.book)
 }
+
+/// Other ways people write each book, in canon order: lowercase, without spaces or full stops.
+const ALIASES: [&[&str]; 66] = [
+    &["ge", "gn"],
+    &["ex", "exo"],
+    &["le", "lv"],
+    &["nu", "nm", "nb"],
+    &["dt", "de"],
+    &["jsh"],
+    &["jg", "jdgs"],
+    &["ru", "rth"],
+    &["1sm", "1s", "isamuel", "firstsamuel"],
+    &["2sm", "2s", "iisamuel", "secondsamuel"],
+    &["1k", "1kin", "ikings", "firstkings"],
+    &["2k", "2kin", "iikings", "secondkings"],
+    &["1chron", "ichronicles", "firstchronicles"],
+    &["2chron", "iichronicles", "secondchronicles"],
+    &["ezr"],
+    &["ne"],
+    &["es"],
+    &["jb"],
+    &["psalms", "psa", "pss", "psm", "pslm"],
+    &["pr", "prv"],
+    &["ec", "eccles", "qoh", "qoheleth"],
+    &["songofsolomon", "sos", "so", "canticles", "sg"],
+    &["is"],
+    &["je", "jr"],
+    &["la"],
+    &["eze", "ezk"],
+    &["da", "dn"],
+    &["ho"],
+    &["jl", "jol"],
+    &["am"],
+    &["ob", "oba"],
+    &["jnh", "jon"],
+    &["mi"],
+    &["na", "nam"],
+    &["hb"],
+    &["zep", "zp"],
+    &["hg"],
+    &["zec", "zc"],
+    &["ml"],
+    &["mt", "mat"],
+    &["mk", "mr", "mrk"],
+    &["lk", "luk"],
+    &["jn", "jhn", "joh"],
+    &["ac", "act"],
+    &["ro", "rm"],
+    &["1co", "icorinthians", "firstcorinthians"],
+    &["2co", "iicorinthians", "secondcorinthians"],
+    &["ga"],
+    &["ephes"],
+    &["php", "pp", "philip"],
+    &["co"],
+    &["1th", "1thes", "ithessalonians", "firstthessalonians"],
+    &["2th", "2thes", "iithessalonians", "secondthessalonians"],
+    &["1ti", "itimothy", "firsttimothy"],
+    &["2ti", "iitimothy", "secondtimothy"],
+    &["tit", "ti"],
+    &["phm", "philem"],
+    &["he"],
+    &["jm", "jam"],
+    &["1pe", "1pt", "1p", "ipeter", "firstpeter"],
+    &["2pe", "2pt", "2p", "iipeter", "secondpeter"],
+    &["1jn", "1jo", "1j", "ijohn", "firstjohn"],
+    &["2jn", "2jo", "2j", "iijohn", "secondjohn"],
+    &["3jn", "3jo", "3j", "iiijohn", "thirdjohn"],
+    &["jud", "jd"],
+    &["re", "rv", "revelations", "apocalypse"],
+];
+
+/// Finds a book by any name people write it with: "1 Cor", "Jn", "Song of Solomon", "psalms",
+/// "1st John". Of names that only start a book's, one that starts just one book finds it.
+pub fn by_name(name: &str) -> Option<Book> {
+    let squash = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !c.is_whitespace() && *c != '.')
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let mut wanted = squash(name);
+    for (ordinal, digit) in [("1st", "1"), ("2nd", "2"), ("3rd", "3")] {
+        if let Some(rest) = wanted.strip_prefix(ordinal) {
+            wanted = format!("{digit}{rest}");
+        }
+    }
+    if wanted.is_empty() {
+        return None;
+    }
+    let exact = (0..CANON.len()).find(|&at| {
+        CANON
+            .get(at)
+            .is_some_and(|info| squash(info.name) == wanted)
+            || USFM_CODES
+                .get(at)
+                .is_some_and(|code| code.eq_ignore_ascii_case(&wanted))
+            || OSIS_CODES
+                .get(at)
+                .is_some_and(|code| code.eq_ignore_ascii_case(&wanted))
+            || ALIASES
+                .get(at)
+                .is_some_and(|aliases| aliases.contains(&wanted.as_str()))
+    });
+    let at = exact.or_else(|| {
+        let mut starts = (0..CANON.len()).filter(|&at| {
+            wanted.chars().count() >= 3
+                && CANON
+                    .get(at)
+                    .is_some_and(|info| squash(info.name).starts_with(&wanted))
+        });
+        match (starts.next(), starts.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    })?;
+    CANON.get(at).map(|info| info.book)
+}
+
+/// Whether the book has one chapter, so "Jude 3" means its third verse.
+pub fn has_one_chapter(book: Book) -> bool {
+    matches!(
+        book,
+        Book::Obad | Book::Phlm | Book::John2 | Book::John3 | Book::Jude
+    )
+}

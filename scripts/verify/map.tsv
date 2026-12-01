@@ -55,6 +55,9 @@
 ^crates/(engine|api|cli)/	bible-import.sh
 ^Cargo\.(toml|lock)$	bible-import.sh
 ^scripts/verify/(bible-import\.sh|make_usfm\.py|make_xml\.py)$	bible-import.sh
+^crates/(engine|api|cli|mcp)/	bible-search.sh
+^Cargo\.(toml|lock)$	bible-search.sh
+^scripts/verify/(bible-search\.sh|make_bible\.py)$	bible-search.sh
 ^crates/(engine|api|cli|mcp)/	songselect.sh
 ^Cargo\.(toml|lock)$	songselect.sh
 ^scripts/verify/songselect\.sh$	songselect.sh
