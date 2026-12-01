@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
+use livepresenter_api::macros::MacroList;
 use livepresenter_api::messages::MessageList;
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::{Command, State, ThemeList, home};
@@ -130,6 +131,11 @@ pub fn timers(engine: tauri::State<'_, Engine>) -> Result<TimerList, Fault> {
 }
 
 #[tauri::command(async)]
+pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
+    Ok(engine.client()?.macros()?)
+}
+
+#[tauri::command(async)]
 pub fn songs(engine: tauri::State<'_, Engine>) -> Result<SongList, Fault> {
     Ok(engine.client()?.songs()?)
 }
@@ -169,4 +175,10 @@ pub fn stage_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Respo
     Ok(tauri::ipc::Response::new(
         engine.client()?.stage_frame(None)?,
     ))
+}
+
+/// The stream screen, which carries the words overlay, as PNG bytes like `frame`.
+#[tauri::command(async)]
+pub fn stream_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
+    Ok(tauri::ipc::Response::new(engine.client()?.stream_frame()?))
 }

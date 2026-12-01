@@ -13,6 +13,7 @@ mod render;
 mod server;
 mod shelf;
 mod songs;
+mod sync;
 mod themes;
 mod timers;
 mod tokens;
@@ -100,6 +101,7 @@ fn main() -> Result<()> {
             messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
+            sync: sync::Sharing::open(home.dir().join(livepresenter_api::home::SYNC_FILE))?,
             engine_file: home.engine_file(),
             decklink,
             player,

@@ -20,6 +20,7 @@ fn main() -> Result<(), tauri::Error> {
         engine::themes,
         engine::messages,
         engine::timers,
+        engine::macros,
         engine::songs,
         engine::playlists,
         engine::bibles,
@@ -27,6 +28,7 @@ fn main() -> Result<(), tauri::Error> {
         engine::slides,
         engine::frame,
         engine::stage_frame,
+        engine::stream_frame,
         drive::drive_report
     ]);
     #[cfg(not(debug_assertions))]
@@ -36,13 +38,15 @@ fn main() -> Result<(), tauri::Error> {
         engine::themes,
         engine::messages,
         engine::timers,
+        engine::macros,
         engine::songs,
         engine::playlists,
         engine::bibles,
         engine::media,
         engine::slides,
         engine::frame,
-        engine::stage_frame
+        engine::stage_frame,
+        engine::stream_frame
     ]);
     builder
         .setup(|app| {
