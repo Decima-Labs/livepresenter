@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::SongId;
+use livepresenter_api::propresenter::{PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::songs::{Song, file_fault};
 use livepresenter_api::songselect::{self, SONGSELECT_MAX_BYTES, SongImport};
 
@@ -29,6 +30,13 @@ pub enum SongAction {
         #[arg(long)]
         id: Option<String>,
     },
+    /// Add a song from a ProPresenter 7 .pro file: its words, groups and arrangement
+    ImportPro {
+        file: PathBuf,
+        /// The id to keep it under; made from its title when left out
+        #[arg(long)]
+        id: Option<String>,
+    },
 }
 
 pub fn run(action: SongAction, client: &Client) -> Result<String> {
@@ -48,6 +56,12 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
                 id: id.map(SongId::try_from).transpose()?,
             };
             serde_json::to_string(&client.song_import(&import)?)?
+        }
+        SongAction::ImportPro { file, id } => {
+            let about = ProImport {
+                id: id.map(SongId::try_from).transpose()?,
+            };
+            serde_json::to_string(&client.song_import_pro(&about, &read_pro(&file)?)?)?
         }
     })
 }
@@ -94,6 +108,21 @@ fn read_song(path: &Path) -> Result<Song> {
             error.column()
         )
     })
+}
+
+fn read_pro(path: &Path) -> Result<Vec<u8>> {
+    let file = open_regular(path)?;
+    let mut bytes = Vec::new();
+    file.take(PRO_FILE_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", shown(path)))?;
+    if bytes.len() > PRO_FILE_MAX_BYTES {
+        bail!(
+            "{} is larger than a ProPresenter file can be ({PRO_FILE_MAX_BYTES} bytes)",
+            shown(path)
+        );
+    }
+    Ok(bytes)
 }
 
 fn read_songselect(path: &Path) -> Result<String> {

@@ -1,0 +1,605 @@
+//! Reads a `ProPresenter` 7 presentation, the protobuf `.pro` file, for its words and the order
+//! they are sung in. Layout, media and everything else in the file is left behind.
+//!
+//! The reader walks only the fields that lead to words, checks every length against what is
+//! left of the file, and refuses with one of `ProError`'s fixed messages, so nothing from a
+//! hostile file is echoed back.
+
+use std::iter::Peekable;
+
+use schemars::{JsonSchema, SchemaGenerator};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::library::SongId;
+use crate::routes;
+use crate::songs::{ARRANGEMENT_MAX, Song};
+use crate::songselect::{Draft, ImportError, windows_1252};
+
+/// A song's `.pro` is tens of kilobytes; this leaves room for embedded album art.
+pub const PRO_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
+const CUES_MAX: usize = 1000;
+const GROUPS_MAX: usize = 200;
+const ARRANGEMENTS_MAX: usize = 100;
+const BOXES_MAX: usize = 1000;
+const ID_MAX_BYTES: usize = 64;
+const RTF_DEPTH_MAX: usize = 64;
+const RTF_WORD_MAX: usize = 32;
+
+/// What to keep a `ProPresenter` file under, sent as the query of an import.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProImport {
+    /// The id to keep it under; made from its title when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<SongId>,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ProError {
+    #[error("a ProPresenter file is at most {PRO_FILE_MAX_BYTES} bytes")]
+    TooBig,
+    #[error("it is a ProPresenter 6 file; open it in ProPresenter 7 and import the .pro it saves")]
+    Pro6,
+    #[error("it isn't a ProPresenter 7 presentation, or it is damaged")]
+    Malformed,
+    #[error(
+        "it holds more than {CUES_MAX} slides, {GROUPS_MAX} groups, {ARRANGEMENTS_MAX} arrangements or {BOXES_MAX} text boxes"
+    )]
+    TooMany,
+    #[error("a slide's text is nested deeper than {RTF_DEPTH_MAX} levels")]
+    Nested,
+    #[error("its arrangement names a group the file doesn't hold")]
+    Arrangement,
+    #[error("it has no title; give it one in ProPresenter")]
+    NoTitle,
+    #[error("it holds no slides with words")]
+    NoWords,
+    #[error("{0}")]
+    Song(ImportError),
+}
+
+impl From<ImportError> for ProError {
+    fn from(error: ImportError) -> Self {
+        match error {
+            ImportError::NotSongSelect => Self::NoWords,
+            error => Self::Song(error),
+        }
+    }
+}
+
+/// Reads a `ProPresenter` 7 `.pro` file into a song: each group becomes a section, in the
+/// order of the presentation's chosen arrangement, or of its groups when it has none.
+///
+/// # Errors
+/// The file isn't one, is too big or too deeply nested, or what it holds breaks a rule every
+/// song keeps.
+pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
+    if bytes.len() > PRO_FILE_MAX_BYTES {
+        return Err(ProError::TooBig);
+    }
+    if bytes.trim_ascii_start().starts_with(b"<") {
+        return Err(ProError::Pro6);
+    }
+    let file = Presentation::read(bytes)?;
+    let chosen = file
+        .selected
+        .as_ref()
+        .and_then(|chosen| file.arrangements.iter().find(|(id, _)| id == chosen))
+        .map(|(_, groups)| groups)
+        .filter(|groups| !groups.is_empty());
+    let order: Vec<&Group> = match chosen {
+        Some(groups) => groups
+            .iter()
+            .map(|id| file.groups.iter().find(|group| &group.id == id))
+            .collect::<Option<_>>()
+            .ok_or(ProError::Arrangement)?,
+        None => file.groups.iter().collect(),
+    };
+    let title = file
+        .ccli
+        .title
+        .clone()
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or_else(|| file.name.clone());
+    if title.trim().is_empty() {
+        return Err(ProError::NoTitle);
+    }
+    let year = file
+        .ccli
+        .year
+        .filter(|&year| year != 0)
+        .map(|year| year.to_string());
+    let sections = if order.is_empty() {
+        file.cues
+            .iter()
+            .map(|(_, words)| (String::new(), vec![words.clone()]))
+            .collect()
+    } else {
+        order
+            .into_iter()
+            .map(|group| {
+                let slides: Vec<String> = group
+                    .cues
+                    .iter()
+                    .filter_map(|cue| file.cues.iter().find(|(id, _)| id == cue))
+                    .map(|(_, words)| words.clone())
+                    .filter(|words| !words.is_empty())
+                    .collect();
+                (group.name.clone(), vec![slides.join("\n\n")])
+            })
+            .collect()
+    };
+    let draft = Draft {
+        title,
+        ccli: file
+            .ccli
+            .number
+            .filter(|&number| number != 0)
+            .map(|number| number.to_string()),
+        author: file.ccli.author,
+        copyright: Some(format!(
+            "{} {}",
+            year.unwrap_or_default(),
+            file.ccli.publisher.unwrap_or_default()
+        )),
+        sections,
+    };
+    Ok(draft.into_song(id)?)
+}
+
+#[derive(Default)]
+struct Presentation {
+    name: String,
+    selected: Option<String>,
+    arrangements: Vec<(String, Vec<String>)>,
+    groups: Vec<Group>,
+    /// Each cue's id and the words on its slide, in the file's order.
+    cues: Vec<(String, String)>,
+    ccli: Ccli,
+}
+
+#[derive(Default)]
+struct Group {
+    id: String,
+    name: String,
+    cues: Vec<String>,
+}
+
+#[derive(Default)]
+struct Ccli {
+    author: Option<String>,
+    title: Option<String>,
+    publisher: Option<String>,
+    year: Option<u64>,
+    number: Option<u64>,
+}
+
+impl Presentation {
+    fn read(bytes: &[u8]) -> Result<Self, ProError> {
+        let mut file = Self::default();
+        each(bytes, |field, value| {
+            match (field, value) {
+                (3, Field::Bytes(name)) => file.name = text(name)?,
+                (10, Field::Bytes(uuid)) => file.selected = Some(id(uuid)?),
+                (11, Field::Bytes(arrangement)) => {
+                    if file.arrangements.len() >= ARRANGEMENTS_MAX {
+                        return Err(ProError::TooMany);
+                    }
+                    file.arrangements.push(arrangement_of(arrangement)?);
+                }
+                (12, Field::Bytes(group)) => {
+                    if file.groups.len() >= GROUPS_MAX {
+                        return Err(ProError::TooMany);
+                    }
+                    file.groups.push(group_of(group)?);
+                }
+                (13, Field::Bytes(cue)) => {
+                    if file.cues.len() >= CUES_MAX {
+                        return Err(ProError::TooMany);
+                    }
+                    let cue = cue_of(cue)?;
+                    if file.cues.iter().any(|(id, _)| id == &cue.0) {
+                        return Err(ProError::Malformed);
+                    }
+                    file.cues.push(cue);
+                }
+                (14, Field::Bytes(ccli)) => file.ccli = ccli_of(ccli)?,
+                (3 | 10..=14, _) => return Err(ProError::Malformed),
+                _ => {}
+            }
+            Ok(())
+        })?;
+        Ok(file)
+    }
+}
+
+fn arrangement_of(bytes: &[u8]) -> Result<(String, Vec<String>), ProError> {
+    let (mut uuid, mut groups) = (String::new(), Vec::new());
+    each(bytes, |field, value| {
+        match (field, value) {
+            (1, Field::Bytes(value)) => uuid = id(value)?,
+            (3, Field::Bytes(value)) => {
+                if groups.len() >= ARRANGEMENT_MAX {
+                    return Err(ProError::TooMany);
+                }
+                groups.push(id(value)?);
+            }
+            (1 | 3, _) => return Err(ProError::Malformed),
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok((uuid, groups))
+}
+
+fn group_of(bytes: &[u8]) -> Result<Group, ProError> {
+    let mut group = Group::default();
+    each(bytes, |field, value| {
+        match (field, value) {
+            (1, Field::Bytes(inner)) => each(inner, |field, value| {
+                match (field, value) {
+                    (1, Field::Bytes(value)) => group.id = id(value)?,
+                    (2, Field::Bytes(value)) => group.name = text(value)?,
+                    (1 | 2, _) => return Err(ProError::Malformed),
+                    _ => {}
+                }
+                Ok(())
+            })?,
+            (2, Field::Bytes(value)) => {
+                if group.cues.len() >= CUES_MAX {
+                    return Err(ProError::TooMany);
+                }
+                group.cues.push(id(value)?);
+            }
+            (1 | 2, _) => return Err(ProError::Malformed),
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(group)
+}
+
+/// A cue's id and the words on its slide, each text box on a line of its own.
+fn cue_of(bytes: &[u8]) -> Result<(String, String), ProError> {
+    let mut uuid = String::new();
+    let mut boxes = Vec::new();
+    each(bytes, |field, value| {
+        match (field, value) {
+            (1, Field::Bytes(value)) => uuid = id(value)?,
+            (10, Field::Bytes(action)) => {
+                // Action.slide, SlideType.presentation, PresentationSlide.base_slide,
+                // Slide.elements, Slide.Element.element, Graphics.Element.text, Text.rtf_data.
+                for rtf in path(action, &[23, 2, 1, 1, 1, 13, 5])? {
+                    if boxes.len() >= BOXES_MAX {
+                        return Err(ProError::TooMany);
+                    }
+                    let words = plain(rtf)?;
+                    if !words.is_empty() {
+                        boxes.push(words);
+                    }
+                }
+            }
+            (1 | 10, _) => return Err(ProError::Malformed),
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok((uuid, boxes.join("\n")))
+}
+
+fn ccli_of(bytes: &[u8]) -> Result<Ccli, ProError> {
+    let mut ccli = Ccli::default();
+    each(bytes, |field, value| {
+        match (field, value) {
+            (1, Field::Bytes(value)) => ccli.author = Some(text(value)?),
+            (3, Field::Bytes(value)) => ccli.title = Some(text(value)?),
+            (4, Field::Bytes(value)) => ccli.publisher = Some(text(value)?),
+            (5, Field::Varint(value)) => ccli.year = Some(value),
+            (6, Field::Varint(value)) => ccli.number = Some(value),
+            (1 | 3..=6, _) => return Err(ProError::Malformed),
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(ccli)
+}
+
+/// Every length-delimited value reached by following `fields` down from `bytes`.
+fn path<'a>(bytes: &'a [u8], fields: &[u32]) -> Result<Vec<&'a [u8]>, ProError> {
+    let Some((&first, rest)) = fields.split_first() else {
+        return Ok(vec![bytes]);
+    };
+    let mut found = Vec::new();
+    each(bytes, |field, value| {
+        if field == first {
+            let Field::Bytes(inner) = value else {
+                return Err(ProError::Malformed);
+            };
+            found.extend(path(inner, rest)?);
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+fn text(bytes: &[u8]) -> Result<String, ProError> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| ProError::Malformed)
+}
+
+/// A `rv.data.UUID`, whose one field is the id as text.
+fn id(bytes: &[u8]) -> Result<String, ProError> {
+    let mut uuid = String::new();
+    each(bytes, |field, value| {
+        match (field, value) {
+            (1, Field::Bytes(value)) if value.len() <= ID_MAX_BYTES => uuid = text(value)?,
+            (1, _) => return Err(ProError::Malformed),
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(uuid)
+}
+
+enum Field<'a> {
+    Varint(u64),
+    Bytes(&'a [u8]),
+    Fixed,
+}
+
+/// Calls `visit` with each field of a protobuf message, refusing a length past the end, a
+/// varint longer than ten bytes, field 0 and the deprecated group wire types.
+fn each<'a>(
+    mut bytes: &'a [u8],
+    mut visit: impl FnMut(u32, Field<'a>) -> Result<(), ProError>,
+) -> Result<(), ProError> {
+    while !bytes.is_empty() {
+        let key = varint(&mut bytes)?;
+        let field = u32::try_from(key >> 3).map_err(|_| ProError::Malformed)?;
+        if field == 0 {
+            return Err(ProError::Malformed);
+        }
+        let value = match key & 7 {
+            0 => Field::Varint(varint(&mut bytes)?),
+            1 => {
+                bytes = bytes.get(8..).ok_or(ProError::Malformed)?;
+                Field::Fixed
+            }
+            2 => {
+                let len = usize::try_from(varint(&mut bytes)?).map_err(|_| ProError::Malformed)?;
+                let inner = bytes.get(..len).ok_or(ProError::Malformed)?;
+                bytes = bytes.get(len..).ok_or(ProError::Malformed)?;
+                Field::Bytes(inner)
+            }
+            5 => {
+                bytes = bytes.get(4..).ok_or(ProError::Malformed)?;
+                Field::Fixed
+            }
+            _ => return Err(ProError::Malformed),
+        };
+        visit(field, value)?;
+    }
+    Ok(())
+}
+
+fn varint(bytes: &mut &[u8]) -> Result<u64, ProError> {
+    let mut value = 0_u64;
+    for (place, &byte) in bytes.iter().enumerate().take(10) {
+        value |= u64::from(byte & 0x7F) << (7 * place);
+        if byte & 0x80 == 0 {
+            *bytes = bytes.get(place + 1..).unwrap_or_default();
+            return Ok(value);
+        }
+    }
+    Err(ProError::Malformed)
+}
+
+/// RTF destinations that hold no words shown on the slide.
+const HIDDEN: [&str; 8] = [
+    "fonttbl",
+    "colortbl",
+    "stylesheet",
+    "info",
+    "pict",
+    "listtable",
+    "generator",
+    "fldinst",
+];
+
+#[derive(Clone, Copy)]
+struct Scope {
+    hidden: bool,
+    /// How many characters stand in for each `\u` character, for readers without Unicode.
+    fallback: usize,
+}
+
+enum Control {
+    Shown(char),
+    Word(String, Option<i64>),
+    Hide,
+    Ignored,
+}
+
+/// The words in a slide's RTF, a line for each paragraph, leaving out font tables, pictures and
+/// every other destination that isn't shown.
+fn plain(rtf: &[u8]) -> Result<String, ProError> {
+    let mut stack = vec![Scope {
+        hidden: false,
+        fallback: 1,
+    }];
+    let mut out = String::new();
+    let mut high: Option<u16> = None;
+    let mut skip = 0_usize;
+    let mut bytes = rtf.iter().copied().peekable();
+    while let Some(byte) = bytes.next() {
+        let depth = stack.len();
+        let Some(scope) = stack.last_mut() else {
+            break;
+        };
+        let shown = match byte {
+            b'{' => {
+                if depth >= RTF_DEPTH_MAX {
+                    return Err(ProError::Nested);
+                }
+                let inner = *scope;
+                stack.push(inner);
+                skip = 0;
+                continue;
+            }
+            b'}' => {
+                stack.pop();
+                skip = 0;
+                continue;
+            }
+            b'\r' | b'\n' => continue,
+            b'\\' => match control(&mut bytes)? {
+                Control::Shown(c) => c,
+                Control::Hide => {
+                    scope.hidden = true;
+                    continue;
+                }
+                Control::Ignored => continue,
+                Control::Word(word, number) => match word.as_str() {
+                    "par" | "line" => '\n',
+                    "tab" => ' ',
+                    "uc" => {
+                        scope.fallback = number
+                            .and_then(|n| usize::try_from(n).ok())
+                            .unwrap_or(1)
+                            .min(8);
+                        continue;
+                    }
+                    "u" => {
+                        skip = scope.fallback;
+                        let unit = number
+                            .and_then(|n| u16::try_from(n.rem_euclid(0x1_0000)).ok())
+                            .unwrap_or(0xFFFD);
+                        let c = match (high.take(), unit) {
+                            (_, 0xD800..=0xDBFF) => {
+                                high = Some(unit);
+                                None
+                            }
+                            (Some(first), 0xDC00..=0xDFFF) => char::decode_utf16([first, unit])
+                                .next()
+                                .and_then(Result::ok),
+                            (_, unit) => char::from_u32(u32::from(unit)),
+                        };
+                        if let Some(c) = c
+                            && !scope.hidden
+                        {
+                            push(&mut out, c);
+                        }
+                        continue;
+                    }
+                    word if HIDDEN.contains(&word) => {
+                        scope.hidden = true;
+                        continue;
+                    }
+                    _ => continue,
+                },
+            },
+            byte => windows_1252(byte),
+        };
+        if skip > 0 {
+            skip -= 1;
+        } else if !scope.hidden {
+            push(&mut out, shown);
+        }
+    }
+    Ok(out
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_matches('\n')
+        .to_owned())
+}
+
+/// Reads what follows a backslash: a symbol, or a control word and its number.
+fn control(bytes: &mut Peekable<impl Iterator<Item = u8>>) -> Result<Control, ProError> {
+    let Some(next) = bytes.next() else {
+        return Ok(Control::Ignored);
+    };
+    if !next.is_ascii_alphabetic() {
+        return Ok(match next {
+            b'\\' | b'{' | b'}' => Control::Shown(char::from(next)),
+            b'\'' => {
+                let hex = [bytes.next(), bytes.next()];
+                let [Some(high), Some(low)] = hex else {
+                    return Err(ProError::Malformed);
+                };
+                let byte = std::str::from_utf8(&[high, low])
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                    .ok_or(ProError::Malformed)?;
+                Control::Shown(windows_1252(byte))
+            }
+            b'*' => Control::Hide,
+            b'~' => Control::Shown(' '),
+            b'_' => Control::Shown('-'),
+            b'\r' | b'\n' => Control::Shown('\n'),
+            _ => Control::Ignored,
+        });
+    }
+    let mut word = String::from(char::from(next));
+    while let Some(letter) = bytes.next_if(u8::is_ascii_alphabetic) {
+        if word.len() >= RTF_WORD_MAX {
+            return Err(ProError::Malformed);
+        }
+        word.push(char::from(letter));
+    }
+    let negative = bytes.next_if_eq(&b'-').is_some();
+    let mut digits = 0;
+    let mut number = 0_i64;
+    while let Some(digit) = bytes.next_if(u8::is_ascii_digit) {
+        digits += 1;
+        if digits > 10 {
+            return Err(ProError::Malformed);
+        }
+        number = number * 10 + i64::from(digit - b'0');
+    }
+    bytes.next_if_eq(&b' ');
+    let number = (digits > 0).then_some(if negative { -number } else { number });
+    Ok(Control::Word(word, number))
+}
+
+/// Adds a character shown on a slide, turning `ProPresenter`'s line separators into line breaks
+/// and dropping the controls that RTF can encode but no slide shows.
+fn push(out: &mut String, c: char) {
+    match c {
+        '\n' | '\u{2028}' | '\u{2029}' | '\u{0B}' => out.push('\n'),
+        '\u{A0}' => out.push(' '),
+        c if c.is_control() => {}
+        c => out.push(c),
+    }
+}
+
+pub(crate) fn add_paths(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    paths.insert(
+        routes::PROPRESENTER_IMPORT.into(),
+        json!({ "post": {
+            "operationId": "song_import_pro",
+            "summary": "Add a song from a ProPresenter 7 .pro file, its words and arrangement only; one with the id of a song already there is refused",
+            "x-scope": "library:write",
+            "x-cli": "song import-pro",
+            "parameters": [{
+                "name": "id", "in": "query", "required": false,
+                "schema": generator.subschema_for::<SongId>().to_value(),
+                "description": "The id to keep it under; made from its title when left out",
+            }],
+            "requestBody": { "required": true, "content": { "application/octet-stream": {
+                "schema": { "type": "string", "format": "binary", "maxLength": PRO_FILE_MAX_BYTES },
+            } } },
+            "responses": {
+                "200": { "description": "The song as stored", "content": { "application/json": {
+                    "schema": generator.subschema_for::<Song>().to_value(),
+                } } },
+                "default": problems,
+            },
+        } }),
+    );
+}

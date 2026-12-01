@@ -13,6 +13,7 @@ use crate::library::{
     SlideList, SongId, SongList,
 };
 use crate::playlists::{PlaylistAdd, PlaylistMove};
+use crate::propresenter::ProImport;
 use crate::songs::Song;
 use crate::songselect::SongImport;
 use crate::{
@@ -213,6 +214,24 @@ impl Client {
 
     pub fn song_import(&self, import: &SongImport) -> Result<Song, ClientError> {
         self.post_json(routes::SONGSELECT_IMPORT, import)
+    }
+
+    pub fn song_import_pro(&self, about: &ProImport, file: &[u8]) -> Result<Song, ClientError> {
+        let mut request = self.authorized(self.agent.post(format!(
+            "{}{}",
+            self.base,
+            routes::PROPRESENTER_IMPORT
+        )));
+        if let Some(id) = &about.id {
+            request = request.query("id", id.to_string());
+        }
+        Ok(accept(
+            request
+                .content_type("application/octet-stream")
+                .send(file)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn song_update(&self, song: &Song) -> Result<Song, ClientError> {

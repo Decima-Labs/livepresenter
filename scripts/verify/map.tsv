@@ -58,3 +58,6 @@
 ^crates/(engine|api|cli)/	usage.sh
 ^Cargo\.(toml|lock)$	usage.sh
 ^scripts/verify/usage\.sh$	usage.sh
+^crates/(engine|api|cli)/	propresenter.sh
+^Cargo\.(toml|lock)$	propresenter.sh
+^scripts/verify/propresenter\.sh$	propresenter.sh
