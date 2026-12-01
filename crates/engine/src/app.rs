@@ -6,6 +6,7 @@ use std::time::Instant;
 use anyhow::Result;
 use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
+use livepresenter_api::stage::StageView;
 use livepresenter_api::timers::Timer;
 use livepresenter_api::{Live, Playback, State, Theme};
 use tokio::sync::oneshot;
@@ -37,7 +38,8 @@ pub enum UserEvent {
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64),
     VideoEnded(u64),
-    Frame(oneshot::Sender<Result<Vec<u8>, String>>),
+    /// Captures the audience screen, or the stage screen showing the view given.
+    Frame(Option<StageView>, oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
     Fail(anyhow::Error),
 }
@@ -281,9 +283,12 @@ impl ApplicationHandler<UserEvent> for App {
                     video.playing = false;
                 }
             }
-            UserEvent::Frame(reply) => {
+            UserEvent::Frame(stage, reply) => {
                 let frame = match &mut self.screen {
-                    Some(screen) => screen.renderer.capture_png().map_err(|e| format!("{e:#}")),
+                    Some(screen) => screen
+                        .renderer
+                        .capture_png(stage.as_ref())
+                        .map_err(|e| format!("{e:#}")),
                     None => Err("the audience screen isn't open".to_owned()),
                 };
                 let _ = reply.send(frame);

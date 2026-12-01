@@ -1695,6 +1695,53 @@
         ],
         "type": "object"
       },
+      "StageView": {
+        "additionalProperties": false,
+        "description": "What the stage screen shows now.",
+        "properties": {
+          "clock": {
+            "description": "The time of day on the engine's clock, such as 9:05 AM.",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The words live on the audience screens; absent when nothing with words is live."
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The words of the live cue's next slide; absent at its last slide or when it has none."
+          },
+          "timer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimerReading"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timer asked for, or else the first started one; absent when it isn't started."
+          }
+        },
+        "required": [
+          "clock"
+        ],
+        "type": "object"
+      },
       "State": {
         "additionalProperties": false,
         "properties": {
@@ -4417,6 +4464,89 @@
         },
         "summary": "Capture the audience screen as it looks now",
         "x-cli": "frame",
+        "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/stage": {
+      "get": {
+        "operationId": "stage",
+        "parameters": [
+          {
+            "description": "The timer to show; the first started one when left out",
+            "in": "query",
+            "name": "timer",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TimerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageView"
+                }
+              }
+            },
+            "description": "The stage screen"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read what the stage screen shows: the live slide, the next one, a timer and the clock",
+        "x-cli": "stage show",
+        "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/stage/frame.png": {
+      "get": {
+        "operationId": "stage_frame",
+        "parameters": [
+          {
+            "description": "The timer to show; the first started one when left out",
+            "in": "query",
+            "name": "timer",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TimerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The stage screen"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Capture the stage screen as it looks now",
+        "x-cli": "stage frame",
         "x-scope": "live:view"
       }
     }

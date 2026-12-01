@@ -43,6 +43,7 @@ mod bible_routes;
 mod message_routes;
 mod playlist_routes;
 mod song_routes;
+mod stage_routes;
 mod timer_routes;
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
@@ -267,6 +268,7 @@ fn router(shared: Shared) -> Router {
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
+    router = stage_routes::routes(router);
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -1222,7 +1224,7 @@ async fn token_revoke(
 }
 
 async fn audience_frame(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
-    match ask(&shared.proxy, None, UserEvent::Frame).await {
+    match ask(&shared.proxy, None, |reply| UserEvent::Frame(None, reply)).await {
         Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
         Ok(Err(message)) => {
             tracing::error!(error = message, "frame capture failed");

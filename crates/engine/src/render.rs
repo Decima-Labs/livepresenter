@@ -6,7 +6,9 @@ use glyphon::{
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
 use livepresenter_api::Live;
+use livepresenter_api::SlideText;
 use livepresenter_api::library::Slide;
+use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, LINE_SPACING, Position, Rgb, Theme,
 };
@@ -22,6 +24,17 @@ const MESSAGE_PAD: f32 = 28.0;
 /// A long message shrinks to this size before it loses lines, so the live words stay readable
 /// above a band that never takes more than a quarter of the screen.
 const MESSAGE_MIN_SIZE: f32 = 28.0;
+const STAGE_MARGIN: f32 = 60.0;
+const STAGE_CORNER: f32 = 72.0;
+const STAGE_WORDS: f32 = 80.0;
+const STAGE_NEXT: f32 = 48.0;
+const STAGE_WORDS_TOP: f32 = 180.0;
+const STAGE_NEXT_TOP: f32 = 760.0;
+const STAGE_GAP: f32 = 20.0;
+const STAGE_LIGHT: [u8; 3] = [255, 255, 255];
+const STAGE_TIMER: [u8; 3] = [255, 196, 64];
+const STAGE_OVER: [u8; 3] = [255, 80, 64];
+const STAGE_DIM: [u8; 3] = [140, 146, 160];
 pub(crate) const SANS: &str = "Mona Sans";
 const SERIF: &str = "Source Serif 4";
 const MONOSPACE: &str = "DM Mono";
@@ -318,7 +331,8 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn capture_png(&mut self) -> Result<Vec<u8>> {
+    /// Captures the audience screen, or the stage screen showing `stage`.
+    pub fn capture_png(&mut self, stage: Option<&StageView>) -> Result<Vec<u8>> {
         let format = self.format;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("audience capture"),
@@ -335,7 +349,10 @@ impl Renderer {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.draw(&view, CANVAS_WIDTH, CANVAS_HEIGHT)?;
+        match stage {
+            Some(stage) => self.draw_stage(&view, stage)?,
+            None => self.draw(&view, CANVAS_WIDTH, CANVAS_HEIGHT)?,
+        }
 
         let row_bytes = CANVAS_WIDTH * 4;
         let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -511,6 +528,144 @@ impl Renderer {
             )
             .context("preparing the message")
     }
+}
+
+impl Renderer {
+    /// Draws the stage screen: the clock and a timer along the top, the live words large under
+    /// them, and the next slide's words dimmed along the foot.
+    fn draw_stage(&mut self, target: &wgpu::TextureView, stage: &StageView) -> Result<()> {
+        let width = canvas_width() - 2.0 * STAGE_MARGIN;
+        let fs = &mut self.font_system;
+        let laid: Vec<(Buffer, f32, f32, [u8; 3])> = stage_parts(stage)
+            .into_iter()
+            .zip([
+                STAGE_WORDS_TOP,
+                STAGE_WORDS_TOP,
+                STAGE_NEXT_TOP - STAGE_GAP,
+                canvas_height() - STAGE_MARGIN,
+            ])
+            .map(|((text, size, font, align, top, color), bottom)| {
+                let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_SPACING));
+                buffer.set_size(Some(width), Some(bottom - top));
+                buffer.set_text(
+                    text,
+                    &Attrs::new().family(Family::Name(font)),
+                    Shaping::Advanced,
+                    Some(align),
+                );
+                buffer.shape_until_scroll(fs, false);
+                (buffer, top, bottom, color)
+            })
+            .collect();
+        self.viewport.update(
+            &self.queue,
+            Resolution {
+                width: CANVAS_WIDTH,
+                height: CANVAS_HEIGHT,
+            },
+        );
+        self.glyphs
+            .prepare(
+                &self.device,
+                &self.queue,
+                &mut self.font_system,
+                &mut self.atlas,
+                &self.viewport,
+                laid.iter()
+                    .map(|(buffer, top, bottom, [red, green, blue])| TextArea {
+                        buffer,
+                        left: STAGE_MARGIN,
+                        top: *top,
+                        scale: 1.0,
+                        bounds: TextBounds {
+                            left: 0,
+                            top: pixel(*top),
+                            right: i32::try_from(CANVAS_WIDTH).unwrap_or(i32::MAX),
+                            bottom: pixel(*bottom),
+                        },
+                        default_color: Color::rgb(*red, *green, *blue),
+                        custom_glyphs: &[],
+                    }),
+                &mut self.swash_cache,
+            )
+            .context("preparing the stage text")?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("stage"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_color(BLANK, self.format)),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            self.glyphs
+                .render(&self.atlas, &self.viewport, &mut pass)
+                .context("drawing the stage text")?;
+        }
+        self.queue.submit([encoder.finish()]);
+        self.atlas.trim();
+        Ok(())
+    }
+}
+
+/// The stage screen's four pieces of text: words, size, font, alignment, top and colour.
+type StagePart<'a> = (
+    &'a str,
+    f32,
+    &'static str,
+    glyphon::cosmic_text::Align,
+    f32,
+    [u8; 3],
+);
+
+fn stage_parts(stage: &StageView) -> [StagePart<'_>; 4] {
+    let timer = stage.timer.as_ref();
+    [
+        (
+            stage.clock.as_str(),
+            STAGE_CORNER,
+            MONOSPACE,
+            glyphon::cosmic_text::Align::Left,
+            STAGE_MARGIN,
+            STAGE_LIGHT,
+        ),
+        (
+            timer.map_or("", |timer| timer.text.as_str()),
+            STAGE_CORNER,
+            MONOSPACE,
+            glyphon::cosmic_text::Align::Right,
+            STAGE_MARGIN,
+            if timer.is_some_and(|timer| timer.seconds < 0) {
+                STAGE_OVER
+            } else {
+                STAGE_TIMER
+            },
+        ),
+        (
+            stage.current.as_ref().map_or("", SlideText::as_str),
+            STAGE_WORDS,
+            SANS,
+            glyphon::cosmic_text::Align::Left,
+            STAGE_WORDS_TOP,
+            STAGE_LIGHT,
+        ),
+        (
+            stage.next.as_ref().map_or("", SlideText::as_str),
+            STAGE_NEXT,
+            SANS,
+            glyphon::cosmic_text::Align::Left,
+            STAGE_NEXT_TOP,
+            STAGE_DIM,
+        ),
+    ]
 }
 
 fn message_room() -> f32 {

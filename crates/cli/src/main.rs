@@ -4,6 +4,7 @@ mod bibles;
 mod messages;
 mod playlists;
 mod songs;
+mod stage;
 mod timers;
 mod usage;
 
@@ -71,6 +72,9 @@ enum Action {
     /// Timers for the stage: countdowns, count-ups and countdowns to a time of day
     #[command(subcommand)]
     Timer(timers::TimerAction),
+    /// The stage screen: the live words, the next slide's, a timer and the clock
+    #[command(subcommand)]
+    Stage(stage::StageAction),
     /// The CCLI usage log: each song shown live, once for each day it was shown
     #[command(subcommand)]
     Usage(usage::UsageAction),
@@ -480,6 +484,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,
         Action::Timer(action) => timers::run(action, client)?,
+        Action::Stage(action) => stage::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
@@ -522,11 +527,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
             )?;
             serde_json::to_string(&client.send(&command)?)?
         }
-        Action::Frame { out } => {
-            let png = client.audience_frame()?;
-            std::fs::write(&out, &png).with_context(|| format!("writing {}", out.display()))?;
-            serde_json::to_string(&serde_json::json!({ "path": out, "bytes": png.len() }))?
-        }
+        Action::Frame { out } => saved(&out, &client.audience_frame()?)?,
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
         Action::Mcp(McpAction::Serve | McpAction::Install { .. }) => {
             anyhow::bail!("main runs the MCP server and its install itself")
@@ -535,6 +536,14 @@ fn run(action: Action, client: &Client) -> Result<String> {
 }
 
 const MAX_COMMAND_BYTES: u64 = 1 << 20;
+
+/// Writes a captured frame to `out` and says where it went and how big it is.
+fn saved(out: &Path, png: &[u8]) -> Result<String> {
+    std::fs::write(out, png).with_context(|| format!("writing {}", out.display()))?;
+    Ok(serde_json::to_string(
+        &serde_json::json!({ "path": out, "bytes": png.len() }),
+    )?)
+}
 
 fn read_stdin() -> Result<String> {
     let mut json = String::new();

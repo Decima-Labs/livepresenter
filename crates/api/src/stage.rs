@@ -1,0 +1,84 @@
+//! The stage screen: what the people on stage see, with the slide that is live, the one after
+//! it, a timer and the clock.
+
+use schemars::{JsonSchema, SchemaGenerator};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::SlideText;
+use crate::library::TimerId;
+use crate::routes;
+use crate::timers::TimerReading;
+
+/// What the stage screen shows now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StageView {
+    /// The words live on the audience screens; absent when nothing with words is live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<SlideText>,
+    /// The words of the live cue's next slide; absent at its last slide or when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<SlideText>,
+    /// The timer asked for, or else the first started one; absent when it isn't started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<TimerReading>,
+    /// The time of day on the engine's clock, such as 9:05 AM.
+    pub clock: String,
+}
+
+/// Which timer the stage screen shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StageQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<TimerId>,
+}
+
+pub(crate) fn add_paths(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    let timer = json!([{
+        "name": "timer",
+        "in": "query",
+        "required": false,
+        "description": "The timer to show; the first started one when left out",
+        "schema": generator.subschema_for::<TimerId>().to_value(),
+    }]);
+    let read = |id: &str, summary: &str, leaf: &str, kind: &str, schema: Value| {
+        json!({ "get": {
+            "operationId": id,
+            "summary": summary,
+            "x-scope": "live:view",
+            "x-cli": format!("stage {leaf}"),
+            "parameters": timer,
+            "responses": {
+                "200": { "description": "The stage screen", "content": { kind: { "schema": schema } } },
+                "default": problems,
+            },
+        }})
+    };
+    let view = generator.subschema_for::<StageView>().to_value();
+    paths.insert(
+        routes::STAGE.into(),
+        read(
+            "stage",
+            "Read what the stage screen shows: the live slide, the next one, a timer and the clock",
+            "show",
+            "application/json",
+            view,
+        ),
+    );
+    paths.insert(
+        routes::STAGE_FRAME.into(),
+        read(
+            "stage_frame",
+            "Capture the stage screen as it looks now",
+            "frame",
+            "image/png",
+            json!({ "type": "string", "contentMediaType": "image/png" }),
+        ),
+    );
+}
