@@ -37,3 +37,6 @@
 ^crates/(engine|api|cli)/	playlists.sh
 ^Cargo\.(toml|lock)$	playlists.sh
 ^scripts/verify/playlists\.sh$	playlists.sh
+^crates/(engine|api|cli)/	bibles.sh
+^Cargo\.(toml|lock)$	bibles.sh
+^scripts/verify/(bibles\.sh|make_bible\.py|png_stats\.py)$	bibles.sh

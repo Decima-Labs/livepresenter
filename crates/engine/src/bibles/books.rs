@@ -1,0 +1,103 @@
+//! The 66 books in canon order, with the names references show them by.
+
+use livepresenter_api::library::Book;
+
+pub struct BookInfo {
+    pub book: Book,
+    /// How a reference shows it, such as "1 Corinthians".
+    pub name: &'static str,
+}
+
+macro_rules! canon {
+    ($($book:ident $name:literal;)*) => {
+        pub const CANON: &[BookInfo] = &[$(BookInfo {
+            book: Book::$book,
+            name: $name,
+        }),*];
+    };
+}
+
+canon! {
+    Gen "Genesis";
+    Exod "Exodus";
+    Lev "Leviticus";
+    Num "Numbers";
+    Deut "Deuteronomy";
+    Josh "Joshua";
+    Judg "Judges";
+    Ruth "Ruth";
+    Sam1 "1 Samuel";
+    Sam2 "2 Samuel";
+    Kgs1 "1 Kings";
+    Kgs2 "2 Kings";
+    Chr1 "1 Chronicles";
+    Chr2 "2 Chronicles";
+    Ezra "Ezra";
+    Neh "Nehemiah";
+    Esth "Esther";
+    Job "Job";
+    Ps "Psalm";
+    Prov "Proverbs";
+    Eccl "Ecclesiastes";
+    Song "Song of Songs";
+    Isa "Isaiah";
+    Jer "Jeremiah";
+    Lam "Lamentations";
+    Ezek "Ezekiel";
+    Dan "Daniel";
+    Hos "Hosea";
+    Joel "Joel";
+    Amos "Amos";
+    Obad "Obadiah";
+    Jonah "Jonah";
+    Mic "Micah";
+    Nah "Nahum";
+    Hab "Habakkuk";
+    Zeph "Zephaniah";
+    Hag "Haggai";
+    Zech "Zechariah";
+    Mal "Malachi";
+    Matt "Matthew";
+    Mark "Mark";
+    Luke "Luke";
+    John "John";
+    Acts "Acts";
+    Rom "Romans";
+    Cor1 "1 Corinthians";
+    Cor2 "2 Corinthians";
+    Gal "Galatians";
+    Eph "Ephesians";
+    Phil "Philippians";
+    Col "Colossians";
+    Thess1 "1 Thessalonians";
+    Thess2 "2 Thessalonians";
+    Tim1 "1 Timothy";
+    Tim2 "2 Timothy";
+    Titus "Titus";
+    Phlm "Philemon";
+    Heb "Hebrews";
+    Jas "James";
+    Pet1 "1 Peter";
+    Pet2 "2 Peter";
+    John1 "1 John";
+    John2 "2 John";
+    John3 "3 John";
+    Jude "Jude";
+    Rev "Revelation";
+}
+
+/// The book's place in the canon, counting from 0.
+pub fn index(book: Book) -> usize {
+    CANON
+        .iter()
+        .position(|info| info.book == book)
+        .unwrap_or_default()
+}
+
+/// How a reference shows the book, such as "1 Corinthians".
+pub fn name(book: Book) -> &'static str {
+    CANON
+        .iter()
+        .find(|info| info.book == book)
+        .map_or("", |info| info.name)
+}

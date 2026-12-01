@@ -133,7 +133,7 @@ fn stage_private(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     Ok(staging)
 }
 
-fn create_private_dir(dir: &Path) -> Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
