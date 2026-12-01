@@ -13,7 +13,7 @@
 
 #include <stdint.h>
 
-#define LP_DL_ABI_VERSION 3u
+#define LP_DL_ABI_VERSION 4u
 
 #define LP_DL_NAME_BYTES 128
 
@@ -109,5 +109,31 @@ int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t
 
 /* Stops output on an endpoint; stopping one that isn't running is LP_DL_OK. */
 int32_t lp_dl_output_stop(uint64_t persistent_id);
+
+/* Values of lp_dl_profile.profile_id, each one BMDProfileID: how many sub-devices a card splits
+ * into and whether each is full or half duplex. */
+#define LP_DL_PROFILE_ONE_FULL 0x31646664u  /* bmdProfileOneSubDeviceFullDuplex, '1dfd' */
+#define LP_DL_PROFILE_ONE_HALF 0x31646864u  /* bmdProfileOneSubDeviceHalfDuplex, '1dhd' */
+#define LP_DL_PROFILE_TWO_FULL 0x32646664u  /* bmdProfileTwoSubDevicesFullDuplex, '2dfd' */
+#define LP_DL_PROFILE_TWO_HALF 0x32646864u  /* bmdProfileTwoSubDevicesHalfDuplex, '2dhd' */
+#define LP_DL_PROFILE_FOUR_HALF 0x34646864u /* bmdProfileFourSubDevicesHalfDuplex, '4dhd' */
+
+/* One way a card can split into sub-devices, from IDeckLinkProfileManager. */
+typedef struct lp_dl_profile {
+    uint32_t profile_id; /* LP_DL_PROFILE_* */
+    uint32_t active;     /* 1 for the card's active profile, else 0 */
+} lp_dl_profile;
+
+/* Enumerates the profiles of the card whose device group is `group_id` and returns how many, 0
+ * when the card has no profiles to choose between, or a negative LP_DL_ERR_*. */
+int32_t lp_dl_profile_count(uint64_t group_id);
+
+/* Fills *out with profile `index` from the last lp_dl_profile_count. */
+int32_t lp_dl_profile_get(uint32_t index, lp_dl_profile *out);
+
+/* Makes `profile_id` the active profile of card `group_id` and returns once the card has changed.
+ * Sub-devices the new profile keeps keep their persistent ids. LP_DL_ERR_UNSUPPORTED when the
+ * card doesn't list that profile. */
+int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id);
 
 #endif

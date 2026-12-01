@@ -234,6 +234,13 @@ impl Client {
         self.post_json(routes::DECKLINK_OVERLAY, choice)
     }
 
+    pub fn decklink_profile(
+        &self,
+        choice: &crate::DeckLinkProfileChoice,
+    ) -> Result<crate::DeckLinkReport, ClientError> {
+        self.post_json(routes::DECKLINK_PROFILE, choice)
+    }
+
     pub fn decklink_overlay_off(&self) -> Result<crate::DeckLinkStatus, ClientError> {
         self.delete_json(routes::DECKLINK_OVERLAY)
     }
