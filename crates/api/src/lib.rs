@@ -123,10 +123,32 @@ impl TryFrom<String> for SlideText {
     }
 }
 
-fn hides_or_reorders(c: char) -> bool {
+/// The format and filler characters that draw nothing yet hide, smuggle or reorder words.
+/// Joiners U+200C and U+200D and the variation selectors stay, because emoji and many
+/// scripts need them.
+#[must_use]
+pub fn hides_or_reorders(c: char) -> bool {
     matches!(
         c,
-        '\u{200B}' | '\u{2028}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180E}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E007F}'
     )
 }
 
@@ -145,7 +167,7 @@ impl JsonSchema for SlideText {
         json_schema!({
             "type": "string",
             "maxLength": SLIDE_TEXT_MAX_CHARS,
-            "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates, line separators and zero-width spaces are refused."
+            "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters and other invisible format characters are refused."
         })
     }
 }

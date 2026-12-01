@@ -550,7 +550,7 @@
         "type": "object"
       },
       "Label": {
-        "description": "A one-line name, with no control characters, bidi overrides or zero-width spaces",
+        "description": "A one-line name, with no control characters, bidi overrides or marks, zero-width spaces or other invisible characters",
         "maxLength": 200,
         "minLength": 1,
         "type": "string"
@@ -1093,7 +1093,7 @@
         "type": "object"
       },
       "SlideText": {
-        "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates, line separators and zero-width spaces are refused.",
+        "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters and other invisible format characters are refused.",
         "maxLength": 2000,
         "type": "string"
       },

@@ -63,13 +63,7 @@ pub fn clean_into(verse: &mut String, words: &str) {
                 verse.push(' ');
             }
             c if c.is_control() => verse.push(' '),
-            '\u{00AD}'
-            | '\u{200B}'
-            | '\u{200E}'
-            | '\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{FEFF}' => {}
+            c if livepresenter_api::hides_or_reorders(c) => {}
             c => verse.push(c),
         }
     }
