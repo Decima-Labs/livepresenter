@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
+use livepresenter_api::layouts::Layout;
 use livepresenter_api::library::{
     Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, Slide, SlideList,
 };
@@ -34,7 +35,7 @@ use crate::layouts::Layouts;
 use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
-use crate::render::Picture;
+use crate::render::{Picture, Placed, Scene};
 use crate::songs::Songs;
 use crate::sync::Sharing;
 use crate::themes::{DeleteError, ImportError, Themes};
@@ -219,6 +220,7 @@ async fn serve(
     tracing::info!(port, "API listening on 127.0.0.1");
 
     let media = Arc::clone(&shared.media);
+    let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -226,6 +228,7 @@ async fn serve(
             media.stop_imports();
         })
         .await;
+    passes.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -287,6 +290,10 @@ fn router(shared: Shared) -> Router {
                 Access::Scope(Scope::OutputsAdmin),
                 post(decklink_overlay).delete(decklink_overlay_off),
             ),
+        )
+        .route(
+            routes::DECKLINK_PROFILE,
+            guarded(Access::Scope(Scope::OutputsAdmin), post(decklink_profile)),
         )
         .route(
             routes::TOKENS,
@@ -813,9 +820,22 @@ async fn decklink_overlay_off(
     decklink_answer(shared.decklink.choose(Role::Overlay, None).await)
 }
 
-fn decklink_answer(answer: Result<livepresenter_api::DeckLinkStatus, Refusal>) -> Response {
+async fn decklink_profile(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    let choice: livepresenter_api::DeckLinkProfileChoice = match object_body(body) {
+        Ok(choice) => choice,
+        Err(response) => return *response,
+    };
+    tracing::info!(by = caller.id, "changing a DeckLink card's profile");
+    decklink_answer(shared.decklink.profile(choice).await)
+}
+
+fn decklink_answer<T: serde::Serialize>(answer: Result<T, Refusal>) -> Response {
     match answer {
-        Ok(status) => Json(status).into_response(),
+        Ok(answer) => Json(answer).into_response(),
         Err(Refusal::Choice(why)) => problem(ProblemCode::DecklinkChoiceRefused, &why),
         Err(Refusal::Failed(why)) => problem(ProblemCode::DecklinkFailed, &why),
         Err(Refusal::Store(why)) => problem(ProblemCode::DecklinkStoreFailed, &why),
@@ -1051,15 +1071,22 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         }
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
         Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
-        Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None)),
+        Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None, None)),
     };
-    let (live, look) = match shown {
+    let (live, look, layout) = match shown {
         Ok(shown) => shown,
         Err(response) => return *response,
     };
     let picture = match picture(&shared, &live).await {
         Ok(picture) => picture,
         Err(response) => return *response,
+    };
+    let placed = match layout {
+        Some(layout) => match place(&shared, layout).await {
+            Ok(placed) => Some(placed),
+            Err(response) => return *response,
+        },
+        None => None,
     };
     let song = match &live {
         Live::Cue {
@@ -1070,7 +1097,12 @@ async fn perform(shared: &Shared, command: Command) -> Response {
     };
     shared.player.stop();
     let ticket = Ticket::default();
-    let event = |reply| UserEvent::Show(live, look, picture, ticket.clone(), reply);
+    let scene = Scene {
+        look,
+        picture,
+        placed,
+    };
+    let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => {
             if let Some(song) = song {
@@ -1082,7 +1114,7 @@ async fn perform(shared: &Shared, command: Command) -> Response {
     }
 }
 
-type Shown = Result<(Live, Option<Theme>), Box<Response>>;
+type Shown = Result<(Live, Option<Theme>, Option<Layout>), Box<Response>>;
 
 /// A stored message over whatever is live, with its blanks filled in.
 async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
@@ -1128,11 +1160,16 @@ async fn message(shared: &Shared, shown: Option<ShownMessage>) -> Response {
 /// Words on the screens, with the theme they're shown in.
 fn show_text(shared: &Shared, show: ShowText) -> Shown {
     let theme = find_theme(shared, &show.theme.unwrap_or_else(ThemeId::plain))?;
+    let layout = show
+        .layout
+        .map(|id| layout_routes::find(shared, &id))
+        .transpose()?;
     let live = Live::Text {
         text: show.text,
         theme: theme.id.clone(),
+        layout: layout.as_ref().map(|layout| layout.id.clone()),
     };
-    Ok((live, Some(theme)))
+    Ok((live, Some(theme), layout))
 }
 
 /// A cue's slide on the screens, with the theme its words are shown in.
@@ -1156,7 +1193,7 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         index: show.slide,
         slide: slide.clone(),
     };
-    Ok((live, look))
+    Ok((live, look, None))
 }
 
 /// What is live, when it's a video.
@@ -1304,6 +1341,17 @@ async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Re
             )))
         }
     }
+}
+
+/// The layout with its stills read and its shapes drawn, off the async workers.
+async fn place(shared: &Shared, layout: Layout) -> Result<Placed, Box<Response>> {
+    let library = Arc::clone(&shared.media);
+    tokio::task::spawn_blocking(move || Placed::new(layout, |media| library.page(media, 0)))
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "placing a layout's pictures stopped");
+            Box::new(problem(ProblemCode::MediaStoreFailed, "see the engine log"))
+        })
 }
 
 fn armed(shared: &Shared) -> bool {

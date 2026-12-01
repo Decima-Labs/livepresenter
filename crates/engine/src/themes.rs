@@ -153,6 +153,46 @@ impl Themes {
         Ok(deleted)
     }
 
+    pub fn imported(&self) -> Vec<Theme> {
+        self.lock().imported.values().cloned().collect()
+    }
+
+    /// As `Shelf::replace_synced`, with the same rules as an import.
+    pub fn replace_synced(
+        &self,
+        id: &str,
+        expected: Option<&str>,
+        new: Option<Theme>,
+    ) -> Result<(), String> {
+        if let Some(theme) = &new {
+            if theme.id.as_str() != id {
+                return Err("it names another theme".into());
+            }
+            if self.is_starter(&theme.id) || starter_named(&self.starter, &theme.name).is_some() {
+                return Err(format!("{id} is, or looks like, a starter theme"));
+            }
+        }
+        let mut store = self.lock();
+        let held = store
+            .imported
+            .values()
+            .find(|theme| theme.id.as_str() == id);
+        if held.map(crate::shelf::digest_of).as_deref() != expected {
+            return Err(format!("{id} changed here meanwhile"));
+        }
+        let mut next = store.clone();
+        next.imported.retain(|known, _| known.as_str() != id);
+        if let Some(theme) = new {
+            if next.imported.len() >= USER_THEMES_MAX {
+                return Err(ImportError::Full.to_string());
+            }
+            next.imported.insert(theme.id.clone(), theme);
+        }
+        self.save(&mut next).map_err(|error| format!("{error:#}"))?;
+        *store = next;
+        Ok(())
+    }
+
     fn is_starter(&self, id: &ThemeId) -> bool {
         self.starter.iter().any(|theme| &theme.id == id)
     }

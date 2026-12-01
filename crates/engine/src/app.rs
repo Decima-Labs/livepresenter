@@ -9,7 +9,7 @@ use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::screens::{Layers, Look, NoteText, SetLook, StageShows};
 use livepresenter_api::stage::StageView;
 use livepresenter_api::timers::Timer;
-use livepresenter_api::{Live, Playback, State, Theme};
+use livepresenter_api::{Live, Playback, State};
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -18,18 +18,14 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
-use crate::render::{Draw, Picture, Renderer};
+use crate::render::{Draw, Picture, Renderer, Scene};
 use crate::timers::{Clocks, Outcome};
 
 #[derive(Debug)]
 pub enum UserEvent {
-    Show(
-        Live,
-        Option<Theme>,
-        Option<Picture>,
-        Ticket,
-        oneshot::Sender<State>,
-    ),
+    Show(Live, Scene, Ticket, oneshot::Sender<State>),
+    /// Draws a slide offscreen as a PNG, leaving the screens as they are.
+    Preview(Live, Scene, oneshot::Sender<Result<Vec<u8>, String>>),
     State(oneshot::Sender<State>),
     /// Plays or holds the live video, or leaves it as it is.
     Playback(Option<bool>, Rewind, oneshot::Sender<State>),
@@ -119,11 +115,13 @@ pub struct App {
     looping: Arc<AtomicBool>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
+    /// Draws previews, made the first time one is asked for, so they never touch the screens.
+    preview: Option<Renderer>,
 }
 
 #[derive(Debug, Default)]
 struct Held {
-    shown: Option<(Option<Theme>, Option<Picture>)>,
+    shown: Option<Scene>,
     frame: Option<Picture>,
 }
 
@@ -150,6 +148,7 @@ impl App {
             failure: None,
             video,
             held: None,
+            preview: None,
             decklink,
             looping,
         }
@@ -173,7 +172,7 @@ impl App {
         Ok(())
     }
 
-    fn apply(&mut self, live: Live, look: Option<Theme>, picture: Option<Picture>) {
+    fn apply(&mut self, live: Live, scene: Scene) {
         let video = matches!(
             live,
             Live::Cue {
@@ -184,16 +183,32 @@ impl App {
         self.state.video = video.then(Playback::default);
         self.state.live = live;
         if let Some(held) = &mut self.held {
-            held.shown = Some((look, picture));
+            held.shown = Some(scene);
             held.frame = None;
             return;
         }
         if let Some(screen) = &mut self.screen {
-            screen
-                .renderer
-                .set_live(&self.state.live, look.as_ref(), picture.as_ref());
+            screen.renderer.set_live(&self.state.live, &scene);
             screen.redraw(&self.decklink, self.state.screens.look);
         }
+    }
+
+    fn preview(&mut self, live: &Live, scene: &Scene) -> Result<Vec<u8>, String> {
+        if self.preview.is_none() {
+            let renderer = pollster::block_on(Renderer::new(None)).map_err(|e| format!("{e:#}"))?;
+            self.preview = Some(renderer);
+        }
+        let Some(renderer) = &mut self.preview else {
+            return Err("the preview renderer isn't there".to_owned());
+        };
+        renderer.set_live(live, scene);
+        renderer
+            .capture_png(Draw::Feed(Layers {
+                slide: true,
+                media: true,
+                message: false,
+            }))
+            .map_err(|e| format!("{e:#}"))
     }
 
     fn change_screens(&mut self, op: ScreenOp) {
@@ -206,10 +221,8 @@ impl App {
                 if let Some(held) = self.held.take()
                     && let Some(screen) = &mut self.screen
                 {
-                    if let Some((look, picture)) = held.shown {
-                        screen
-                            .renderer
-                            .set_live(&self.state.live, look.as_ref(), picture.as_ref());
+                    if let Some(scene) = held.shown {
+                        screen.renderer.set_live(&self.state.live, &scene);
                     }
                     if let Some(frame) = held.frame {
                         screen.renderer.show_picture(&frame);
@@ -361,9 +374,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Show(live, look, picture, ticket, reply) => {
+            UserEvent::Show(live, scene, ticket, reply) => {
                 if ticket.take() {
-                    self.apply(live, look, picture);
+                    self.apply(live, scene);
                     let _ = reply.send(self.snapshot());
                 } else {
                     tracing::warn!("skipped a command its caller had already given up on");
@@ -430,6 +443,9 @@ impl ApplicationHandler<UserEvent> for App {
                 {
                     video.playing = false;
                 }
+            }
+            UserEvent::Preview(live, scene, reply) => {
+                let _ = reply.send(self.preview(&live, &scene));
             }
             UserEvent::Frame(shot, reply) => {
                 let _ = reply.send(self.capture(&shot));
