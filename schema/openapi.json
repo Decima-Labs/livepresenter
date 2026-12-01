@@ -404,8 +404,7 @@
           "renderer_timeout",
           "shutting_down",
           "frame_failed",
-          "token_store_failed",
-          "device_failed"
+          "token_store_failed"
         ],
         "type": "string"
       },

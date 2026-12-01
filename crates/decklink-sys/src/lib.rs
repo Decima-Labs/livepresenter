@@ -153,7 +153,8 @@ impl Shim {
     }
 
     pub fn load(path: &Path) -> Result<Self, LoadError> {
-        check_file(path)?;
+        let real = trusted_path(path)?;
+        let path = real.as_path();
         let library = open(path)?;
         let abi_version: AbiVersionFn = symbol(&library, path, "lp_dl_abi_version")?;
         let found = call_abi_version(abi_version);
@@ -186,7 +187,7 @@ impl Shim {
             Err(_) if total == ERR_NO_DRIVER => return Err(EnumerateError::NoDriver),
             Err(_) => return Err(EnumerateError::Failed(total)),
         };
-        (0..total)
+        let endpoints = (0..total)
             .map(|index| {
                 let mut raw = RawEndpoint::zeroed();
                 let code = call_get(self.get, index, &mut raw);
@@ -195,44 +196,139 @@ impl Shim {
                 }
                 endpoint(&raw).map_err(|why| EnumerateError::Malformed { index, why })
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        consistent(&endpoints)?;
+        Ok(endpoints)
     }
 }
 
-fn check_file(path: &Path) -> Result<(), LoadError> {
+/// Resolves the path and refuses the shim unless only this user, root or an administrator could
+/// have changed the file or any folder above it. The resolved path is what gets loaded, so a
+/// symlink can't be repointed between this check and the load.
+fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
     let refuse = |why| {
         Err(LoadError::Unsafe {
             path: path.to_path_buf(),
             why,
         })
     };
-    let Ok(metadata) = std::fs::metadata(path) else {
+    let real = match std::fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(LoadError::Missing(path.to_path_buf()));
+        }
+        Err(_) => return refuse("its path can't be resolved"),
+    };
+    let Ok(metadata) = std::fs::symlink_metadata(&real) else {
         return Err(LoadError::Missing(path.to_path_buf()));
     };
     if !metadata.is_file() {
         return refuse("it isn't a file");
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o022 != 0 {
-            return refuse("other users can change it");
+    if let Some(why) = writable_by_others(&real, &metadata, false) {
+        return refuse(why);
+    }
+    for folder in real.ancestors().skip(1) {
+        let Ok(metadata) = std::fs::symlink_metadata(folder) else {
+            return refuse("a folder above it can't be read");
+        };
+        if let Some(why) = writable_by_others(folder, &metadata, true) {
+            return refuse(why);
         }
-        let folder = path.parent().filter(|parent| parent != &Path::new(""));
-        let folder_mode = folder
-            .map_or_else(|| std::fs::metadata("."), std::fs::metadata)
-            .map(|meta| meta.permissions().mode());
-        if folder_mode.is_ok_and(|mode| mode & 0o002 != 0 && mode & 0o1000 == 0) {
-            return refuse("its folder lets anyone swap it");
+    }
+    Ok(real)
+}
+
+const ROOT: u32 = 0;
+const ADMIN_GROUP: u32 = 80;
+
+/// Why someone other than this user, root or an administrator could change `path`, if they
+/// could. A sticky folder only lets each owner rename their own entries, so others may write
+/// into it.
+fn writable_by_others(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+    folder: bool,
+) -> Option<&'static str> {
+    use std::os::unix::fs::MetadataExt;
+    let mode = metadata.mode();
+    let sticky = folder && mode & 0o1000 != 0;
+    let owner = metadata.uid();
+    if owner != ROOT && owner != effective_user() {
+        return Some(if folder {
+            "another user owns a folder above it"
+        } else {
+            "another user owns it"
+        });
+    }
+    let group_trusted = metadata.gid() == ROOT || metadata.gid() == ADMIN_GROUP;
+    let open = mode & 0o002 != 0 || (mode & 0o020 != 0 && !group_trusted);
+    if open && !sticky {
+        return Some(if folder {
+            "a folder above it lets other users swap it"
+        } else {
+            "other users can change it"
+        });
+    }
+    let changes = exacl::Perm::WRITE
+        | exacl::Perm::APPEND
+        | exacl::Perm::DELETE
+        | exacl::Perm::DELETE_CHILD
+        | exacl::Perm::WRITESECURITY
+        | exacl::Perm::CHOWN;
+    let Ok(entries) = exacl::getfacl(path, None) else {
+        return Some("its access list can't be read");
+    };
+    if entries
+        .iter()
+        .any(|entry| entry.allow && entry.perms.intersects(changes))
+    {
+        return Some(if folder {
+            "an access list on a folder above it lets others change it"
+        } else {
+            "an access list lets others change it"
+        });
+    }
+    None
+}
+
+/// Refuses a list where two endpoints claim one id or one place on a card, or where a card's
+/// endpoints disagree about its model or size: picking an output by id would be ambiguous.
+fn consistent(endpoints: &[Endpoint]) -> Result<(), EnumerateError> {
+    let mut ids = std::collections::HashSet::new();
+    let mut places = std::collections::HashSet::new();
+    let mut cards: std::collections::HashMap<u64, &Endpoint> = std::collections::HashMap::new();
+    for (index, endpoint) in (0_u32..).zip(endpoints) {
+        let malformed = |why: &str| EnumerateError::Malformed {
+            index,
+            why: why.to_owned(),
+        };
+        if !ids.insert(endpoint.persistent_id) {
+            return Err(malformed("another endpoint has its persistent id"));
+        }
+        if !places.insert((endpoint.group_id, endpoint.sub_device_index)) {
+            return Err(malformed("another endpoint has its place on the card"));
+        }
+        let first = *cards.entry(endpoint.group_id).or_insert(endpoint);
+        if first.model != endpoint.model || first.sub_device_count != endpoint.sub_device_count {
+            return Err(malformed(
+                "its card's other endpoints disagree about the card",
+            ));
         }
     }
     Ok(())
 }
 
 #[allow(unsafe_code)]
+fn effective_user() -> u32 {
+    // SAFETY: geteuid takes nothing, can't fail and touches no memory.
+    unsafe { libc::geteuid() }
+}
+
+#[allow(unsafe_code)]
 fn open(path: &Path) -> Result<Library, LoadError> {
     // SAFETY: loading runs the library's initialisers. The path is the shim the release bundles
-    // or one an operator named, and check_file refused it if other users could have changed it.
+    // or one an operator named, and trusted_path refused it if other users could have changed it.
     unsafe { Library::new(OsStr::new(path)) }.map_err(|source| LoadError::Open {
         path: path.to_path_buf(),
         source,
@@ -290,9 +386,18 @@ fn endpoint(raw: &RawEndpoint) -> Result<Endpoint, String> {
             raw.sub_device_index, raw.sub_device_count
         ));
     }
+    let known = Connection::ALL
+        .into_iter()
+        .fold(0, |bits, connection| bits | connection.bit());
+    if raw.output_connections == 0 || raw.output_connections & !known != 0 {
+        return Err(format!(
+            "output connections {:#x} aren't in the ABI",
+            raw.output_connections
+        ));
+    }
     Ok(Endpoint {
-        model: name(&raw.model_name).ok_or("its model name has no end")?,
-        display_name: name(&raw.display_name).ok_or("its display name has no end")?,
+        model: name(&raw.model_name).map_err(|why| format!("its model name {why}"))?,
+        display_name: name(&raw.display_name).map_err(|why| format!("its display name {why}"))?,
         persistent_id: raw.persistent_id,
         group_id: raw.group_id,
         sub_device_index: raw.sub_device_index,
@@ -305,8 +410,19 @@ fn endpoint(raw: &RawEndpoint) -> Result<Endpoint, String> {
     })
 }
 
-fn name(bytes: &[u8; NAME_BYTES]) -> Option<String> {
-    let end = bytes.iter().position(|&b| b == 0)?;
-    let text = String::from_utf8_lossy(bytes.get(..end)?);
-    Some(text.chars().filter(|c| !c.is_control()).collect())
+/// Keeps letters, digits, spaces and ASCII punctuation. Anything else, such as a direction
+/// override or a zero-width space, could make one card's name pose as another's.
+fn name(bytes: &[u8; NAME_BYTES]) -> Result<String, &'static str> {
+    let end = bytes.iter().position(|&b| b == 0).ok_or("has no end")?;
+    let text =
+        std::str::from_utf8(bytes.get(..end).ok_or("has no end")?).map_err(|_| "isn't UTF-8")?;
+    let shown: String = text
+        .chars()
+        .filter(|&c| c.is_alphanumeric() || c == ' ' || c.is_ascii_punctuation())
+        .collect();
+    let shown = shown.trim();
+    if shown.is_empty() {
+        return Err("is empty");
+    }
+    Ok(shown.to_owned())
 }

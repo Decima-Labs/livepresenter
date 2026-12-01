@@ -58,7 +58,7 @@ fn main() -> Result<()> {
                 home.token(),
             )?,
             engine_file: home.engine_file(),
-            decklink: decklink::DeckLink::load(),
+            decklink: decklink::DeckLink::start(),
         },
         event_loop.create_proxy(),
         ready_rx,

@@ -60,6 +60,12 @@ printf 'not a library\n' > "$shims/text.dylib"
 cp "$shims/fake.dylib" "$shims/writable.dylib" && chmod 666 "$shims/writable.dylib"
 mkdir -m 755 "$shims/open" && cp "$shims/fake.dylib" "$shims/open/fake.dylib" && chmod 777 "$shims/open"
 mkdir -m 755 "$shims/sticky" && cp "$shims/fake.dylib" "$shims/sticky/fake.dylib" && chmod 1777 "$shims/sticky"
+mkdir -m 755 "$shims/safe" && ln -s "$shims/open/fake.dylib" "$shims/safe/link.dylib"
+mkdir -m 755 "$shims/open/sub" && cp "$shims/fake.dylib" "$shims/open/sub/fake.dylib"
+mkdir -m 775 "$shims/group" && cp "$shims/fake.dylib" "$shims/group/fake.dylib"
+cp "$shims/fake.dylib" "$shims/acl.dylib" && chmod +a "everyone allow write" "$shims/acl.dylib"
+mkdir -m 755 "$shims/acl" && cp "$shims/fake.dylib" "$shims/acl/fake.dylib" && chmod +a "everyone allow add_file,delete_child" "$shims/acl"
+foreign="$(find /Library/Preferences /private/var/db -maxdepth 1 -type f ! -user root ! -user "$(id -u)" 2>/dev/null | head -1)"
 
 start_engine() {
   local name="$1"; shift
@@ -113,7 +119,24 @@ expect_unavailable partial "has no lp_dl_endpoint_count" "a shim missing a funct
 expect_unavailable text "couldn't load the DeckLink shim" "a file that isn't a library" LIVEPRESENTER_DECKLINK_SHIM="$shims/text.dylib"
 expect_unavailable folder "refused the DeckLink shim at $shims: it isn't a file" "a folder named as the shim" LIVEPRESENTER_DECKLINK_SHIM="$shims"
 expect_unavailable writable "other users can change it" "a shim anyone can rewrite" LIVEPRESENTER_DECKLINK_SHIM="$shims/writable.dylib"
-expect_unavailable open-folder "its folder lets anyone swap it" "a shim in a folder anyone can write" LIVEPRESENTER_DECKLINK_SHIM="$shims/open/fake.dylib"
+expect_unavailable open-folder "a folder above it lets other users swap it" "a shim in a folder anyone can write" LIVEPRESENTER_DECKLINK_SHIM="$shims/open/fake.dylib"
+expect_unavailable symlink "a folder above it lets other users swap it" "a symlink in a safe folder to a shim in an open one" LIVEPRESENTER_DECKLINK_SHIM="$shims/safe/link.dylib"
+expect_unavailable ancestor "a folder above it lets other users swap it" "a shim below a folder anyone can write" LIVEPRESENTER_DECKLINK_SHIM="$shims/open/sub/fake.dylib"
+expect_unavailable group "a folder above it lets other users swap it" "a shim in a folder its group can write" LIVEPRESENTER_DECKLINK_SHIM="$shims/group/fake.dylib"
+expect_unavailable acl "an access list lets others change it" "a shim whose access list lets everyone write it" LIVEPRESENTER_DECKLINK_SHIM="$shims/acl.dylib"
+expect_unavailable acl-folder "an access list on a folder above it lets others change it" "a shim in a folder whose access list lets everyone swap it" LIVEPRESENTER_DECKLINK_SHIM="$shims/acl/fake.dylib"
+if [ -n "$foreign" ]; then
+  expect_unavailable foreign "another user owns it" "a file another user owns" LIVEPRESENTER_DECKLINK_SHIM="$foreign"
+else
+  note "skip the foreign-owner case: no file here owned by another user"
+fi
+expect_unavailable no-connection "output connections 0x0 aren't in the ABI" "an output with no connections" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE='Bare|41|1|0'
+expect_unavailable odd-connection "output connections 0xc0 aren't in the ABI" "connection bits outside the ABI" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE='Odd|42|1|192'
+expect_unavailable same-id "another endpoint has its persistent id" "two outputs with one id" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE='A|1|2|1;B|2|1|1'
+expect_unavailable same-place "another endpoint has its place on the card" "two outputs in one place on a card" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=same-place
+expect_unavailable mixed-card "its card's other endpoints disagree about the card" "a card whose outputs disagree about its model" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=mixed-card
+expect_unavailable bad-utf8 "its model name isn't UTF-8" "a model name that isn't UTF-8" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-utf8
+expect_unavailable blank-name "its model name is empty" "a model name of only control characters" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=blank-name
 expect_unavailable huge "claimed 1000000 devices" "a shim claiming a million devices" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=huge-count
 expect_unavailable unterminated "its model name has no end" "a model name with no end" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=unterminated
 expect_unavailable bad-duplex "duplex 77 isn't in the ABI" "a duplex value outside the ABI" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=bad-duplex
@@ -125,6 +148,57 @@ if start_engine sticky LIVEPRESENTER_DECKLINK_SHIM="$shims/sticky/fake.dylib"; t
   stop_engine
 else
   fail "the engine didn't start with a sticky-folder shim"
+fi
+
+if start_engine spoofed LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=spoofed-name; then
+  list spoofed
+  model="$(python3 -I -c 'import json,sys; print(ascii(json.load(open(sys.argv[1]))["cards"][0]["model"]))' "$evidence/spoofed.out" 2>/dev/null)"
+  [ "$model" = "'Card 4K'" ] && ok "a direction override and a zero-width space are taken out of a card's name" || fail "a spoofed name: $model $(head -c 300 "$evidence/spoofed.out")"
+  stop_engine
+else
+  fail "the engine didn't start with a spoofed-name fake"
+fi
+
+started=$(date +%s)
+if start_engine stuck-load LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=stuck-load; then
+  ok "a shim that never finishes loading doesn't hold up the engine ($(( $(date +%s) - started ))s to start)"
+  list stuck-load
+  [[ "$(field "$evidence/stuck-load.out" unavailable 2>/dev/null)" == *"isn't answering"* ]] && ok "the list says the loading shim isn't answering" || fail "the list during a stuck load: $(head -c 300 "$evidence/stuck-load.out") $(head -c 300 "$evidence/stuck-load.err")"
+  stop_engine
+else
+  fail "a shim that never finishes loading stopped the engine starting: $(tail -c 300 "$evidence/engine-stuck-load.log")"
+  kill -9 "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; engine_pid=""
+fi
+
+if start_engine stuck LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=stuck; then
+  port="$(field "$home/engine.json" port)"
+  token="$(cat "$home/api-token" 2>/dev/null)"
+  threads_before="$(ps -M -p "$engine_pid" | tail -n +2 | wc -l | tr -d ' ')"
+  asked=$(date +%s)
+  list stuck
+  waited=$(( $(date +%s) - asked ))
+  [[ "$(field "$evidence/stuck.out" unavailable 2>/dev/null)" == *"isn't answering"* ]] && [ "$waited" -le 8 ] && ok "a stuck shim's list answers in ${waited}s and says it isn't answering" || fail "a stuck shim's list took ${waited}s: $(head -c 300 "$evidence/stuck.out") $(head -c 300 "$evidence/stuck.err")"
+  for i in $(seq 1 60); do
+    curl -s -m 0.3 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/devices/decklink" > /dev/null 2>&1 &
+  done
+  wait $(jobs -p | grep -v "^$engine_pid$") 2>/dev/null
+  threads_after="$(ps -M -p "$engine_pid" | tail -n +2 | wc -l | tr -d ' ')"
+  [ "$threads_after" -le $((threads_before + 8)) ] && ok "60 abandoned lists of a stuck shim leave the engine's threads at $threads_after (from $threads_before)" || fail "60 abandoned lists grew the engine from $threads_before to $threads_after threads"
+  "$cli" health > /dev/null 2>&1 && ok "the engine answers health while the shim is stuck" || fail "health fails while the shim is stuck"
+  pid="$engine_pid"
+  kill "$pid"
+  for i in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    fail "the engine is still running 10s after SIGTERM with the shim stuck"
+    kill -9 "$pid" 2>/dev/null
+  else
+    ok "the engine stops on SIGTERM while the shim is stuck"
+  fi
+  wait "$pid" 2>/dev/null
+  engine_pid=""
+  [ ! -f "$home/engine.json" ] && ok "the stuck engine's engine.json is gone, so the next start works" || { fail "engine.json is left behind"; rm -f "$home/engine.json"; }
+else
+  fail "the engine didn't start with a stuck shim"
 fi
 
 if start_engine empty LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib"; then
