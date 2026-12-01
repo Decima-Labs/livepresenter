@@ -729,17 +729,63 @@ fn object_body<T: serde::de::DeserializeOwned>(
             "the body must be a JSON object",
         )));
     }
-    serde_json::from_str(body.get())
-        .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
+    serde_json::from_str(body.get()).map_err(|error| Box::new(json_refused(&error)))
 }
 
+/// The one way a body the engine can't read is refused. axum's own text quotes the body, so
+/// none of it is passed on.
 fn rejected(rejection: &JsonRejection) -> Response {
-    let code = match rejection.status() {
-        StatusCode::UNSUPPORTED_MEDIA_TYPE => ProblemCode::UnsupportedMediaType,
-        StatusCode::PAYLOAD_TOO_LARGE => ProblemCode::BodyTooLarge,
-        _ => ProblemCode::InvalidRequest,
+    match rejection.status() {
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => problem(
+            ProblemCode::UnsupportedMediaType,
+            "send the body as JSON, with Content-Type: application/json",
+        ),
+        StatusCode::PAYLOAD_TOO_LARGE => problem(
+            ProblemCode::BodyTooLarge,
+            "the body is larger than this route takes",
+        ),
+        _ => problem(ProblemCode::InvalidRequest, "the body isn't valid JSON"),
+    }
+}
+
+/// The one way JSON that doesn't fit a request is refused: serde's message with the parts that
+/// quote the body cut out, so a refusal never carries control, bidi or invisible characters, or
+/// anything else the caller sent.
+fn json_refused(error: &serde_json::Error) -> Response {
+    const QUOTING: [&str; 5] = [
+        "unknown field",
+        "unknown variant",
+        "invalid type",
+        "invalid value",
+        "invalid length",
+    ];
+    let full = error.to_string();
+    let at = format!(" at line {} column {}", error.line(), error.column());
+    let message = full.strip_suffix(&at).unwrap_or(&full);
+    let quoting = QUOTING.iter().find(|start| message.starts_with(*start));
+    let detail = match quoting {
+        Some(start)
+            if message.ends_with("there are no fields")
+                || message.ends_with("there are no variants") =>
+        {
+            (*start).to_owned()
+        }
+        Some(start) => message
+            .rfind(", expected ")
+            .and_then(|tail| message.get(tail..))
+            .map_or_else(|| (*start).to_owned(), |tail| format!("{start}{tail}")),
+        None => message.to_owned(),
     };
-    problem(code, &rejection.body_text())
+    let safe = detail.chars().count() <= 300
+        && !detail
+            .chars()
+            .any(|c| c.is_control() || livepresenter_api::hides_or_reorders(c));
+    let detail = match (safe, quoting) {
+        (true, _) => detail.as_str(),
+        (false, Some(start)) => start,
+        (false, None) => "the body doesn't fit this request",
+    };
+    problem(ProblemCode::InvalidRequest, &format!("{detail}{at}"))
 }
 
 async fn health() -> Json<Health> {
@@ -773,7 +819,7 @@ async fn operation(
     match body.map_err(|rejection| rejected(&rejection)) {
         Ok(Json(body)) => match kind.parse(body.get()) {
             Ok(command) => run(shared, caller, command).await,
-            Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+            Err(error) => json_refused(&error),
         },
         Err(response) => response,
     }
@@ -782,11 +828,14 @@ async fn operation(
 async fn command(
     shared: axum::extract::State<Shared>,
     caller: Extension<Caller>,
-    body: Result<Json<Command>, JsonRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    match body {
-        Ok(Json(command)) => run(shared, caller, command).await,
-        Err(rejection) => rejected(&rejection),
+    match body.map_err(|rejection| rejected(&rejection)) {
+        Ok(Json(body)) => match serde_json::from_str::<Command>(body.get()) {
+            Ok(command) => run(shared, caller, command).await,
+            Err(error) => json_refused(&error),
+        },
+        Err(response) => response,
     }
 }
 

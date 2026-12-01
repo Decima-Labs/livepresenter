@@ -60,6 +60,7 @@ plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_
 plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#!/bin/bash\nengine=target/debug/livepresenterd\n"$engine" --home "$home" &'
 plant "audience window in a loop" "never opens a window" "scripts/verify/text-slide.sh" '"$engine" --home "$home" --audience-window &'
 
+plant "echoed rejection" "quotes what the caller sent" "crates/engine/src/server/song_routes.rs" 'fn planted(r: &axum::extract::rejection::JsonRejection) -> String { r.body_text() }'
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
 plant "log file" "scratch or generated output" "crates/engine/debug.log" "planted"
 plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000 /dev/zero | tr '\0' 'x')"

@@ -65,12 +65,6 @@ pub fn clean_into(verse: &mut String, words: &str) {
             }
             c if c.is_control() => verse.push(' '),
             c if livepresenter_api::hides_or_reorders(c) => {}
-            '\u{180B}'..='\u{180F}'
-            | '\u{2800}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FFFE}'
-            | '\u{FFFF}'
-            | '\u{E0100}'..='\u{E01EF}' => {}
             c => verse.push(c),
         }
     }

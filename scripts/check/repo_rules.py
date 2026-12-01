@@ -121,10 +121,22 @@ def headless_loops(files: list[pathlib.Path], problems: list[str]) -> None:
                             "nothing it starts shows a window or Dock icon on this Mac")
 
 
+def no_echoed_rejections(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".rs" or not name.startswith("crates/engine/src/"):
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if "body_text()" in line:
+                problems.append(f"{name}:{number}: a rejection's body_text() quotes what the caller sent; refuse "
+                                "with server::rejected or json_refused, or a fixed detail of your own")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
-    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops):
+    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops,
+                  no_echoed_rejections):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
