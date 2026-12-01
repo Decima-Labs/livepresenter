@@ -514,6 +514,42 @@
                 "type": "object"
               },
               {
+                "description": "Moves the live video to a point in it. A playing video plays on from there; otherwise the\nscreens hold that frame. Past its end, the video ends.",
+                "properties": {
+                  "position_ms": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "seek",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "position_ms"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again.",
+                "properties": {
+                  "on": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "set_loop",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "on"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
                 "properties": {
                   "message": {
@@ -1057,6 +1093,13 @@
           "duplex": {
             "$ref": "#/components/schemas/Duplex"
           },
+          "keying": {
+            "description": "How it can key the Words Overlay; empty when it can't.",
+            "items": {
+              "$ref": "#/components/schemas/Keying"
+            },
+            "type": "array"
+          },
           "modes": {
             "description": "The 16:9 display modes it can send, which are the ones LivePresenter draws.",
             "items": {
@@ -1080,6 +1123,7 @@
           "sub_device",
           "connections",
           "duplex",
+          "keying",
           "modes"
         ],
         "type": "object"
@@ -1315,6 +1359,14 @@
           "content"
         ],
         "type": "object"
+      },
+      "Keying": {
+        "description": "How a card keys the Words Overlay: `internal` lays it over the card's own video input, and\n`external` sends the fill and the key on two connectors for a switcher downstream.",
+        "enum": [
+          "internal",
+          "external"
+        ],
+        "type": "string"
       },
       "Label": {
         "description": "A one-line name, with no control characters, bidi overrides or marks, zero-width spaces or other invisible characters",
@@ -1599,6 +1651,15 @@
       "MediaSummary": {
         "additionalProperties": false,
         "properties": {
+          "duration_ms": {
+            "description": "How long a video runs, in milliseconds, when its file said.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "id": {
             "$ref": "#/components/schemas/MediaId"
           },
@@ -1773,6 +1834,10 @@
       "Playback": {
         "additionalProperties": false,
         "properties": {
+          "looping": {
+            "description": "The video starts again from its first frame when it ends, rather than stopping; see\n`POST /v1/live/set-loop`.",
+            "type": "boolean"
+          },
           "playing": {
             "type": "boolean"
           },
@@ -1982,6 +2047,11 @@
           "decklink_choice_refused",
           "decklink_failed",
           "decklink_store_failed",
+          "sync_on",
+          "sync_off",
+          "sync_folder_refused",
+          "sync_wrong_code",
+          "sync_store_failed",
           "decklink_unfinished"
         ],
         "type": "string"
@@ -2054,6 +2124,21 @@
         "pattern": "^[a-z0-9][a-z0-9-]{0,23}$",
         "type": "string"
       },
+      "Seek": {
+        "additionalProperties": false,
+        "description": "Moves the live video to a point in it. A playing video plays on from there; otherwise the\nscreens hold that frame. Past its end, the video ends.",
+        "properties": {
+          "position_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position_ms"
+        ],
+        "type": "object"
+      },
       "SetLook": {
         "additionalProperties": false,
         "description": "Changes part of the look; a screen left out keeps what it shows.",
@@ -2089,6 +2174,19 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "SetLoop": {
+        "additionalProperties": false,
+        "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again.",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
         "type": "object"
       },
       "ShapeKind": {
@@ -2604,6 +2702,103 @@
         "additionalProperties": false,
         "description": "Stops the live video and shows its first frame again.",
         "type": "object"
+      },
+      "SyncCreate": {
+        "additionalProperties": false,
+        "description": "Starts a new shared library in a folder this Mac syncs.",
+        "properties": {
+          "folder": {
+            "description": "An absolute path to a folder that exists; the library goes in a new folder inside it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "type": "object"
+      },
+      "SyncCreated": {
+        "additionalProperties": false,
+        "description": "The new library, and its code, shown only here.",
+        "properties": {
+          "code": {
+            "description": "Type it on each other engine to join; anyone with it and the folder can read and change\nthe whole library. It is never shown again.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SyncStatus"
+          }
+        },
+        "required": [
+          "status",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SyncJoin": {
+        "additionalProperties": false,
+        "description": "Joins a shared library another engine started.",
+        "properties": {
+          "code": {
+            "description": "The code create showed.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The folder given to create, as this Mac sees it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SyncStatus": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "This engine keeps its library to itself.",
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "description": "This engine's id among them.",
+                "type": "string"
+              },
+              "folder": {
+                "description": "The folder holding the library.",
+                "type": "string"
+              },
+              "library": {
+                "description": "The shared library's id, the same on every engine that syncs it.",
+                "type": "string"
+              },
+              "state": {
+                "const": "on",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "library",
+              "device",
+              "folder"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TextStyle": {
         "additionalProperties": false,
@@ -5555,6 +5750,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/seek": {
+      "post": {
+        "operationId": "live_seek",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Seek"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Move the video on the audience screens to a point in it",
+        "x-cli": "live seek",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/set-look": {
       "post": {
         "operationId": "live_set_look",
@@ -5592,6 +5827,46 @@
         },
         "summary": "Choose what the audience, stream and stage screens show; a screen left out keeps what it shows",
         "x-cli": "live look",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/set-loop": {
+      "post": {
+        "operationId": "live_set_loop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLoop"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether videos start again when they end, rather than stopping",
+        "x-cli": "live loop",
         "x-scope": "live:control"
       }
     },
@@ -6087,6 +6362,150 @@
         "summary": "Capture the stream screen as it looks now",
         "x-cli": "frame --screen stream",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/sync": {
+      "delete": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "sync_leave",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            },
+            "description": "Whether it syncs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop sharing the library: this engine forgets the code and keeps its songs, playlists and themes",
+        "x-cli": "sync leave",
+        "x-people-only": true,
+        "x-scope": "admin"
+      },
+      "get": {
+        "operationId": "sync_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            },
+            "description": "Whether it syncs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether this engine shares its library through a synced folder, and which",
+        "x-cli": "sync status",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/sync/create": {
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "sync_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncCreated"
+                }
+              }
+            },
+            "description": "The library and its code"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with, once",
+        "x-cli": "sync create",
+        "x-people-only": true,
+        "x-scope": "admin"
+      }
+    },
+    "/v1/sync/join": {
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "sync_join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncJoin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            },
+            "description": "Whether it syncs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Join a shared library with the code it was started with; a wrong code changes nothing",
+        "x-cli": "sync join",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     }
   },

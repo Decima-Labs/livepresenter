@@ -20,6 +20,7 @@ pub mod screens;
 pub mod songs;
 pub mod songselect;
 pub mod stage;
+pub mod sync;
 pub mod theme;
 pub mod timers;
 pub mod usage;
@@ -30,10 +31,12 @@ pub use auth::{
     AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo, TokenKind,
     TokenList, TokenName,
 };
-pub use command::{Clear, Command, Kind, LiveCmd, Pause, Play, Scope, ShowCue, ShowText, Stop};
+pub use command::{
+    Clear, Command, Kind, LiveCmd, Pause, Play, Scope, Seek, SetLoop, ShowCue, ShowText, Stop,
+};
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkReport, DeckLinkStatus, Duplex, PixelFormat, VideoConnection,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, VideoConnection,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -87,6 +90,9 @@ pub mod routes {
     pub const MACRO: &str = "/v1/library/macros/{id}";
     pub const LAYOUTS: &str = "/v1/library/layouts";
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
+    pub const SYNC: &str = "/v1/sync";
+    pub const SYNC_CREATE: &str = "/v1/sync/create";
+    pub const SYNC_JOIN: &str = "/v1/sync/join";
 }
 
 pub mod home {
@@ -105,6 +111,7 @@ pub mod home {
     pub const MACROS_FILE: &str = "macros.json";
     pub const LAYOUTS_FILE: &str = "layouts.json";
     pub const DECKLINK_FILE: &str = "decklink.json";
+    pub const SYNC_FILE: &str = "sync.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 
@@ -285,6 +292,10 @@ pub struct Playback {
     pub playing: bool,
     /// How far into the video the frame on screen is, in milliseconds.
     pub position_ms: u64,
+    /// The video starts again from its first frame when it ends, rather than stopping; see
+    /// `POST /v1/live/set-loop`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub looping: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

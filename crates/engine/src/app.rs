@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use std::time::Instant;
 
@@ -31,8 +31,8 @@ pub enum UserEvent {
         oneshot::Sender<State>,
     ),
     State(oneshot::Sender<State>),
-    /// Plays or holds the live video.
-    Playback(bool, Rewind, oneshot::Sender<State>),
+    /// Plays or holds the live video, or leaves it as it is.
+    Playback(Option<bool>, Rewind, oneshot::Sender<State>),
     /// Puts a message over what is live, or takes it down.
     Message(Option<ShownMessage>, Ticket, oneshot::Sender<State>),
     /// Starts, stops or resets a timer on the stage.
@@ -79,6 +79,8 @@ pub enum TimerOp {
 pub enum Rewind {
     Hold,
     ToStart(Option<Picture>),
+    /// To a point in the video, in milliseconds, whose frame is on its way.
+    To(u64),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -114,6 +116,7 @@ pub struct App {
     failure: Option<anyhow::Error>,
     video: Arc<AtomicU64>,
     decklink: Arc<Feed>,
+    looping: Arc<AtomicBool>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
 }
@@ -136,6 +139,7 @@ impl App {
         audience_window: bool,
         video: Arc<AtomicU64>,
         decklink: Arc<Feed>,
+        looping: Arc<AtomicBool>,
     ) -> Self {
         Self {
             ready: Some(ready),
@@ -147,6 +151,7 @@ impl App {
             video,
             held: None,
             decklink,
+            looping,
         }
     }
 
@@ -270,6 +275,10 @@ impl App {
             timers: self
                 .clocks
                 .readings(Instant::now(), &jiff::ZonedDateTime::now()),
+            video: self.state.video.map(|video| Playback {
+                looping: self.looping.load(Ordering::Acquire),
+                ..video
+            }),
             ..self.state.clone()
         }
     }
@@ -381,11 +390,17 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Playback(playing, rewind, reply) => {
                 if let Some(video) = &mut self.state.video {
-                    video.playing = playing;
-                    if let Rewind::ToStart(first) = rewind {
-                        video.position_ms = 0;
-                        if let Some(first) = first {
-                            self.show_picture(first);
+                    if let Some(playing) = playing {
+                        video.playing = playing;
+                    }
+                    match rewind {
+                        Rewind::Hold => {}
+                        Rewind::To(position_ms) => video.position_ms = position_ms,
+                        Rewind::ToStart(first) => {
+                            video.position_ms = 0;
+                            if let Some(first) = first {
+                                self.show_picture(first);
+                            }
                         }
                     }
                 }

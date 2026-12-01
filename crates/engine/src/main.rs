@@ -14,6 +14,7 @@ mod render;
 mod server;
 mod shelf;
 mod songs;
+mod sync;
 mod themes;
 mod timers;
 mod tokens;
@@ -83,6 +84,7 @@ fn main() -> Result<()> {
         event_loop.create_proxy(),
     )?;
     let decklink_feed = decklink.feed();
+    let looping = player.looping();
     let server = server::spawn(
         server::Config {
             port: args.port,
@@ -101,6 +103,7 @@ fn main() -> Result<()> {
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
             layouts: shelf::Shelf::open(home.dir().join(livepresenter_api::home::LAYOUTS_FILE))?,
+            sync: sync::Sharing::open(home.dir().join(livepresenter_api::home::SYNC_FILE))?,
             engine_file: home.engine_file(),
             decklink,
             player,
@@ -108,7 +111,7 @@ fn main() -> Result<()> {
         event_loop.create_proxy(),
         ready_rx,
     )?;
-    let mut app = app::App::new(ready_tx, audience_window, on_screen, decklink_feed);
+    let mut app = app::App::new(ready_tx, audience_window, on_screen, decklink_feed, looping);
     let run = event_loop.run_app(&mut app);
     server.stop();
     home.remove_engine_file();

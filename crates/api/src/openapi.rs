@@ -279,6 +279,7 @@ fn add_resources(
     crate::stage::add_paths(paths, generator, problems);
     crate::screens::add_paths(paths, problems);
     crate::devices::add_paths(paths, generator, problems);
+    crate::sync::add_paths(paths, generator, problems);
 }
 
 fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, problems: &Value) {

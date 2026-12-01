@@ -1,0 +1,486 @@
+//! The engine's side of a shared library: the key it joined with, kept in the home beside the
+//! tokens, and the library's header in the synced folder, which lets a code be checked without
+//! the folder ever holding the key.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use anyhow::{Context, Result, bail};
+use hmac::{Hmac, KeyInit, Mac};
+use livepresenter_api::sync::{LIBRARY_FOLDER, SyncCreated, SyncStatus};
+use rustix::fs::{AtFlags, Mode, OFlags};
+use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+use crate::home::{parse_own_file, replace_own_file};
+use crate::tokens::{digest_bytes, read_if_present};
+
+const HEADER_FILE: &str = "library.json";
+const HEADER_MAX_BYTES: u64 = 4096;
+const FORMAT: u32 = 1;
+const KEY_BYTES: usize = 32;
+const CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const CODE_CHARS: usize = 52;
+/// Labels each use of the key, so a value made for one purpose is never valid for another.
+const CHECK_LABEL: &[u8] = b"livepresenter sync v1 check";
+
+pub struct Sharing {
+    path: PathBuf,
+    state: Mutex<State>,
+}
+
+/// Never prints the key.
+impl std::fmt::Debug for Sharing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Sharing({})", self.path.display())
+    }
+}
+
+struct State {
+    joined: Option<Joined>,
+    on_disk: Option<String>,
+}
+
+/// What `sync.json` holds.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Joined {
+    library: String,
+    device: String,
+    folder: PathBuf,
+    key: String,
+}
+
+/// What the library's folder holds in `library.json`: never the key, only a check of it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Header {
+    format: u32,
+    library: String,
+    check: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("this engine already shares library {0}; leave it first")]
+    On(String),
+    #[error("this engine doesn't share a library; see livepresenter sync create")]
+    Off,
+    #[error("{0}")]
+    Folder(String),
+    #[error("{0}")]
+    WrongCode(&'static str),
+    #[error(transparent)]
+    Store(anyhow::Error),
+}
+
+impl Sharing {
+    /// # Errors
+    /// `sync.json` can't be read, or isn't one this engine wrote.
+    pub fn open(path: PathBuf) -> Result<Self> {
+        let move_aside = || {
+            format!(
+                "{} isn't a valid sync file; move it aside to stop sharing the library",
+                path.display()
+            )
+        };
+        let on_disk = read_if_present(&path).with_context(move_aside)?;
+        let joined = match &on_disk {
+            Some(bytes) => Some(
+                parse_own_file::<Joined>(bytes)
+                    .and_then(Joined::checked)
+                    .with_context(move_aside)?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            path,
+            state: Mutex::new(State {
+                joined,
+                on_disk: on_disk.as_deref().map(digest_bytes),
+            }),
+        })
+    }
+
+    pub fn status(&self) -> SyncStatus {
+        self.lock()
+            .joined
+            .as_ref()
+            .map_or(SyncStatus::Off, Joined::status)
+    }
+
+    /// Makes a new library in a folder inside `folder`, and returns its code.
+    pub fn create(&self, folder: &str) -> Result<SyncCreated, Refusal> {
+        let mut state = self.lock();
+        if let Some(joined) = &state.joined {
+            return Err(Refusal::On(joined.library.clone()));
+        }
+        let (folder, parent) = open_folder(folder)?;
+        match rustix::fs::mkdirat(&parent, LIBRARY_FOLDER, Mode::from_raw_mode(0o755)) {
+            Ok(()) => {}
+            Err(Errno::EXIST) => {
+                return Err(Refusal::Folder(format!(
+                    "{} already holds a {LIBRARY_FOLDER} folder; join it with its code, or pick another folder",
+                    folder.display()
+                )));
+            }
+            Err(error) => {
+                return Err(Refusal::Folder(format!(
+                    "couldn't make the library's folder in {}: {error}",
+                    folder.display()
+                )));
+            }
+        }
+        let key = random::<KEY_BYTES>().map_err(Refusal::Store)?;
+        let joined = Joined {
+            library: hex(&random::<16>().map_err(Refusal::Store)?),
+            device: hex(&random::<8>().map_err(Refusal::Store)?),
+            folder,
+            key: hex(&key),
+        };
+        let header = Header {
+            format: FORMAT,
+            library: joined.library.clone(),
+            check: hex(&check(&key, &joined.library)),
+        };
+        let library = match open_library(&parent) {
+            Ok(library) => library,
+            Err(refusal) => {
+                undo_create(&parent, None);
+                return Err(refusal);
+            }
+        };
+        if let Err(error) = write_header(&library, &header) {
+            undo_create(&parent, None);
+            return Err(Refusal::Folder(format!("{error:#}")));
+        }
+        if let Err(refusal) = self.save(&mut state, Some(joined.clone())) {
+            undo_create(&parent, Some(&library));
+            return Err(refusal);
+        }
+        Ok(SyncCreated {
+            status: joined.status(),
+            code: code(&key),
+        })
+    }
+
+    /// Joins the library in `folder` if `code` is its key.
+    pub fn join(&self, folder: &str, typed: &str) -> Result<SyncStatus, Refusal> {
+        let mut state = self.lock();
+        if let Some(joined) = &state.joined {
+            return Err(Refusal::On(joined.library.clone()));
+        }
+        let key = key_from_code(typed)?;
+        let (folder, parent) = open_folder(folder)?;
+        let header = read_header(&open_library(&parent)?)?;
+        let mut mac = keyed(&key);
+        mac.update(CHECK_LABEL);
+        mac.update(header.library.as_bytes());
+        let expected = unhex::<32>(&header.check).ok_or_else(|| {
+            Refusal::Folder(format!("{HEADER_FILE} isn't one LivePresenter wrote"))
+        })?;
+        mac.verify_slice(&expected).map_err(|_| {
+            Refusal::WrongCode(
+                "that code isn't this library's; check it against the one create showed",
+            )
+        })?;
+        let joined = Joined {
+            library: header.library,
+            device: hex(&random::<8>().map_err(Refusal::Store)?),
+            folder,
+            key: hex(&key),
+        };
+        self.save(&mut state, Some(joined.clone()))?;
+        Ok(joined.status())
+    }
+
+    /// Forgets the key; the library on this engine and in the folder stay as they are.
+    pub fn leave(&self) -> Result<SyncStatus, Refusal> {
+        let mut state = self.lock();
+        if state.joined.is_none() {
+            return Err(Refusal::Off);
+        }
+        self.save(&mut state, None)?;
+        Ok(SyncStatus::Off)
+    }
+
+    fn save(
+        &self,
+        state: &mut MutexGuard<'_, State>,
+        joined: Option<Joined>,
+    ) -> Result<(), Refusal> {
+        if let Some(joined) = &joined {
+            let bytes =
+                serde_json::to_vec_pretty(joined).map_err(|error| Refusal::Store(error.into()))?;
+            state.on_disk = Some(
+                replace_own_file(&self.path, state.on_disk.as_deref(), &bytes)
+                    .map_err(Refusal::Store)?,
+            );
+        } else {
+            let on_file = read_if_present(&self.path).map_err(Refusal::Store)?;
+            if on_file.as_deref().map(digest_bytes) != state.on_disk {
+                return Err(Refusal::Store(anyhow::anyhow!(
+                    "{} changed since the engine read it; restart the engine to load it",
+                    self.path.display()
+                )));
+            }
+            if let Err(error) = fs::remove_file(&self.path)
+                && error.kind() != ErrorKind::NotFound
+            {
+                return Err(Refusal::Store(
+                    anyhow::Error::from(error).context(format!("removing {}", self.path.display())),
+                ));
+            }
+            state.on_disk = None;
+        }
+        state.joined = joined;
+        Ok(())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Joined {
+    fn status(&self) -> SyncStatus {
+        SyncStatus::On {
+            library: self.library.clone(),
+            device: self.device.clone(),
+            folder: self.folder.display().to_string(),
+        }
+    }
+
+    fn checked(self) -> Result<Self> {
+        if unhex::<16>(&self.library).is_none()
+            || unhex::<8>(&self.device).is_none()
+            || unhex::<KEY_BYTES>(&self.key).is_none()
+            || !self.folder.is_absolute()
+        {
+            bail!("it isn't one LivePresenter wrote");
+        }
+        Ok(self)
+    }
+}
+
+/// The folder with no links left in its path, so the library stays where it was made even if a
+/// link along the way is later pointed elsewhere, and a handle to it.
+fn open_folder(folder: &str) -> Result<(PathBuf, OwnedFd), Refusal> {
+    let missing = || Refusal::Folder("that folder doesn't exist on this Mac".into());
+    if !Path::new(folder).is_absolute() {
+        return Err(Refusal::Folder(
+            "the folder must be an absolute path".into(),
+        ));
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let handle = rustix::fs::open(folder, flags, Mode::empty()).map_err(|_| missing())?;
+    let resolved = rustix::fs::getpath(&handle)
+        .ok()
+        .and_then(|path| path.into_string().ok())
+        .ok_or_else(missing)?;
+    Ok((PathBuf::from(resolved), handle))
+}
+
+/// Everything in the library's folder is reached through this handle, never by path, so a link or
+/// another folder swapped in for it after the check is never followed.
+fn open_library(parent: &OwnedFd) -> Result<OwnedFd, Refusal> {
+    rustix::fs::openat(
+        parent,
+        LIBRARY_FOLDER,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| match error {
+        Errno::NOENT => Refusal::Folder(format!(
+            "there's no {LIBRARY_FOLDER} folder in that folder; give the folder create was given, as this Mac sees it"
+        )),
+        Errno::LOOP | Errno::NOTDIR => Refusal::Folder(format!(
+            "{LIBRARY_FOLDER} there is a link or a file, not the folder LivePresenter made"
+        )),
+        error => Refusal::Folder(format!("couldn't open {LIBRARY_FOLDER}: {error}")),
+    })
+}
+
+/// Takes back only what create wrote. The folder goes only if it is then empty, so a folder
+/// swapped in for it, or one a folder service filled meanwhile, is never deleted.
+fn undo_create(parent: &OwnedFd, library: Option<&OwnedFd>) {
+    if let Some(library) = library {
+        let _ = rustix::fs::unlinkat(library, HEADER_FILE, AtFlags::empty());
+    }
+    let _ = rustix::fs::unlinkat(parent, LIBRARY_FOLDER, AtFlags::REMOVEDIR);
+}
+
+/// Written whole to a hidden name and then renamed, so a folder service never uploads half of it;
+/// the dot keeps the services from syncing the unfinished file.
+fn write_header(library: &OwnedFd, header: &Header) -> Result<()> {
+    let unfinished = format!(".{HEADER_FILE}.{}.partial", hex(&random::<8>()?));
+    let bytes = serde_json::to_vec_pretty(header)?;
+    let written = rustix::fs::openat(
+        library,
+        unfinished.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o644),
+    )
+    .map_err(std::io::Error::from)
+    .and_then(|fd| {
+        let mut file = fs::File::from(fd);
+        file.write_all(&bytes).and_then(|()| file.sync_all())
+    })
+    .and_then(|()| {
+        rustix::fs::renameat(library, unfinished.as_str(), library, HEADER_FILE)
+            .map_err(std::io::Error::from)
+    });
+    if let Err(error) = written {
+        let _ = rustix::fs::unlinkat(library, unfinished.as_str(), AtFlags::empty());
+        return Err(anyhow::Error::from(error).context(format!("writing {HEADER_FILE}")));
+    }
+    Ok(())
+}
+
+fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
+    let foreign = || Refusal::Folder(format!("{HEADER_FILE} there isn't one LivePresenter wrote"));
+    let fd = match rustix::fs::openat(
+        library,
+        HEADER_FILE,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT) => {
+            let placeholder = format!(".{HEADER_FILE}.icloud");
+            return Err(
+                if rustix::fs::statat(library, placeholder.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+                    .is_ok()
+                {
+                    Refusal::Folder(format!(
+                        "iCloud Drive hasn't downloaded {HEADER_FILE} to this Mac yet; wait for it, then join again"
+                    ))
+                } else {
+                    Refusal::Folder(format!(
+                        "there's no {HEADER_FILE} in {LIBRARY_FOLDER}; it may not have synced to this Mac yet"
+                    ))
+                },
+            );
+        }
+        Err(_) => return Err(foreign()),
+    };
+    let file = fs::File::from(fd);
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Err(foreign());
+    }
+    let mut bytes = Vec::new();
+    file.take(HEADER_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| foreign())?;
+    if bytes.len() as u64 > HEADER_MAX_BYTES {
+        return Err(foreign());
+    }
+    let header: Header = parse_own_file(&bytes).map_err(|_| foreign())?;
+    if header.format != FORMAT {
+        return Err(Refusal::Folder(format!(
+            "that library was made by a newer LivePresenter (format {}); update this one first",
+            header.format
+        )));
+    }
+    if unhex::<16>(&header.library).is_none() {
+        return Err(foreign());
+    }
+    Ok(header)
+}
+
+fn keyed(key: &[u8; KEY_BYTES]) -> Hmac<Sha256> {
+    <Hmac<Sha256> as KeyInit>::new_from_slice(key)
+        .unwrap_or_else(|_| unreachable!("HMAC takes any key length"))
+}
+
+fn check(key: &[u8; KEY_BYTES], library: &str) -> [u8; 32] {
+    let mut mac = keyed(key);
+    mac.update(CHECK_LABEL);
+    mac.update(library.as_bytes());
+    mac.finalize().into_bytes().into()
+}
+
+/// The key as people type it: base32 in groups of four, such as ABCD-EFGH-….
+fn code(key: &[u8; KEY_BYTES]) -> String {
+    let bits: Vec<bool> = key
+        .iter()
+        .flat_map(|byte| (0..8).rev().map(move |at| byte >> at & 1 == 1))
+        .collect();
+    let letters: Vec<char> = bits
+        .chunks(5)
+        .map(|chunk| {
+            let value = chunk
+                .iter()
+                .chain(std::iter::repeat(&false))
+                .take(5)
+                .fold(0_usize, |value, &bit| value << 1 | usize::from(bit));
+            CODE_ALPHABET
+                .get(value)
+                .map_or('?', |&letter| char::from(letter))
+        })
+        .collect();
+    letters
+        .chunks(4)
+        .map(|group| group.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+fn key_from_code(typed: &str) -> Result<[u8; KEY_BYTES], Refusal> {
+    let malformed = || {
+        Refusal::WrongCode("a code is 52 letters and digits in groups of four, as create showed it")
+    };
+    let mut bits = Vec::with_capacity(CODE_CHARS * 5);
+    for letter in typed.bytes().filter(|byte| !matches!(byte, b'-' | b' ')) {
+        let letter = letter.to_ascii_uppercase();
+        let value = CODE_ALPHABET
+            .iter()
+            .position(|&known| known == letter)
+            .ok_or_else(malformed)?;
+        bits.extend((0..5).rev().map(|at| value >> at & 1 == 1));
+    }
+    if bits.len() != CODE_CHARS * 5 || bits.iter().skip(KEY_BYTES * 8).any(|&bit| bit) {
+        return Err(malformed());
+    }
+    let bytes: Vec<u8> = bits
+        .chunks(8)
+        .take(KEY_BYTES)
+        .map(|byte| {
+            byte.iter()
+                .fold(0_u8, |value, &bit| value << 1 | u8::from(bit))
+        })
+        .collect();
+    bytes.try_into().map_err(|_| malformed())
+}
+
+fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0_u8; N];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| anyhow::anyhow!("no system randomness: {error}"))?;
+    Ok(bytes)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    if text.len() != N * 2 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut bytes = [0_u8; N];
+    for (at, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(at * 2..at * 2 + 2)?, 16).ok()?;
+    }
+    Some(bytes)
+}

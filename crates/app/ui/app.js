@@ -2,6 +2,7 @@
 
 const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
 const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
 const LIBRARY_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
@@ -22,6 +23,9 @@ const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuterono
   + "1Thess:1_Thessalonians 2Thess:2_Thessalonians 1Tim:1_Timothy 2Tim:2_Timothy Titus Phlm:Philemon Heb:Hebrews Jas:James "
   + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
   .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
+
+const ALL_LAYERS = { slide: true, media: true, message: true };
+const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage: "slides" }, frozen: false };
 
 const app = {
   link: "looking",
@@ -53,7 +57,10 @@ const app = {
   frame: null,
   stageFor: "",
   stage: null,
+  wordsFor: "",
+  words: null,
   video: null,
+  screens: PLAIN_SCREENS,
   // The message over the screens and the started timers, as the last state read them.
   message: null,
   timers: [],
@@ -121,7 +128,11 @@ function describeLive(live) {
 
 // The frame changes with what's live and with the message over it.
 function liveKey() {
-  return JSON.stringify([app.live, app.message?.text ?? null]);
+  return JSON.stringify([app.live, app.message?.text ?? null, app.screens]);
+}
+
+function wordsCleared() {
+  return !app.screens.look.audience.slide;
 }
 
 // A playing video changes the frame every poll, so its picture is fetched again each time.
@@ -380,8 +391,9 @@ function renderThemes() {
 function renderLive() {
   const shown = describeLive(app.live);
   const known = app.live !== null;
-  $("#onair").textContent = !known ? "UNKNOWN" : shown ? "LIVE" : "CLEAR";
-  $("#onair").className = `onair${shown ? "" : " off"}`;
+  const frozen = known && app.screens.frozen;
+  $("#onair").textContent = !known ? "UNKNOWN" : frozen ? "FROZEN" : shown ? "LIVE" : "CLEAR";
+  $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
   $("#program").className = `program${shown ? "" : " clear"}`;
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   if (!unchanged("program", liveKey(), frame)) {
@@ -390,8 +402,10 @@ function renderLive() {
     $("#program").replaceChildren(picture);
   }
   const theme = shown && themeById(shown.theme);
-  $("#whatson").replaceChildren(...(shown
-    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : ""]
+  $("#whatson").replaceChildren(...(frozen
+    ? [el("b", {}, "Frozen."), " Screens hold the last picture. Turn Freeze off to send changes."]
+    : shown
+    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   renderButtons();
@@ -400,6 +414,24 @@ function renderLive() {
   renderTimers();
   renderPageFill();
   renderStage();
+  renderWordsMini();
+}
+
+function renderScreenControls() {
+  const ready = app.link === "up" && !app.sending && app.live !== null;
+  $("#clearWords").textContent = wordsCleared() ? "Words back" : "Clear words";
+  $("#clearWords").disabled = !ready;
+  $("#freezeTog").setAttribute("aria-pressed", String(app.screens.frozen));
+  $("#freezeTog").disabled = !ready;
+  $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
+  $("#allTog").disabled = !ready;
+}
+
+function toggleWords() {
+  if ($("#clearWords").disabled) return;
+  const slide = wordsCleared();
+  const { audience, stream } = app.screens.look;
+  send({ area: "live", type: "set_look", audience: { ...audience, slide }, stream: { ...stream, slide } });
 }
 
 function renderMessage() {
@@ -556,6 +588,7 @@ function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
   $("#clearAll").disabled = !up || app.sending || !describeLive(app.live);
+  renderScreenControls();
   const cue = liveCue();
   const count = app.liveSlides?.length;
   const last = count !== undefined && cue && cue.index >= count - 1;
@@ -588,9 +621,42 @@ function renderPlayer() {
   $("#ppPlay").toggleAttribute("hidden", playing);
   $("#ppPause").toggleAttribute("hidden", !playing);
   $("#rewindBtn").disabled = !up || app.sending || !live;
-  $("#tcE").textContent = clockText(live ? Math.floor((app.video?.position_ms ?? 0) / 1000) : 0);
+  const length = videoLength();
+  const at = Math.min(length ?? Infinity, scrubbing ?? (live ? app.video?.position_ms ?? 0 : 0));
+  const scrub = $("#scrub");
+  scrub.setAttribute("aria-disabled", String(!up || !live || !length));
+  scrub.setAttribute("aria-valuemax", String(length ?? 0));
+  scrub.setAttribute("aria-valuenow", String(Math.round(at)));
+  const share = length ? `${(at / length) * 100}%` : "0%";
+  $("#scrubFill").style.width = share;
+  $("#scrubKnob").style.left = share;
+  $("#tcE").textContent = clockText(Math.floor(at / 1000));
+  $("#tcR").textContent = length ? `-${clockText(Math.ceil((length - at) / 1000))}` : "";
+  const looping = !!app.video?.looping;
+  $$("#player [data-loop]").forEach((button) => {
+    button.setAttribute("aria-pressed", String((button.dataset.loop === "1") === looping));
+    button.disabled = !up || app.sending;
+  });
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
+}
+
+let scrubbing = null;
+
+function videoLength() {
+  const id = app.pick.cue?.media;
+  return app.library.media?.list?.find((item) => item.id === id)?.duration_ms ?? null;
+}
+
+function seekTo(ms) {
+  const length = videoLength();
+  if ($("#scrub").getAttribute("aria-disabled") === "true" || app.sending || !length) return;
+  send({ area: "live", type: "seek", position_ms: Math.round(Math.min(length, Math.max(0, ms))) });
+}
+
+function scrubAt(event) {
+  const rail = $("#scrub").getBoundingClientRect();
+  return (Math.min(1, Math.max(0, (event.clientX - rail.left) / rail.width))) * (videoLength() ?? 0);
 }
 
 async function playPause() {
@@ -641,6 +707,28 @@ async function loadStage(key) {
   renderStage();
 }
 
+async function loadWords(key) {
+  let url;
+  try {
+    url = await pngUrl("stream_frame");
+  } catch {
+    if (app.wordsFor === key) app.wordsFor = "";
+    return;
+  }
+  if (app.wordsFor !== key) return;
+  app.words = url;
+  renderWordsMini();
+}
+
+function renderWordsMini() {
+  const url = app.link === "up" ? app.words : null;
+  if (unchanged("words", url)) return;
+  const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
+  if (url) picture.append(el("img", { className: "frame", src: url, alt: "" }));
+  $("#miniWords").replaceChildren(picture);
+  $("#miniWords").dataset.state = url ? "shown" : "none";
+}
+
 function renderStage() {
   const url = app.link === "up" ? app.stage : null;
   if (unchanged("stage", url)) return;
@@ -668,6 +756,10 @@ function followLive() {
   if (app.stageFor !== stageKey()) {
     app.stageFor = stageKey();
     loadStage(app.stageFor);
+  }
+  if (app.wordsFor !== frameKey()) {
+    app.wordsFor = frameKey();
+    loadWords(app.wordsFor);
   }
   const key = frameKey();
   if (describeLive(app.live) && app.frameFor !== key) {
@@ -736,6 +828,7 @@ function took(state) {
   app.message = state?.message ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
+  app.screens = { ...PLAIN_SCREENS, ...state?.screens };
 }
 
 async function poll() {
@@ -825,8 +918,43 @@ $("#ref").addEventListener("input", () => {
   loadSlides(app.pick.cue);
 });
 $("#clearAll").addEventListener("click", clearAll);
+$("#clearWords").addEventListener("click", toggleWords);
+$("#freezeTog").addEventListener("click", () => {
+  if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
+});
+$("#allTog").addEventListener("click", () => {
+  if (!$("#allTog").disabled) send({ area: "live", type: "set_look", stage: app.screens.look.stage === "audience" ? "slides" : "audience" });
+});
 $("#ppBtn").addEventListener("click", playPause);
-$("#rewindBtn").addEventListener("click", () => { if (!$("#rewindBtn").disabled) send({ area: "live", type: "stop" }); });
+$("#rewindBtn").addEventListener("click", () => {
+  if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, (app.video?.position_ms ?? 0) - 10000) });
+});
+$("#scrub").addEventListener("pointerdown", (event) => {
+  if ($("#scrub").getAttribute("aria-disabled") === "true") return;
+  try { $("#scrub").setPointerCapture(event.pointerId); } catch { /* a synthetic pointer can't be captured, and the drag still works without it */ }
+  scrubbing = scrubAt(event);
+  renderPlayer();
+});
+$("#scrub").addEventListener("pointermove", (event) => {
+  if (scrubbing === null) return;
+  scrubbing = scrubAt(event);
+  renderPlayer();
+});
+$("#scrub").addEventListener("pointerup", (event) => {
+  if (scrubbing === null) return;
+  scrubbing = null;
+  seekTo(scrubAt(event));
+});
+$("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
+$("#scrub").addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+  event.preventDefault();
+  event.stopPropagation();
+  seekTo((app.video?.position_ms ?? 0) + (event.key === "ArrowRight" ? 5000 : -5000));
+});
+$$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
+  if (!button.disabled) send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
+}));
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") clearAll();

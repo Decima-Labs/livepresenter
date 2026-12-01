@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use livepresenter_api::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkReport, DeckLinkStatus, Duplex, PixelFormat, VideoConnection,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, VideoConnection,
 };
 use livepresenter_decklink_sys::{
     Connection, Endpoint, EnumerateError, LoadError, Mode, OutputError, Shim,
@@ -546,6 +546,7 @@ impl Worker {
             offered.connection,
             &offered.mode.code,
             offered.format,
+            None,
         )
         .map_err(|error| Refusal::Failed(error.to_string()))?;
         let (width, height) = (offered.mode.width, offered.mode.height);
@@ -711,6 +712,7 @@ fn cards(endpoints: Vec<(Endpoint, Vec<Mode>)>) -> Vec<DeckLinkCard> {
             sub_device: endpoint.sub_device_index,
             connections: endpoint.connections.into_iter().map(connection).collect(),
             duplex: duplex(endpoint.duplex),
+            keying: endpoint.keying.into_iter().map(keying).collect(),
             modes: modes
                 .into_iter()
                 .filter(sixteen_by_nine)
@@ -752,6 +754,13 @@ const fn duplex(duplex: livepresenter_decklink_sys::Duplex) -> Duplex {
         livepresenter_decklink_sys::Duplex::Half => Duplex::Half,
         livepresenter_decklink_sys::Duplex::Full => Duplex::Full,
         livepresenter_decklink_sys::Duplex::Simplex => Duplex::Simplex,
+    }
+}
+
+const fn keying(keying: livepresenter_decklink_sys::Keying) -> Keying {
+    match keying {
+        livepresenter_decklink_sys::Keying::Internal => Keying::Internal,
+        livepresenter_decklink_sys::Keying::External => Keying::External,
     }
 }
 
