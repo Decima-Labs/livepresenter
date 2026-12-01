@@ -647,6 +647,65 @@
         ],
         "type": "object"
       },
+      "DeckLinkMode": {
+        "additionalProperties": false,
+        "description": "A display mode an output can send, on some of its connections and in some pixel formats.",
+        "properties": {
+          "code": {
+            "description": "The card's four-letter code for the mode, such as `Hp59`.",
+            "type": "string"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/VideoConnection"
+            },
+            "type": "array"
+          },
+          "formats": {
+            "items": {
+              "$ref": "#/components/schemas/PixelFormat"
+            },
+            "type": "array"
+          },
+          "frame_duration": {
+            "description": "A frame lasts `frame_duration / time_scale` seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "interlaced": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "time_scale": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "width",
+          "height",
+          "interlaced",
+          "frame_duration",
+          "time_scale",
+          "connections",
+          "formats"
+        ],
+        "type": "object"
+      },
       "DeckLinkOutput": {
         "additionalProperties": false,
         "description": "One sub-device a card's profile exposes; each drives one feed.",
@@ -663,6 +722,13 @@
           "duplex": {
             "$ref": "#/components/schemas/Duplex"
           },
+          "modes": {
+            "description": "The 16:9 display modes it can send, which are the ones LivePresenter draws.",
+            "items": {
+              "$ref": "#/components/schemas/DeckLinkMode"
+            },
+            "type": "array"
+          },
           "persistent_id": {
             "description": "The persistent id, in hex; stays the same across restarts and slot moves.",
             "type": "string"
@@ -678,7 +744,8 @@
           "display_name",
           "sub_device",
           "connections",
-          "duplex"
+          "duplex",
+          "modes"
         ],
         "type": "object"
       },
@@ -1092,6 +1159,16 @@
         "additionalProperties": false,
         "description": "Holds the live video on the frame it has reached.",
         "type": "object"
+      },
+      "PixelFormat": {
+        "description": "How a card encodes pixels on the wire; LivePresenter draws 8-bit RGB and the card converts.",
+        "enum": [
+          "yuv_8bit",
+          "yuv_10bit",
+          "bgra_8bit",
+          "rgb_10bit"
+        ],
+        "type": "string"
       },
       "Play": {
         "additionalProperties": false,

@@ -8,11 +8,19 @@ use std::path::{Path, PathBuf};
 
 use libloading::Library;
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub const MAX_ENDPOINTS: u32 = 256;
+pub const MAX_MODES: u32 = 256;
 const NAME_BYTES: usize = 128;
 const OK: i32 = 0;
 const ERR_NO_DRIVER: i32 = -1;
+const ERR_OUT_OF_RANGE: i32 = -2;
+const ERR_UNSUPPORTED: i32 = -4;
+const MODE_INTERLACED: u32 = 1;
+/// 8K DCI, the largest frame any DeckLink card outputs.
+const MAX_WIDTH: u32 = 8192;
+const MAX_HEIGHT: u32 = 4320;
+const MAX_FRAMES_PER_SECOND: i64 = 240;
 
 #[repr(C)]
 struct RawEndpoint {
@@ -41,9 +49,43 @@ impl RawEndpoint {
     }
 }
 
+#[repr(C)]
+struct RawMode {
+    name: [u8; NAME_BYTES],
+    display_mode: u32,
+    width: u32,
+    height: u32,
+    flags: u32,
+    frame_duration: i64,
+    time_scale: i64,
+    connections: u32,
+    pixel_formats: u32,
+}
+
+impl RawMode {
+    const fn zeroed() -> Self {
+        Self {
+            name: [0; NAME_BYTES],
+            display_mode: 0,
+            width: 0,
+            height: 0,
+            flags: 0,
+            frame_duration: 0,
+            time_scale: 0,
+            connections: 0,
+            pixel_formats: 0,
+        }
+    }
+}
+
 type AbiVersionFn = unsafe extern "C" fn() -> u32;
 type CountFn = unsafe extern "C" fn() -> i32;
 type GetFn = unsafe extern "C" fn(u32, *mut RawEndpoint) -> i32;
+type ModeCountFn = unsafe extern "C" fn(u64) -> i32;
+type ModeGetFn = unsafe extern "C" fn(u32, *mut RawMode) -> i32;
+type StartFn = unsafe extern "C" fn(u64, u32, u32, u32) -> i32;
+type FrameFn = unsafe extern "C" fn(u64, *const u8, u32, u32, u32) -> i32;
+type StopFn = unsafe extern "C" fn(u64) -> i32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Connection {
@@ -75,6 +117,44 @@ impl Connection {
             Self::SVideo => 1 << 5,
         }
     }
+}
+
+/// The pixel formats a card sends down the wire; the engine always hands the shim 8-bit BGRA,
+/// which the shim converts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PixelFormat {
+    Yuv8,
+    Yuv10,
+    Bgra8,
+    Rgb10,
+}
+
+impl PixelFormat {
+    const ALL: [Self; 4] = [Self::Yuv8, Self::Yuv10, Self::Bgra8, Self::Rgb10];
+
+    const fn bit(self) -> u32 {
+        match self {
+            Self::Yuv8 => 1,
+            Self::Yuv10 => 1 << 1,
+            Self::Bgra8 => 1 << 2,
+            Self::Rgb10 => 1 << 3,
+        }
+    }
+}
+
+/// A display mode an output can send, in the connections and pixel formats it can send it in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mode {
+    /// The four-letter `BMDDisplayMode` code, such as `Hp59`.
+    pub code: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub interlaced: bool,
+    pub frame_duration: i64,
+    pub time_scale: i64,
+    pub connections: Vec<Connection>,
+    pub formats: Vec<PixelFormat>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,12 +210,44 @@ pub enum EnumerateError {
     Failed(i32),
     #[error("the DeckLink shim's endpoint {index} is malformed: {why}")]
     Malformed { index: u32, why: String },
+    #[error("the DeckLink shim claimed {0} display modes for one output, more than any card has")]
+    TooManyModes(i32),
+    #[error("the DeckLink shim's display mode {index} of output {output:016x} is malformed: {why}")]
+    MalformedMode {
+        output: u64,
+        index: u32,
+        why: String,
+    },
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum OutputError {
+    #[error("the DeckLink output isn't there now")]
+    Gone,
+    #[error("the DeckLink output can't send that connection, mode and pixel format")]
+    Unsupported,
+    #[error(
+        "a frame of {bytes} bytes doesn't hold {width}x{height} pixels in rows {row_bytes} bytes apart"
+    )]
+    Short {
+        bytes: usize,
+        width: u32,
+        height: u32,
+        row_bytes: u32,
+    },
+    #[error("the DeckLink shim failed with code {0}")]
+    Failed(i32),
 }
 
 #[derive(Debug)]
 pub struct Shim {
     count: CountFn,
     get: GetFn,
+    mode_count: ModeCountFn,
+    mode_get: ModeGetFn,
+    start: StartFn,
+    frame: FrameFn,
+    stop: StopFn,
     path: PathBuf,
     _library: Library,
 }
@@ -167,6 +279,11 @@ impl Shim {
         Ok(Self {
             count: symbol(&library, path, "lp_dl_endpoint_count")?,
             get: symbol(&library, path, "lp_dl_endpoint_get")?,
+            mode_count: symbol(&library, path, "lp_dl_mode_count")?,
+            mode_get: symbol(&library, path, "lp_dl_mode_get")?,
+            start: symbol(&library, path, "lp_dl_output_start")?,
+            frame: symbol(&library, path, "lp_dl_output_frame")?,
+            stop: symbol(&library, path, "lp_dl_output_stop")?,
             path: path.to_path_buf(),
             _library: library,
         })
@@ -199,6 +316,97 @@ impl Shim {
             .collect::<Result<Vec<_>, _>>()?;
         consistent(&endpoints)?;
         Ok(endpoints)
+    }
+
+    /// The display modes `endpoint` can send, each only on connections the endpoint has.
+    pub fn modes(&mut self, endpoint: &Endpoint) -> Result<Vec<Mode>, EnumerateError> {
+        let output = endpoint.persistent_id;
+        let total = call_mode_count(self.mode_count, output);
+        let total = match u32::try_from(total) {
+            Ok(total) if total <= MAX_MODES => total,
+            Ok(_) => return Err(EnumerateError::TooManyModes(total)),
+            Err(_) if total == ERR_NO_DRIVER => return Err(EnumerateError::NoDriver),
+            Err(_) => return Err(EnumerateError::Failed(total)),
+        };
+        let mut codes = std::collections::HashSet::new();
+        (0..total)
+            .map(|index| {
+                let mut raw = RawMode::zeroed();
+                let code = call_mode_get(self.mode_get, index, &mut raw);
+                if code != OK {
+                    return Err(EnumerateError::Failed(code));
+                }
+                let malformed = |why| EnumerateError::MalformedMode { output, index, why };
+                let found = mode(&raw, endpoint).map_err(malformed)?;
+                if !codes.insert(raw.display_mode) {
+                    return Err(malformed("another mode has its code".into()));
+                }
+                Ok(found)
+            })
+            .collect()
+    }
+
+    /// Starts `endpoint` sending `mode` (a code from [`Shim::modes`]) on `connection` in `format`.
+    pub fn start(
+        &mut self,
+        endpoint: u64,
+        connection: Connection,
+        mode: &str,
+        format: PixelFormat,
+    ) -> Result<(), OutputError> {
+        let bytes: [u8; 4] = mode
+            .as_bytes()
+            .try_into()
+            .map_err(|_| OutputError::Unsupported)?;
+        let code = u32::from_be_bytes(bytes);
+        outcome(call_start(
+            self.start,
+            endpoint,
+            connection.bit(),
+            code,
+            format.bit(),
+        ))
+    }
+
+    /// Shows a frame of 8-bit BGRA on a started endpoint until the next one.
+    pub fn frame(
+        &mut self,
+        endpoint: u64,
+        bgra: &[u8],
+        width: u32,
+        height: u32,
+        row_bytes: u32,
+    ) -> Result<(), OutputError> {
+        let holds = width.checked_mul(4).is_some_and(|row| row <= row_bytes)
+            && usize::try_from(row_bytes)
+                .ok()
+                .zip(usize::try_from(height).ok())
+                .and_then(|(row, rows)| row.checked_mul(rows))
+                .is_some_and(|needed| needed <= bgra.len());
+        if !holds {
+            return Err(OutputError::Short {
+                bytes: bgra.len(),
+                width,
+                height,
+                row_bytes,
+            });
+        }
+        outcome(call_frame(
+            self.frame, endpoint, bgra, width, height, row_bytes,
+        ))
+    }
+
+    pub fn stop(&mut self, endpoint: u64) -> Result<(), OutputError> {
+        outcome(call_stop(self.stop, endpoint))
+    }
+}
+
+const fn outcome(code: i32) -> Result<(), OutputError> {
+    match code {
+        OK => Ok(()),
+        ERR_OUT_OF_RANGE => Err(OutputError::Gone),
+        ERR_UNSUPPORTED => Err(OutputError::Unsupported),
+        other => Err(OutputError::Failed(other)),
     }
 }
 
@@ -370,6 +578,106 @@ fn call_get(function: GetFn, index: u32, out: &mut RawEndpoint) -> i32 {
     // SAFETY: `out` is a live, writable RawEndpoint laid out as lp_dl_endpoint, and the shim
     // writes only within it.
     unsafe { function(index, out) }
+}
+
+#[allow(unsafe_code)]
+fn call_mode_count(function: ModeCountFn, endpoint: u64) -> i32 {
+    // SAFETY: lp_dl_mode_count takes a plain integer; every caller holds &mut Shim.
+    unsafe { function(endpoint) }
+}
+
+#[allow(unsafe_code)]
+fn call_mode_get(function: ModeGetFn, index: u32, out: &mut RawMode) -> i32 {
+    // SAFETY: `out` is a live, writable RawMode laid out as lp_dl_mode, and the shim writes only
+    // within it.
+    unsafe { function(index, out) }
+}
+
+#[allow(unsafe_code)]
+fn call_start(function: StartFn, endpoint: u64, connection: u32, mode: u32, format: u32) -> i32 {
+    // SAFETY: lp_dl_output_start takes plain integers; every caller holds &mut Shim.
+    unsafe { function(endpoint, connection, mode, format) }
+}
+
+#[allow(unsafe_code)]
+fn call_frame(
+    function: FrameFn,
+    endpoint: u64,
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    row_bytes: u32,
+) -> i32 {
+    // SAFETY: Shim::frame checked that `bgra` holds height * row_bytes bytes, all the ABI lets the
+    // shim read, and the shim copies them before returning, so the borrow outlives every read.
+    unsafe { function(endpoint, bgra.as_ptr(), width, height, row_bytes) }
+}
+
+#[allow(unsafe_code)]
+fn call_stop(function: StopFn, endpoint: u64) -> i32 {
+    // SAFETY: lp_dl_output_stop takes a plain integer; every caller holds &mut Shim.
+    unsafe { function(endpoint) }
+}
+
+fn mode(raw: &RawMode, endpoint: &Endpoint) -> Result<Mode, String> {
+    let code = raw.display_mode.to_be_bytes();
+    if !code.iter().all(u8::is_ascii_alphanumeric) {
+        return Err(format!(
+            "its code {:#010x} isn't four letters",
+            raw.display_mode
+        ));
+    }
+    if !(1..=MAX_WIDTH).contains(&raw.width) || !(1..=MAX_HEIGHT).contains(&raw.height) {
+        return Err(format!(
+            "{}x{} isn't a size any card sends",
+            raw.width, raw.height
+        ));
+    }
+    if raw.flags & !MODE_INTERLACED != 0 {
+        return Err(format!("flags {:#x} aren't in the ABI", raw.flags));
+    }
+    let (duration, scale) = (raw.frame_duration, raw.time_scale);
+    if duration <= 0 || scale < duration || scale > duration.saturating_mul(MAX_FRAMES_PER_SECOND) {
+        return Err(format!(
+            "{scale}/{duration} frames a second isn't between 1 and {MAX_FRAMES_PER_SECOND}"
+        ));
+    }
+    let offered = endpoint
+        .connections
+        .iter()
+        .fold(0, |bits, connection| bits | connection.bit());
+    if raw.connections == 0 || raw.connections & !offered != 0 {
+        return Err(format!(
+            "connections {:#x} aren't all on its output",
+            raw.connections
+        ));
+    }
+    let known = PixelFormat::ALL
+        .into_iter()
+        .fold(0, |bits, format| bits | format.bit());
+    if raw.pixel_formats == 0 || raw.pixel_formats & !known != 0 {
+        return Err(format!(
+            "pixel formats {:#x} aren't in the ABI",
+            raw.pixel_formats
+        ));
+    }
+    Ok(Mode {
+        code: code.iter().map(|&b| char::from(b)).collect(),
+        name: name(&raw.name).map_err(|why| format!("its name {why}"))?,
+        width: raw.width,
+        height: raw.height,
+        interlaced: raw.flags & MODE_INTERLACED != 0,
+        frame_duration: duration,
+        time_scale: scale,
+        connections: Connection::ALL
+            .into_iter()
+            .filter(|connection| raw.connections & connection.bit() != 0)
+            .collect(),
+        formats: PixelFormat::ALL
+            .into_iter()
+            .filter(|format| raw.pixel_formats & format.bit() != 0)
+            .collect(),
+    })
 }
 
 fn endpoint(raw: &RawEndpoint) -> Result<Endpoint, String> {

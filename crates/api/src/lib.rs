@@ -28,7 +28,10 @@ pub use auth::{
     TokenList, TokenName,
 };
 pub use command::{Clear, Command, Kind, LiveCmd, Pause, Play, Scope, ShowCue, ShowText, Stop};
-pub use devices::{DeckLinkCard, DeckLinkOutput, DeckLinkReport, Duplex, VideoConnection};
+pub use devices::{
+    DeckLinkCard, DeckLinkMode, DeckLinkOutput, DeckLinkReport, Duplex, PixelFormat,
+    VideoConnection,
+};
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
