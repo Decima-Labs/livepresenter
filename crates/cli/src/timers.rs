@@ -13,13 +13,13 @@ pub enum TimerAction {
     Add(TimerArgs),
     /// Replace a stored timer's name and setting; a started one keeps its old setting until reset
     Update(TimerArgs),
-    /// Delete a stored timer; a started one stays on the stage until reset
+    /// Delete a stored timer, taking it off the stage
     Delete { id: String },
     /// Start a timer, or carry a stopped one on from where it was
     Start { id: String },
     /// Hold a countdown or count-up where it is
     Stop { id: String },
-    /// Stop a timer and put it back to its start; a time-of-day timer is taken away
+    /// Take a timer off the stage; started again, it runs from its start
     Reset { id: String },
 }
 
@@ -87,6 +87,7 @@ fn seconds_of(length: &str) -> Result<u32> {
         let value = part
             .parse::<u32>()
             .ok()
+            .filter(|_| part.bytes().all(|byte| byte.is_ascii_digit()))
             .filter(|value| index == 0 || (part.len() == 2 && *value < 60));
         total = total
             .zip(value)

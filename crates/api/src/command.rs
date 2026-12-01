@@ -221,7 +221,7 @@ impl Kind {
                 path: "/v1/live/reset-timer",
                 scope: Scope::LiveControl,
                 cli: "timer reset",
-                summary: "Stop a timer and put it back to its start; a time-of-day timer is taken off the stage",
+                summary: "Take a timer off the stage; started again, it runs from its start",
             },
         }
     }

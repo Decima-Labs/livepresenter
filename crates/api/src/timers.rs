@@ -216,7 +216,7 @@ pub(crate) fn add_paths(
         routes::TIMER.into(),
         json!({
             "put": write("timer_update", "Replace a timer; the id in the body must be the one in the path, and a started timer keeps its old setting until reset", "update", "The timer as stored", &[("requestBody", &body), ("parameters", &id)]),
-            "delete": write("timer_delete", "Delete a timer; a started one stays on the stage until reset", "delete", "The timer that was deleted", &[("parameters", &id)]),
+            "delete": write("timer_delete", "Delete a timer, taking it off the stage", "delete", "The timer that was deleted", &[("parameters", &id)]),
         }),
     );
 }
