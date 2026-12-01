@@ -12,6 +12,7 @@ mod shelf;
 mod songs;
 mod themes;
 mod tokens;
+mod video;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -69,6 +70,8 @@ fn main() -> Result<()> {
     }
     let event_loop = builder.build().context("creating the window event loop")?;
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let player = std::sync::Arc::new(video::Player::new(event_loop.create_proxy()));
+    let on_screen = player.on_screen();
     let server = server::spawn(
         server::Config {
             port: args.port,
@@ -82,11 +85,12 @@ fn main() -> Result<()> {
             media: media::Media::open(home.dir())?,
             engine_file: home.engine_file(),
             decklink: decklink::DeckLink::start(),
+            player,
         },
         event_loop.create_proxy(),
         ready_rx,
     )?;
-    let mut app = app::App::new(ready_tx, audience_window);
+    let mut app = app::App::new(ready_tx, audience_window, on_screen);
     let run = event_loop.run_app(&mut app);
     server.stop();
     home.remove_engine_file();

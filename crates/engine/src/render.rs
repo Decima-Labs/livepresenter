@@ -40,7 +40,13 @@ pub struct Renderer {
     position: Position,
     margin: f32,
     pages: PageDrawing,
-    page: Option<wgpu::BindGroup>,
+    page: Option<Page>,
+}
+
+/// The picture on screen, kept so a video's next frame of the same size reuses its texture.
+struct Page {
+    bind: wgpu::BindGroup,
+    texture: wgpu::Texture,
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
@@ -209,6 +215,19 @@ impl Renderer {
             Some(align),
         );
         self.words.shape_until_scroll(fs, false);
+    }
+
+    /// Swaps the picture on screen for `picture`, such as a video's next frame, leaving the rest.
+    pub fn show_picture(&mut self, picture: &Picture) {
+        match &self.page {
+            Some(page)
+                if page.texture.width() == picture.width
+                    && page.texture.height() == picture.height =>
+            {
+                write_picture(&self.queue, &page.texture, picture);
+            }
+            _ => self.page = Some(self.pages.upload(&self.device, &self.queue, picture)),
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -382,7 +401,7 @@ impl Renderer {
             });
             if let Some(page) = &self.page {
                 pass.set_pipeline(&self.pages.pipeline);
-                pass.set_bind_group(0, page, &[]);
+                pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
             self.glyphs
@@ -485,12 +504,7 @@ impl PageDrawing {
         }
     }
 
-    fn upload(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        picture: &Picture,
-    ) -> wgpu::BindGroup {
+    fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, picture: &Picture) -> Page {
         let size = wgpu::Extent3d {
             width: picture.width,
             height: picture.height,
@@ -506,23 +520,14 @@ impl PageDrawing {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        queue.write_texture(
-            texture.as_image_copy(),
-            &picture.rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(picture.width * 4),
-                rows_per_image: Some(picture.height),
-            },
-            size,
-        );
+        write_picture(queue, &texture, picture);
         let place: Vec<u8> = fitted(picture.width, picture.height)
             .iter()
             .flat_map(|edge| edge.to_ne_bytes())
             .collect();
         queue.write_buffer(&self.place, 0, &place);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("page"),
             layout: &self.layout,
             entries: &[
@@ -539,8 +544,22 @@ impl PageDrawing {
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
-        })
+        });
+        Page { bind, texture }
     }
+}
+
+fn write_picture(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: &Picture) {
+    queue.write_texture(
+        texture.as_image_copy(),
+        &picture.rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(picture.width * 4),
+            rows_per_image: Some(picture.height),
+        },
+        texture.size(),
+    );
 }
 
 const PLACE_BYTES: u64 = 16;

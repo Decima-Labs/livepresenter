@@ -179,6 +179,25 @@ impl Tools {
         }
         Ok(rgba)
     }
+
+    /// Starts decoding `file`'s first video stream, with `VideoToolbox` where the Mac can, as
+    /// `width` x `height` RGBA frames at a steady `rate` on the child's standard output.
+    pub fn stream(&self, file: &Path, width: u32, height: u32, rate: (u32, u32)) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-nostdin", "-loglevel", "error", "-hwaccel", "videotoolbox"])
+            .args(input_options())
+            .arg("-i")
+            .arg(file_url(file)?)
+            .args(["-map", "0:v:0", "-vf"])
+            .arg(format!(
+                "fps={}/{},scale={width}:{height}:flags=bilinear,format=rgba",
+                rate.0, rate.1
+            ))
+            .args(["-f", "rawvideo", "pipe:1"])
+            .stderr(Stdio::null());
+        command.spawn().context("starting FFmpeg")
+    }
 }
 
 /// Refuses a program with GPL, LGPL 3 or non-free parts: LivePresenter may ship only LGPL 2.1.

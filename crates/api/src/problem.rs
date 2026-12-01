@@ -49,6 +49,7 @@ pub enum ProblemCode {
     BibleLibraryFull,
     BibleStoreFailed,
     MediaBusy,
+    NoVideoLive,
 }
 
 impl ProblemCode {
@@ -80,7 +81,8 @@ impl ProblemCode {
             | Self::MediaExists
             | Self::MediaFull
             | Self::BibleExists
-            | Self::BibleLibraryFull => 409,
+            | Self::BibleLibraryFull
+            | Self::NoVideoLive => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest | Self::MediaUnreadable | Self::BibleFileRejected => 422,
@@ -151,6 +153,7 @@ impl ProblemCode {
             Self::MediaBusy => {
                 "As many files as the engine takes at once are arriving; try again shortly"
             }
+            Self::NoVideoLive => "No video is live; cue one first",
         }
     }
 }

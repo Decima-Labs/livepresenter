@@ -55,6 +55,9 @@ pub enum LiveCmd {
     ShowText(ShowText),
     ShowCue(ShowCue),
     Clear(Clear),
+    Play(Play),
+    Pause(Pause),
+    Stop(Stop),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -79,6 +82,21 @@ pub struct ShowCue {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Clear {}
+
+/// Plays the live video from where it is, or from its start once it has ended.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Play {}
+
+/// Holds the live video on the frame it has reached.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pause {}
+
+/// Stops the live video and shows its first frame again.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Stop {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -142,6 +160,27 @@ impl Kind {
                 cli: "live clear",
                 summary: "Clear the audience screens",
             },
+            Self::Live(LiveKind::Play) => Operation {
+                id: "live_play",
+                path: "/v1/live/play",
+                scope: Scope::LiveControl,
+                cli: "live play",
+                summary: "Play the video on the audience screens",
+            },
+            Self::Live(LiveKind::Pause) => Operation {
+                id: "live_pause",
+                path: "/v1/live/pause",
+                scope: Scope::LiveControl,
+                cli: "live pause",
+                summary: "Pause the video on the audience screens",
+            },
+            Self::Live(LiveKind::Stop) => Operation {
+                id: "live_stop",
+                path: "/v1/live/stop",
+                scope: Scope::LiveControl,
+                cli: "live stop",
+                summary: "Stop the video on the audience screens and show its first frame",
+            },
         }
     }
 
@@ -153,6 +192,9 @@ impl Kind {
                 LiveKind::ShowText => LiveCmd::ShowText(serde_json::from_str(body)?),
                 LiveKind::ShowCue => LiveCmd::ShowCue(serde_json::from_str(body)?),
                 LiveKind::Clear => LiveCmd::Clear(serde_json::from_str(body)?),
+                LiveKind::Play => LiveCmd::Play(serde_json::from_str(body)?),
+                LiveKind::Pause => LiveCmd::Pause(serde_json::from_str(body)?),
+                LiveKind::Stop => LiveCmd::Stop(serde_json::from_str(body)?),
             }),
         })
     }
@@ -163,6 +205,9 @@ impl Kind {
             Self::Live(LiveKind::ShowText) => generator.subschema_for::<ShowText>(),
             Self::Live(LiveKind::ShowCue) => generator.subschema_for::<ShowCue>(),
             Self::Live(LiveKind::Clear) => generator.subschema_for::<Clear>(),
+            Self::Live(LiveKind::Play) => generator.subschema_for::<Play>(),
+            Self::Live(LiveKind::Pause) => generator.subschema_for::<Pause>(),
+            Self::Live(LiveKind::Stop) => generator.subschema_for::<Stop>(),
         }
     }
 }

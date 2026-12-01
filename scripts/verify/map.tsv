@@ -49,6 +49,9 @@
 ^crates/(engine|api|cli)/	media-pages.sh
 ^Cargo\.(toml|lock)$	media-pages.sh
 ^scripts/(verify/media-pages\.sh|lgpl-ffmpeg\.sh)$	media-pages.sh
+^crates/(engine|api|cli)/	media-video.sh
+^Cargo\.(toml|lock)$	media-video.sh
+^scripts/(verify/media-video\.sh|verify/mcp_video\.py|lgpl-ffmpeg\.sh)$	media-video.sh
 ^crates/(engine|api|cli)/	bible-import.sh
 ^Cargo\.(toml|lock)$	bible-import.sh
 ^scripts/verify/(bible-import\.sh|make_usfm\.py)$	bible-import.sh

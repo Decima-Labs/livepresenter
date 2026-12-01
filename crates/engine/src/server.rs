@@ -21,7 +21,7 @@ use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
-use livepresenter_api::{Live, LiveCmd};
+use livepresenter_api::{Live, LiveCmd, ShowCue, ShowText};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
@@ -33,6 +33,7 @@ use crate::render::Picture;
 use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
+use crate::video::Player;
 
 mod bible_routes;
 mod playlist_routes;
@@ -54,6 +55,7 @@ pub struct Config {
     pub media: Media,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
+    pub player: Arc<Player>,
 }
 
 #[derive(Debug)]
@@ -87,6 +89,9 @@ struct Shared {
     songs: Arc<Songs>,
     bibles: Arc<Bibles>,
     media: Arc<Media>,
+    player: Arc<Player>,
+    /// Held while a command changes the screens, so each sees the last one's result.
+    live: Arc<tokio::sync::Mutex<()>>,
     importing: Arc<tokio::sync::Mutex<()>>,
     uploads: Arc<tokio::sync::Semaphore>,
 }
@@ -122,6 +127,8 @@ pub fn spawn(
         songs: Arc::new(config.songs),
         bibles: Arc::new(config.bibles),
         media: Arc::new(config.media),
+        player: config.player,
+        live: Arc::default(),
         importing: Arc::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
     };
@@ -804,7 +811,16 @@ async fn run(
         token = caller.id,
         "command received"
     );
-    let (live, look) = match resolve(&shared, command) {
+    let _turn = shared.live.lock().await;
+    let shown = match command {
+        Command::Live(LiveCmd::Play(_)) => return play(&shared).await,
+        Command::Live(LiveCmd::Pause(_)) => return pause(&shared).await,
+        Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
+        Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
+        Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
+        Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None)),
+    };
+    let (live, look) = match shown {
         Ok(shown) => shown,
         Err(response) => return *response,
     };
@@ -819,6 +835,7 @@ async fn run(
         } => Some(song.clone()),
         _ => None,
     };
+    shared.player.stop();
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Show(live, look, picture, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
@@ -832,40 +849,106 @@ async fn run(
     }
 }
 
-/// What a command puts on the screens, with the theme its words are shown in.
-fn resolve(shared: &Shared, command: Command) -> Result<(Live, Option<Theme>), Box<Response>> {
-    match command {
-        Command::Live(LiveCmd::ShowText(show)) => {
-            let theme = find_theme(shared, &show.theme.unwrap_or_else(ThemeId::plain))?;
-            let live = Live::Text {
-                text: show.text,
-                theme: theme.id.clone(),
-            };
-            Ok((live, Some(theme)))
+type Shown = Result<(Live, Option<Theme>), Box<Response>>;
+
+/// Words on the screens, with the theme they're shown in.
+fn show_text(shared: &Shared, show: ShowText) -> Shown {
+    let theme = find_theme(shared, &show.theme.unwrap_or_else(ThemeId::plain))?;
+    let live = Live::Text {
+        text: show.text,
+        theme: theme.id.clone(),
+    };
+    Ok((live, Some(theme)))
+}
+
+/// A cue's slide on the screens, with the theme its words are shown in.
+fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
+    let slides = cue_slides(shared, &show.cue)?;
+    let Some(slide) = usize::try_from(show.slide).ok().and_then(|i| slides.get(i)) else {
+        return Err(Box::new(problem(
+            ProblemCode::SlideNotFound,
+            &format!(
+                "the cue has {} slides, counted from 0; see livepresenter library slides",
+                slides.len()
+            ),
+        )));
+    };
+    let look = match slide {
+        Slide::Text { theme, .. } => Some(find_theme(shared, theme)?),
+        Slide::Page { .. } | Slide::Video { .. } => None,
+    };
+    let live = Live::Cue {
+        cue: show.cue,
+        index: show.slide,
+        slide: slide.clone(),
+    };
+    Ok((live, look))
+}
+
+/// What is live, when it's a video.
+async fn live_video(shared: &Shared) -> Result<(Live, MediaId), Response> {
+    let state = ask(&shared.proxy, None, UserEvent::State).await?;
+    match &state.live {
+        Live::Cue {
+            slide: Slide::Video { media },
+            ..
+        } => {
+            let media = media.clone();
+            Ok((state.live, media))
         }
-        Command::Live(LiveCmd::ShowCue(show)) => {
-            let slides = cue_slides(shared, &show.cue)?;
-            let Some(slide) = usize::try_from(show.slide).ok().and_then(|i| slides.get(i)) else {
-                return Err(Box::new(problem(
-                    ProblemCode::SlideNotFound,
-                    &format!(
-                        "the cue has {} slides, counted from 0; see livepresenter library slides",
-                        slides.len()
-                    ),
-                )));
-            };
-            let look = match slide {
-                Slide::Text { theme, .. } => Some(find_theme(shared, theme)?),
-                Slide::Page { .. } | Slide::Video { .. } => None,
-            };
-            let live = Live::Cue {
-                cue: show.cue,
-                index: show.slide,
-                slide: slide.clone(),
-            };
-            Ok((live, look))
-        }
-        Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None)),
+        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => Err(problem(
+            ProblemCode::NoVideoLive,
+            r#"cue a video first: livepresenter live cue '{"kind":"media","media":"<id>"}'"#,
+        )),
+    }
+}
+
+async fn play(shared: &Shared) -> Response {
+    let media = match live_video(shared).await {
+        Ok((_, media)) => media,
+        Err(response) => return response,
+    };
+    let player = Arc::clone(&shared.player);
+    let library = Arc::clone(&shared.media);
+    let started =
+        tokio::task::spawn_blocking(move || player.play(&media, || library.playback(&media)))
+            .await
+            .unwrap_or_else(|error| {
+                Err(media::ImportError::Save(anyhow::anyhow!(
+                    "starting a video stopped: {error}"
+                )))
+            });
+    if let Err(error) = started {
+        return import_refused(error);
+    }
+    playback(shared, true, None).await
+}
+
+async fn pause(shared: &Shared) -> Response {
+    if let Err(response) = live_video(shared).await {
+        return response;
+    }
+    shared.player.pause();
+    playback(shared, false, None).await
+}
+
+async fn stop(shared: &Shared) -> Response {
+    let live = match live_video(shared).await {
+        Ok((live, _)) => live,
+        Err(response) => return response,
+    };
+    shared.player.stop();
+    match picture(shared, &live).await {
+        Ok(first) => playback(shared, false, first).await,
+        Err(response) => *response,
+    }
+}
+
+async fn playback(shared: &Shared, playing: bool, rewind: Option<Picture>) -> Response {
+    let event = |reply| UserEvent::Playback(playing, rewind, reply);
+    match ask(&shared.proxy, None, event).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
     }
 }
 
