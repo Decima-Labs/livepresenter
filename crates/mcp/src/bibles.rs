@@ -2,7 +2,8 @@
 
 use livepresenter_api::bible::{BibleLookup, BibleSearch};
 use livepresenter_api::client::Client;
-use livepresenter_api::library::{BibleId, Label};
+use livepresenter_api::library::{BibleId, Cue, Label};
+use livepresenter_api::{Command, LiveCmd, ShowCue};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::Deserialize;
@@ -15,6 +16,7 @@ pub(crate) enum BibleTool {
     List,
     Lookup,
     Search,
+    Show,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -24,6 +26,18 @@ struct Lookup {
     bible: BibleId,
     /// Verses in one chapter, such as "John 3:16-18", "1 Cor 13", "Ps 23:1" or "Jude 3".
     reference: Label,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Show {
+    /// The translation, such as kjv; see the bibles tool.
+    bible: BibleId,
+    /// Verses in one chapter, such as "John 3:16-18", "1 Cor 13", "Ps 23:1" or "Jude 3".
+    reference: Label,
+    /// Which of the passage's slides, counting from 0; the first unless given.
+    #[serde(default)]
+    slide: u32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -41,13 +55,14 @@ struct Search {
 }
 
 impl BibleTool {
-    pub(crate) const ALL: [Self; 3] = [Self::List, Self::Lookup, Self::Search];
+    pub(crate) const ALL: [Self; 4] = [Self::List, Self::Lookup, Self::Search, Self::Show];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::List => "bibles",
             Self::Lookup => "bible_lookup",
             Self::Search => "bible_search",
+            Self::Show => "bible_show",
         }
     }
 
@@ -71,12 +86,17 @@ impl BibleTool {
                 "Find the verses, in canon order, that have every one of some words, each with its reference and passage",
                 generator.root_schema_for::<Search>().to_value(),
             ),
+            Self::Show => (
+                "Put the verses a reference such as John 3:16-18 names on the audience screens, labelled with the reference and translation. This changes what the congregation sees, so it works only while a person in the booth has let AI run the screens",
+                generator.root_schema_for::<Show>().to_value(),
+            ),
         };
+        let read_only = self != Self::Show;
         json!({
             "name": self.name(),
             "description": description,
             "inputSchema": schema,
-            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            "annotations": { "readOnlyHint": read_only, "destructiveHint": false, "openWorldHint": false },
         })
     }
 
@@ -108,6 +128,24 @@ impl BibleTool {
                     words,
                     limit,
                 }) => as_text(client.bible_search(&bible, &BibleSearch { words, limit })),
+                Err(failure) => wrong(failure),
+            },
+            Self::Show => match serde_json::from_str::<Show>(&text) {
+                Ok(Show {
+                    bible,
+                    reference,
+                    slide,
+                }) => as_text(
+                    client
+                        .bible_lookup(&bible, &BibleLookup { reference })
+                        .and_then(|found| {
+                            let cue = Cue::Scripture {
+                                bible,
+                                passage: found.passage,
+                            };
+                            client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide })))
+                        }),
+                ),
                 Err(failure) => wrong(failure),
             },
         }

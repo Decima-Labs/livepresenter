@@ -5,7 +5,8 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport, BibleLookup, BibleSearch};
 use livepresenter_api::client::Client;
-use livepresenter_api::library::{BibleId, Label};
+use livepresenter_api::library::{BibleId, Cue, Label};
+use livepresenter_api::{Command, LiveCmd, ShowCue};
 
 #[derive(Debug, Subcommand)]
 pub enum BibleAction {
@@ -34,6 +35,17 @@ pub enum BibleAction {
         /// Such as John 3:16-18, 1 Cor 13 or Jude 3; quotes are optional
         #[arg(required = true)]
         reference: Vec<String>,
+    },
+    /// Put the verses a reference such as John 3:16-18 names on every audience screen
+    Show {
+        /// The translation, such as kjv
+        id: String,
+        /// Such as John 3:16-18, 1 Cor 13 or Jude 3; quotes are optional
+        #[arg(required = true)]
+        reference: Vec<String>,
+        /// Which of the passage's slides, counting from 0
+        #[arg(long, default_value_t = 0)]
+        slide: u32,
     },
     /// Print the verses, in canon order, that have every one of some words, as JSON
     Search {
@@ -70,6 +82,26 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 reference: Label::try_from(reference.join(" "))?,
             },
         )?)?,
+        BibleAction::Show {
+            id,
+            reference,
+            slide,
+        } => {
+            let bible = BibleId::try_from(id)?;
+            let found = client.bible_lookup(
+                &bible,
+                &BibleLookup {
+                    reference: Label::try_from(reference.join(" "))?,
+                },
+            )?;
+            let cue = Cue::Scripture {
+                bible,
+                passage: found.passage,
+            };
+            serde_json::to_string(
+                &client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide })))?,
+            )?
+        }
         BibleAction::Search { id, words, limit } => serde_json::to_string(&client.bible_search(
             &BibleId::try_from(id)?,
             &BibleSearch {
