@@ -40,6 +40,7 @@ pub enum Fault {
 
 pub fn read(bytes: &[u8]) -> Result<Parsed, ImportError> {
     let source = std::str::from_utf8(bytes).map_err(|_| ImportError::Encoding)?;
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
     let source = source.trim_start_matches('\u{FEFF}').trim_start();
     if !source.starts_with('\\') {
         return Err(ImportError::Format);
@@ -64,6 +65,12 @@ pub fn clean_into(verse: &mut String, words: &str) {
             }
             c if c.is_control() => verse.push(' '),
             c if livepresenter_api::hides_or_reorders(c) => {}
+            '\u{180B}'..='\u{180F}'
+            | '\u{2800}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FFFE}'
+            | '\u{FFFF}'
+            | '\u{E0100}'..='\u{E01EF}' => {}
             c => verse.push(c),
         }
     }

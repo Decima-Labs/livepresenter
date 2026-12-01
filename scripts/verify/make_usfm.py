@@ -43,6 +43,33 @@ WANT = {
 }
 
 
+EDGES = (
+    "\\id mrk lowercase code, CR line endings\r"
+    "\\c 1\r"
+    f"\\v 1\\f + \\fr 1:1 \\ft A note glued to the number {MARKER}.\\f* Note glued.\r"
+    f"\\v 2\\x - \\xo 1:2 \\xt {MARKER}\\x* Cross reference glued.\r"
+    "\\v 3\\v 4 Verse 3 is empty.\r"
+    "\\v 5 Words | after a plain bar stay.\r"
+    "\\v 6a First half\r"
+    "\\v 6b and second half.\r"
+    f"\\s A heading {MARKER} \\v\t7 After a heading and a tab.\r"
+    f"\\esb \\p A study sidebar {MARKER}.\\esbe\r"
+    "\\v 8 After a sidebar\u2800\U000E0041\uFE0F\u061C.\r"
+)
+
+EDGES_WANT = {
+    (1, 1): "Note glued.",
+    (1, 2): "Cross reference glued.",
+    (1, 4): "Verse 3 is empty.",
+    (1, 5): "Words | after a plain bar stay.",
+    (1, 6): "First half and second half.",
+    (1, 7): "After a heading and a tab.",
+    (1, 8): "After a sidebar.",
+}
+
+SLOW_BYTES = 2 * 1024 * 1024
+
+
 def tiny(n):
     return f"\\id JHN\n\\c 1\n\\v 1 Made-up verse of translation {n}.\n".encode()
 
@@ -74,6 +101,22 @@ def hostile(kind):
             return f"\\id TOB\n\\c 1\n\\v 1 {MARKER}\n".encode()
         case "bare-backslash":
             return (head + f"\\v 1 a \\ {MARKER}\n").encode()
+        case "unclosed-later":
+            return (head + f"\\v 1 a\\f + {MARKER}\n\\v 2 b\n\\v 3 c\\f*\n").encode()
+        case "glued-word":
+            return (head + f"\\v 3{MARKER} glued.\n").encode()
+        case "headings-line":
+            return (head + "\\v 1 x\n" + "\\s \\c 1 " * (SLOW_BYTES // 8) + "\n").encode()
+        case "notes-run":
+            return (head + "\\v 1 x" + "\\f \\+f*" * (SLOW_BYTES // 8) + "\\f*\n").encode()
+        case "too-many-verses":
+            lines = []
+            for code in ["GEN", "EXO", "LEV"]:
+                lines.append(f"\\id {code}")
+                for c in range(1, 101):
+                    lines.append(f"\\c {c}")
+                    lines += [f"\\v {v} a" for v in range(1, 201)]
+            return ("\n".join(lines) + "\n").encode()
         case "huge-book":
             verse = "x" * 60
             lines = ["\\id PSA"]
@@ -88,6 +131,8 @@ def main():
     out, kind = sys.argv[1], sys.argv[2]
     if kind == "good":
         data = GOOD.encode()
+    elif kind == "edges":
+        data = EDGES.encode()
     elif kind.startswith("tiny-"):
         data = tiny(kind.removeprefix("tiny-"))
     else:
