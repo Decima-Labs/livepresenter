@@ -1,5 +1,6 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -196,10 +197,12 @@ async fn serve(
     }
     tracing::info!(port, "API listening on 127.0.0.1");
 
+    let media = Arc::clone(&shared.media);
     let router = router(shared);
     let served = axum::serve(listener, router)
-        .with_graceful_shutdown(async {
+        .with_graceful_shutdown(async move {
             let _ = shutdown.await;
+            media.stop_imports();
         })
         .await;
     if let Err(error) = served {
@@ -349,7 +352,7 @@ async fn media_import(
     if let Err(error) = shared.media.check_new(&id) {
         return import_refused(error);
     }
-    let Ok(_arriving) = Arc::clone(&shared.uploads).try_acquire_owned() else {
+    let Ok(arriving) = Arc::clone(&shared.uploads).try_acquire_owned() else {
         return problem(
             ProblemCode::MediaBusy,
             &format!("{UPLOADS_AT_ONCE} files are already arriving; try again once one finishes"),
@@ -369,10 +372,18 @@ async fn media_import(
             );
         }
     }
-    let _one_at_a_time = shared.importing.lock().await;
+    // The turn and the upload's place go into the blocking task with the import, so a caller who
+    // hangs up can't free them while it still runs and start another beside it.
+    let one_at_a_time = Arc::clone(&shared.importing).lock_owned().await;
     let store = Arc::clone(&shared.media);
     let wanted = id.clone();
-    match tokio::task::spawn_blocking(move || store.import(&staging, &wanted, name)).await {
+    let hung_up = HangUp::default();
+    let abandoned = Arc::clone(&hung_up.0);
+    let imported = tokio::task::spawn_blocking(move || {
+        let _held = (one_at_a_time, arriving);
+        store.import(&staging, &wanted, name, &abandoned)
+    });
+    match imported.await {
         Ok(Ok(item)) => {
             tracing::info!(by = caller.id, media = %id, kind = ?item.kind, "imported media");
             Json(item).into_response()
@@ -382,6 +393,16 @@ async fn media_import(
             tracing::error!(%error, "a media import panicked");
             problem(ProblemCode::MediaStoreFailed, "see the engine log")
         }
+    }
+}
+
+/// Set once the request it belongs to is dropped, as when its caller hangs up.
+#[derive(Default)]
+struct HangUp(Arc<AtomicBool>);
+
+impl Drop for HangUp {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
