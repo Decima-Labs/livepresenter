@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/messages.sh [--bin <dir>]: launches the built engine on a scratch home, stores a kids-page message with {Child} and {Room} blanks through the CLI, shows it over live words, clears it, and proves missing, unknown, repeated, oversized and invisible values, bad blanks, unscoped tokens, an assistant over MCP, a hand-edited or symlinked messages file and a restart are handled"
+usage="usage: scripts/verify/messages.sh [--bin <dir>]: launches the built engine on a scratch home, stores a kids-page message with {Child} and {Room} blanks through the CLI, shows it over live words and reads the audience frame, clears it, and proves missing, unknown, repeated, oversized and invisible values, bad blanks, unscoped tokens, an assistant over MCP, a hand-edited or symlinked messages file and a restart are handled"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -73,6 +73,13 @@ expect() {
   fi
 }
 
+# Reads the audience frame as step $1 and prints the lowest row holding ink, or -1 for none.
+frame_bottom() {
+  "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-$1.png" > "$evidence/frame-$1.json" 2>> "$log"
+  python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["ink_box"]; print(b[3] if b else -1)' "$evidence/frame-$1.json" 2>> "$log"
+}
+
 page="Parent of {Child}, please come to {Room}"
 start_engine first && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
 
@@ -85,8 +92,11 @@ expect update-missing 3 "(message_not_found)" "updating a message that doesn't e
 expect list 0 '"car-lights"' "message list shows both" message list
 
 expect live-words 0 "" "words go live under the message" live show "Amazing grace"
+under="$(frame_bottom under)"
 expect show 0 '"text":"Parent of Ava M, please come to Room 4"' "message show fills the blanks and returns it in the live state" message show child-page --value "Child=Ava M" --value "Room=Room 4"
 [ "$(field "$evidence/show.out" live text 2>/dev/null)" = "Amazing grace" ] && ok "the words stay live under the message" || fail "live under the message: $(head -c 300 "$evidence/show.out")"
+shown="$(frame_bottom shown)"
+[ "$under" -ge 0 ] && [ "$shown" -gt 950 ] && [ "$shown" -gt "$under" ] && ok "the audience frame has the message near its foot (ink to row $shown, $under without it)" || fail "the message frame: ink to row $shown, $under without it; $(cat "$evidence/frame-shown.json")"
 expect status-shown 0 '"message":"child-page"' "live status reports the message" live status
 
 expect clear 0 "" "live clear clears what is live" live clear
@@ -94,6 +104,8 @@ expect status-after-clear 0 '"message":"child-page"' "the message stays up when 
 expect clear-message 0 "" "message clear takes it down" message clear
 "$cli" live status > "$evidence/status-cleared.out" 2>> "$log"
 grep -qF '"message"' "$evidence/status-cleared.out" && fail "the message is still in the live state: $(head -c 300 "$evidence/status-cleared.out")" || ok "the live state has no message once cleared"
+expect live-again 0 "" "the words go live again" live show "Amazing grace"
+[ "$(frame_bottom cleared)" = "$under" ] && ok "the cleared frame matches the one before the message" || fail "the cleared frame: $(cat "$evidence/frame-cleared.json")"
 
 expect show-plain 0 '"text":"A grey van has its lights on"' "a message with no blanks shows with no values" message show car-lights
 expect show-missing 1 "{Child}, {Room}" "showing without its values names the blanks" message show child-page --value "Child=Ava M"
