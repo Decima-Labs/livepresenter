@@ -100,3 +100,6 @@
 ^crates/(engine|api|cli|mcp)/	screens.sh
 ^Cargo\.(toml|lock)$	screens.sh
 ^scripts/(verify/(screens\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	screens.sh
+^crates/(engine|api|cli|mcp)/	layouts.sh
+^Cargo\.(toml|lock)$	layouts.sh
+^scripts/(verify/layouts\.sh|lgpl-ffmpeg\.sh)$	layouts.sh

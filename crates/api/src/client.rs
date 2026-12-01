@@ -8,11 +8,12 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::bible::{BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch, BibleVerses};
+use crate::layouts::{Layout, LayoutList};
 use crate::library::{
     BibleId, BibleList, BibleSummary, Cue, Label, MediaId, MediaList, MediaSummary, Playlist,
     PlaylistId, PlaylistList, SlideList, SongId, SongList,
 };
-use crate::library::{MacroId, MessageId, TimerId};
+use crate::library::{LayoutId, MacroId, MessageId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistMove};
@@ -383,6 +384,32 @@ impl Client {
 
     pub fn macro_delete(&self, id: &MacroId) -> Result<Macro, ClientError> {
         self.delete_json(&routes::MACRO.replace("{id}", &id.to_string()))
+    }
+
+    pub fn layouts(&self) -> Result<LayoutList, ClientError> {
+        self.get_json(routes::LAYOUTS)
+    }
+
+    pub fn layout(&self, id: &LayoutId) -> Result<Layout, ClientError> {
+        self.get_json(&routes::LAYOUT.replace("{id}", &id.to_string()))
+    }
+
+    pub fn layout_add(&self, layout: &Layout) -> Result<Layout, ClientError> {
+        self.post_json(routes::LAYOUTS, layout)
+    }
+
+    pub fn layout_update(&self, layout: &Layout) -> Result<Layout, ClientError> {
+        let path = routes::LAYOUT.replace("{id}", &layout.id.to_string());
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{path}", self.base)))
+                .send_json(layout)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn layout_delete(&self, id: &LayoutId) -> Result<Layout, ClientError> {
+        self.delete_json(&routes::LAYOUT.replace("{id}", &id.to_string()))
     }
 
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {

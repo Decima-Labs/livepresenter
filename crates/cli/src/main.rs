@@ -2,6 +2,7 @@
 
 mod bibles;
 mod decklink;
+mod layouts;
 mod macros;
 mod messages;
 mod playlists;
@@ -83,6 +84,9 @@ enum Action {
     /// Macros: one command that runs a stored list of commands in order
     #[command(subcommand)]
     Macro(macros::MacroAction),
+    /// Layouts: where a slide's words, fixed text, shapes and pictures sit
+    #[command(subcommand)]
+    Layout(layouts::LayoutAction),
     /// The CCLI usage log: each song shown live, once for each day it was shown
     #[command(subcommand)]
     Usage(usage::UsageAction),
@@ -525,6 +529,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Message(action) => messages::run(action, client)?,
         Action::Timer(action) => timers::run(action, client)?,
         Action::Macro(action) => macros::run(action, client)?,
+        Action::Layout(action) => layouts::run(action, client)?,
         Action::Stage(action) => stage::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,

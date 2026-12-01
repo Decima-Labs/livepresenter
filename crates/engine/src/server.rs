@@ -30,6 +30,7 @@ use winit::event_loop::EventLoopProxy;
 use crate::app::{Rewind, ScreenOp, Shot, Ticket, TimerOp, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::{DeckLink, Refusal};
+use crate::layouts::Layouts;
 use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
@@ -42,6 +43,7 @@ use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
 mod bible_routes;
+mod layout_routes;
 mod macro_routes;
 mod message_routes;
 mod playlist_routes;
@@ -67,6 +69,7 @@ pub struct Config {
     pub messages: Messages,
     pub timers: Timers,
     pub macros: Macros,
+    pub layouts: Layouts,
     pub sync: Sharing,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
@@ -107,6 +110,7 @@ struct Shared {
     messages: Arc<Messages>,
     timers: Arc<Timers>,
     macros: Arc<Macros>,
+    layouts: Arc<Layouts>,
     sync: Arc<Sharing>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
@@ -149,6 +153,7 @@ pub fn spawn(
         messages: Arc::new(config.messages),
         timers: Arc::new(config.timers),
         macros: Arc::new(config.macros),
+        layouts: Arc::new(config.layouts),
         sync: Arc::new(config.sync),
         player: config.player,
         live: Arc::default(),
@@ -289,7 +294,7 @@ fn router(shared: Shared) -> Router {
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
-    router = macro_routes::routes(router);
+    router = layout_routes::routes(macro_routes::routes(router));
     router = sync_routes::routes(stage_routes::routes(router));
     for kind in Kind::all() {
         router = router.route(
