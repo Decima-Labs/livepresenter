@@ -69,25 +69,37 @@ impl Player {
     }
 
     /// Plays on `media` if it's paused part way, else starts it from its first frame. Its session.
+    /// The player isn't held while the video starts, so a stop meanwhile is never kept waiting and
+    /// wins: the start is undone.
     pub fn play(
         &self,
         media: &MediaId,
         start: impl FnOnce() -> Result<Stream, crate::media::ImportError>,
     ) -> Result<u64, crate::media::ImportError> {
+        let session = {
+            let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(playing) = now.as_ref()
+                && playing.media == *media
+                && !playing.thread.is_finished()
+                && playing.control.send(Control::Play).is_ok()
+            {
+                return Ok(playing.session);
+            }
+            self.on_screen.store(0, Ordering::Release);
+            if let Some(old) = now.take() {
+                old.end();
+            }
+            self.sessions.fetch_add(1, Ordering::AcqRel) + 1
+        };
+        let mut stream = start()?;
         let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(playing) = now.as_ref()
-            && playing.media == *media
-            && !playing.thread.is_finished()
-            && playing.control.send(Control::Play).is_ok()
-        {
-            return Ok(playing.session);
+        if self.sessions.load(Ordering::Acquire) != session {
+            let _ = stream.child.kill();
+            let _ = stream.child.wait();
+            return Err(crate::media::ImportError::Unreadable(
+                "the video was stopped before it started".into(),
+            ));
         }
-        self.on_screen.store(0, Ordering::Release);
-        if let Some(old) = now.take() {
-            old.end();
-        }
-        let stream = start()?;
-        let session = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
         self.on_screen.store(session, Ordering::Release);
         let playing = Self::spawn(stream, media, session, self.proxy.clone()).map_err(|error| {
             self.on_screen.store(0, Ordering::Release);
@@ -105,15 +117,12 @@ impl Player {
         Some(playing.session)
     }
 
-    /// Ends whatever is playing.
+    /// Ends whatever is playing, and any video still starting.
     pub fn stop(&self) {
         self.on_screen.store(0, Ordering::Release);
-        if let Some(old) = self
-            .now
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        self.sessions.fetch_add(1, Ordering::AcqRel);
+        if let Some(old) = now.take() {
             old.end();
         }
     }

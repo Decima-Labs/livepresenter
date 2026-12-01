@@ -228,6 +228,10 @@ impl Renderer {
             }
             _ => self.page = Some(self.pages.upload(&self.device, &self.queue, picture)),
         }
+        // A written texture's staging copy is freed only once a submission carries it, and with
+        // no window nothing else submits, so each video frame would otherwise pile up.
+        self.queue.submit([]);
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
