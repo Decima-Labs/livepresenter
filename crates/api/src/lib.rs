@@ -36,7 +36,8 @@ pub use command::{
 };
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, VideoConnection,
+    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkReport, DeckLinkStatus, Duplex, Keying,
+    PixelFormat, VideoConnection,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -63,6 +64,7 @@ pub mod routes {
     pub const TOKEN: &str = "/v1/auth/tokens/{id}";
     pub const DECKLINK: &str = "/v1/devices/decklink";
     pub const DECKLINK_AUDIENCE: &str = "/v1/devices/decklink/audience";
+    pub const DECKLINK_OVERLAY: &str = "/v1/devices/decklink/overlay";
     pub const THEMES: &str = "/v1/library/themes";
     pub const THEME: &str = "/v1/library/themes/{id}";
     pub const SONGS: &str = "/v1/library/songs";

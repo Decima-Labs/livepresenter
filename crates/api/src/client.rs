@@ -227,6 +227,17 @@ impl Client {
         self.delete_json(routes::DECKLINK_AUDIENCE)
     }
 
+    pub fn decklink_overlay(
+        &self,
+        choice: &crate::DeckLinkOverlayChoice,
+    ) -> Result<crate::DeckLinkStatus, ClientError> {
+        self.post_json(routes::DECKLINK_OVERLAY, choice)
+    }
+
+    pub fn decklink_overlay_off(&self) -> Result<crate::DeckLinkStatus, ClientError> {
+        self.delete_json(routes::DECKLINK_OVERLAY)
+    }
+
     pub fn sync_status(&self) -> Result<crate::sync::SyncStatus, ClientError> {
         self.get_json(routes::SYNC)
     }

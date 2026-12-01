@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and checks the frames the fake card gets, that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -295,8 +295,18 @@ import sys
 data = open(sys.argv[1], "rb").read()
 head, _, pixels = data.partition(b"\n")
 w, h, mode, connection, fmt, count, keying = head.decode().split()
+row = int(w) * 4
 lit = any(max(pixels[i:i + 3]) > 128 for i in range(0, len(pixels), 4))
-print(w, h, mode, connection, fmt, count, keying, "lit" if lit else "dark", "whole" if len(pixels) == int(w) * int(h) * 4 else "short")
+alphas = pixels[3::4]
+if min(alphas, default=0) == 255:
+    alpha = "solid"
+elif max(alphas, default=0) == 0:
+    alpha = "clear"
+else:
+    opaque = [i for i in range(3, len(pixels), 4) if pixels[i] == 255 and max(pixels[i - 3:i]) > 128]
+    low = opaque and min(opaque) // row >= int(h) // 2 and alphas[0] == 0
+    alpha = "low-keyed" if low else "mixed"
+print(w, h, mode, connection, fmt, count, keying, alpha, "lit" if lit else "dark", "whole" if len(pixels) == int(w) * int(h) * 4 else "short")
 ' "$frames/$1.frame" 2>/dev/null; }
 wait_frame() {
   local id="$1" want="$2" i got=""
@@ -434,6 +444,101 @@ if start_engine audience-off "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$c
 else
   fail "the engine didn't start to turn the output off"
 fi
+
+overlay() {
+  local name="$1"; shift
+  "$cli" output decklink overlay "$@" > "$evidence/$name.out" 2> "$evidence/$name.err"
+}
+overlay_is() { python3 -I -c '
+import json, sys
+got = json.load(open(sys.argv[1]))["overlay"]
+want = json.loads(sys.argv[2])
+print("same" if got == want else json.dumps(got))
+' "$evidence/$1.out" "$2" 2>/dev/null; }
+second=000000000000003d
+keyed="{\"output\":\"$second\",\"connection\":\"sdi\",\"mode\":\"Hp59\",\"keying\":\"external\",\"running\":true,\"problem\":null}"
+duo_hd="{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\",\"format\":\"bgra_8bit\",\"running\":true,\"problem\":null}"
+overlay_refused() {
+  local name="$1" what="$2"; shift 2
+  overlay "$name" set "$@"
+  local code=$?
+  if [ "$code" = 1 ] && grep -qF "(decklink_choice_refused)" "$evidence/$name.err" && audience "$name-after" show && [ "$(overlay_is "$name-after" "$keyed")" = same ] && [ "$(frame_stats "$second" | cut -d' ' -f7)" = 2 ]; then
+    ok "$what is refused (decklink_choice_refused) and the running overlay carries on"
+  else
+    fail "$what: exit $code $(head -c 300 "$evidence/$name.err") status $(head -c 300 "$evidence/$name-after.out") frame $(frame_stats "$second")"
+  fi
+}
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine overlay "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  audience overlay-audience set --output "$duo" --connection sdi --mode Hp59
+  [ "$(field "$evidence/overlay-audience.out" overlay 2>/dev/null)" = None ] && ok "with nothing chosen the Words Overlay is none" || fail "overlay before a choice: $(head -c 300 "$evidence/overlay-audience.out") $(head -c 300 "$evidence/overlay-audience.err")"
+  overlay overlay-same set --output "$duo" --connection sdi --mode Hp59 --keying external
+  code=$?
+  [ "$code" = 1 ] && grep -q "the audience screen goes out on that output" "$evidence/overlay-same.err" && ok "the overlay can't take the audience screen's output (exit 1)" || fail "the overlay on the audience output: exit $code $(head -c 300 "$evidence/overlay-same.err")"
+  overlay overlay-set set --output "$second" --connection sdi --mode Hp59 --keying external
+  [ "$(overlay_is overlay-set "$keyed")" = same ] && [ "$(status_is overlay-set "$duo_hd")" = same ] && ok "the Words Overlay goes to the Duo's second output with external keying and both say they're running" || fail "set the overlay: $(head -c 300 "$evidence/overlay-set.out") $(head -c 300 "$evidence/overlay-set.err")"
+  got="$(wait_frame "$second" "1920 1080 Hp59 1 4 * 2 clear dark whole")" && ok "with nothing live the card gets whole, fully clear frames marked for external keying ($got)" || fail "the first overlay frame: $got"
+  "$cli" live show "Grace upon grace" > /dev/null 2>> "$log"
+  got="$(wait_frame "$second" "1920 1080 Hp59 1 4 * 2 low-keyed lit whole")" && ok "live words reach the overlay opaque and lit in the lower half over a clear background ($got)" || fail "words on the overlay: $got"
+  got="$(wait_frame "$duo" "1920 1080 Hp59 1 4 * 0 solid lit whole")" && ok "the audience screen beside it stays unkeyed and opaque ($got)" || fail "the audience frame beside the overlay: $got"
+  "$cli" live look --stream none > /dev/null 2>> "$log"
+  got="$(wait_frame "$second" "1920 1080 Hp59 1 4 * 2 clear dark whole")" && [[ "$(frame_stats "$duo")" == *" solid lit whole" ]] && ok "the overlay follows the stream look: showing none it goes clear, and the audience keeps its words ($got)" || fail "the overlay with the stream showing none: $got"
+  "$cli" live look --stream slide,media,message > /dev/null 2>> "$log"
+  "$cli" live freeze > /dev/null 2>> "$log"
+  "$cli" live clear > /dev/null 2>> "$log"
+  sleep 0.5
+  got="$(frame_stats "$second")"
+  [[ "$got" == "1920 1080 Hp59 1 4 "*" 2 low-keyed lit whole" ]] && ok "frozen, the overlay keeps the words after they are cleared ($got)" || fail "the frozen overlay: $got"
+  "$cli" live unfreeze > /dev/null 2>> "$log"
+  got="$(wait_frame "$second" "1920 1080 Hp59 1 4 * 2 clear dark whole")" && ok "and goes clear once unfrozen ($got)" || fail "the overlay after unfreezing: $got"
+  "$cli" live show "Grace upon grace" > /dev/null 2>> "$log"
+  wait_frame "$second" "1920 1080 Hp59 1 4 * 2 low-keyed lit whole" > /dev/null || fail "the words didn't come back to the overlay"
+
+  overlay_refused overlay-8k "keying on a card that can't key" --output "$eight" --connection sdi --mode Hp59 --keying external
+  overlay_refused overlay-internal "internal keying on a card that only keys externally" --output "$second" --connection sdi --mode Hp59 --keying internal
+  overlay_refused overlay-yuv "keying on a YUV-only card" --output "$yuv" --connection hdmi --mode Hp59 --keying external
+  overlay_refused overlay-uhd "a 2160p overlay on a card with no 4K" --output "$second" --connection sdi --mode 4k25 --keying external
+  overlay overlay-luma set --output "$second" --connection sdi --mode Hp59 --keying luma
+  code=$?
+  [ "$code" = 1 ] && grep -q "isn't one the engine knows" "$evidence/overlay-luma.err" && ok "a keying the engine doesn't know is refused before it's sent" || fail "--keying luma: exit $code $(head -c 300 "$evidence/overlay-luma.err")"
+  audience audience-onto-overlay set --output "$second" --connection sdi --mode Hp59
+  code=$?
+  [ "$code" = 1 ] && grep -q "the Words Overlay goes out on that output" "$evidence/audience-onto-overlay.err" && audience audience-onto-overlay-after show && [ "$(status_is audience-onto-overlay-after "$duo_hd")" = same ] && [ "$(overlay_is audience-onto-overlay-after "$keyed")" = same ] && ok "the audience screen can't take the overlay's output, and both carry on" || fail "the audience onto the overlay: exit $code $(head -c 300 "$evidence/audience-onto-overlay.err")"
+  "$cli" tokens new "Booth monitor" --kind device --scope live:view > "$evidence/mint-overlay-viewer.out" 2>&1
+  viewer="$(field "$evidence/mint-overlay-viewer.out" token 2>/dev/null)"
+  overlay overlay-viewer-off off --token "$viewer"
+  code=$?
+  [ "$code" = 5 ] && grep -qF "(scope_missing)" "$evidence/overlay-viewer-off.err" && [ -e "$frames/$second.frame" ] && ok "a live:view token can't stop the overlay (exit 5)" || fail "a live:view token stopping the overlay: exit $code $(head -c 300 "$evidence/overlay-viewer-off.err")"
+  stop_engine
+  rm -f "${frames:?}"/*.frame
+else
+  fail "the engine didn't start for the Words Overlay"
+fi
+
+if start_engine overlay-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  got="$(wait_frame "$second" "1920 1080 Hp59 1 4 * 2 clear dark whole")" && ok "after a restart the kept overlay goes out again, keyed, on its own ($got)" || fail "the overlay after a restart: $got"
+  overlay overlay-off off
+  [ "$(field "$evidence/overlay-off.out" overlay 2>/dev/null)" = None ] && [ "$(status_is overlay-off "$duo_hd")" = same ] && [ ! -e "$frames/$second.frame" ] && ! grep -q overlay "$home/decklink.json" && [ "$(field "$home/decklink.json" audience output 2>/dev/null)" = "$duo" ] && [ -e "$frames/$duo.frame" ] && ok "overlay off stops and forgets only the overlay; the audience screen carries on" || fail "overlay off: $(head -c 300 "$evidence/overlay-off.out") $(head -c 300 "$evidence/overlay-off.err")"
+  stop_engine
+else
+  fail "the engine didn't restart with the kept overlay: $(tail -c 300 "$evidence/engine-overlay-again.log")"
+fi
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+
+for edit in shared:'{"audience":{"output":"000000000000003c","connection":"sdi","mode":"Hp59","format":"bgra_8bit"},"overlay":{"output":"000000000000003C","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}' \
+            yuv-key:'{"overlay":{"output":"000000000000003d","connection":"sdi","mode":"Hp59","format":"yuv_10bit","keying":"external"}}' \
+            keyed-audience:'{"audience":{"output":"000000000000003d","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}'; do
+  printf '%s' "${edit#*:}" > "$home/decklink.json"
+  if start_engine "edit-${edit%%:*}" "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+    fail "the engine started with a decklink.json that is ${edit%%:*}"
+    stop_engine
+  else
+    grep -q "move it aside" "$evidence/engine-edit-${edit%%:*}.log" && ok "a decklink.json that is ${edit%%:*} stops the engine and says to move it aside" || fail "decklink.json ${edit%%:*}: $(tail -c 300 "$evidence/engine-edit-${edit%%:*}.log")"
+    engine_pid=""
+  fi
+done
+rm -f "${home:?}/decklink.json"
 
 await_status() {
   local name="$1" test="$2" tries="$3" each="${4:-}" i
