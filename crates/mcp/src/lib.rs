@@ -3,6 +3,8 @@
 //! on standard input and output. Its tools are projections of the API: one per `Command` kind,
 //! plus the reads an assistant needs to see what is live.
 
+mod songs;
+
 use std::fmt;
 use std::io::{self, BufRead, Read, Write};
 
@@ -37,6 +39,7 @@ enum Reading {
 enum Tool {
     Read(Reading),
     Command(Kind),
+    Song(songs::SongTool),
 }
 
 impl Tool {
@@ -51,6 +54,7 @@ impl Tool {
         .into_iter()
         .map(Self::Read)
         .chain(Kind::all().into_iter().map(Self::Command))
+        .chain(songs::SongTool::ALL.into_iter().map(Self::Song))
         .collect()
     }
 
@@ -62,6 +66,7 @@ impl Tool {
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
             Self::Read(Reading::Themes) => "themes",
             Self::Command(kind) => kind.operation().id,
+            Self::Song(tool) => tool.name(),
         }
     }
 
@@ -75,6 +80,7 @@ impl Tool {
             })
         };
         match self {
+            Self::Song(tool) => tool.describe(),
             Self::Read(Reading::LiveStatus) => read("Read what is on the audience screens now"),
             Self::Read(Reading::AiArmStatus) => read(
                 "Say whether a person has let AI run the screens, and for how many more seconds",
@@ -311,6 +317,7 @@ fn call(
             Ok(command) => as_text(client.send(&command)),
             Err(failure) => refused(&format!("those aren't {name}'s arguments: {failure}")),
         },
+        Tool::Song(tool) => tool.call(&client, &arguments),
     })
 }
 
