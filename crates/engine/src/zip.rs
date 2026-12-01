@@ -23,9 +23,11 @@ pub fn is_zip(file: &Path) -> bool {
         && magic == *b"PK\x03\x04"
 }
 
-/// A zip file's directory, checked whole before any part is read.
+/// A zip file's directory, checked whole before any part is read. Parts are named without regard
+/// to case, as Office's are.
 pub struct Zip {
     file: File,
+    /// By lower-case name.
     entries: BTreeMap<String, Entry>,
     inflated: u64,
 }
@@ -114,7 +116,7 @@ impl Zip {
             let crc = le32(header, 16);
             let deflated = method == 8;
             entries.insert(
-                name.to_owned(),
+                name.to_lowercase(),
                 Entry {
                     deflated,
                     crc,
@@ -139,14 +141,14 @@ impl Zip {
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        self.entries.contains_key(name)
+        self.entries.contains_key(&name.to_lowercase())
     }
 
     /// A part's bytes, refused if it inflates to more than `most`.
     pub fn read(&mut self, name: &str, most: u64) -> Result<Vec<u8>> {
         let entry = self
             .entries
-            .get(name)
+            .get(&name.to_lowercase())
             .ok_or_else(|| anyhow!("a part it links to is missing"))?;
         ensure!(
             entry.size <= most,

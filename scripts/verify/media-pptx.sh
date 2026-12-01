@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
+usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that links percent-encoded or in other capitals are followed as PowerPoint does; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (links whose encoded dots or slashes climb out, a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -66,7 +66,7 @@ inked() {
 }
 colours() { local n="$1" out=""; shift; while [ "$#" -gt 1 ]; do out="$out $1,$2=$(at "$evidence/frame-$n.png" "$1" "$2")"; shift 2; done; echo "$out"; }
 
-for kind in good bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes deep-xml padded deep-groups playlist-picture placeholders pictures not-a-deck; do
+for kind in good encoded encoded-climb encoded-slash bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes deep-xml padded deep-groups playlist-picture placeholders pictures not-a-deck; do
   python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx" || { note "couldn't generate the $kind deck"; exit 2; }
 done
 
@@ -111,6 +111,12 @@ slide 4 playlist
 looks 4 1400 700 ffffff && looks 4 250 350 0000ff && ! grep -q "passwd\|root:" "$evidence/engine.log" "$evidence/import-playlist.err" \
   && ok "a picture that is really an HLS playlist naming /etc/passwd is left out and the rest of the slide drawn" || fail "a playlist picture:$(colours 4 1400 700 250 350) $(head -c 300 "$evidence/import-playlist.err")"
 
+"$cli" media import "$files/encoded.pptx" --id encoded > "$evidence/import-encoded.json" 2> "$evidence/import-encoded.err"
+slide 1 encoded
+slide 2 encoded
+looks 1 400 500 00ff00 && looks 1 1350 350 ff0000 && looks 2 960 850 ff0000 && looks 2 960 300 ffffff \
+  && ok "links percent-encoded or in other capitals reach their slides and layout, as PowerPoint reads them" || fail "an encoded deck:$(colours 1 400 500 1350 350) $(colours 2 960 850 960 300) $(head -c 300 "$evidence/import-encoded.err")"
+
 started=$SECONDS
 "$cli" media import "$files/placeholders.pptx" --id placeholders > "$evidence/import-placeholders.json" 2> "$evidence/import-placeholders.err"
 took=$((SECONDS - started))
@@ -151,6 +157,8 @@ refused() {
     fail "$2: exit $code $(head -c 300 "$evidence/import-$1.err")"
   fi
 }
+refused encoded-climb "a deck whose slide link climbs out through percent-encoded dots"
+refused encoded-slash "a deck whose slide link hides its climb in percent-encoded slashes"
 refused bomb "a zip bomb whose slides share one stretch of the file"
 refused traversal "a deck holding a file named ../../escaped.xml"
 refused climbing-link "a deck whose picture link climbs out to /etc/passwd"
