@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders and words are drawn where the deck puts them; then proves hostile decks (a slide of too many words, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
+usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; then proves hostile decks (a slide of too many words, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -52,9 +52,9 @@ at() {
   "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$1" -vf "crop=2:2:$2:$3,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p
 }
 near() { python3 -I -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(0 if len(a) == len(b) == 3 and all(abs(p - q) <= 24 for p, q in zip(a, b)) else 1)' "$1" "$2"; }
-# slide <n>: cues slide n of the deck and keeps the audience frame as evidence/frame-<n>.png
+# slide <n> [id]: cues slide n of the deck (or of media id) and keeps the audience frame as evidence/frame-<n>.png
 slide() {
-  "$cli" live cue '{"kind":"media","media":"deck"}' --slide "$1" > "$evidence/cue-$1.json" 2> "$evidence/cue-$1.err"
+  "$cli" live cue "{\"kind\":\"media\",\"media\":\"${2:-deck}\"}" --slide "$1" > "$evidence/cue-$1.json" 2> "$evidence/cue-$1.err"
   "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
 }
 # looks <n> <x> <y> <rrggbb>: whether slide n's frame is close to that colour at x,y
@@ -66,7 +66,7 @@ inked() {
 }
 colours() { local n="$1" out=""; shift; while [ "$#" -gt 1 ]; do out="$out $1,$2=$(at "$evidence/frame-$n.png" "$1" "$2")"; shift 2; done; echo "$out"; }
 
-for kind in good bomb traversal climbing-link external oversized lying encrypted entities wordy not-a-deck; do
+for kind in good bomb traversal climbing-link external oversized lying encrypted entities wordy deep-groups playlist-picture not-a-deck; do
   python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx" || { note "couldn't generate the $kind deck"; exit 2; }
 done
 
@@ -80,8 +80,8 @@ done
 [ -f "$home/engine.json" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" media import "$files/good.pptx" --id deck > "$evidence/import-deck.json" 2> "$evidence/import-deck.err"
-[ "$(field "$evidence/import-deck.json" kind 2>/dev/null)" = presentation ] && [ -f "$home/media/deck/page-3.png" ] && [ ! -e "$home/media/deck/page-4.png" ] && [ ! -e "$home/media/deck/source" ] \
-  && ok "a four-slide PowerPoint deck imports as a presentation of four pages, the deck itself not kept" || fail "importing a deck: $(head -c 300 "$evidence/import-deck.json") $(head -c 300 "$evidence/import-deck.err")"
+[ "$(field "$evidence/import-deck.json" kind 2>/dev/null)" = presentation ] && [ -f "$home/media/deck/page-4.png" ] && [ ! -e "$home/media/deck/page-5.png" ] && [ ! -e "$home/media/deck/.picture" ] && [ ! -e "$home/media/deck/source" ] \
+  && ok "a five-slide PowerPoint deck imports as a presentation of five pages, the deck itself not kept" || fail "importing a deck: $(head -c 300 "$evidence/import-deck.json") $(head -c 300 "$evidence/import-deck.err")"
 
 slide 0
 looks 0 960 540 1e3a8a && looks 0 4 4 1e3a8a && looks 0 1914 1074 1e3a8a \
@@ -102,6 +102,15 @@ python3 -I -c 'import sys; l, r, s = map(int, sys.argv[1:]); sys.exit(0 if l > 2
   && ok "slide 4's words are drawn in their colour, centred in their box and nowhere else ($left and $right pixels each side)" \
   || fail "slide 4's words: $left pixels left of centre, $right right, $stray outside the box $(head -c 300 "$evidence/cue-3.err")"
 
+slide 4
+looks 4 250 350 0000ff && looks 4 450 350 ffffff && looks 4 1400 700 ff00ff && looks 4 1650 700 ffffff && looks 4 1400 850 ffffff \
+  && ok "slide 5 draws a group's shape at the group's scale and a picture stretched over its frame" || fail "slide 5's group and picture:$(colours 4 250 350 450 350 1400 700 1650 700) $(head -c 300 "$evidence/cue-4.err")"
+
+"$cli" media import "$files/playlist-picture.pptx" --id playlist > "$evidence/import-playlist.json" 2> "$evidence/import-playlist.err"
+slide 4 playlist
+looks 4 1400 700 ffffff && looks 4 250 350 0000ff && ! grep -q "passwd\|root:" "$evidence/engine.log" "$evidence/import-playlist.err" \
+  && ok "a picture that is really an HLS playlist naming /etc/passwd is left out and the rest of the slide drawn" || fail "a playlist picture:$(colours 4 1400 700 250 350) $(head -c 300 "$evidence/import-playlist.err")"
+
 # refused <kind> <what>: importing that deck is refused as media_unreadable, keeps nothing and names nothing it pointed at
 refused() {
   "$cli" media import "$files/$1.pptx" --id "$1" > "$evidence/import-$1.json" 2> "$evidence/import-$1.err"
@@ -121,6 +130,7 @@ refused lying "a deck whose directory understates each part's size"
 refused encrypted "an encrypted deck"
 refused entities "a deck with a billion-laughs entity"
 refused wordy "a deck with a slide of 30000 characters"
+refused deep-groups "a deck with groups nested nine deep"
 refused not-a-deck "a zip holding a Word document"
 
 leftovers="$(find "$home/media" -maxdepth 1 -name '.import-*' | wc -l | tr -d ' ')"
