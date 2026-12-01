@@ -64,11 +64,14 @@ report="$evidence/report.jsonl"
 prelude='window.__drive={report:(o)=>window.__TAURI_INTERNALS__.invoke("drive_report",{line:JSON.stringify(o)}),$:(s)=>document.querySelector(s),$$:(s)=>[...document.querySelectorAll(s)],snap(tag){const $=this.$,$$=this.$$;'"$snap"'},async until(pred,ms){const end=Date.now()+ms;while(Date.now()<end){try{if(pred(this.snap("")))return true}catch(e){}await new Promise(r=>setTimeout(r,100))}return false},type(s,text){const e=this.$(s);e.value=text;e.dispatchEvent(new Event("input",{bubbles:true}))}};'
 
 # ask <tag> <js body>: runs the body in the app, then reports a snapshot of the UI tagged <tag>.
+# It waits as long as the app is up and the body may still be waiting, since a busy Mac stretches
+# every wait in the body; a body's own waits bound how long a broken step takes.
 ask() {
   local tag="$1" body="$2"
   printf '(async()=>{const d=window.__drive;try{%s}catch(e){d.report({tag:"%s",error:String(e)});return}d.report(d.snap("%s"))})();\n' "$body" "$tag" "$tag" >&3
-  for _ in $(seq 1 150); do
+  for _ in $(seq 1 600); do
     grep -m1 "\"tag\":\"$tag\"" "$report" > "$evidence/$tag.json" 2>/dev/null && return 0
+    kill -0 "$app_pid" 2>/dev/null || break
     sleep 0.1
   done
   echo '{}' > "$evidence/$tag.json"

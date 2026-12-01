@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use livepresenter_api::DeckLinkAudienceChoice;
 use livepresenter_api::client::Client;
+use livepresenter_api::{DeckLinkAudienceChoice, DeckLinkOverlayChoice};
 
 #[derive(Debug, Subcommand)]
 pub enum OutputAction {
@@ -17,11 +17,14 @@ pub enum DeckLinkAction {
     /// The DeckLink output the audience screen goes to
     #[command(subcommand)]
     Audience(AudienceAction),
+    /// The DeckLink output the Words Overlay goes to, keyed for a stream
+    #[command(subcommand)]
+    Overlay(OverlayAction),
 }
 
 #[derive(Debug, Subcommand)]
 pub enum AudienceAction {
-    /// Say which output the audience screen goes to and whether it's running
+    /// Say which outputs the audience screen and the Words Overlay go to and whether each runs
     Show,
     /// Send the audience screen to an output, in a mode and format its card offers
     Set {
@@ -39,6 +42,27 @@ pub enum AudienceAction {
         format: Option<String>,
     },
     /// Stop sending the audience screen to DeckLink
+    Off,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OverlayAction {
+    /// Send the Words Overlay to an output whose card can key it
+    Set {
+        /// The output's persistent id, from `output decklink list`
+        #[arg(long)]
+        output: String,
+        /// `sdi`, `hdmi`, `optical_sdi`, `component`, `composite` or `s_video`
+        #[arg(long)]
+        connection: String,
+        /// The mode's four-letter code, such as `Hp59`
+        #[arg(long)]
+        mode: String,
+        /// `external` for a fill and a key, or `internal` to lay it over the card's input
+        #[arg(long)]
+        keying: String,
+    },
+    /// Stop sending the Words Overlay to DeckLink
     Off,
 }
 
@@ -66,6 +90,24 @@ pub fn run(action: OutputAction, client: &Client) -> Result<String> {
         }
         DeckLinkAction::Audience(AudienceAction::Off) => {
             serde_json::to_string(&client.decklink_audience_off()?)?
+        }
+        DeckLinkAction::Overlay(OverlayAction::Set {
+            output,
+            connection,
+            mode,
+            keying,
+        }) => {
+            let choice: DeckLinkOverlayChoice = serde_json::from_value(serde_json::json!({
+                "output": output,
+                "connection": connection,
+                "mode": mode,
+                "keying": keying,
+            }))
+            .context("--connection or --keying isn't one the engine knows; see --help")?;
+            serde_json::to_string(&client.decklink_overlay(&choice)?)?
+        }
+        DeckLinkAction::Overlay(OverlayAction::Off) => {
+            serde_json::to_string(&client.decklink_overlay_off()?)?
         }
     })
 }
