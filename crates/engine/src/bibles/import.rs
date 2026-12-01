@@ -28,6 +28,8 @@ pub enum Fault {
     Marker,
     #[error("a chapter or verse number is missing or outside 1 to 200")]
     Number,
+    #[error("a footnote, cross reference or figure never closes")]
+    Unclosed,
     #[error("a chapter starts before any \\id names its book")]
     NoBook,
     #[error("a verse starts before any \\c names its chapter")]

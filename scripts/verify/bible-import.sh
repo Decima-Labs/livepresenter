@@ -78,7 +78,7 @@ import() { "$cli" bible import --id "$1" --name "Loop $1" --license "Made up for
 python3 -I "$make" "$files/good.usfm" good
 import made "$files/good.usfm" > "$evidence/import.json" 2> "$evidence/import.err"
 [ "$(cat "$evidence/import.json")" = '{"bible":{"id":"made","name":"Loop made","license":"Made up for this loop"},"books":1,"verses":6,"skipped_books":1}' ] \
-  && ok "bible import reads the made-up USFM: 1 book, 6 verses, the book outside the canon skipped and counted" \
+  && ok "bible import reads the made-up USFM: 1 book, 6 verses, the book outside the canon skipped and counted, front matter not counted" \
   || fail "import: $(head -c 300 "$evidence/import.json") $(head -c 300 "$evidence/import.err")"
 
 verses() {
@@ -101,7 +101,7 @@ print("same" if not problems else json.dumps(problems)[:600])
 PY
 }
 check="$(verses "$evidence/verses.json")"
-[ "$check" = same ] && ok "each verse opens as its words: markers' words kept, poetry lines joined, bidi, zero-width and control characters gone" || fail "verses: $check"
+[ "$check" = same ] && ok "each verse opens as its words alone: no headings, introductions, footnotes, cross references, Strong's numbers or titles; markers' words kept; bidi, zero-width and control characters gone" || fail "verses: $check"
 
 expect again 4 "(bible_exists)" "importing the same id again exits 4, bible_exists" bible import --id made --name "Again" --license "x" "$files/good.usfm"
 
@@ -116,6 +116,7 @@ refuse words "isn't a USFM file" "a file with no USFM markers"
 refuse verse-201 "line 3: a chapter or verse number is missing or outside 1 to 200" "verse 201"
 refuse verse-huge "line 3: a chapter or verse number" "a verse number of 20 digits"
 refuse chapter-0 "line 2: a chapter or verse number" "chapter 0"
+refuse unclosed "line 3: a footnote, cross reference or figure never closes" "a footnote that never closes"
 refuse no-chapter "line 2: a verse starts before any" "a verse before any chapter"
 refuse no-book "line 1: a chapter starts before any" "a chapter before any book"
 refuse twice "line 4: a verse appears twice" "a verse given twice"

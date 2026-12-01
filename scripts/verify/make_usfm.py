@@ -7,20 +7,30 @@ MARKER = "QUOTEME"
 
 GOOD = (
     "\\id JHN made-up for the loop\n"
+    "\\ide UTF-8\n"
+    "\\h John\n"
+    f"\\toc1 {MARKER} title\n"
+    "\\mt1 John\n"
+    f"\\ip An introduction {MARKER} that must not show.\n"
     "\\c 1\n"
+    f"\\s1 A heading {MARKER} that must not show\n"
     "\\p\n"
-    "\\v 1 In the beginning was the \\nd Word\\nd*.\n"
-    "\\v 2 The same \\add was\\add* there.\n"
+    '\\v 1 In the \\w beginning|strong="G746"\\w* was the \\nd Word\\nd*.'
+    f"\\f + \\fr 1:1 \\ft A footnote {MARKER}.\\f*\n"
+    f"\\v 2 The same \\add was\\add* there.\\x - \\xo 1:2 \\xt {MARKER} 1:1\\x*\n"
     "\\q1\n"
     "\\v 3 A line of poetry\n"
     "\\q2 broken across two lines.\n"
     "\\v 4-5 Two verses joined.\n"
     "\\v 6 Bidi\u202e and zero\u200bwidth and bell\x07 characters vanish~here.\n"
     "\\c 2\n"
+    "\\d A title the psalms carry, left out.\n"
     "\\v 1 Second chapter.\n"
     "\\id TOB a book outside the canon\n"
     "\\c 1\n"
     f"\\v 1 {MARKER} Tobit.\n"
+    "\\id FRT front matter\n"
+    f"\\p {MARKER} front.\n"
 )
 
 WANT = {
@@ -50,6 +60,8 @@ def hostile(kind):
             return (head + f"\\v 99999999999999999999 {MARKER}\n").encode()
         case "chapter-0":
             return f"\\id JHN\n\\c 0\n\\v 1 {MARKER}\n".encode()
+        case "unclosed":
+            return (head + f"\\v 1 words\\f + {MARKER} never closes\n").encode()
         case "no-chapter":
             return f"\\id JHN\n\\v 1 {MARKER}\n".encode()
         case "no-book":
