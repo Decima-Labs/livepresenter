@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod decklink;
 mod home;
 mod render;
 mod server;
@@ -57,6 +58,7 @@ fn main() -> Result<()> {
                 home.token(),
             )?,
             engine_file: home.engine_file(),
+            decklink: decklink::DeckLink::load(),
         },
         event_loop.create_proxy(),
         ready_rx,

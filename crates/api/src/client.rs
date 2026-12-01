@@ -169,6 +169,10 @@ impl Client {
         self.delete_json(routes::AI_ARM)
     }
 
+    pub fn decklink(&self) -> Result<crate::DeckLinkReport, ClientError> {
+        self.get_json(routes::DECKLINK)
+    }
+
     pub fn me(&self) -> Result<Me, ClientError> {
         self.get_json(routes::ME)
     }

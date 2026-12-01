@@ -29,6 +29,7 @@ enum Reading {
     LiveStatus,
     AiArmStatus,
     AudienceFrame,
+    DeckLinkDevices,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +44,7 @@ impl Tool {
             Reading::LiveStatus,
             Reading::AiArmStatus,
             Reading::AudienceFrame,
+            Reading::DeckLinkDevices,
         ]
         .into_iter()
         .map(Self::Read)
@@ -55,6 +57,7 @@ impl Tool {
             Self::Read(Reading::LiveStatus) => "live_status",
             Self::Read(Reading::AiArmStatus) => "ai_arm_status",
             Self::Read(Reading::AudienceFrame) => "audience_frame",
+            Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
             Self::Command(kind) => kind.operation().id,
         }
     }
@@ -74,6 +77,9 @@ impl Tool {
                 "Say whether a person has let AI run the screens, and for how many more seconds",
             ),
             Self::Read(Reading::AudienceFrame) => read("See the audience screen as a PNG image"),
+            Self::Read(Reading::DeckLinkDevices) => read(
+                "List the Blackmagic DeckLink cards and their outputs, or say why none can be used",
+            ),
             Self::Command(kind) => {
                 let operation = kind.operation();
                 let mut generator = SchemaSettings::draft2020_12()
@@ -283,6 +289,7 @@ fn call(
             match reading {
                 Reading::LiveStatus => as_text(client.state()),
                 Reading::AiArmStatus => as_text(client.ai_arm()),
+                Reading::DeckLinkDevices => as_text(client.decklink()),
                 Reading::AudienceFrame => match client.audience_frame() {
                     Ok(png) => json!({ "content": [{
                         "type": "image",

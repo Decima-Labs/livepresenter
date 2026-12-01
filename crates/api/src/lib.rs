@@ -6,6 +6,7 @@ pub mod auth;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod command;
+pub mod devices;
 pub mod openapi;
 pub mod problem;
 
@@ -16,6 +17,7 @@ pub use auth::{
     TokenList, TokenName,
 };
 pub use command::{Clear, Command, Kind, LiveCmd, Scope, ShowText};
+pub use devices::{DeckLinkCard, DeckLinkOutput, DeckLinkReport, Duplex, VideoConnection};
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,7 @@ pub mod routes {
     pub const TOKENS: &str = "/v1/auth/tokens";
     pub const ME: &str = "/v1/auth/me";
     pub const TOKEN: &str = "/v1/auth/tokens/{id}";
+    pub const DECKLINK: &str = "/v1/devices/decklink";
 }
 
 pub mod home {

@@ -20,6 +20,7 @@ Until 1.0, only the latest release and `main` get security fixes.
 - Requests whose Host header isn't the engine's own loopback address are refused, which stops DNS rebinding. Requests with an Origin header are refused, so a web page can't drive the engine.
 - Request bodies are capped at 64 KiB, slide text at 2,000 characters with no control characters, and unknown fields or commands are rejected.
 - Only `crates/decklink-sys` may contain `unsafe` code; every other crate has `#![forbid(unsafe_code)]`, enforced by `scripts/check/repo_rules.py`.
+- The DeckLink shim is the only native code the engine loads, once, at start: from `LIVEPRESENTER_DECKLINK_SHIM`, else beside the engine. The engine refuses a shim other users can change, or one in a folder anyone can write unless that folder is sticky like `/tmp`. It also refuses a shim built for another ABI version or missing a function. It checks every name, count and value the shim returns before using it. A refused or failing shim leaves the engine running with DeckLink output off, and the card list says why. The list needs `live:view`.
 - Dependencies are checked by `cargo deny` (licences, sources, advisories) and `cargo audit`. The repository runs no CI jobs and has no runners: every check runs on a maintainer's Mac before merge, and again on `main` after it.
 
 Anyone who can run code as the same user on the same machine can read the token. That is outside this model.

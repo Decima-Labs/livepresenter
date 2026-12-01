@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 livepresenter-api.workspace = true
+livepresenter-decklink-sys.workspace = true
 axum.workspace = true
 clap.workspace = true
 getrandom.workspace = true

@@ -100,6 +100,97 @@
           }
         ]
       },
+      "DeckLinkCard": {
+        "additionalProperties": false,
+        "description": "One physical card: every output that shares a device group.",
+        "properties": {
+          "group_id": {
+            "description": "The device group, in hex, so it survives JSON readers that round 64-bit integers.",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/DeckLinkOutput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_id",
+          "model",
+          "outputs"
+        ],
+        "type": "object"
+      },
+      "DeckLinkOutput": {
+        "additionalProperties": false,
+        "description": "One sub-device a card's profile exposes; each drives one feed.",
+        "properties": {
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/VideoConnection"
+            },
+            "type": "array"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "duplex": {
+            "$ref": "#/components/schemas/Duplex"
+          },
+          "persistent_id": {
+            "description": "The persistent id, in hex; stays the same across restarts and slot moves.",
+            "type": "string"
+          },
+          "sub_device": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "persistent_id",
+          "display_name",
+          "sub_device",
+          "connections",
+          "duplex"
+        ],
+        "type": "object"
+      },
+      "DeckLinkReport": {
+        "additionalProperties": false,
+        "description": "The DeckLink cards this engine can see. `unavailable` says why none can be used, when so.",
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/DeckLinkCard"
+            },
+            "type": "array"
+          },
+          "unavailable": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cards"
+        ],
+        "type": "object"
+      },
+      "Duplex": {
+        "enum": [
+          "inactive",
+          "half",
+          "full",
+          "simplex"
+        ],
+        "type": "string"
+      },
       "Grant": {
         "oneOf": [
           {
@@ -313,7 +404,8 @@
           "renderer_timeout",
           "shutting_down",
           "frame_failed",
-          "token_store_failed"
+          "token_store_failed",
+          "device_failed"
         ],
         "type": "string"
       },
@@ -404,6 +496,17 @@
         "maxLength": 64,
         "minLength": 1,
         "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N}._' -]+(?<! )$",
+        "type": "string"
+      },
+      "VideoConnection": {
+        "enum": [
+          "sdi",
+          "hdmi",
+          "optical_sdi",
+          "component",
+          "composite",
+          "s_video"
+        ],
         "type": "string"
       }
     },
@@ -598,6 +701,36 @@
         },
         "summary": "Run any command; each one needs the scope its own route names",
         "x-cli": "run"
+      }
+    },
+    "/v1/devices/decklink": {
+      "get": {
+        "operationId": "decklink_devices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckLinkReport"
+                }
+              }
+            },
+            "description": "The cards"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the DeckLink cards and their outputs, or say why none can be used",
+        "x-cli": "output decklink list",
+        "x-scope": "live:view"
       }
     },
     "/v1/health": {
