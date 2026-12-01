@@ -3478,7 +3478,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Delete a timer; a started one stays on the stage until reset",
+        "summary": "Delete a timer, taking it off the stage",
         "x-cli": "timer delete",
         "x-scope": "library:write"
       },
@@ -3886,7 +3886,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Stop a timer and put it back to its start; a time-of-day timer is taken off the stage",
+        "summary": "Take a timer off the stage; started again, it runs from its start",
         "x-cli": "timer reset",
         "x-scope": "live:control"
       }

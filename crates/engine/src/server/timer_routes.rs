@@ -117,10 +117,15 @@ async fn remove(
     Extension(caller): Extension<Caller>,
     id: Id,
 ) -> Response {
-    match timer_id(id) {
-        Ok(id) => logged(&caller, "deleted", shared.timers.delete(&id)),
-        Err(response) => *response,
+    let id = match timer_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let deleted = shared.timers.delete(&id);
+    if deleted.is_ok() {
+        run(&shared, &id, TimerOp::Reset).await;
     }
+    logged(&caller, "deleted", deleted)
 }
 
 fn logged(caller: &Caller, what: &str, outcome: Result<Timer, StoreError>) -> Response {

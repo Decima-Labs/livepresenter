@@ -23,8 +23,6 @@ impl Shelved for Timer {
     }
 }
 
-const DAY: i64 = 86_400_000;
-
 /// What a start, stop or reset did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -46,20 +44,15 @@ struct Clock {
 }
 
 impl Clocks {
-    /// Runs a timer, carrying a stopped one on from where it was. A timer at its start takes
-    /// the setting it is given, so a changed timer runs as changed once it has been reset.
+    /// Runs a timer, carrying a stopped one on from where it was with the setting it started
+    /// with, so a changed timer runs as changed once it has been reset.
     pub fn start(&mut self, timer: Timer, now: Instant) {
-        let clock = self.0.entry(timer.id.clone()).or_insert_with(|| Clock {
-            timer: timer.clone(),
+        let clock = self.0.entry(timer.id.clone()).or_insert(Clock {
+            timer,
             since: None,
             banked: Duration::ZERO,
         });
-        if clock.since.is_none() {
-            if clock.banked.is_zero() {
-                clock.timer = timer;
-            }
-            clock.since = Some(now);
-        }
+        clock.since.get_or_insert(now);
     }
 
     pub fn stop(&mut self, id: &TimerId, now: Instant) -> Outcome {
@@ -75,17 +68,12 @@ impl Clocks {
         Outcome::Done
     }
 
+    /// Takes a timer off the stage; started again, it runs from its start.
     pub fn reset(&mut self, id: &TimerId) -> Outcome {
-        let Some(clock) = self.0.get_mut(id) else {
-            return Outcome::NotStarted;
-        };
-        if matches!(clock.timer.kind, TimerKind::TimeOfDay { .. }) {
-            self.0.remove(id);
-        } else {
-            clock.since = None;
-            clock.banked = Duration::ZERO;
+        match self.0.remove(id) {
+            Some(_) => Outcome::Done,
+            None => Outcome::NotStarted,
         }
-        Outcome::Done
     }
 
     /// Each started timer as it reads at `now`, with `wall` the time of day on the engine's
@@ -123,12 +111,20 @@ fn ceil_seconds(ms: i64) -> i64 {
 }
 
 /// Milliseconds from `wall` to the nearest `hour:minute`, negative once it has passed, so a
-/// 00:10 start counts down from 23:55 and a 23:50 one counts past it after midnight.
+/// 00:10 start counts down from 23:55 and a 23:50 one counts past it after midnight. It looks at
+/// yesterday's, today's and tomorrow's on the clock, as a day that changes the clock isn't 24
+/// hours long.
 fn until(wall: &jiff::ZonedDateTime, at: ClockTime) -> i64 {
-    let target =
-        (wall.date().at(at.hour, at.minute, 0, 0)).to_zoned_datetime(wall.time_zone().clone());
-    let ms = target.map_or(0, |target| {
-        target.timestamp().as_millisecond() - wall.timestamp().as_millisecond()
-    });
-    (ms + DAY / 2).rem_euclid(DAY) - DAY / 2
+    let now = wall.timestamp().as_millisecond();
+    let date = wall.date();
+    [date.yesterday().ok(), Some(date), date.tomorrow().ok()]
+        .into_iter()
+        .flatten()
+        .filter_map(|day| {
+            let target = day.at(at.hour, at.minute, 0, 0);
+            target.to_zoned_datetime(wall.time_zone().clone()).ok()
+        })
+        .map(|target| target.timestamp().as_millisecond() - now)
+        .min_by_key(|ms| ms.unsigned_abs())
+        .unwrap_or(0)
 }

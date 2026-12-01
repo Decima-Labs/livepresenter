@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/timers.sh [--bin <dir>]: launches the built engine on a scratch home, stores a countdown, a count-up and a time-of-day timer through the CLI, starts, stops and resets them and reads their times from the live state, and proves an overrun, bad settings, unscoped tokens, an assistant over MCP, a deleted timer, a hand-edited timers file and a restart are handled"
+usage="usage: scripts/verify/timers.sh [--bin <dir>]: launches the built engine on a scratch home, stores a countdown, a count-up and a time-of-day timer through the CLI, starts, stops and resets them and reads their times from the live state, and proves an overrun, a day the clock goes back, bad settings, unscoped tokens, an assistant over MCP, a deleted timer, a hand-edited timers file and a restart are handled"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -99,7 +99,8 @@ held="$(field "$evidence/stop-main.out" timers 0 seconds 2>/dev/null)"
 sleep 1.2
 [ "$(reading held main seconds)" = "$held" ] && ok "a held countdown stays at $held seconds" || fail "the held countdown moved from $held"
 expect start-again 0 '"running":true' "timer start carries it on" timer start main
-expect reset-main 0 '"text":"5:00"' "timer reset puts it back to 5:00, stopped" timer reset main
+expect reset-main 0 "" "timer reset answers" timer reset main
+[ "$(reading reset main seconds)" = none ] && ok "a reset countdown leaves the stage" || fail "the reset countdown is still up: $(head -c 300 "$evidence/reset.out")"
 expect update-main 0 '"seconds":600' "timer update changes the countdown to ten minutes" timer update main "Main" --countdown 10:00
 expect start-updated 0 "" "the updated countdown starts" timer start main
 between "$(reading updated main seconds)" 598 600 && ok "a reset timer starts from its new setting" || fail "the updated countdown: $(head -c 300 "$evidence/updated.out")"
@@ -189,7 +190,7 @@ checks = [
     "service" in [t["id"] for t in json.loads(text(2))["timers"]],
     segment(3)["running"] is False,
     error(4) and "timer_not_found" in text(4),
-    segment(5)["seconds"] == 0,
+    not [t for t in json.loads(text(5)).get("timers", []) if t["timer"] == "segment"],
 ]
 print("ok" if all(checks) else json.dumps(checks))
 PY
@@ -197,8 +198,15 @@ PY
 [ "$mcp" = ok ] && ok "an assistant lists timers, stops and resets the count-up and is told of a missing timer through MCP" || fail "MCP timers: $mcp $(head -c 300 "$evidence/mcp.err")"
 
 expect delete 0 '"id":"main"' "timer delete returns the deleted timer" timer delete main
-[ "$(reading deleted main running)" = true ] && ok "a deleted timer that was started stays on until reset" || fail "the deleted timer left the live state"
-expect reset-deleted 0 "" "the deleted timer can still be reset" timer reset main
+[ "$(reading deleted main running)" = none ] && ok "a deleted timer leaves the stage at once" || fail "the deleted timer is still up: $(head -c 300 "$evidence/deleted.out")"
+for n in 1 2 3; do
+  "$cli" timer add "churn-$n" "Churn" --countdown 5:00 > /dev/null 2>> "$log"
+  "$cli" timer start "churn-$n" > /dev/null 2>> "$log"
+  "$cli" timer delete "churn-$n" > /dev/null 2>> "$log"
+done
+"$cli" live status > "$evidence/churn.out" 2>> "$log"
+grep -qF '"churn-' "$evidence/churn.out" && fail "deleted timers pile up on the stage: $(head -c 300 "$evidence/churn.out")" || ok "timers started and deleted over and over don't pile up"
+expect add-plus 1 "M:SS" "the CLI refuses a countdown with a plus sign in it" timer add x "X" --countdown 1:+5
 
 stop_engine
 start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }
@@ -218,6 +226,23 @@ printf '{"timers":[{"id":"x","name":"X","kind":{"type":"countdown","seconds":0}}
 start_engine zero && fail "the engine started with a zero-second countdown in its file" || true
 stop_engine
 grep -qF "move it aside" "$evidence/engine-zero.log" && ok "a timers file holding a bad setting stops the engine with the fix" || fail "bad setting in the file: $(tail -c 300 "$evidence/engine-zero.log")"
+
+# A made-up zone whose clock went back an hour at 1:00 this morning and reads 23:50 now, so
+# today is 25 hours long and 00:10 is twenty minutes off.
+fall_back="$(python3 -I -c '
+import datetime
+now = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=30)
+east = (23 * 60 + 50 - now.hour * 60 - now.minute) % 1440
+east -= 1440 if east > 720 else 0
+day = (now + datetime.timedelta(minutes=east)).timetuple().tm_yday - 1
+print(f"XST{"-" if east > 0 else ""}{abs(east) // 60}:{abs(east) % 60:02d}XDT,0/0,{day}/1")
+')"
+rm -f "${home:?}/timers.json"
+TZ="$fall_back" start_engine fall-back || fail "the engine didn't start in the made-up zone; $(tail -c 300 "$evidence/engine-fall-back.log")"
+"$cli" timer add midnight "Midnight" --at 00:10 > /dev/null 2>> "$log"
+"$cli" timer start midnight > /dev/null 2>> "$log"
+left="$(reading fall-back midnight seconds)"
+between "$left" 1100 1300 && ok "on a day the clock goes back, a time-of-day timer counts to the next 00:10 ($left seconds, in $fall_back)" || fail "on a 25-hour day 00:10 reads $left seconds away, in $fall_back"
 
 if [ "$failures" -eq 0 ]; then
   note "timers: passed; evidence in ${evidence#"$root"/}"
