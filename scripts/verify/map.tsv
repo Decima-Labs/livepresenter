@@ -109,3 +109,4 @@
 ^crates/(engine|api|cli|mcp)/	layouts.sh
 ^Cargo\.(toml|lock)$	layouts.sh
 ^scripts/(verify/layouts\.sh|lgpl-ffmpeg\.sh)$	layouts.sh
+^scripts/(release|notarized|verify/signing)\.sh$	signing.sh

@@ -63,6 +63,8 @@ plant "audience window in a loop" "never opens a window" "scripts/verify/text-sl
 plant "echoed rejection" "quotes what the caller sent" "crates/engine/src/server/song_routes.rs" 'fn planted(r: &axum::extract::rejection::JsonRejection) -> String { r.body_text() }'
 plant "quoted serde error in MCP" "quotes what the caller sent" "crates/mcp/src/lib.rs" 'fn planted(failure: serde_json::Error) -> String { format!("bad line: {failure}") }'
 plant "XML parsed around the helper" "only through crate::xml::parse" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { roxmltree::Document::parse(t).is_ok() }'
+plant "XML tree through an alias" "only through crate::xml::parse" "crates/engine/src/pptx.rs" $'use roxmltree::Document as Tree;\nfn planted(t: &str) -> bool { Tree::parse(t).is_ok() }'
+plant "XML read with quick-xml" "stream XML only through" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { quick_xml::Reader::from_str(t).read_event().is_ok() }'
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
 plant "log file" "scratch or generated output" "crates/engine/debug.log" "planted"
 plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000 /dev/zero | tr '\0' 'x')"
@@ -103,6 +105,38 @@ else
   note "FAIL the unproven push was refused for the wrong reason: $(tail -1 "$out")"
   failures=$((failures + 1))
 fi
+
+git_dir="$(git -C "$scratch" rev-parse --absolute-git-dir)"
+guards="$git_dir/guards"
+mkdir -p "$guards"
+echo /.remote.git >> "$git_dir/info/exclude"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/gh.log"\n' "$guards" > "$guards/gh"
+printf '#!/bin/bash\ncase "$GUARD_MODE" in\n  race) echo planted > guard-race.txt && git add guard-race.txt && git commit -q --no-verify -m "Commit while pre-pr runs" ;;\n  dirty) echo planted >> README.md ;;\nesac\nexec %q "$@"\n' "$(command -v gitleaks)" > "$guards/gitleaks"
+chmod +x "$guards/gh" "$guards/gitleaks"
+guard() {
+  local label="$1" mode="$2" expect="$3"
+  local out="$evidence/guard-$mode.log"
+  git -C "$scratch" switch -q -C "guard-$mode" main
+  echo "guard $mode" >> "$scratch/README.md"
+  git -C "$scratch" commit -q --no-verify -am "Change the readme for the $mode guard"
+  rm -f "${guards:?}/gh.log" "${git_dir:?}/pre-pr-passed"
+  (cd "$scratch" && GUARD_MODE="$mode" PATH="$guards:$PATH" scripts/pre-pr.sh) > "$out" 2>&1
+  local status=$?
+  if git -C "$remote" rev-parse -q --verify "refs/heads/guard-$mode" >/dev/null || [ -s "$guards/gh.log" ] || [ -e "$git_dir/pre-pr-passed" ]; then
+    note "FAIL $label: pre-pr pushed or marked a commit it didn't check (exit $status)"
+    failures=$((failures + 1))
+  elif [ "$status" -ne 0 ] && grep -q -- "$expect" "$out"; then
+    note "ok   $label refused: $(grep -m1 -- "$expect" "$out")"
+  else
+    note "FAIL $label refused for the wrong reason: $(tail -1 "$out")"
+    failures=$((failures + 1))
+  fi
+  git -C "$scratch" reset -q --hard HEAD
+  git -C "$scratch" clean -qfd
+  git -C "$scratch" switch -q main
+}
+guard "a commit while pre-pr runs" race "HEAD moved"
+guard "an edit while pre-pr runs" dirty "the tree changed"
 
 if grep -rqF "$token" "$evidence"; then note "FAIL the planted secret appears in the evidence"; failures=$((failures + 1)); fi
 if [ "$failures" -eq 0 ]; then note "repo-rules: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
