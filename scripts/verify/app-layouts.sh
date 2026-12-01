@@ -78,7 +78,7 @@ ask changed 'd.$("#layoutsBtn").click();await d.until(s=>s.open&&s.ids==="welcom
   && ok "a stored layout opens in the editor, and Save replaces it rather than adding a second" || fail "changing the layout: app $(cat "$evidence/changed.json"), engine $(stored welcome-card 'l["items"][1]')"
 
 ask hostile 'd.$("#layNew").click();d.type("#layName","Bad‮SENTINEL");await d.until(s=>!d.$("#laySave").disabled,3000);d.$("#laySave").click();await d.until(s=>s.err!=="",5000)'
-[ -n "$(ui hostile err)" ] && [[ "$(ui hostile err)" != *SENTINEL* ]] && [ "$(ui hostile ids)" = welcome-card ] \
+[ -n "$(ui hostile err)" ] && [[ "$(ui hostile err)" != *SENTINEL* ]] && [[ "$(ui hostile err)" != *"invalid args"* ]] && [ "$(ui hostile ids)" = welcome-card ] \
   && ok "a name with a right-to-left override is refused in the sheet without quoting it: $(ui hostile err)" || fail "the hostile name: $(cat "$evidence/hostile.json")"
 
 ask deleted 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden,3000);d.$("#layDelete").click();await d.until(s=>s.ids==="",5000)'

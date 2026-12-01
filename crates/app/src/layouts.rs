@@ -16,8 +16,15 @@ pub fn layouts(engine: tauri::State<'_, Engine>) -> Result<LayoutList, Fault> {
 }
 
 /// Stores `layout`: it replaces the stored layout with its id, or is added when there is none.
+/// The draft is parsed here so a refusal reads as its reason alone, as the engine's do.
 #[tauri::command(async)]
-pub fn layout_save(engine: tauri::State<'_, Engine>, layout: Layout) -> Result<Layout, Fault> {
+pub fn layout_save(
+    engine: tauri::State<'_, Engine>,
+    layout: serde_json::Value,
+) -> Result<Layout, Fault> {
+    let layout: Layout = serde_json::from_value(layout).map_err(|error| Fault::Unreadable {
+        detail: error.to_string(),
+    })?;
     let client = engine.client()?;
     let stored = client
         .layouts()?
