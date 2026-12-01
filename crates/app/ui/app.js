@@ -583,6 +583,40 @@ function megabytes(size) {
 }
 
 // A media id from the file's name that no media item has yet, like "advent-week-2".
+// A file name as a library name: one line of visible text the engine takes, never empty.
+function labelFor(stem) {
+  const clean = stem.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/gu, "").replace(/\s+/g, " ").trim();
+  return Array.from(clean).slice(0, 200).join("").trim() || "Presentation";
+}
+
+const UPLOAD_CHUNK = 8 << 20;
+
+// Sends a picked file to the app in pieces, so a large deck is never read whole into memory.
+async function sendPicked(file) {
+  let offset = 0;
+  do {
+    const piece = new Uint8Array(await file.slice(offset, offset + UPLOAD_CHUNK).arrayBuffer());
+    await invoke("media_file_chunk", piece, { headers: { "x-offset": String(offset) } });
+    offset += UPLOAD_CHUNK;
+  } while (offset < file.size);
+}
+
+// Adds the picked deck under a free id, reloading the library and trying the next id when
+// something else took it meanwhile.
+async function importDeck(imp) {
+  await sendPicked(imp.file);
+  const stem = imp.name.replace(/\.[^.]*$/, "");
+  const name = labelFor(stem);
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
+    } catch (fault) {
+      if (fault?.code !== "media_exists" || tries >= 5) throw fault;
+      await loadLibrary();
+    }
+  }
+}
+
 function mediaIdFor(stem) {
   const base = stem.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56) || "presentation";
   const taken = new Set((app.library.media?.list ?? []).map((item) => item.id));
@@ -594,9 +628,15 @@ function mediaIdFor(stem) {
 async function importPicked(file) {
   const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
   const kind = IMPORT_KINDS[ext] ?? "songselect";
-  app.importing = { name: file.name, size: file.size, kind, bytes: new Uint8Array(await file.arrayBuffer()), preview: null, fault: null, busy: false };
+  app.importLimits ??= await invoke("import_limits");
+  const limit = app.importLimits[kind];
+  const tooBig = file.size > limit
+    ? { kind: "unreadable", detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(limit)}` }
+    : null;
+  const read = !tooBig && kind !== "pptx";
+  app.importing = { name: file.name, size: file.size, kind, file: tooBig ? null : file, bytes: read ? new Uint8Array(await file.arrayBuffer()) : null, preview: null, fault: tooBig, busy: false };
   if (kind === "pptx") {
-    sheetError($("#pptxErr"), null);
+    sheetError($("#pptxErr"), tooBig);
     $("#sheetPptx").showModal();
     renderImport();
     return;
@@ -605,6 +645,7 @@ async function importPicked(file) {
   $("#sheetSong").showModal();
   renderImport();
   const picked = app.importing;
+  if (tooBig) return;
   try {
     picked.preview = await invoke("song_file", picked.bytes, { headers: { "x-format": kind } });
   } catch (fault) {
@@ -620,7 +661,7 @@ function renderImport() {
   if ($("#sheetPptx").open) {
     $("#pptxFileName").textContent = imp.name;
     $("#pptxFileSize").textContent = `PowerPoint presentation · ${megabytes(imp.size)}`;
-    $("#pptxImport").disabled = !ready;
+    $("#pptxImport").disabled = !ready || !imp.file;
     $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
   }
   if (!$("#sheetSong").open) return;
@@ -643,13 +684,13 @@ function renderImport() {
 }
 
 // Imports the picked file, then shows what it became in the library.
-async function importNow(command, headers, sheet, err, shelf, cueFor) {
+async function importNow(store, sheet, err, shelf, cueFor) {
   const imp = app.importing;
   imp.busy = true;
   sheetError($(err), null);
   renderImport();
   try {
-    const stored = await invoke(command, imp.bytes, { headers });
+    const stored = await store(imp);
     $(sheet).close();
     app.shelf = shelf;
     await loadLibrary();
@@ -1127,11 +1168,10 @@ $("#timerChip").addEventListener("click", openTimers);
 $("#macrosBtn").addEventListener("click", openMacros);
 $("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
 $("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });
-$("#songImport").addEventListener("click", () => importNow("song_file_import", { "x-format": app.importing.kind }, "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
-$("#pptxImport").addEventListener("click", () => {
-  const stem = app.importing.name.replace(/\.[^.]*$/, "");
-  importNow("media_file_import", { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(stem) }, "#sheetPptx", "#pptxErr", "media", (item) => ({ kind: "media", media: item.id }));
-});
+$("#songImport").addEventListener("click", () => importNow(
+  (imp) => imp.preview?.exists ? invoke("song_replace", { song: imp.preview.song }) : invoke("song_file_import", imp.bytes, { headers: { "x-format": imp.kind } }),
+  "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
+$("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPptx", "#pptxErr", "media", (item) => ({ kind: "media", media: item.id })));
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
