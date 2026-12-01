@@ -20,7 +20,9 @@ use livepresenter_api::messages::MessageList;
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
+use livepresenter_api::sync::SyncStatus;
 use livepresenter_api::timers::TimerList;
+use livepresenter_api::usage::UsageList;
 use livepresenter_api::{Command, State, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
@@ -194,6 +196,16 @@ pub fn timers(engine: tauri::State<'_, Engine>) -> Result<TimerList, Fault> {
 #[tauri::command(async)]
 pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
     Ok(engine.client()?.macros()?)
+}
+
+#[tauri::command(async)]
+pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
+    Ok(engine.client()?.usage()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_status(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_status()?)
 }
 
 #[tauri::command(async)]

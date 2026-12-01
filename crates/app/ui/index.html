@@ -126,6 +126,9 @@
     <nav class="col snav" aria-label="Setup sections">
       <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
       <div class="sep"></div>
+      <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
+      <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
+      <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
     </nav>
     <div class="scroll">
@@ -133,6 +136,23 @@
         <h1>Screens &amp; outputs</h1>
         <p class="lead">Choose what each screen shows. Changes go out live, and nothing goes black while you change them.</p>
         <div class="screens" id="screenCards"></div>
+      </section>
+      <section class="spane" id="pane-ccli" hidden>
+        <h1>SongSelect &amp; CCLI</h1>
+        <p class="lead">Import songs from SongSelect files. Every song that goes live is logged with its CCLI number for reporting.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Import</span><span class="v">A .usr or .txt file from SongSelect<button type="button" class="btn sm" id="ccliImport">Import a SongSelect file</button></span></div>
+          <div><span class="k grow">Usage this quarter</span><span class="v" id="ccliCount"></span></div>
+          <div><span class="k grow">Report</span><span class="v"><code>livepresenter usage export --from <span id="ccliFrom"></span></code></span></div>
+        </div>
+        <div class="empty-state" id="usageEmpty" hidden><b id="usageEmptyHead"></b><span id="usageEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="usageList"></div>
+      </section>
+      <section class="spane" id="pane-cloud" hidden>
+        <h1>Cloud sync</h1>
+        <p class="lead">Sync is a convenience, never a dependency. The show runs entirely from this Mac.</p>
+        <div class="empty-state" id="cloudEmpty" hidden><b id="cloudEmptyHead"></b><span id="cloudEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="cloudFacts"></div>
       </section>
       <section class="spane" id="pane-look" hidden>
         <h1>Appearance</h1>

@@ -71,6 +71,8 @@ const app = {
   // The file the operator picked to import: { name, size, kind, bytes, preview, fault, busy }.
   importing: null,
   mode: "run",
+  usage: null,
+  sync: null,
   pane: "screens",
   msgPick: null,
   msgValues: {},
@@ -1119,6 +1121,69 @@ function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
+  if (pane === "ccli") loadUsage();
+  if (pane === "cloud") loadSync();
+}
+
+// The first day of this quarter on this Mac's clock, as the engine writes days.
+function quarterStart(now = new Date()) {
+  const month = Math.floor(now.getMonth() / 3) * 3 + 1;
+  return `${now.getFullYear()}-${String(month).padStart(2, "0")}-01`;
+}
+
+async function loadUsage() {
+  try {
+    app.usage = { uses: (await invoke("usage")).uses };
+  } catch (fault) {
+    app.usage = { fault };
+  }
+  renderUsage();
+}
+
+// Each song shown live this quarter, with its CCLI number and the days it was shown.
+function renderUsage() {
+  const from = quarterStart();
+  const uses = (app.usage?.uses ?? []).filter((use) => use.day >= from);
+  const songs = new Map();
+  for (const use of uses) {
+    const song = songs.get(use.song) ?? { title: use.title, ccli: use.ccli, days: 0 };
+    song.days += 1;
+    songs.set(use.song, song);
+  }
+  $("#ccliFrom").textContent = from;
+  $("#ccliCount").textContent = !app.usage ? "Reading the log" : app.usage.fault ? "Unknown"
+    : `${songs.size} song${songs.size === 1 ? "" : "s"} shown since ${from}`;
+  emptyInto("usage", !app.usage ? null : app.usage.fault ? ["Can't read the usage log", faultText(app.usage.fault)]
+    : !songs.size ? ["No songs shown this quarter", "A song is logged here the first time each day it goes live."] : null);
+  $("#usageList").hidden = !songs.size;
+  $("#usageList").replaceChildren(...[...songs.values()].sort((a, b) => b.days - a.days || a.title.localeCompare(b.title)).map((song) =>
+    el("div", {}, el("span", { className: "k grow" }, song.title),
+      el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
+}
+
+async function loadSync() {
+  try {
+    app.sync = { status: await invoke("sync_status") };
+  } catch (fault) {
+    app.sync = { fault };
+  }
+  renderSync();
+}
+
+function renderSync() {
+  const status = app.sync?.status;
+  emptyInto("cloud", !app.sync ? ["Reading sync", ""] : app.sync.fault ? ["Can't read sync", faultText(app.sync.fault)] : null);
+  const fact = (k, v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, v));
+  $("#cloudFacts").hidden = !status;
+  $("#cloudFacts").replaceChildren(...(!status ? [] : status.state === "on" ? [
+    fact("Status", "On. Edits sync through the folder."),
+    fact("Folder", el("code", {}, status.folder)),
+    fact("This Mac", status.device),
+    fact("Library", status.library),
+  ] : [
+    fact("Status", "Off. This Mac keeps its library to itself."),
+    fact("Turn it on", el("code", {}, "livepresenter sync create --folder <a synced folder>")),
+  ]));
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
@@ -1239,6 +1304,7 @@ $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle
 for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
 for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
+$("#ccliImport").addEventListener("click", () => $("#importFile").click());
 
 setAppearance(localStorage.getItem("appearance"));
 renderLink();
