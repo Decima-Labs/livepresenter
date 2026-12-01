@@ -42,6 +42,7 @@ pub struct Config {
     pub tokens: Tokens,
     pub themes: Themes,
     pub songs: Songs,
+    pub bibles: Bibles,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
 }
@@ -108,7 +109,7 @@ pub fn spawn(
         decklink: Arc::new(config.decklink),
         themes: Arc::new(config.themes),
         songs: Arc::new(config.songs),
-        bibles: Arc::default(),
+        bibles: Arc::new(config.bibles),
         media: Arc::default(),
     };
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();

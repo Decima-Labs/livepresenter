@@ -1,0 +1,173 @@
+#!/bin/bash
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/bibles.sh [--bin <dir>]: puts a made-up translation in a scratch home, launches the built engine and opens passages from it: the slides, their labels and splits, the frame of the fullest one, missing passages, and broken Bible files that must stop the engine"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+bin="$(cd "$bin" && pwd)" || { echo "bibles: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "bibles: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/bibles/$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$evidence"
+home="$(mktemp -d "${TMPDIR:-/tmp}/bibles-home.XXXXXX")"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+stop_engine() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  engine_pid=""
+}
+cleanup() {
+  stop_engine
+  rm -rf "${home:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+mkdir -p "$home/bibles"
+python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+cp "$home/bibles/loop.lpb" "$evidence/loop.lpb"
+
+"$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+ready=""
+for i in $(seq 1 300); do
+  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ready=1; break; }
+  kill -0 "$engine_pid" 2>/dev/null || break
+  sleep 0.1
+done
+[ -n "$ready" ] && ok "engine ready with a made-up translation in its home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+
+"$cli" bible list > "$evidence/bible-list.json" 2>> "$log"
+[ "$(field "$evidence/bible-list.json" bibles)" = '[{"id": "loop", "name": "Loop Made-Up Translation", "license": "Made up for this loop"}]' ] && ok "bible list names the translation with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
+
+passage() {
+  local verses=""
+  [ -n "${3:-}" ] && verses=",\"verses\":{\"first\":$3,\"last\":${4:-$3}}"
+  printf '{"kind":"scripture","bible":"loop","passage":{"book":"%s","chapter":%s%s}}' "$1" "$2" "$verses"
+}
+slides() { "$cli" library slides "$1" > "$evidence/$2.json" 2> "$evidence/$2.err"; }
+
+slides "$(passage John 3 16)" one
+check="$(python3 -I - "$evidence/one.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))["slides"]
+want = [{"kind": "text", "theme": "bible-verse", "text": "Made-up verse 16 of the third chapter, written for the loop and nothing else.\n\nJohn 3:16 LOOP"}]
+print("same" if s == want else json.dumps(s))
+PY
+)"
+[ "$check" = same ] && ok "John 3:16 opens as one bible-verse slide, unnumbered, labelled John 3:16 LOOP" || fail "John 3:16: $check $(head -c 300 "$evidence/one.err")"
+
+slides "$(passage John 3)" chapter
+check="$(python3 -I - "$evidence/chapter.json" "$root/scripts/verify/make_bible.py" <<'PY'
+import json, re, sys, runpy
+made = runpy.run_path(sys.argv[2], run_name="loop")
+slides = json.load(open(sys.argv[1]))["slides"]
+words, problems, covered, fives = [], [], [], 0
+for slide in slides:
+    body, _, label = slide["text"].rpartition("\n\n")
+    m = re.fullmatch(r"John 3:(\d+)(?:-(\d+))? LOOP", label)
+    if slide["theme"] != "bible-verse" or not m:
+        problems.append(f"label {label!r}")
+        continue
+    first, last = int(m[1]), int(m[2] or m[1])
+    covered.append((first, last))
+    fives += label == "John 3:5 LOOP"
+    words += body.split(" ")
+want = []
+for n, text in enumerate(made["john"]()[2], 1):
+    if text:
+        want += [str(n)] + text.split(" ")
+if words != want:
+    problems.append("the slides' words aren't the chapter's words in order")
+if covered[0][0] != 1 or covered[-1][1] != 36 or any(b[0] not in (a[1], a[1] + 1, a[1] + 2) for a, b in zip(covered, covered[1:])):
+    problems.append(f"labels don't run through the chapter: {covered}")
+if fives < 2:
+    problems.append("the long verse 5 didn't split across slides labelled John 3:5")
+print("same" if not problems and len(slides) > 3 else f"{len(slides)} slides: {problems}")
+PY
+)"
+[ "$check" = same ] && ok "John 3 opens as numbered slides whose words are the chapter's, labelled in order, the long verse 5 split across slides of its own" || fail "John 3: $check $(head -c 300 "$evidence/chapter.err")"
+
+slides "$(passage Ps 23 1 2)" psalm
+[ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["slides"][0]["text"])' "$evidence/psalm.json" 2>/dev/null)" = "$(printf '1 Made-up psalm verse 1. 2 Made-up psalm verse 2.\n\nPsalm 23:1-2 LOOP')" ] && ok "Psalms 23:1-2 is labelled Psalm 23:1-2 LOOP" || fail "Psalm 23:1-2: $(head -c 300 "$evidence/psalm.json") $(head -c 300 "$evidence/psalm.err")"
+
+missing() {
+  local cue="$1" what="$2" n="$3"
+  "$cli" library slides "$cue" > /dev/null 2> "$evidence/missing-$n.err"
+  local code=$?
+  [ "$code" = 3 ] && grep -qF "(passage_not_found)" "$evidence/missing-$n.err" && ok "$what: exit 3, passage_not_found" || fail "$what: exit $code $(head -c 300 "$evidence/missing-$n.err")"
+}
+missing "$(passage John 3 36 40)" "verses past the end of a chapter" 1
+missing "$(passage John 4)" "a chapter past the last one the translation holds" 2
+missing "$(passage Gen 1)" "a book the translation lacks" 3
+missing "$(passage John 3 12)" "a verse the translation leaves out" 4
+
+fullest="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print(max(range(len(s)), key=lambda i: len(s[i]["text"])))' "$evidence/chapter.json")"
+"$cli" live cue "$(passage John 3)" --slide "$fullest" > /dev/null 2>> "$log"
+"$cli" frame --out "$evidence/frame-fullest.png" > /dev/null 2>> "$log"
+python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-fullest.png" > "$evidence/frame-fullest.json" 2>> "$log"
+python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+box = s["ink_box"] or [0, 0, 0, 0]
+sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0] >= 190 and box[2] <= 1730 and box[1] >= 40 and box[3] <= 1040 else 1)' "$evidence/frame-fullest.json" \
+  && ok "the fullest slide of John 3 (slide $fullest) sits inside the bible-verse margins: $(cat "$evidence/frame-fullest.json")" \
+  || fail "the fullest slide of John 3 runs past the theme's margins or didn't show: $(cat "$evidence/frame-fullest.json")"
+stop_engine
+
+broken() {
+  local kind="$1" what="$2"
+  rm -f "${home:?}/bibles/"*.lpb
+  python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb" "$kind"
+  "$engine" --home "$home" > "$evidence/broken-$kind.log" 2>&1 &
+  engine_pid=$!
+  local exited=""
+  for i in $(seq 1 100); do
+    kill -0 "$engine_pid" 2>/dev/null || { exited=1; break; }
+    sleep 0.1
+  done
+  local code=running
+  if [ -n "$exited" ]; then
+    wait "$engine_pid" 2>/dev/null
+    code=$?
+    engine_pid=""
+  fi
+  [ -n "$exited" ] && [ "$code" != 0 ] && grep -qF "move it out of" "$evidence/broken-$kind.log" && ! grep -qF QUOTEME "$evidence/broken-$kind.log" \
+    && ok "$what stops the engine with a move-it-aside message that quotes none of the file" \
+    || { stop_engine; fail "$what: exited=${exited:-no} code $code $(tail -c 300 "$evidence/broken-$kind.log")"; }
+}
+broken garbage "a file that isn't a Bible file"
+broken misnamed "a translation whose id isn't its file name"
+broken bomb "a book that inflates past 2 MiB"
+broken control "a verse holding a control character"
+
+if [ "$failures" -eq 0 ]; then
+  note "bibles: passed; evidence in ${evidence#"$root"/}"
+else
+  note "bibles: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi
