@@ -25,6 +25,13 @@ const SLIDE_TEXT_MAX_CHARS: usize = 20_000;
 const PICTURE_MAX_BYTES: u64 = 64 << 20;
 const PICTURES_MAX: usize = 500;
 const GROUP_DEPTH_MAX: u32 = 8;
+const SHAPES_MAX: usize = 10_000;
+/// How many times over a slide's shapes may cover it, so a few kilobytes can't ask for hours of
+/// filling.
+const COVER_MAX: u64 = 64;
+/// More attributes than this on one element is refused before parsing, since the parser checks
+/// each for a repeat of the others.
+const ATTRIBUTES_MAX: usize = 256;
 const IMPORT_WITHIN: Duration = Duration::from_secs(300);
 const EMU_PER_POINT: f32 = 12_700.0;
 /// The smallest and largest slide sides the .pptx format allows, in EMU.
@@ -33,11 +40,13 @@ const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relati
 
 /// Draws each slide of the presentation at `source` as RGBA no larger than the canvas, handing
 /// each page to `page` in order. Pictures are decoded through `tools`, using `scratch` as the
-/// one file they pass through, and left out without them. The page count and size.
+/// one file they pass through, and left out without them. Gives up once `stop` says so. The
+/// page count and size.
 pub fn render(
     source: &Path,
     tools: Option<&Tools>,
     scratch: &Path,
+    stop: &dyn Fn() -> bool,
     mut page: impl FnMut(u32, &[u8], u32, u32) -> Result<()>,
 ) -> Result<(u32, u32, u32)> {
     let started = Instant::now();
@@ -96,13 +105,12 @@ pub fn render(
         picture_file: scratch.to_owned(),
         pictures: 0,
         deadline: started + IMPORT_WITHIN,
+        stop,
+        shapes: 0,
+        covered: 0,
     };
     (0_u32..).zip(&slides).try_for_each(|(number, slide)| {
-        ensure!(
-            Instant::now() < drawing.deadline,
-            "it took longer than {} minutes to draw",
-            IMPORT_WITHIN.as_secs() / 60
-        );
+        drawing.go_on()?;
         let mut canvas = Canvas::new(width, height);
         drawing
             .slide(slide, &mut canvas, scale)
@@ -121,6 +129,10 @@ struct Drawing<'t> {
     picture_file: PathBuf,
     pictures: usize,
     deadline: Instant,
+    stop: &'t dyn Fn() -> bool,
+    /// The shapes drawn on this slide, and the pixels they've covered.
+    shapes: usize,
+    covered: u64,
 }
 
 /// Where a shape's EMU land on the page: `x * scale + left`.
@@ -171,7 +183,34 @@ struct Rect {
 }
 
 impl Drawing<'_> {
+    fn go_on(&self) -> Result<()> {
+        ensure!(!(self.stop)(), "the import was stopped");
+        ensure!(
+            Instant::now() < self.deadline,
+            "it took longer than {} minutes to draw",
+            IMPORT_WITHIN.as_secs() / 60
+        );
+        Ok(())
+    }
+
+    /// Counts `rect`'s pixels on the page against the slide's budget.
+    fn cover(&mut self, rect: Rect, canvas: &Canvas) -> Result<()> {
+        let across = span(whole(rect.x), whole(rect.w), canvas.width).len();
+        let down = span(whole(rect.y), whole(rect.h), canvas.height).len();
+        let area = u64::from(canvas.width) * u64::from(canvas.height);
+        self.covered = self
+            .covered
+            .saturating_add(u64::try_from(across.saturating_mul(down)).unwrap_or(u64::MAX));
+        ensure!(
+            self.covered <= COVER_MAX * area,
+            "its shapes cover a slide more than {COVER_MAX} times over"
+        );
+        Ok(())
+    }
+
     fn slide(&mut self, part: &str, canvas: &mut Canvas, scale: f32) -> Result<()> {
+        self.shapes = 0;
+        self.covered = 0;
         let text = self.zip.text(part, XML_MAX_BYTES)?;
         let slide = parse(&text)?;
         let links = rels(&mut self.zip, part)?;
@@ -209,12 +248,13 @@ impl Drawing<'_> {
             },
             background,
         );
-        let places: Vec<Node<'_, '_>> = inherited
-            .iter()
-            .filter_map(|doc| doc.as_ref())
-            .filter_map(|doc| tree(doc.root_element()))
-            .flat_map(|tree| tree.children().filter(|n| n.has_tag_name("sp")))
-            .collect();
+        let places = Places::new(
+            inherited
+                .iter()
+                .filter_map(|doc| doc.as_ref())
+                .filter_map(|doc| tree(doc.root_element()))
+                .flat_map(|tree| tree.children().filter(|n| n.has_tag_name("sp"))),
+        );
         let chars: usize = slide
             .descendants()
             .filter(|n| n.has_tag_name("t"))
@@ -240,7 +280,7 @@ impl Drawing<'_> {
         &mut self,
         tree: Node<'_, '_>,
         links: &HashMap<String, Rel>,
-        places: &[Node<'_, '_>],
+        places: &Places<'_, '_>,
         canvas: &mut Canvas,
         place: Place,
         depth: u32,
@@ -250,13 +290,20 @@ impl Drawing<'_> {
             "its groups nest more than {GROUP_DEPTH_MAX} deep"
         );
         for shape in tree.children().filter(Node::is_element) {
+            self.go_on()?;
+            self.shapes += 1;
+            ensure!(
+                self.shapes <= SHAPES_MAX,
+                "a slide of it has more than {SHAPES_MAX} shapes"
+            );
             match shape.tag_name().name() {
                 "sp" => {
-                    let frame = frame(shape).or_else(|| placeholder(shape, places).and_then(frame));
+                    let frame = frame(shape).or_else(|| places.of(shape).and_then(frame));
                     let Some(rect) = frame.map(|f| place.rect(f)) else {
                         continue;
                     };
                     if let Some(fill) = child(shape, "spPr").and_then(solid_fill) {
+                        self.cover(rect, canvas)?;
                         canvas.fill(rect, fill);
                     }
                     if let Some(body) = child(shape, "txBody") {
@@ -300,11 +347,6 @@ impl Drawing<'_> {
             self.pictures <= PICTURES_MAX,
             "it holds more than {PICTURES_MAX} pictures"
         );
-        ensure!(
-            Instant::now() < self.deadline,
-            "it took longer than {} minutes to draw",
-            IMPORT_WITHIN.as_secs() / 60
-        );
         let most = |side: u32| 2 * i64::from(side);
         let (w, h) = (whole(rect.w), whole(rect.h));
         let (Ok(w), Ok(h)) = (u32::try_from(w), u32::try_from(h)) else {
@@ -317,6 +359,7 @@ impl Drawing<'_> {
         {
             return Ok(());
         }
+        self.cover(rect, canvas)?;
         let bytes = self.zip.read(part, PICTURE_MAX_BYTES)?;
         crate::home::write_private(&self.picture_file, &bytes)?;
         let decoded = tools.probe(&self.picture_file).and_then(|probe| {
@@ -453,10 +496,17 @@ impl Canvas {
 
     fn fill(&mut self, rect: Rect, [red, green, blue]: [u8; 3]) {
         let columns = span(whole(rect.x), whole(rect.w), self.width);
-        let rows = span(whole(rect.y), whole(rect.h), self.height);
-        for row in rows {
-            for column in columns.clone() {
-                self.blend(column, row, [red, green, blue, 255]);
+        let stride = pixel_index(self.width) * 4;
+        for row in span(whole(rect.y), whole(rect.h), self.height) {
+            let line = row * stride;
+            let Some(pixels) = self
+                .rgba
+                .get_mut(line + columns.start * 4..line + columns.end * 4)
+            else {
+                continue;
+            };
+            for pixel in pixels.chunks_exact_mut(4) {
+                pixel.copy_from_slice(&[red, green, blue, 255]);
             }
         }
     }
@@ -600,6 +650,10 @@ fn resolve(dir: &str, target: &str) -> Result<String> {
 }
 
 fn parse(text: &str) -> Result<Document<'_>> {
+    ensure!(
+        most_attributes(text) <= ATTRIBUTES_MAX,
+        "a part of it has an element with more than {ATTRIBUTES_MAX} attributes"
+    );
     Document::parse_with_options(
         text,
         ParsingOptions {
@@ -608,6 +662,22 @@ fn parse(text: &str) -> Result<Document<'_>> {
         },
     )
     .map_err(|_| anyhow!("a part of it isn't XML LivePresenter reads"))
+}
+
+/// The most `=` signs outside quotes in any one tag, an upper bound on its attributes.
+fn most_attributes(text: &str) -> usize {
+    let (mut most, mut count, mut in_tag, mut quote) = (0, 0, false, None);
+    for byte in text.bytes() {
+        match (in_tag, quote, byte) {
+            (_, Some(open), _) if byte == open => quote = None,
+            (false, None, b'<') => (in_tag, count) = (true, 0),
+            (true, None, b'"' | b'\'') => quote = Some(byte),
+            (true, None, b'=') => count += 1,
+            (true, None, b'>') => (in_tag, most) = (false, most.max(count)),
+            _ => {}
+        }
+    }
+    most.max(count)
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
@@ -639,25 +709,51 @@ fn frame(shape: Node<'_, '_>) -> Option<(f32, f32, f32, f32)> {
     Some((num(off, "x"), num(off, "y"), num(ext, "cx"), num(ext, "cy")))
 }
 
-/// The layout or master shape a placeholder takes its place from: the same index, else the
-/// same kind.
-fn placeholder<'a, 'i>(shape: Node<'_, '_>, places: &[Node<'a, 'i>]) -> Option<Node<'a, 'i>> {
-    let ph = |n: Node<'_, '_>| {
-        child(n, "nvSpPr")
-            .and_then(|nv| child(nv, "nvPr"))
-            .and_then(|nv| child(nv, "ph"))
-            .map(|ph| {
-                (
-                    ph.attribute("idx").map(str::to_owned),
-                    ph.attribute("type").unwrap_or("body").to_owned(),
-                )
-            })
-    };
-    let (idx, kind) = ph(shape)?;
-    let with_frame = || places.iter().copied().filter(|n| frame(*n).is_some());
-    idx.as_ref()
-        .and_then(|idx| with_frame().find(|n| ph(*n).is_some_and(|(i, _)| i.as_ref() == Some(idx))))
-        .or_else(|| with_frame().find(|n| ph(*n).is_some_and(|(_, k)| k == kind)))
+/// The layout and master shapes that have a frame, by placeholder index and kind, the layout's
+/// first; looked up once per shape rather than searched.
+struct Places<'a, 'i> {
+    by_index: HashMap<String, Node<'a, 'i>>,
+    by_kind: HashMap<String, Node<'a, 'i>>,
+}
+
+impl<'a, 'i> Places<'a, 'i> {
+    fn new(shapes: impl Iterator<Item = Node<'a, 'i>>) -> Self {
+        let mut places = Self {
+            by_index: HashMap::new(),
+            by_kind: HashMap::new(),
+        };
+        for shape in shapes.filter(|n| frame(*n).is_some()) {
+            if let Some((index, kind)) = placeholder_of(shape) {
+                if let Some(index) = index {
+                    places.by_index.entry(index).or_insert(shape);
+                }
+                places.by_kind.entry(kind).or_insert(shape);
+            }
+        }
+        places
+    }
+
+    /// The shape a placeholder takes its place from: the same index, else the same kind.
+    fn of(&self, shape: Node<'_, '_>) -> Option<Node<'a, 'i>> {
+        let (index, kind) = placeholder_of(shape)?;
+        index
+            .and_then(|index| self.by_index.get(&index))
+            .or_else(|| self.by_kind.get(&kind))
+            .copied()
+    }
+}
+
+/// A placeholder's index, if it has one, and kind.
+fn placeholder_of(shape: Node<'_, '_>) -> Option<(Option<String>, String)> {
+    child(shape, "nvSpPr")
+        .and_then(|nv| child(nv, "nvPr"))
+        .and_then(|nv| child(nv, "ph"))
+        .map(|ph| {
+            (
+                ph.attribute("idx").map(str::to_owned),
+                ph.attribute("type").unwrap_or("body").to_owned(),
+            )
+        })
 }
 
 fn background(root: Node<'_, '_>) -> Option<[u8; 3]> {

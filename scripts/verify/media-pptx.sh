@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; then proves hostile decks (a slide of too many words, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
+usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -66,7 +66,7 @@ inked() {
 }
 colours() { local n="$1" out=""; shift; while [ "$#" -gt 1 ]; do out="$out $1,$2=$(at "$evidence/frame-$n.png" "$1" "$2")"; shift 2; done; echo "$out"; }
 
-for kind in good bomb traversal climbing-link external oversized lying encrypted entities wordy deep-groups playlist-picture not-a-deck; do
+for kind in good bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes padded deep-groups playlist-picture placeholders pictures not-a-deck; do
   python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx" || { note "couldn't generate the $kind deck"; exit 2; }
 done
 
@@ -111,6 +111,36 @@ slide 4 playlist
 looks 4 1400 700 ffffff && looks 4 250 350 0000ff && ! grep -q "passwd\|root:" "$evidence/engine.log" "$evidence/import-playlist.err" \
   && ok "a picture that is really an HLS playlist naming /etc/passwd is left out and the rest of the slide drawn" || fail "a playlist picture:$(colours 4 1400 700 250 350) $(head -c 300 "$evidence/import-playlist.err")"
 
+started=$SECONDS
+"$cli" media import "$files/placeholders.pptx" --id placeholders > "$evidence/import-placeholders.json" 2> "$evidence/import-placeholders.err"
+took=$((SECONDS - started))
+[ "$(field "$evidence/import-placeholders.json" kind 2>/dev/null)" = presentation ] && [ "$took" -le 8 ] \
+  && ok "a slide of 2000 placeholders over a layout of 5000 imports in ${took}s" || fail "the placeholder deck took ${took}s: $(head -c 300 "$evidence/import-placeholders.err")"
+
+# drawing <seconds>: whether an import is still being drawn after that many seconds
+drawing() {
+  local _
+  for _ in $(seq 1 $(($1 * 10))); do
+    [ -z "$(find "$home/media" -maxdepth 1 -name '.import-*')" ] && return 1
+    sleep 0.1
+  done
+}
+# started_drawing <id>: starts importing the slow deck as id and prints the CLI's pid once it has been drawing for 2s
+started_drawing() {
+  "$cli" media import "$files/pictures.pptx" --id "$1" > "$evidence/import-$1.json" 2> "$evidence/import-$1.err" &
+  local caller=$!
+  for _ in $(seq 1 100); do
+    ls -d "$home"/media/.import-*/source > /dev/null 2>&1 && break
+    sleep 0.1
+  done
+  sleep 2
+  echo "$caller"
+}
+caller="$(started_drawing hung-up)"
+kill "$caller" 2>/dev/null; wait "$caller" 2>/dev/null
+! drawing 5 && [ ! -e "$home/media/hung-up" ] \
+  && ok "a deck still being drawn when its caller hangs up stops within 5s and is not kept" || fail "a hung-up import was still drawing 5s later"
+
 # refused <kind> <what>: importing that deck is refused as media_unreadable, keeps nothing and names nothing it pointed at
 refused() {
   "$cli" media import "$files/$1.pptx" --id "$1" > "$evidence/import-$1.json" 2> "$evidence/import-$1.err"
@@ -130,12 +160,24 @@ refused lying "a deck whose directory understates each part's size"
 refused encrypted "an encrypted deck"
 refused entities "a deck with a billion-laughs entity"
 refused wordy "a deck with a slide of 30000 characters"
+refused fills "a deck whose slide is covered by 100 full-page boxes"
+refused crowded "a deck with a slide of 10001 shapes"
+refused attributes "a deck with an element of 300 attributes"
+refused padded "a deck whose slide has a megabyte of junk after its deflated end"
 refused deep-groups "a deck with groups nested nine deep"
 refused not-a-deck "a zip holding a Word document"
 
 leftovers="$(find "$home/media" -maxdepth 1 -name '.import-*' | wc -l | tr -d ' ')"
 [ "$leftovers" = 0 ] && ok "no half-made import is left behind" || fail "$leftovers half-made imports were left in the media folder"
 "$cli" live status > /dev/null 2>> "$log" && kill -0 "$engine_pid" 2>/dev/null && ok "the engine still answers after every hostile deck" || fail "the engine stopped answering after the hostile decks; $(tail -c 300 "$evidence/engine.log")"
+
+caller="$(started_drawing stopping)"
+kill -TERM "$engine_pid"
+stopped=""
+for _ in $(seq 1 50); do kill -0 "$engine_pid" 2>/dev/null || { stopped=yes; break; }; sleep 0.1; done
+wait "$caller" 2>/dev/null
+[ -n "$stopped" ] && [ ! -e "$home/media/stopping" ] \
+  && ok "the engine stops within 5s of SIGTERM while a deck is being drawn, keeping none of it" || fail "the engine was still running 5s after SIGTERM mid-import"
 
 if [ "$failures" -eq 0 ]; then
   note "media-pptx: passed; evidence in ${evidence#"$root"/}"

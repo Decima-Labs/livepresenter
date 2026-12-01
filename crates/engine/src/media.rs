@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -39,6 +40,8 @@ pub struct Media {
     dir: PathBuf,
     store: Mutex<Store>,
     tools: OnceLock<Result<Tools, String>>,
+    /// Set as the engine stops, so a presentation being drawn gives up rather than holding it.
+    stopping: AtomicBool,
 }
 
 #[derive(Debug, Clone)]
@@ -137,7 +140,13 @@ impl Media {
                 on_disk: on_disk.as_deref().map(digest_bytes),
             }),
             tools: OnceLock::new(),
+            stopping: AtomicBool::new(false),
         })
+    }
+
+    /// Makes any import still drawing give up, for an engine that is stopping.
+    pub fn stop_imports(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
     }
 
     pub fn list(&self) -> MediaList {
@@ -267,17 +276,19 @@ impl Media {
     }
 
     /// Reads the staged file, a .pptx presentation or else a video or image FFmpeg reads,
-    /// keeps it as `id`, and saves the library. Blocks for as long as reading it takes.
+    /// keeps it as `id`, and saves the library. Blocks for as long as reading it takes; a
+    /// presentation gives up drawing once `abandoned` is set.
     pub fn import(
         &self,
         staging: &Staging,
         id: &MediaId,
         name: Label,
+        abandoned: &AtomicBool,
     ) -> Result<MediaSummary, ImportError> {
         let source = staging.dir.join(SOURCE);
         let unreadable = |error: anyhow::Error| ImportError::Unreadable(format!("{error:#}"));
         if crate::zip::is_zip(&source) {
-            return self.import_presentation(staging, id, name);
+            return self.import_presentation(staging, id, name, abandoned);
         }
         let tools = self.tools()?;
         let probe = tools.probe(&source).map_err(unreadable)?;
@@ -328,6 +339,7 @@ impl Media {
         staging: &Staging,
         id: &MediaId,
         name: Label,
+        abandoned: &AtomicBool,
     ) -> Result<MediaSummary, ImportError> {
         let source = staging.dir.join(SOURCE);
         let mut unsaved = None;
@@ -337,6 +349,7 @@ impl Media {
             &source,
             tools.as_ref(),
             &picture,
+            &|| abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed),
             |number, rgba, width, height| {
                 crate::render::encode_png(rgba, width, height)
                     .and_then(|png| {

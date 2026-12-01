@@ -153,7 +153,13 @@ impl Zip {
             "a part of it is larger than {} MB",
             most >> 20
         );
-        self.inflated += entry.size;
+        // Deflate never grows data by more than a few bytes per block, so a part far larger
+        // packed than unpacked is padding, read in full each time it's asked for.
+        ensure!(
+            entry.stored <= entry.size + entry.size / 64 + 1024,
+            "a part of it is padded with junk"
+        );
+        self.inflated = self.inflated.saturating_add(entry.size.max(entry.stored));
         ensure!(
             self.inflated <= INFLATE_MAX_BYTES,
             "it unpacks to more than {} MB",
