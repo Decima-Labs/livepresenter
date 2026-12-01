@@ -129,16 +129,29 @@ impl TryFrom<String> for SlideText {
         if let Some(c) = text.chars().find(|&c| hides_or_reorders(c)) {
             return Err(SlideTextError::InvisibleFormatting(u32::from(c)));
         }
-        // One selector picks a glyph's form; a run of them spells out hidden bytes.
-        if let Some((_, c)) = text
-            .chars()
-            .zip(text.chars().skip(1))
-            .find(|&(a, b)| selects_variation(a) && selects_variation(b))
-        {
+        // One selector picks a glyph's form and one joiner links two glyphs; a run of them,
+        // even alternating, spells out hidden bytes. A joiner may follow a selector, as in ❤️‍🔥.
+        if let Some((_, c)) = text.chars().zip(text.chars().skip(1)).find(|&(a, b)| {
+            (selects_variation(a) || joins(a))
+                && (selects_variation(b) || joins(b))
+                && !(selects_variation(a) && joins(b))
+        }) {
             return Err(SlideTextError::InvisibleFormatting(u32::from(c)));
         }
         Ok(Self(text))
     }
+}
+
+fn joins(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// Whether the text draws anything, so a name or a value can't be made of spaces, joiners and
+/// selectors alone.
+#[must_use]
+pub fn shows_something(text: &str) -> bool {
+    text.chars()
+        .any(|c| !c.is_whitespace() && !selects_variation(c) && !joins(c))
 }
 
 fn selects_variation(c: char) -> bool {
@@ -201,7 +214,7 @@ impl JsonSchema for SlideText {
         json_schema!({
             "type": "string",
             "maxLength": SLIDE_TEXT_MAX_CHARS,
-            "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters, other invisible format characters and runs of variation selectors are refused."
+            "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters, other invisible format characters and runs of variation selectors and joiners are refused."
         })
     }
 }

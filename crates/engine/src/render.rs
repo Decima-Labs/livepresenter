@@ -19,6 +19,9 @@ const BLANK: Rgb = Rgb([0, 0, 0]);
 const BAND: [u8; 4] = [16, 18, 24, 224];
 const MESSAGE_SIZE: f32 = 52.0;
 const MESSAGE_PAD: f32 = 28.0;
+/// A long message shrinks to this size before it loses lines, so the live words stay readable
+/// above a band that never takes more than a quarter of the screen.
+const MESSAGE_MIN_SIZE: f32 = 28.0;
 pub(crate) const SANS: &str = "Mona Sans";
 const SERIF: &str = "Source Serif 4";
 const MONOSPACE: &str = "DM Mono";
@@ -185,18 +188,25 @@ impl Renderer {
             return;
         };
         let fs = &mut self.font_system;
-        self.message
-            .set_metrics(Metrics::new(MESSAGE_SIZE, MESSAGE_SIZE * LINE_SPACING));
-        self.message
-            .set_size(Some(canvas_width() - 2.0 * MESSAGE_PAD), None);
-        self.message.set_text(
-            text,
-            &Attrs::new().family(Family::Name(SANS)),
-            Shaping::Advanced,
-            Some(glyphon::cosmic_text::Align::Center),
-        );
-        self.message.shape_until_scroll(fs, false);
-        let height = (text_height(&self.message) + 2.0 * MESSAGE_PAD).min(canvas_height());
+        let mut size = MESSAGE_SIZE;
+        loop {
+            self.message
+                .set_metrics(Metrics::new(size, size * LINE_SPACING));
+            self.message
+                .set_size(Some(canvas_width() - 2.0 * MESSAGE_PAD), None);
+            self.message.set_text(
+                text,
+                &Attrs::new().family(Family::Name(SANS)),
+                Shaping::Advanced,
+                Some(glyphon::cosmic_text::Align::Center),
+            );
+            self.message.shape_until_scroll(fs, false);
+            if text_height(&self.message) <= message_room() || size <= MESSAGE_MIN_SIZE {
+                break;
+            }
+            size = (size - 4.0).max(MESSAGE_MIN_SIZE);
+        }
+        let height = shown_height(&self.message) + 2.0 * MESSAGE_PAD;
         let band = Picture {
             width: 1,
             height: 1,
@@ -473,7 +483,8 @@ impl Renderer {
         if self.band.is_none() {
             return Ok(());
         }
-        let top = canvas_height() - text_height(&self.message) - MESSAGE_PAD;
+        let shown = shown_height(&self.message);
+        let top = canvas_height() - shown - MESSAGE_PAD;
         self.overlay
             .prepare(
                 &self.device,
@@ -484,13 +495,14 @@ impl Renderer {
                 [TextArea {
                     buffer: &self.message,
                     left: MESSAGE_PAD * scale,
-                    top: top.max(MESSAGE_PAD) * scale,
+                    top: top * scale,
                     scale,
                     bounds: TextBounds {
                         left: 0,
-                        top: 0,
+                        top: pixel(top * scale),
                         right: i32::try_from(width).unwrap_or(i32::MAX),
-                        bottom: i32::try_from(height).unwrap_or(i32::MAX),
+                        bottom: pixel((top + shown) * scale)
+                            .min(i32::try_from(height).unwrap_or(i32::MAX)),
                     },
                     default_color: Color::rgb(255, 255, 255),
                     custom_glyphs: &[],
@@ -499,6 +511,21 @@ impl Renderer {
             )
             .context("preparing the message")
     }
+}
+
+fn message_room() -> f32 {
+    canvas_height() / 4.0 - 2.0 * MESSAGE_PAD
+}
+
+/// The whole lines of a message that fit its band; the rest are cut rather than half drawn.
+fn shown_height(buffer: &Buffer) -> f32 {
+    let line = buffer.metrics().line_height;
+    text_height(buffer).min((message_room() / line).floor() * line)
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn pixel(at: f32) -> i32 {
+    at.round() as i32
 }
 
 fn text_height(buffer: &Buffer) -> f32 {

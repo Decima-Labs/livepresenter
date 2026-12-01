@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/messages.sh [--bin <dir>]: launches the built engine on a scratch home, stores a kids-page message with {Child} and {Room} blanks through the CLI, shows it over live words and reads the audience frame, clears it, and proves missing, unknown, repeated, oversized and invisible values, bad blanks, unscoped tokens, an assistant over MCP, a hand-edited or symlinked messages file and a restart are handled"
+usage="usage: scripts/verify/messages.sh [--bin <dir>]: launches the built engine on a scratch home, stores a kids-page message with {Child} and {Room} blanks through the CLI, shows it over live words and reads the audience frame, keeps a very long message to the bottom quarter, clears it, and proves missing, unknown, repeated, oversized and invisible values, bad blanks, unscoped tokens, an assistant over MCP, a hand-edited or symlinked messages file and a restart are handled"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -129,6 +129,15 @@ refused() {
   if [ "$code" = 422 ] && grep -qF "$want" "$evidence/api-$n.json" && ! grep -qF "$marker" "$evidence/api-$n.json"; then ok "$what: 422"; else fail "$what: $code $(head -c 300 "$evidence/api-$n.json")"; fi
 }
 show=/v1/live/show-message
+expect clear-plain 0 "" "message clear takes the plain message down" message clear
+long="$(printf '\\ufdfd%.0s' $(seq 1 60))"
+expect add-long 0 "" "a message of eight blanks is stored" message add long-page "Long page" "{A}{B}{C}{D}{E}{F}{G}{H}"
+code="$(api POST "$show" "{\"message\":\"long-page\",\"values\":{\"A\":\"$long\",\"B\":\"$long\",\"C\":\"$long\",\"D\":\"$long\",\"E\":\"$long\",\"F\":\"$long\",\"G\":\"$long\",\"H\":\"$long\"}}" long)"
+[ "$code" = 200 ] && ok "480 of the widest glyph go up as one message" || fail "the long message: $code $(head -c 300 "$evidence/api-long.json")"
+long_bottom="$(frame_bottom long)"
+same_top="$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from png_stats import decode; a = decode(open(sys.argv[2], "rb").read())[2]; b = decode(open(sys.argv[3], "rb").read())[2]; print("yes" if a[:810] == b[:810] else "no")' "$root/scripts/verify" "$evidence/frame-under.png" "$evidence/frame-long.png" 2>> "$log")"
+[ "$same_top" = yes ] && [ "$long_bottom" -gt 950 ] && ok "a long message shrinks and keeps to the bottom quarter, leaving the live words as they were" || fail "the long message took more than the bottom quarter (top unchanged: $same_top, ink to row $long_bottom)"
+expect clear-long 0 "" "message clear takes the long message down" message clear
 refused POST "$show" "{\"message\":\"child-page\",\"values\":{\"Child\":\"$marker\",\"Child\":\"B\",\"Room\":\"4\"}}" "only once" "a blank named twice in the JSON is refused, not last-wins" 1
 refused POST "$show" "{\"message\":\"child-page\",\"values\":{\"Child\":\"$marker$(printf 'x%.0s' $(seq 1 60))\",\"Room\":\"4\"}}" "1 to 60" "a 61-character value is refused" 2
 refused POST "$show" "{\"message\":\"child-page\",\"values\":{\"Child\":\"${marker}\u202e\",\"Room\":\"4\"}}" "invisible" "a value with a bidi override is refused" 3
@@ -139,6 +148,10 @@ refused POST "$show" "{\"message\":\"child-page\",\"values\":{\"{Child}\":\"$mar
 refused POST "$show" "{\"message\":\"child-page\",\"values\":{\"Child\":\"$marker\"},\"Room\":\"4\"}" "unknown field" "an unknown key is refused" 8
 code="$(api POST "$show" "{\"message\":\"child-page\",\"values\":{\"Child\":\"{Room}\",\"Room\":\"4\"}}" 10)"
 [ "$code" = 200 ] && [ "$(field "$evidence/api-10.json" message text 2>/dev/null)" = "Parent of {Room}, please come to 4" ] && ok "a value holding braces is shown as written, never filled again" || fail "value with braces: $code $(head -c 300 "$evidence/api-10.json")"
+refused POST "$show" '{"message":"child-page","values":{"Child":"\u200c\u200c\u200c","Room":"\ufe0f"}}' "invisible" "a value of only joiners and a selector is refused" 21
+refused POST "$show" '{"message":"child-page","values":{"Child":" \u200d ","Room":"4"}}' "invisible" "a value of spaces around a joiner is refused" 22
+code="$(api POST "$show" '[]' 23)"
+grep -qF "line 0" "$evidence/api-23.json" && fail "a refusal names line 0: $(head -c 300 "$evidence/api-23.json")" || ok "a body that isn't an object is refused without a made-up line number ($code)"
 messages=/v1/library/messages
 refused POST "$messages" '{"id":"x","name":"X","text":"Hello {child"}' "a blank is" "a brace left open is refused" 11
 refused POST "$messages" '{"id":"x","name":"X","text":"Hello child}"}' "a blank is" "a brace never opened is refused" 12
@@ -148,6 +161,11 @@ refused POST "$messages" '{"id":"x","name":"X","text":"{A}{B}{C}{D}{E}{F}{G}{H}{
 refused POST "$messages" "{\"id\":\"x\",\"name\":\"X\",\"text\":\"$(printf 'y%.0s' $(seq 1 201))\"}" "1 to 200" "a 201-character message is refused" 16
 refused POST "$messages" '{"id":"x","name":"X","text":"Hello\u200b"}' "invisible" "an invisible character in a message is refused" 17
 refused POST "$messages" '{"id":"x","name":"X\u202e","text":"Hello"}' "" "a bidi override in a message name is refused" 18
+refused POST "$messages" '{"id":"x","name":"X","text":"Hi\u200d\ufe00\u200d\ufe01\u200d\ufe02"}' "invisible" "joiners and selectors taking turns are refused, so they can't spell hidden bytes" 24
+refused POST "$messages" '{"id":"x","name":"X","text":"Hi\u200c\u200d"}' "invisible" "two joiners in a row are refused" 25
+refused POST "$messages" '{"id":"x","name":"\u200c\ufe0f","text":"Hello"}' "" "a name of only a joiner and a selector is refused" 26
+code="$(api POST "$messages" '{"id":"love","name":"Love","text":"We \u2764\ufe0f\u200d\ud83d\udd25 {Name}"}' 27)"
+[ "$code" = 200 ] && ok "an emoji built with a selector then a joiner is still stored" || fail "the joined emoji: $code $(head -c 300 "$evidence/api-27.json")"
 refused POST "$messages" '{"id":"x","name":"X","text":"Hello","extra":1}' "unknown field" "a message with an unknown field is refused" 19
 code="$(api PUT "$messages/child-page" '{"id":"car-lights","name":"X","text":"Hello"}' 20)"
 [ "$code" = 422 ] && grep -qF "the one in the path" "$evidence/api-20.json" && ok "an update whose body names another message is refused: 422" || fail "update with another id: $code $(head -c 300 "$evidence/api-20.json")"
@@ -235,6 +253,11 @@ printf '{"messages":[{"id":"x","name":"X","text":"Hello {%s"}]}' "$marker" > "$h
 start_engine bad-blank && fail "the engine started with a bad blank in its messages file" || true
 stop_engine
 grep -qF "move it aside" "$evidence/engine-bad-blank.log" && ! grep -qF "$marker" "$evidence/engine-bad-blank.log" && ok "a messages file holding a bad blank stops the engine, quoting nothing from it" || fail "bad blank in the file: $(tail -c 300 "$evidence/engine-bad-blank.log")"
+
+printf '{"messages":[{"id":"a","name":"N","text":"T"}],"messages":[]}' > "$home/messages.json"
+start_engine twice && fail "the engine started with the messages list given twice in its file" || true
+stop_engine
+grep -qF "move it aside" "$evidence/engine-twice.log" && ok "a messages file giving its list twice stops the engine rather than keeping the last" || fail "list given twice: $(tail -c 300 "$evidence/engine-twice.log")"
 
 if [ "$failures" -eq 0 ]; then
   note "messages: passed; evidence in ${evidence#"$root"/}"

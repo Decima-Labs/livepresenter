@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::home::{parse_own_file, replace_own_file};
 use crate::tokens::{STORE_MAX_BYTES, digest_bytes, read_if_present};
@@ -180,10 +180,14 @@ fn full<T: Shelved>() -> StoreError {
 }
 
 fn load<T: Shelved>(bytes: &[u8]) -> Result<BTreeMap<T::Id, T>> {
-    let mut file: BTreeMap<String, Vec<T>> = parse_own_file(bytes)?;
-    let (Some(list), true) = (file.remove(T::KEY), file.is_empty()) else {
-        bail!("it should hold only a {} list", T::KEY);
+    let Entries(entries) = parse_own_file::<Entries<T>>(bytes)?;
+    let mut entries = entries.into_iter();
+    let (Some((key, list)), None) = (entries.next(), entries.next()) else {
+        bail!("it should hold only a {} list, once", T::KEY);
     };
+    if key != T::KEY {
+        bail!("it should hold only a {} list, once", T::KEY);
+    }
     if list.len() > T::MAX {
         bail!(
             "it holds {} {}s; an engine keeps at most {}",
@@ -203,4 +207,32 @@ fn load<T: Shelved>(bytes: &[u8]) -> Result<BTreeMap<T::Id, T>> {
         }
     }
     Ok(items)
+}
+
+/// A file's keys in the order written, so a list given twice is refused rather than the last
+/// one silently replacing the first.
+struct Entries<T>(Vec<(String, Vec<T>)>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Entries<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(EntriesVisitor(std::marker::PhantomData))
+    }
+}
+
+struct EntriesVisitor<T>(std::marker::PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for EntriesVisitor<T> {
+    type Value = Entries<T>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an object holding one list")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut entries = Vec::new();
+        while let Some(entry) = map.next_entry()? {
+            entries.push(entry);
+        }
+        Ok(Entries(entries))
+    }
 }

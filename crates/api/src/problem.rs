@@ -236,5 +236,8 @@ pub fn json_fault(error: &serde_json::Error) -> String {
         (false, Some(start)) => start,
         (false, None) => "the JSON doesn't fit this request",
     };
+    if error.line() == 0 {
+        return detail.to_owned();
+    }
     format!("{detail}{at}")
 }
