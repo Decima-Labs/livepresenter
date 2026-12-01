@@ -1,8 +1,9 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use anyhow::Result;
-use livepresenter_api::{Live, State, Theme};
+use livepresenter_api::library::Slide;
+use livepresenter_api::{Live, Playback, State, Theme};
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -22,6 +23,11 @@ pub enum UserEvent {
         oneshot::Sender<State>,
     ),
     State(oneshot::Sender<State>),
+    /// Plays or holds the live video, back on its first frame when given one.
+    Playback(bool, Option<Picture>, oneshot::Sender<State>),
+    /// A video session's frame and how far into the video it is, in milliseconds.
+    VideoFrame(u64, Picture, u64),
+    VideoEnded(u64),
     Frame(oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
     Fail(anyhow::Error),
@@ -57,6 +63,7 @@ pub struct App {
     screen: Option<Screen>,
     state: State,
     failure: Option<anyhow::Error>,
+    video: Arc<AtomicU64>,
 }
 
 #[derive(Debug)]
@@ -66,13 +73,14 @@ struct Screen {
 }
 
 impl App {
-    pub fn new(ready: oneshot::Sender<()>, audience_window: bool) -> Self {
+    pub fn new(ready: oneshot::Sender<()>, audience_window: bool, video: Arc<AtomicU64>) -> Self {
         Self {
             ready: Some(ready),
             audience_window,
             screen: None,
             state: State::default(),
             failure: None,
+            video,
         }
     }
 
@@ -95,12 +103,37 @@ impl App {
     }
 
     fn apply(&mut self, live: Live, look: Option<&Theme>, picture: Option<&Picture>) {
+        let video = matches!(
+            live,
+            Live::Cue {
+                slide: Slide::Video { .. },
+                ..
+            }
+        );
+        self.state.video = video.then(Playback::default);
         self.state.live = live;
         if let Some(screen) = &mut self.screen {
             screen.renderer.set_live(&self.state.live, look, picture);
-            if let Some(window) = &screen.window {
-                window.request_redraw();
-            }
+            screen.redraw();
+        }
+    }
+
+    fn show_picture(&mut self, picture: &Picture) {
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.show_picture(picture);
+            screen.redraw();
+        }
+    }
+
+    fn on_screen(&self, session: u64) -> bool {
+        self.state.video.is_some() && self.video.load(Ordering::Acquire) == session
+    }
+}
+
+impl Screen {
+    fn redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
         }
     }
 }
@@ -155,6 +188,33 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::State(reply) => {
                 let _ = reply.send(self.state.clone());
+            }
+            UserEvent::Playback(playing, rewind, reply) => {
+                if let Some(video) = &mut self.state.video {
+                    video.playing = playing;
+                    if rewind.is_some() {
+                        video.position_ms = 0;
+                    }
+                }
+                if let Some(first) = rewind.filter(|_| self.state.video.is_some()) {
+                    self.show_picture(&first);
+                }
+                let _ = reply.send(self.state.clone());
+            }
+            UserEvent::VideoFrame(session, picture, position_ms) => {
+                if self.on_screen(session) {
+                    if let Some(video) = &mut self.state.video {
+                        video.position_ms = position_ms;
+                    }
+                    self.show_picture(&picture);
+                }
+            }
+            UserEvent::VideoEnded(session) => {
+                if self.on_screen(session)
+                    && let Some(video) = &mut self.state.video
+                {
+                    video.playing = false;
+                }
             }
             UserEvent::Frame(reply) => {
                 let frame = match &mut self.screen {

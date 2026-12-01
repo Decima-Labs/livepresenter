@@ -1,0 +1,162 @@
+#!/bin/bash
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, and that it stops when something else goes live"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+bin="$(cd "$bin" && pwd)" || { echo "media-video: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "media-video: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "media-video: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+ffmpeg="$ffmpeg_cache/bin/ffmpeg"
+
+evidence="$root/evidence/media-video/$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$evidence"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/media-video.XXXXXX")"
+home="$scratch/home"
+files="$scratch/files"
+mkdir -p "$files"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  rm -rf "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli" "$ffmpeg"
+} > "$evidence/revision.txt"
+
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+make() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@" || { note "couldn't generate test media: $*"; exit 2; }; }
+# The colour of a frame at x,y as six hex digits.
+at() {
+  "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$1" -vf "crop=2:2:$2:$3,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p
+}
+near() { python3 -I -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(0 if len(a) == len(b) == 3 and all(abs(p - q) <= 24 for p, q in zip(a, b)) else 1)' "$1" "$2"; }
+# shot <name>: the audience frame as evidence/frame-<name>.png
+shot() { "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"; }
+# looks <name> <x> <y> <rrggbb>: whether the frame's colour at x,y is close to the one named
+looks() { near "$(at "$evidence/frame-$1.png" "$2" "$3")" "$4"; }
+cue() { "$cli" live cue "{\"kind\":\"media\",\"media\":\"$1\"}" > "$evidence/cue-$1.json" 2> "$evidence/cue-$1.err"; }
+
+red() { python3 -I -c 'import sys; print(int(sys.argv[1][:2], 16))' "$(at "$evidence/frame-$1.png" 960 540)"; }
+status() { "$cli" live status > "$evidence/status-$1.json" 2>> "$log"; }
+video() { field "$evidence/status-$1.json" video "$2" 2>/dev/null; }
+decoders() { pgrep -f "file:$home/media/" 2>/dev/null; }
+
+make -f lavfi -i "color=c=black:s=640x360:r=30:d=8,format=gbrp,geq=r='min(N\,255)':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/ramp.mp4"
+
+LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+for _ in $(seq 1 300); do
+  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
+  kill -0 "$engine_pid" 2>/dev/null || break
+  sleep 0.1
+done
+[ -f "$home/engine.json" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+"$cli" media import "$files/ramp.mp4" --id ramp > /dev/null 2>> "$log" || fail "importing ramp.mp4"
+
+"$cli" live play > /dev/null 2> "$evidence/play-nothing.err"
+grep -qF "(no_video_live)" "$evidence/play-nothing.err" && ok "play with no video live is refused" || fail "play with nothing live: $(head -c 300 "$evidence/play-nothing.err")"
+
+cue ramp && shot poster && status poster
+[ "$(red poster)" -lt 20 ] && looks poster 960 540 008000 && [ "$(video poster playing)" = False ] && [ "$(video poster position_ms)" = 0 ] \
+  && ok "a cued video waits on its first frame, not playing" || fail "cued video: centre $(at "$evidence/frame-poster.png" 960 540) status $(cat "$evidence/status-poster.json")"
+
+"$cli" live play > /dev/null 2> "$evidence/play.err"
+sleep 1
+shot early && status early
+pgrep -lf "hwaccel videotoolbox.*file:$home/media/ramp/" > "$evidence/decoder.txt" 2>&1 \
+  && ok "FFmpeg decodes the video with VideoToolbox" || fail "no VideoToolbox decoder while playing: $(decoders | head -3)"
+sleep 0.6
+shot later && status later
+[ "$(red early)" -gt 20 ] && [ "$(red later)" -gt "$(red early)" ] && [ "$(video later playing)" = True ] && [ "$(video later position_ms)" -gt "$(video early position_ms)" ] \
+  && ok "playing moves the picture on frame by frame ($(red early) then $(red later) red)" || fail "playing: red $(red early) then $(red later), status $(cat "$evidence/status-later.json") $(head -c 300 "$evidence/play.err")"
+
+"$cli" live pause > /dev/null 2> "$evidence/pause.err"
+sleep 0.2
+shot held-1 && status held-1
+sleep 0.8
+shot held-2 && status held-2
+[ "$(red held-1)" = "$(red held-2)" ] && [ "$(video held-2 playing)" = False ] && [ "$(video held-1 position_ms)" = "$(video held-2 position_ms)" ] && [ "$(red held-2)" -ge "$(red later)" ] \
+  && ok "pause holds the picture where it was" || fail "pause: red $(red held-1) then $(red held-2), status $(cat "$evidence/status-held-2.json") $(head -c 300 "$evidence/pause.err")"
+
+"$cli" live play > /dev/null 2>> "$log"
+sleep 0.6
+shot resumed && status resumed
+[ "$(red resumed)" -gt "$(red held-2)" ] && [ "$(video resumed position_ms)" -gt "$(video held-2 position_ms)" ] \
+  && ok "play after pause carries on from the held frame" || fail "resume: red $(red held-2) then $(red resumed), status $(cat "$evidence/status-resumed.json")"
+
+"$cli" live stop > /dev/null 2> "$evidence/stop.err"
+sleep 0.5
+shot stopped && status stopped
+[ "$(red stopped)" -lt 20 ] && [ "$(video stopped playing)" = False ] && [ "$(video stopped position_ms)" = 0 ] && [ -z "$(decoders)" ] \
+  && ok "stop goes back to the first frame and ends the decoder" || fail "stop: red $(red stopped), status $(cat "$evidence/status-stopped.json"), decoders $(decoders) $(head -c 300 "$evidence/stop.err")"
+
+"$cli" live play > /dev/null 2>> "$log"
+for _ in $(seq 1 150); do
+  status end
+  [ "$(video end playing)" = False ] && break
+  sleep 0.1
+done
+sleep 0.3
+shot end
+[ "$(video end playing)" = False ] && [ "$(video end position_ms)" -gt 7500 ] && [ "$(red end)" -gt 200 ] && [ -z "$(decoders)" ] \
+  && ok "a video played to its end stops on its last frame" || fail "the end: red $(red end), status $(cat "$evidence/status-end.json"), decoders $(decoders)"
+
+"$cli" live play > /dev/null 2>> "$log"
+sleep 0.5
+"$cli" live show "After the video" > /dev/null 2>> "$log"
+shot words-1
+sleep 0.5
+shot words-2 && status words
+looks words-1 4 4 000000 && looks words-2 4 4 000000 && [ "$(red words-2)" -lt 20 ] && [ -z "$(field "$evidence/status-words.json" video 2>/dev/null)" ] && [ -z "$(decoders)" ] \
+  && ok "words shown during a video replace it and its decoder ends" || fail "words over a video: corners $(at "$evidence/frame-words-1.png" 4 4) $(at "$evidence/frame-words-2.png" 4 4), status $(cat "$evidence/status-words.json"), decoders $(decoders)"
+
+"$cli" tokens new "Assistant" --kind agent --scope live:control > "$evidence/mint-agent.out" 2>&1
+agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
+"$cli" mcp arm --seconds 120 > /dev/null 2>> "$log"
+cue ramp
+init='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}'
+printf '%s\n' "$init" \
+  '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"live_play","arguments":{}}}' \
+  > "$evidence/mcp-play.in"
+"$cli" mcp serve --token "$agent" < "$evidence/mcp-play.in" > "$evidence/mcp-play.out" 2> "$evidence/mcp-play.err"
+sleep 0.5
+printf '%s\n' "$init" \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"live_pause","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"live_stop","arguments":{}}}' \
+  > "$evidence/mcp-stop.in"
+"$cli" mcp serve --token "$agent" < "$evidence/mcp-stop.in" > "$evidence/mcp-stop.out" 2> "$evidence/mcp-stop.err"
+mcp="$(python3 -I "$root/scripts/verify/mcp_video.py" "$evidence/mcp-play.out" "$evidence/mcp-stop.out")"
+[ "$mcp" = ok ] && [ -z "$(decoders)" ] && ok "an assistant plays, pauses and stops the video through MCP" || fail "MCP video: $mcp $(head -c 300 "$evidence/mcp-stop.err")"
+
+kill -0 "$engine_pid" 2>/dev/null && ok "the engine is still running" || fail "the engine died; $(tail -c 300 "$evidence/engine.log")"
+
+if [ "$failures" -eq 0 ]; then
+  note "media-video: passed; evidence in ${evidence#"$root"/}"
+else
+  note "media-video: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi

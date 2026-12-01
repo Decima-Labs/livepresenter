@@ -15,8 +15,8 @@ use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{Label, MediaId};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
-    Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowCue, ShowText, SlideText, ThemeFile,
-    ThemeFileFormat, ThemeId, TokenKind, TokenName,
+    Clear, Command, Grant, LiveCmd, NewToken, Pause, Play, ProblemCode, ShowCue, ShowText,
+    SlideText, Stop, ThemeFile, ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
 
 #[derive(Debug, Parser)]
@@ -131,6 +131,12 @@ enum LiveAction {
     },
     /// Clear the audience screens
     Clear,
+    /// Play the video on the audience screens, from where it is
+    Play,
+    /// Pause the video on the audience screens
+    Pause,
+    /// Stop the video on the audience screens and show its first frame
+    Stop,
     /// Print what is live
     Status,
 }
@@ -427,8 +433,15 @@ fn run(action: Action, client: &Client) -> Result<String> {
             let command = Command::Live(LiveCmd::ShowText(ShowText { text, theme }));
             serde_json::to_string(&client.send(&command)?)?
         }
-        Action::Live(LiveAction::Clear) => {
-            let command = Command::Live(LiveCmd::Clear(Clear {}));
+        Action::Live(
+            action @ (LiveAction::Clear | LiveAction::Play | LiveAction::Pause | LiveAction::Stop),
+        ) => {
+            let command = Command::Live(match action {
+                LiveAction::Play => LiveCmd::Play(Play {}),
+                LiveAction::Pause => LiveCmd::Pause(Pause {}),
+                LiveAction::Stop => LiveCmd::Stop(Stop {}),
+                _ => LiveCmd::Clear(Clear {}),
+            });
             serde_json::to_string(&client.send(&command)?)?
         }
         Action::Live(LiveAction::Status) => serde_json::to_string(&client.state()?)?,

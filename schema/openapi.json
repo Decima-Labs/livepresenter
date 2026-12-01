@@ -272,6 +272,45 @@
                   "type"
                 ],
                 "type": "object"
+              },
+              {
+                "description": "Plays the live video from where it is, or from its start once it has ended.",
+                "properties": {
+                  "type": {
+                    "const": "play",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Holds the live video on the frame it has reached.",
+                "properties": {
+                  "type": {
+                    "const": "pause",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Stops the live video and shows its first frame again.",
+                "properties": {
+                  "type": {
+                    "const": "stop",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
               }
             ],
             "properties": {
@@ -762,6 +801,35 @@
         ],
         "type": "object"
       },
+      "Pause": {
+        "additionalProperties": false,
+        "description": "Holds the live video on the frame it has reached.",
+        "type": "object"
+      },
+      "Play": {
+        "additionalProperties": false,
+        "description": "Plays the live video from where it is, or from its start once it has ended.",
+        "type": "object"
+      },
+      "Playback": {
+        "additionalProperties": false,
+        "properties": {
+          "playing": {
+            "type": "boolean"
+          },
+          "position_ms": {
+            "description": "How far into the video the frame on screen is, in milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "playing",
+          "position_ms"
+        ],
+        "type": "object"
+      },
       "Playlist": {
         "additionalProperties": false,
         "description": "A service's running order.",
@@ -930,7 +998,8 @@
           "bible_exists",
           "bible_library_full",
           "bible_store_failed",
-          "media_busy"
+          "media_busy",
+          "no_video_live"
         ],
         "type": "string"
       },
@@ -1300,11 +1369,27 @@
         "properties": {
           "live": {
             "$ref": "#/components/schemas/Live"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Playback"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the live video is; present only while a video is live."
           }
         },
         "required": [
           "live"
         ],
+        "type": "object"
+      },
+      "Stop": {
+        "additionalProperties": false,
+        "description": "Stops the live video and shows its first frame again.",
         "type": "object"
       },
       "TextStyle": {
@@ -2934,6 +3019,86 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/pause": {
+      "post": {
+        "operationId": "live_pause",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pause"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Pause the video on the audience screens",
+        "x-cli": "live pause",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/play": {
+      "post": {
+        "operationId": "live_play",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Play"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Play the video on the audience screens",
+        "x-cli": "live play",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/show-cue": {
       "post": {
         "operationId": "live_show_cue",
@@ -3011,6 +3176,46 @@
         },
         "summary": "Put words on every audience screen",
         "x-cli": "live show",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/stop": {
+      "post": {
+        "operationId": "live_stop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Stop"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop the video on the audience screens and show its first frame",
+        "x-cli": "live stop",
         "x-scope": "live:control"
       }
     },

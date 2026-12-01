@@ -24,7 +24,7 @@ pub use auth::{
     AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo, TokenKind,
     TokenList, TokenName,
 };
-pub use command::{Clear, Command, Kind, LiveCmd, Scope, ShowCue, ShowText};
+pub use command::{Clear, Command, Kind, LiveCmd, Pause, Play, Scope, ShowCue, ShowText, Stop};
 pub use devices::{DeckLinkCard, DeckLinkOutput, DeckLinkReport, Duplex, VideoConnection};
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -198,6 +198,17 @@ pub enum Live {
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub live: Live,
+    /// Where the live video is; present only while a video is live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<Playback>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Playback {
+    pub playing: bool,
+    /// How far into the video the frame on screen is, in milliseconds.
+    pub position_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

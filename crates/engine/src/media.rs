@@ -8,12 +8,14 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
     Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MediaId, MediaKind, MediaList, MediaSummary, Slide,
 };
+use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +23,7 @@ use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
 use crate::render::Picture;
 use crate::tokens::{digest_bytes, read_if_present, read_own_file};
+use crate::video::Stream;
 
 /// A page is never stored larger than the canvas's largest output, 4K UHD.
 pub const PAGE_MAX_WIDTH: u32 = 3840;
@@ -179,6 +182,41 @@ impl Media {
             .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
     }
 
+    /// Starts decoding a video item for the screens at no more than the canvas's size, refusing
+    /// one whose original no longer reads as a video LivePresenter plays.
+    pub fn playback(&self, id: &MediaId) -> Result<Stream, ImportError> {
+        let kind = self.lock().items.get(id).map(|item| item.kind);
+        if kind != Some(MediaKind::Video) {
+            return Err(ImportError::Unreadable(format!(
+                "{id} isn't a video in the media library"
+            )));
+        }
+        let tools = self.tools()?;
+        let source = self.folder(id).join(SOURCE);
+        let probe = tools
+            .probe(&source)
+            .map_err(|error| ImportError::Unreadable(format!("{error:#}")))?;
+        if probe.format.ends_with("_pipe") || !VIDEO_CODECS.contains(&probe.codec.as_str()) {
+            return Err(ImportError::Unreadable(format!(
+                "{id}'s original isn't a video LivePresenter plays; import it again"
+            )));
+        }
+        let (width, height) = fit(probe.width, probe.height, CANVAS_WIDTH, CANVAS_HEIGHT);
+        let rate = probe
+            .frame_rate
+            .filter(|&(n, d)| u64::from(d) <= u64::from(n) && u64::from(n) <= 60 * u64::from(d))
+            .unwrap_or((30, 1));
+        let child = tools
+            .stream(&source, width, height, rate)
+            .map_err(ImportError::Save)?;
+        Ok(Stream {
+            child,
+            width,
+            height,
+            period: Duration::from_secs_f64(f64::from(rate.1) / f64::from(rate.0)),
+        })
+    }
+
     /// Refuses an import that can't be kept, before its file is sent.
     pub fn check_new(&self, id: &MediaId) -> Result<(), ImportError> {
         let store = self.lock();
@@ -252,7 +290,7 @@ impl Media {
             }
             MediaKind::Video
         };
-        let (width, height) = fit(probe.width, probe.height);
+        let (width, height) = fit(probe.width, probe.height, PAGE_MAX_WIDTH, PAGE_MAX_HEIGHT);
         let rgba = tools.picture(&source, width, height).map_err(unreadable)?;
         let png = crate::render::encode_png(&rgba, width, height).map_err(ImportError::Save)?;
         crate::home::write_private(&staging.dir.join(page_file(0)), &png)
@@ -423,10 +461,11 @@ fn page_file(page: u32) -> String {
     format!("page-{page}.png")
 }
 
-/// The largest size within 4K UHD with the picture's shape, never larger than the picture.
-fn fit(width: u32, height: u32) -> (u32, u32) {
+/// The largest size within `most_width` x `most_height` with the picture's shape, never larger
+/// than the picture.
+fn fit(width: u32, height: u32, most_width: u32, most_height: u32) -> (u32, u32) {
     let (w, h) = (u64::from(width), u64::from(height));
-    let (most_w, most_h) = (u64::from(PAGE_MAX_WIDTH), u64::from(PAGE_MAX_HEIGHT));
+    let (most_w, most_h) = (u64::from(most_width), u64::from(most_height));
     if w <= most_w && h <= most_h {
         return (width, height);
     }
@@ -436,8 +475,8 @@ fn fit(width: u32, height: u32) -> (u32, u32) {
         ((w * most_h / h).max(1), most_h)
     };
     (
-        u32::try_from(w).unwrap_or(PAGE_MAX_WIDTH),
-        u32::try_from(h).unwrap_or(PAGE_MAX_HEIGHT),
+        u32::try_from(w).unwrap_or(most_width),
+        u32::try_from(h).unwrap_or(most_height),
     )
 }
 
