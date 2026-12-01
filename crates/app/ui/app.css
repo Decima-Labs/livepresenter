@@ -206,3 +206,9 @@ svg[hidden] { display: none; }
 .tog[aria-pressed=true] { border-color: var(--warn); background: var(--warn-soft); }
 .tog[aria-pressed=true] .switch { background: var(--warn); }
 .tog[aria-pressed=true] .switch::after { transform: translateX(12px); }
+
+
+.banner.file { background: var(--raised); border-color: var(--line); }
+.banner.file b { word-break: break-word; }
+.groups { display: flex; flex-wrap: wrap; gap: 4px; }
+.groups span { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--line); color: var(--text-2); }
