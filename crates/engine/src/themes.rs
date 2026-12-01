@@ -6,7 +6,10 @@ use anyhow::{Context, Result, bail};
 use livepresenter_api::theme::ThemeName;
 use livepresenter_api::theme::{USER_THEMES_MAX, starter_pack};
 use livepresenter_api::{Theme, ThemeId, ThemeList};
+use unicode_normalization::UnicodeNormalization;
+use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 
+use crate::home::parse_own_file;
 use crate::tokens::{digest_bytes, read_if_present};
 
 /// The starter pack, which never changes, and the themes people import, kept in the home's
@@ -98,7 +101,7 @@ impl Themes {
         if self.is_starter(&theme.id) {
             return Err(ImportError::Starter(theme.id.into()));
         }
-        if let Some(starter) = self.starter_named(&theme.name) {
+        if let Some(starter) = starter_named(&self.starter, &theme.name) {
             return Err(ImportError::StarterName(starter.name.as_str().to_owned()));
         }
         let mut store = self.lock();
@@ -129,30 +132,19 @@ impl Themes {
         Ok(deleted)
     }
 
-    fn starter_named(&self, name: &ThemeName) -> Option<&Theme> {
-        let name = name.as_str().to_lowercase();
-        self.starter
-            .iter()
-            .find(|theme| theme.name.as_str().to_lowercase() == name)
-    }
-
     fn is_starter(&self, id: &ThemeId) -> bool {
         self.starter.iter().any(|theme| &theme.id == id)
     }
 
     fn save(&self, store: &mut Store) -> Result<()> {
-        let now_on_disk = read_if_present(&self.path)?.as_deref().map(digest_bytes);
-        if now_on_disk != store.on_disk {
-            bail!(
-                "{} changed since the engine read it; restart the engine to load it",
-                self.path.display()
-            );
-        }
         let bytes = serde_json::to_vec_pretty(&ThemeList {
             themes: store.imported.values().cloned().collect(),
         })?;
-        crate::home::write_private(&self.path, &bytes)?;
-        store.on_disk = Some(digest_bytes(&bytes));
+        store.on_disk = Some(crate::home::replace_own_file(
+            &self.path,
+            store.on_disk.as_deref(),
+            &bytes,
+        )?);
         Ok(())
     }
 
@@ -162,7 +154,7 @@ impl Themes {
 }
 
 fn load(bytes: &[u8], starter: &[Theme]) -> Result<BTreeMap<ThemeId, Theme>> {
-    let file: ThemeList = serde_json::from_slice(bytes)?;
+    let file: ThemeList = parse_own_file(bytes)?;
     if file.themes.len() > USER_THEMES_MAX {
         bail!(
             "it holds {} themes; an engine keeps at most {USER_THEMES_MAX}",
@@ -174,11 +166,12 @@ fn load(bytes: &[u8], starter: &[Theme]) -> Result<BTreeMap<ThemeId, Theme>> {
         if starter.iter().any(|known| known.id == theme.id) {
             bail!("{} is a starter theme's id", theme.id.as_str());
         }
-        if starter
-            .iter()
-            .any(|known| known.name.as_str().to_lowercase() == theme.name.as_str().to_lowercase())
-        {
-            bail!("{} is a starter theme's name", theme.name.as_str());
+        if let Some(known) = starter_named(starter, &theme.name) {
+            bail!(
+                "{} is, or looks like, the starter theme's name {}",
+                theme.name.as_str(),
+                known.name.as_str()
+            );
         }
         let id = theme.id.clone();
         if imported.insert(id.clone(), theme).is_some() {
@@ -186,4 +179,26 @@ fn load(bytes: &[u8], starter: &[Theme]) -> Result<BTreeMap<ThemeId, Theme>> {
         }
     }
     Ok(imported)
+}
+
+fn starter_named<'a>(starter: &'a [Theme], name: &ThemeName) -> Option<&'a Theme> {
+    let wanted = looks(name.as_str());
+    starter
+        .iter()
+        .find(|theme| looks(theme.name.as_str()) == wanted)
+}
+
+/// The UTS #39 skeleton of a name, after folding width, font style, case and marks, so a name
+/// that only looks like another, such as one with a Cyrillic a, compares equal to it.
+fn looks(name: &str) -> String {
+    let fold = |text: &str| -> String {
+        text.nfkd()
+            .flat_map(char::to_lowercase)
+            .filter(|c| {
+                c.general_category_group() != GeneralCategoryGroup::Mark
+                    && c.general_category() != GeneralCategory::ModifierLetter
+            })
+            .collect()
+    };
+    fold(&unicode_security::skeleton(&fold(name)).collect::<String>())
 }

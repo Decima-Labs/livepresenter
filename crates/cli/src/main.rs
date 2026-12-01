@@ -7,12 +7,11 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
-use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, ThemeError};
+use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
     Clear, Command, Grant, LiveCmd, NewToken, ProblemCode, ShowText, SlideText, ThemeFile,
     ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
-use serde_json::error::Category;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -312,30 +311,11 @@ fn read_theme_file(path: &Path) -> Result<ThemeFile> {
         anyhow::anyhow!(
             "{} isn't a LivePresenter theme file: {}, at line {} column {}; `livepresenter theme export plain --out <file>` writes one to start from",
             path.display(),
-            theme_file_fault(&error),
+            file_fault(&error),
             error.line(),
             error.column()
         )
     })
-}
-
-/// Says what's wrong with a theme file without quoting it: serde's own messages repeat the
-/// file's text, which may be a secret or a terminal escape when the path was a mistake.
-fn theme_file_fault(error: &serde_json::Error) -> String {
-    let message = error.to_string();
-    let message = message
-        .rsplit_once(" at line ")
-        .map_or(message.as_str(), |(head, _)| head);
-    let ours = ThemeError::rules().any(|rule| message.starts_with(&rule))
-        || ["missing field `", "duplicate field `", "a margin of "]
-            .iter()
-            .any(|prefix| message.starts_with(prefix));
-    match error.classify() {
-        Category::Data if ours => message.to_owned(),
-        Category::Data => "a field or value isn't one a theme has".to_owned(),
-        Category::Syntax | Category::Eof => "it isn't valid JSON".to_owned(),
-        Category::Io => "it couldn't be read".to_owned(),
-    }
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
