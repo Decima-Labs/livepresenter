@@ -33,9 +33,11 @@ fi
 keychain="${LIVEPRESENTER_SIGN_KEYCHAIN:-$HOME/Library/Keychains/livepresenter-signing.keychain-db}"
 [ -f "$keychain" ] || fail "no keychain at $keychain; set LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds the Developer ID Application certificate"
 password_file="${LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE:-$HOME/.config/livepresenter-signing/keychain-password}"
-if [ -f "$password_file" ]; then
-  [ "$(stat -f %Lp "$password_file")" = 600 ] || fail "$password_file must be readable by you alone: chmod 600 it"
-  security unlock-keychain -p "$(cat "$password_file")" "$keychain" || fail "couldn't unlock $keychain with the password in $password_file"
+if [ -e "$password_file" ] || [ -L "$password_file" ]; then
+  [ ! -L "$password_file" ] && [ -f "$password_file" ] || fail "$password_file must be a plain file, not a link or anything else"
+  [ "$(stat -f %Su:%Lp "$password_file")" = "$(id -un):600" ] || fail "$password_file must be yours and readable by you alone: chmod 600 it"
+  # On stdin, not -p, so the password never sits in an argv that ps shows
+  security unlock-keychain "$keychain" < "$password_file" >/dev/null || fail "couldn't unlock $keychain with the password in $password_file"
 fi
 identity="${LIVEPRESENTER_SIGN_IDENTITY:-}"
 if [ -z "$identity" ]; then
