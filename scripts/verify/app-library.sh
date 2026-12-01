@@ -1,7 +1,7 @@
 #!/bin/bash
 loop=app-library
-usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>c.querySelector(".cap").textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),err:$("#cueErr").hidden?"":text("#cueErr")}'
+usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, stepping with Back and Next, and the engine's own picture of the screen"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>c.querySelector(".cap").textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -63,6 +63,27 @@ ask song-live 'd.$$("#cueSlides .card")[2].click();await d.until(s=>s.live===2&&
   || fail "after clicking slide 3 the engine shows $(field "$evidence/after-song.json" live)"
 [ "$(ui song-live live)" = 2 ] && [ "$(ui song-live liveRows)" = '["Harbour Lights"]' ] && [[ "$(ui song-live whatsonText)" == "Harbour Lights · slide 3"* ]] && [ "$(ui song-live err)" = "" ] \
   && ok "the app marks that slide and the song LIVE and names it under the picture" || fail "after clicking slide 3 the app shows $(cat "$evidence/song-live.json")"
+
+key() { printf 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"%s",bubbles:true}));' "$1"; }
+live_index() { "$cli" live status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("index"))'; }
+[ "$(ui song-live nextUp)" = "Next: Morning breaks on quiet sails" ] && [ "$(ui song-live backDisabled)" = False ] \
+  && ok "under the picture the app names the next slide: $(ui song-live nextUp)" || fail "next-up line: $(ui song-live nextUp)"
+ask arrow "$(key ArrowRight)"'await d.until(s=>s.live===3,5000)'
+at_arrow="$(live_index)"
+ask next 'd.$("#nextBtn").click();await d.until(s=>s.live===4&&s.nextDisabled,5000)'
+at_next="$(live_index)"
+[ "$at_arrow" = 3 ] && [ "$at_next" = 4 ] && [ "$(ui next nextDisabled)" = True ] && [ "$(ui next nextUp)" = "Last slide of this item" ] \
+  && ok "the right arrow and Next step the engine through the song's slides, and Next stops at its last" \
+  || fail "stepping forward: engine at $at_arrow then $at_next, want 3 then 4; app $(cat "$evidence/next.json")"
+ask back "$(key ArrowLeft)"'await d.until(s=>s.live===3,5000);d.$("#backBtn").click();await d.until(s=>s.live===2,5000)'
+[ "$(live_index)" = 2 ] && [ "$(ui back live)" = 2 ] \
+  && ok "the left arrow and Back step the engine back through it" || fail "stepping back: engine at $(live_index), app $(cat "$evidence/back.json")"
+
+ask frame-song 'await d.until(s=>s.frameW>0,5000);const i=d.$("#program img.frame"),c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;d.report({tag:"frame-song-px",w:i.naturalWidth,h:i.naturalHeight,lit})'
+grep -m1 '"tag":"frame-song-px"' "$report" > "$evidence/frame-song-px.json"
+python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1])); sys.exit(0 if f["w"]==1920 and f["h"]==1080 and f["lit"]>2000 else 1)' "$evidence/frame-song-px.json" 2>> "$log" \
+  && ok "the picture of the screen is the engine's own 1920x1080 frame, with the live slide's words drawn on it: $(cat "$evidence/frame-song-px.json")" \
+  || fail "the program picture: $(cat "$evidence/frame-song-px.json" 2>/dev/null) $(ui frame-song frameW)"
 
 ask services "$(shelf playlists)"
 [ "$(ui services groups)" = '["Evening", "Nothing in it yet", "Sunday Morning"]' ] \

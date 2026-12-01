@@ -141,3 +141,12 @@ pub fn media(engine: tauri::State<'_, Engine>) -> Result<MediaList, Fault> {
 pub fn slides(engine: tauri::State<'_, Engine>, cue: Cue) -> Result<SlideList, Fault> {
     Ok(engine.client()?.slides(&cue)?)
 }
+
+/// The audience screen as the engine last drew it, as PNG bytes the web view gets as an
+/// `ArrayBuffer` rather than a JSON array of numbers.
+#[tauri::command(async)]
+pub fn frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
+    Ok(tauri::ipc::Response::new(
+        engine.client()?.audience_frame()?,
+    ))
+}

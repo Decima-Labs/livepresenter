@@ -23,6 +23,7 @@ fn main() -> Result<(), tauri::Error> {
         engine::bibles,
         engine::media,
         engine::slides,
+        engine::frame,
         drive::drive_report
     ]);
     #[cfg(not(debug_assertions))]
@@ -34,7 +35,8 @@ fn main() -> Result<(), tauri::Error> {
         engine::playlists,
         engine::bibles,
         engine::media,
-        engine::slides
+        engine::slides,
+        engine::frame
     ]);
     builder
         .setup(|app| {
