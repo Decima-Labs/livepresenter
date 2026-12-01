@@ -1,0 +1,61 @@
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use clap::Subcommand;
+use livepresenter_api::client::Client;
+use livepresenter_api::library::SongId;
+use livepresenter_api::songs::{Song, file_fault};
+
+const SONG_FILE_MAX_BYTES: u64 = 64 * 1024;
+
+#[derive(Debug, Subcommand)]
+pub enum SongAction {
+    /// List the songs as JSON
+    List,
+    /// Print one song as JSON
+    Show { id: String },
+    /// Add a song from a JSON file holding one; see components.schemas.Song in `livepresenter openapi`
+    Add { file: PathBuf },
+    /// Replace a song with the one in a JSON file, keeping its id
+    Update { file: PathBuf },
+    /// Delete a song
+    Delete { id: String },
+}
+
+pub fn run(action: SongAction, client: &Client) -> Result<String> {
+    Ok(match action {
+        SongAction::List => serde_json::to_string(&client.songs()?)?,
+        SongAction::Show { id } => serde_json::to_string(&client.song(&SongId::try_from(id)?)?)?,
+        SongAction::Add { file } => serde_json::to_string(&client.song_add(&read_song(&file)?)?)?,
+        SongAction::Update { file } => {
+            serde_json::to_string(&client.song_update(&read_song(&file)?)?)?
+        }
+        SongAction::Delete { id } => {
+            serde_json::to_string(&client.song_delete(&SongId::try_from(id)?)?)?
+        }
+    })
+}
+
+fn read_song(path: &Path) -> Result<Song> {
+    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(SONG_FILE_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", path.display()))?;
+    if bytes.len() as u64 > SONG_FILE_MAX_BYTES {
+        bail!(
+            "{} is larger than a song file can be ({SONG_FILE_MAX_BYTES} bytes)",
+            path.display()
+        );
+    }
+    serde_json::from_slice(&bytes).map_err(|error| {
+        anyhow::anyhow!(
+            "{} isn't a song: {}, at line {} column {}; `livepresenter song show <id>` prints one to start from",
+            path.display(),
+            file_fault(&error),
+            error.line(),
+            error.column()
+        )
+    })
+}

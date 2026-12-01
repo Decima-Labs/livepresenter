@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod songs;
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -53,7 +55,7 @@ enum Action {
     Theme(ThemeAction),
     /// The songs in the library
     #[command(subcommand)]
-    Song(ListAction),
+    Song(songs::SongAction),
     /// Services' running orders
     #[command(subcommand)]
     Playlist(ListAction),
@@ -415,7 +417,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
             let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide }));
             serde_json::to_string(&client.send(&command)?)?
         }
-        Action::Song(ListAction::List) => serde_json::to_string(&client.songs()?)?,
+        Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(ListAction::List) => serde_json::to_string(&client.playlists()?)?,
         Action::Bible(ListAction::List) => serde_json::to_string(&client.bibles()?)?,
         Action::Media(ListAction::List) => serde_json::to_string(&client.media()?)?,

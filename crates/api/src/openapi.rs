@@ -4,8 +4,10 @@ use serde_json::{Map, Value, json};
 
 use crate::auth::{AiArm, ArmRequest, Me, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
+use crate::library::SongId;
 use crate::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
 use crate::problem::Problem;
+use crate::songs::Song;
 use crate::{
     API_VERSION, Command, DeckLinkReport, Health, PRODUCT_NAME, State, Theme, ThemeList, routes,
 };
@@ -263,6 +265,7 @@ fn add_resources(
         }),
     );
     add_library(paths, generator, problems);
+    add_songs(paths, generator, problems);
     paths.insert(
         routes::DECKLINK.into(),
         json!({ "get": {
@@ -337,5 +340,60 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<Cue>().to_value() } } },
             "responses": ok("The slides", generator.subschema_for::<SlideList>().to_value()),
         }}),
+    );
+}
+
+fn add_songs(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, problems: &Value) {
+    let song = generator.subschema_for::<Song>().to_value();
+    let ok = |description: &str| {
+        json!({
+            "200": { "description": description, "content": { "application/json": { "schema": song } } },
+            "default": problems,
+        })
+    };
+    let body = json!({ "required": true, "content": { "application/json": { "schema": song } } });
+    let id = json!([{ "name": "id", "in": "path", "required": true, "schema": generator.subschema_for::<SongId>().to_value() }]);
+    if let Some(Value::Object(songs)) = paths.get_mut(routes::SONGS) {
+        songs.insert(
+            "post".into(),
+            json!({
+                "operationId": "song_add",
+                "summary": "Add a song to the library; one with the id of a song already there is refused",
+                "x-scope": "library:write",
+                "x-cli": "song add",
+                "requestBody": body,
+                "responses": ok("The song as stored"),
+            }),
+        );
+    }
+    paths.insert(
+        routes::SONG.into(),
+        json!({
+            "get": {
+                "operationId": "song",
+                "summary": "Read one song: its details, sections and arrangement",
+                "x-scope": "library:read",
+                "x-cli": "song show",
+                "parameters": id,
+                "responses": ok("The song"),
+            },
+            "put": {
+                "operationId": "song_update",
+                "summary": "Replace a song; the id in the body must be the one in the path",
+                "x-scope": "library:write",
+                "x-cli": "song update",
+                "parameters": id,
+                "requestBody": body,
+                "responses": ok("The song as stored"),
+            },
+            "delete": {
+                "operationId": "song_delete",
+                "summary": "Delete a song",
+                "x-scope": "library:write",
+                "x-cli": "song delete",
+                "parameters": id,
+                "responses": ok("The song that was deleted"),
+            },
+        }),
     );
 }

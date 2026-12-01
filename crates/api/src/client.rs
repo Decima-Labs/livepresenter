@@ -7,7 +7,8 @@ use ureq::{Body, RequestBuilder};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
+use crate::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongId, SongList};
+use crate::songs::Song;
 use crate::{
     AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
     ProblemCode, State, TokenList, home, routes,
@@ -192,6 +193,31 @@ impl Client {
 
     pub fn songs(&self) -> Result<SongList, ClientError> {
         self.get_json(routes::SONGS)
+    }
+
+    pub fn song(&self, id: &SongId) -> Result<Song, ClientError> {
+        self.get_json(&routes::SONG.replace("{id}", &id.to_string()))
+    }
+
+    pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
+        self.post_json(routes::SONGS, song)
+    }
+
+    pub fn song_update(&self, song: &Song) -> Result<Song, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!(
+                "{}{}",
+                self.base,
+                routes::SONG.replace("{id}", &song.id.to_string())
+            )))
+            .send_json(song)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn song_delete(&self, id: &SongId) -> Result<Song, ClientError> {
+        self.delete_json(&routes::SONG.replace("{id}", &id.to_string()))
     }
 
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {

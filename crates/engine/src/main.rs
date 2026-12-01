@@ -75,6 +75,7 @@ fn main() -> Result<()> {
                 home.token(),
             )?,
             themes: themes::Themes::open(home.dir().join(livepresenter_api::home::THEMES_FILE))?,
+            songs: songs::Songs::open(home.dir().join(livepresenter_api::home::SONGS_FILE))?,
             engine_file: home.engine_file(),
             decklink: decklink::DeckLink::start(),
         },
