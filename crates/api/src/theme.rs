@@ -37,11 +37,16 @@ pub struct ThemeList {
     pub themes: Vec<Theme>,
 }
 
+/// The fonts a theme can use, each bundled with the engine under the SIL Open Font License, so
+/// a theme looks the same on every computer and never names a font someone has to buy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FontFamily {
+    /// Mona Sans
     Sans,
+    /// Source Serif 4
     Serif,
+    /// DM Mono
     Monospace,
 }
 
@@ -126,7 +131,7 @@ impl JsonSchema for ThemeId {
         json_schema!({
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
-            "description": "A theme's id, such as worship",
+            "description": "A theme's id, such as lyrics",
         })
     }
 }
@@ -345,8 +350,8 @@ pub fn starter_pack() -> Vec<Theme> {
             120,
         ),
         theme(
-            "worship",
-            "Worship",
+            "lyrics",
+            "Lyrics",
             [11, 29, 58],
             [255, 255, 255],
             FontFamily::Sans,
@@ -356,8 +361,8 @@ pub fn starter_pack() -> Vec<Theme> {
             160,
         ),
         theme(
-            "scripture",
-            "Scripture",
+            "bible-verse",
+            "Bible verse",
             [28, 25, 23],
             [245, 239, 230],
             FontFamily::Serif,
@@ -368,7 +373,7 @@ pub fn starter_pack() -> Vec<Theme> {
         ),
         theme(
             "lower-third",
-            "Lower third",
+            "Stream lower third",
             [0, 0, 0],
             [255, 255, 255],
             FontFamily::Sans,
@@ -376,6 +381,28 @@ pub fn starter_pack() -> Vec<Theme> {
             Align::Center,
             Position::Bottom,
             80,
+        ),
+        theme(
+            "announcements",
+            "Announcements",
+            [235, 29, 36],
+            [255, 255, 255],
+            FontFamily::Sans,
+            80,
+            Align::Center,
+            Position::Middle,
+            200,
+        ),
+        theme(
+            "stage-display",
+            "Stage display",
+            [0, 0, 0],
+            [255, 214, 10],
+            FontFamily::Sans,
+            120,
+            Align::Left,
+            Position::Top,
+            60,
         ),
     ]
 }

@@ -13,6 +13,14 @@ const CANVAS_WIDTH: u32 = 1920;
 const CANVAS_HEIGHT: u32 = 1080;
 const LINE_SPACING: f32 = 1.25;
 const BLANK: Rgb = Rgb([0, 0, 0]);
+const SANS: &str = "Mona Sans";
+const SERIF: &str = "Source Serif 4";
+const MONOSPACE: &str = "DM Mono";
+const FONTS: [&[u8]; 3] = [
+    include_bytes!("../fonts/MonaSans.ttf"),
+    include_bytes!("../fonts/SourceSerif4-Regular.ttf"),
+    include_bytes!("../fonts/DMMono-Regular.ttf"),
+];
 
 pub struct Renderer {
     device: wgpu::Device,
@@ -82,7 +90,7 @@ impl Renderer {
         };
         surface.configure(&device, &surface_config);
 
-        let mut font_system = FontSystem::new();
+        let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
         let mut atlas = TextAtlas::new(&device, &queue, &cache, format);
@@ -130,11 +138,11 @@ impl Renderer {
             Some((canvas_width() - 2.0 * margin).max(size)),
             Some((canvas_height() - 2.0 * margin).max(size * LINE_SPACING)),
         );
-        let family = match style.font {
-            FontFamily::Sans => Family::SansSerif,
-            FontFamily::Serif => Family::Serif,
-            FontFamily::Monospace => Family::Monospace,
-        };
+        let family = Family::Name(match style.font {
+            FontFamily::Sans => SANS,
+            FontFamily::Serif => SERIF,
+            FontFamily::Monospace => MONOSPACE,
+        });
         let align = match style.align {
             Align::Left => glyphon::cosmic_text::Align::Left,
             Align::Center => glyphon::cosmic_text::Align::Center,
@@ -324,6 +332,15 @@ impl Renderer {
         self.atlas.trim();
         Ok(())
     }
+}
+
+/// The system's fonts stay loaded so words in a script the bundled fonts lack still show.
+fn bundled_fonts() -> FontSystem {
+    let mut fonts = FontSystem::new();
+    for font in FONTS {
+        fonts.db_mut().load_font_data(font.to_vec());
+    }
+    fonts
 }
 
 /// A render pass clears in linear light when the target is sRGB, so a theme's sRGB colour is

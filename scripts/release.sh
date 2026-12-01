@@ -80,6 +80,7 @@ cp target/release/livepresenter-app target/release/livepresenterd target/release
 cp "$cache/bin/ffmpeg" "$cache/bin/ffprobe" "$app/Contents/MacOS/"
 cp crates/app/ui/fonts/*.woff2 crates/app/ui/fonts/OFL-*.txt "$app/Contents/Resources/fonts/"
 cp LICENSE NOTICE "$app/Contents/Resources/licenses/"
+for ofl in crates/engine/fonts/OFL-*.txt; do cp "$ofl" "$app/Contents/Resources/licenses/engine-$(basename "$ofl")"; done
 cp "$work/ffmpeg-$ffmpeg_version/COPYING.LGPLv2.1" "$app/Contents/Resources/licenses/FFmpeg-COPYING.LGPLv2.1" 2>/dev/null \
   || tar -xOf "$source_tarball" "ffmpeg-$ffmpeg_version/COPYING.LGPLv2.1" > "$app/Contents/Resources/licenses/FFmpeg-COPYING.LGPLv2.1"
 printf 'FFmpeg %s, built from https://ffmpeg.org/releases/ffmpeg-%s.tar.xz (SHA-256 %s) under the LGPL.\nIts source is attached to this release as ffmpeg-%s.tar.xz. Configure line:\n%s\n' \
