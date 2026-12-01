@@ -33,6 +33,9 @@ fn main() -> Result<(), tauri::Error> {
         engine::song_file,
         engine::song_file_import,
         engine::media_file_import,
+        engine::media_file_chunk,
+        engine::song_replace,
+        engine::import_limits,
         drive::drive_report
     ]);
     #[cfg(not(debug_assertions))]
@@ -54,7 +57,10 @@ fn main() -> Result<(), tauri::Error> {
         engine::stream_frame,
         engine::song_file,
         engine::song_file_import,
-        engine::media_file_import
+        engine::media_file_import,
+        engine::media_file_chunk,
+        engine::song_replace,
+        engine::import_limits
     ]);
     builder
         .setup(|app| {

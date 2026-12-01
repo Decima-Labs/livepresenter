@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
-use crate::library::Cue;
+use crate::library::{Cue, LayoutId};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::screens::{self, ClearStageNote, Freeze, SetLook, StageNote, Unfreeze};
@@ -84,6 +84,10 @@ pub struct ShowText {
     /// The theme to show the words in; the plain theme when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeId>,
+    /// The layout to place the words in; see `GET /v1/library/layouts`. Left out, the words
+    /// fill the theme's margins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutId>,
 }
 
 /// Puts one slide of a song, passage or media item on the screens.

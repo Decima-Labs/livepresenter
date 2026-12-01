@@ -19,7 +19,42 @@ pub struct DeckLinkCard {
     /// The device group, in hex, so it survives JSON readers that round 64-bit integers.
     pub group_id: String,
     pub model: String,
+    /// The ways the card can split into outputs; empty when it has only one.
+    pub profiles: Vec<DeckLinkProfile>,
     pub outputs: Vec<DeckLinkOutput>,
+}
+
+/// A way a card can split into outputs, and whether it is the one in use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLinkProfile {
+    pub profile: Profile,
+    /// How many outputs the card has under it.
+    pub outputs: u32,
+    pub duplex: Duplex,
+    pub active: bool,
+}
+
+/// How many outputs a card splits into, and whether each is full duplex or half (sharing its
+/// connector with an input).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    OneFullDuplex,
+    OneHalfDuplex,
+    TwoFullDuplex,
+    TwoHalfDuplex,
+    FourHalfDuplex,
+}
+
+/// A card, by its device group id, and the profile to make active on it. Refused while the
+/// audience screen or the Words Overlay goes out on that card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLinkProfileChoice {
+    /// The card's group id, in hex, as `output decklink list` gives it.
+    pub card: String,
+    pub profile: Profile,
 }
 
 /// One sub-device a card's profile exposes; each drives one feed.
@@ -208,6 +243,20 @@ pub(crate) fn add_paths(
                 "responses": status,
             },
         }),
+    );
+    paths.insert(
+        routes::DECKLINK_PROFILE.into(),
+        json!({ "post": {
+            "operationId": "decklink_profile",
+            "summary": "Change how a DeckLink card splits into outputs, while nothing goes out on it; outputs it keeps keep their persistent ids",
+            "x-scope": "outputs:admin",
+            "x-cli": "output decklink profile",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkProfileChoice>().to_value() } } },
+            "responses": {
+                "200": { "description": "The cards, as changed", "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkReport>().to_value() } } },
+                "default": problems,
+            },
+        }}),
     );
     paths.insert(
         routes::DECKLINK_OVERLAY.into(),
