@@ -910,6 +910,13 @@
           "duplex": {
             "$ref": "#/components/schemas/Duplex"
           },
+          "keying": {
+            "description": "How it can key the Words Overlay; empty when it can't.",
+            "items": {
+              "$ref": "#/components/schemas/Keying"
+            },
+            "type": "array"
+          },
           "modes": {
             "description": "The 16:9 display modes it can send, which are the ones LivePresenter draws.",
             "items": {
@@ -933,6 +940,7 @@
           "sub_device",
           "connections",
           "duplex",
+          "keying",
           "modes"
         ],
         "type": "object"
@@ -1100,6 +1108,14 @@
           "api_version"
         ],
         "type": "object"
+      },
+      "Keying": {
+        "description": "How a card keys the Words Overlay: `internal` lays it over the card's own video input, and\n`external` sends the fill and the key on two connectors for a switcher downstream.",
+        "enum": [
+          "internal",
+          "external"
+        ],
+        "type": "string"
       },
       "Label": {
         "description": "A one-line name, with no control characters, bidi overrides or marks, zero-width spaces or other invisible characters",

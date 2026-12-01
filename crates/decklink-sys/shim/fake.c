@@ -7,6 +7,7 @@
  *   huge-count               claims more endpoints than any machine holds
  *   unterminated             one endpoint whose model name has no NUL
  *   bad-duplex               one endpoint with a duplex value outside the ABI
+ *   bad-keying               one endpoint with a keying bit outside the ABI
  *   same-place               two endpoints in one place on one card
  *   mixed-card               one card whose endpoints disagree about its model
  *   spoofed-name             a model name with a direction override and a zero-width space
@@ -20,12 +21,13 @@
  *   bad-mode-code            one endpoint with a mode whose code isn't four letters
  *   foreign-mode-connection  one SDI endpoint with a mode that goes out on HDMI
  *   duplicate-mode           one endpoint that lists a mode twice
- *   MODEL|GROUP|SUBS|CONN;…  cards: GROUP in hex, SUBS sub-devices, CONN the connection bits
+ *   MODEL|GROUP|SUBS|CONN[|KEY];…  cards: GROUP in hex, SUBS sub-devices, CONN the connection
+ *                            bits, KEY the keying bits (none when left out)
  *
  * Every endpoint lists the HD modes, NTSC too on SDI, and UHD when its model names 4K or 8K. A
  * model naming YUV outputs only YUV. Output started on an endpoint is written, frame by frame, to
  * LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<persistent id in hex>.frame: one line of "width height mode
- * connection format frames", then the BGRA rows. Starting writes the line alone; stopping removes
+ * connection format frames keying", then the BGRA rows. Starting writes the line alone; stopping removes
  * the file. To stand in for a card misbehaving, LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS makes each
  * start take that long, LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR makes every frame after an output's
  * second return that error code, and LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS makes stop fail.
@@ -56,7 +58,7 @@ static int32_t mode_total;
 
 static struct {
     int running;
-    uint32_t connection, display_mode, pixel_format, width, height;
+    uint32_t connection, display_mode, pixel_format, keying, width, height;
     uint64_t frames;
 } outputs[FAKE_MAX];
 
@@ -96,7 +98,8 @@ uint32_t lp_dl_abi_version(void) {
     return LP_FAKE_ABI;
 }
 
-static void add_card(const char *model, uint64_t group, uint32_t subs, uint32_t connections) {
+static void add_card(const char *model, uint64_t group, uint32_t subs, uint32_t connections,
+                     uint32_t keying) {
     for (uint32_t i = 0; i < subs && endpoint_total < FAKE_MAX; i++) {
         lp_dl_endpoint *e = &endpoints[endpoint_total++];
         memset(e, 0, sizeof *e);
@@ -108,6 +111,7 @@ static void add_card(const char *model, uint64_t group, uint32_t subs, uint32_t 
         e->sub_device_count = subs;
         e->output_connections = connections;
         e->duplex = subs > 1 ? LP_DL_DUPLEX_HALF : LP_DL_DUPLEX_FULL;
+        e->keying = keying;
     }
 }
 
@@ -123,44 +127,48 @@ static int32_t fill(void) {
     if (fake_is("huge-count")) return 1000000;
     for (size_t i = 0; i < sizeof ODD_MODES / sizeof *ODD_MODES; i++) {
         if (fake_is(ODD_MODES[i])) {
-            add_card("Odd Modes", 0x80, 1, LP_DL_CONNECTION_SDI);
+            add_card("Odd Modes", 0x80, 1, LP_DL_CONNECTION_SDI, 0);
             return endpoint_total;
         }
     }
     if (fake_is("unterminated")) {
-        add_card("Unterminated", 0x10, 1, LP_DL_CONNECTION_SDI);
+        add_card("Unterminated", 0x10, 1, LP_DL_CONNECTION_SDI, 0);
         memset(endpoints[0].model_name, 'A', sizeof endpoints[0].model_name);
         return endpoint_total;
     }
     if (fake_is("bad-duplex")) {
-        add_card("Odd Duplex", 0x20, 1, LP_DL_CONNECTION_SDI);
+        add_card("Odd Duplex", 0x20, 1, LP_DL_CONNECTION_SDI, 0);
         endpoints[0].duplex = 77;
+        return endpoint_total;
+    }
+    if (fake_is("bad-keying")) {
+        add_card("Odd Keying", 0x24, 1, LP_DL_CONNECTION_SDI, 1u << 5);
         return endpoint_total;
     }
     if (fake_is("stuck")) stall();
     if (fake_is("same-place")) {
-        add_card("Twin", 0x30, 2, LP_DL_CONNECTION_SDI);
+        add_card("Twin", 0x30, 2, LP_DL_CONNECTION_SDI, 0);
         endpoints[1].sub_device_index = 0;
         return endpoint_total;
     }
     if (fake_is("mixed-card")) {
-        add_card("Alpha", 0x40, 2, LP_DL_CONNECTION_SDI);
+        add_card("Alpha", 0x40, 2, LP_DL_CONNECTION_SDI, 0);
         snprintf(endpoints[1].model_name, sizeof endpoints[1].model_name, "Beta");
         return endpoint_total;
     }
     if (fake_is("spoofed-name")) {
-        add_card("Card", 0x50, 1, LP_DL_CONNECTION_SDI);
+        add_card("Card", 0x50, 1, LP_DL_CONNECTION_SDI, 0);
         snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name,
                  "Card \xe2\x80\xae" "4K\xe2\x80\x8b");
         return endpoint_total;
     }
     if (fake_is("bad-utf8")) {
-        add_card("Card", 0x60, 1, LP_DL_CONNECTION_SDI);
+        add_card("Card", 0x60, 1, LP_DL_CONNECTION_SDI, 0);
         snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name, "Card\xff\xfe");
         return endpoint_total;
     }
     if (fake_is("blank-name")) {
-        add_card("Card", 0x70, 1, LP_DL_CONNECTION_SDI);
+        add_card("Card", 0x70, 1, LP_DL_CONNECTION_SDI, 0);
         snprintf(endpoints[0].model_name, sizeof endpoints[0].model_name, "\x01\n ");
         return endpoint_total;
     }
@@ -173,12 +181,14 @@ static int32_t fill(void) {
         char *group = strtok_r(NULL, "|", &inner);
         char *subs = strtok_r(NULL, "|", &inner);
         char *connections = strtok_r(NULL, "|", &inner);
+        char *keying = strtok_r(NULL, "|", &inner);
         if (model == NULL || group == NULL || subs == NULL || connections == NULL) {
             free(copy);
             return LP_DL_ERR_FAILED;
         }
         add_card(model, strtoull(group, NULL, 16), (uint32_t)strtoul(subs, NULL, 10),
-                 (uint32_t)strtoul(connections, NULL, 10));
+                 (uint32_t)strtoul(connections, NULL, 10),
+                 keying == NULL ? 0 : (uint32_t)strtoul(keying, NULL, 10));
     }
     free(copy);
     return endpoint_total;
@@ -255,11 +265,13 @@ static int frame_path(char *path, size_t size, uint64_t id, const char *suffix) 
 static int32_t write_frame(int i, uint64_t persistent_id, const uint8_t *bgra, uint32_t row_bytes);
 
 int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t display_mode,
-                           uint32_t pixel_format) {
+                           uint32_t pixel_format, uint32_t keying) {
     int i = find(persistent_id);
     if (i < 0) return LP_DL_ERR_OUT_OF_RANGE;
     if (connection == 0 || (connection & (connection - 1)) != 0) return LP_DL_ERR_UNSUPPORTED;
     if (pixel_format == 0 || (pixel_format & (pixel_format - 1)) != 0) return LP_DL_ERR_UNSUPPORTED;
+    if ((keying & (keying - 1)) != 0 || (keying & ~endpoints[i].keying) != 0) return LP_DL_ERR_UNSUPPORTED;
+    if (keying != 0 && pixel_format != LP_DL_FORMAT_8BIT_BGRA) return LP_DL_ERR_UNSUPPORTED;
     const char *delay = getenv("LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS");
     if (delay != NULL) sleep((unsigned)atoi(delay));
     list_modes(&endpoints[i]);
@@ -270,6 +282,7 @@ int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t
         outputs[i].connection = connection;
         outputs[i].display_mode = display_mode;
         outputs[i].pixel_format = pixel_format;
+        outputs[i].keying = keying;
         outputs[i].width = modes[m].width;
         outputs[i].height = modes[m].height;
         outputs[i].frames = 0;
@@ -287,9 +300,9 @@ static int32_t write_frame(int i, uint64_t persistent_id, const uint8_t *bgra, u
     FILE *f = fopen(staged, "wb");
     if (f == NULL) return LP_DL_ERR_FAILED;
     uint32_t code = outputs[i].display_mode;
-    fprintf(f, "%u %u %c%c%c%c %u %u %" PRIu64 "\n", outputs[i].width, outputs[i].height,
+    fprintf(f, "%u %u %c%c%c%c %u %u %" PRIu64 " %u\n", outputs[i].width, outputs[i].height,
             (char)(code >> 24), (char)(code >> 16), (char)(code >> 8), (char)code,
-            outputs[i].connection, outputs[i].pixel_format, outputs[i].frames);
+            outputs[i].connection, outputs[i].pixel_format, outputs[i].frames, outputs[i].keying);
     for (uint32_t y = 0; bgra != NULL && y < outputs[i].height; y++) {
         fwrite(bgra + (size_t)y * row_bytes, 4, outputs[i].width, f);
     }

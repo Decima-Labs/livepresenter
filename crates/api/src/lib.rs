@@ -32,7 +32,7 @@ pub use auth::{
 pub use command::{Clear, Command, Kind, LiveCmd, Pause, Play, Scope, ShowCue, ShowText, Stop};
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkReport, DeckLinkStatus, Duplex, PixelFormat, VideoConnection,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, VideoConnection,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
