@@ -7,6 +7,7 @@ mod ffmpeg;
 mod home;
 mod media;
 mod messages;
+mod pptx;
 mod render;
 mod server;
 mod shelf;
@@ -14,6 +15,7 @@ mod songs;
 mod themes;
 mod tokens;
 mod video;
+mod zip;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;

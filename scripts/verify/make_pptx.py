@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Writes the presentations media-pptx.sh imports: a good three-slide deck, and hostile ones that
+must be refused. Usage: make_pptx.py <kind> <out.pptx>."""
+
+import struct
+import sys
+import zipfile
+import zlib
+
+P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+T = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+EMU = 6350  # one pixel of a 1920-wide page on a 12192000-EMU slide
+
+
+def rels(*links):
+    body = "".join(
+        f'<Relationship Id="{i}" Type="{T}{kind}" Target="{target}"{extra}/>'
+        for i, kind, target, extra in links
+    )
+    return f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{REL}">{body}</Relationships>'
+
+
+def xfrm(x, y, w, h):
+    return f'<a:xfrm><a:off x="{x * EMU}" y="{y * EMU}"/><a:ext cx="{w * EMU}" cy="{h * EMU}"/></a:xfrm>'
+
+
+def slide(tree, background=""):
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
+        f"<p:cSld>{background}<p:spTree><p:nvGrpSpPr/><p:grpSpPr/>{tree}</p:spTree></p:cSld></p:sld>"
+    )
+
+
+def box(x, y, w, h, colour):
+    return (
+        '<p:sp><p:nvSpPr><p:cNvPr id="3" name="box"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+        f'<p:spPr>{xfrm(x, y, w, h)}<a:solidFill><a:srgbClr val="{colour}"/></a:solidFill></p:spPr></p:sp>'
+    )
+
+
+def good():
+    blue = '<p:bg><p:bgPr><a:solidFill><a:srgbClr val="1E3A8A"/></a:solidFill></p:bgPr></p:bg>'
+    title = '<p:ph type="title"/>'
+    layout = (
+        f'<?xml version="1.0" encoding="UTF-8"?><p:sldLayout xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
+        f"<p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>"
+        f'<p:sp><p:nvSpPr><p:cNvPr id="2" name="title"/><p:cNvSpPr/><p:nvPr>{title}</p:nvPr></p:nvSpPr>'
+        f"<p:spPr>{xfrm(160, 700, 1600, 300)}</p:spPr></p:sp></p:spTree></p:cSld></p:sldLayout>"
+    )
+    master = (
+        f'<?xml version="1.0" encoding="UTF-8"?><p:sldMaster xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
+        "<p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/></p:spTree></p:cSld></p:sldMaster>"
+    )
+    # A placeholder with a fill but no place of its own: it takes the layout title's place.
+    placed = (
+        f'<p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr>{title}</p:nvPr></p:nvSpPr>'
+        '<p:spPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>'
+    )
+    layout_rel = ("rL", "slideLayout", "../slideLayouts/slideLayout1.xml", "")
+    return {
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+        "_rels/.rels": rels(("r1", "officeDocument", "ppt/presentation.xml", "")),
+        "ppt/presentation.xml": (
+            f'<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
+            '<p:sldIdLst><p:sldId id="256" r:id="s1"/><p:sldId id="257" r:id="s2"/><p:sldId id="258" r:id="s3"/></p:sldIdLst>'
+            '<p:sldSz cx="12192000" cy="6858000"/></p:presentation>'
+        ),
+        "ppt/_rels/presentation.xml.rels": rels(
+            ("s1", "slide", "slides/slide1.xml", ""),
+            ("s2", "slide", "slides/slide2.xml", ""),
+            ("s3", "slide", "/ppt/slides/slide3.xml", ""),
+        ),
+        "ppt/slides/slide1.xml": slide("", blue),
+        "ppt/slides/_rels/slide1.xml.rels": rels(
+            layout_rel, ("rH", "hyperlink", "https://example.invalid/", ' TargetMode="External"')
+        ),
+        "ppt/slides/slide2.xml": slide(box(100, 200, 600, 600, "00FF00") + box(1200, 200, 300, 300, "FF0000")),
+        "ppt/slides/_rels/slide2.xml.rels": rels(layout_rel),
+        "ppt/slides/slide3.xml": slide(placed),
+        "ppt/slides/_rels/slide3.xml.rels": rels(layout_rel),
+        "ppt/slideLayouts/slideLayout1.xml": layout,
+        "ppt/slideLayouts/_rels/slideLayout1.xml.rels": rels(
+            ("rM", "slideMaster", "../slideMasters/slideMaster1.xml", "")
+        ),
+        "ppt/slideMasters/slideMaster1.xml": master,
+    }
+
+
+def write(parts, out):
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as deck:
+        for name, data in parts.items():
+            deck.writestr(name, data)
+
+
+def overlapping(parts, out):
+    """A zip bomb in the overlapping style: every slide's entry points at the same deflated bytes."""
+    payload = zlib.compress(parts["ppt/slides/slide1.xml"].encode(), 9)[2:-4]
+    names = list(parts)
+    blob, central = bytearray(), bytearray()
+    shared_at = None
+    for name in names:
+        raw = parts[name].encode() if isinstance(parts[name], str) else parts[name]
+        if name.startswith("ppt/slides/slide") and name.endswith(".xml") and "_rels" not in name:
+            raw = parts["ppt/slides/slide1.xml"].encode()
+            if shared_at is not None:
+                central += header(b"PK\x01\x02", name, raw, payload, shared_at)
+                continue
+            shared_at = len(blob)
+            data = payload
+        else:
+            data = zlib.compress(raw, 9)[2:-4]
+        at = len(blob)
+        blob += local(name, raw, data) + data
+        central += header(b"PK\x01\x02", name, raw, data, at)
+    end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, len(names), len(names), len(central), len(blob), 0)
+    with open(out, "wb") as file:
+        file.write(bytes(blob) + bytes(central) + end)
+
+
+def local(name, raw, data):
+    return struct.pack(
+        "<4s5H3L2H", b"PK\x03\x04", 20, 0, 8, 0, 0, zlib.crc32(raw), len(data), len(raw), len(name), 0
+    ) + name.encode()
+
+
+def header(sig, name, raw, data, at):
+    return struct.pack(
+        "<4s6H3L5H2L", sig, 20, 20, 0, 8, 0, 0, zlib.crc32(raw), len(data), len(raw), len(name), 0, 0, 0, 0, 0, at
+    ) + name.encode()
+
+
+def patch_central(out, offset, value, fmt):
+    """Changes one field of every central directory entry."""
+    with open(out, "r+b") as file:
+        data = bytearray(file.read())
+        at = data.find(b"PK\x01\x02")
+        while at != -1:
+            struct.pack_into(fmt, data, at + offset, value)
+            at = data.find(b"PK\x01\x02", at + 4)
+        file.seek(0)
+        file.write(data)
+
+
+def main():
+    kind, out = sys.argv[1], sys.argv[2]
+    parts = good()
+    if kind == "good":
+        write(parts, out)
+    elif kind == "bomb":
+        overlapping(parts, out)
+    elif kind == "traversal":
+        parts["../../escaped.xml"] = "<x/>"
+        write(parts, out)
+    elif kind == "climbing-link":
+        parts["ppt/slides/_rels/slide2.xml.rels"] = rels(("rPic", "image", "../../../../../../etc/passwd", ""))
+        write(parts, out)
+    elif kind == "external":
+        parts["ppt/slides/_rels/slide2.xml.rels"] = rels(
+            ("rPic", "image", "file:///etc/passwd", ' TargetMode="External"')
+        )
+        write(parts, out)
+    elif kind == "oversized":
+        parts["ppt/slides/slide1.xml"] = parts["ppt/slides/slide1.xml"] + "<!--" + " " * (9 << 20) + "-->"
+        write(parts, out)
+    elif kind == "lying":
+        write(parts, out)
+        patch_central(out, 24, 10, "<L")
+    elif kind == "encrypted":
+        write(parts, out)
+        patch_central(out, 8, 1, "<H")
+    elif kind == "entities":
+        laughs = "".join(f'<!ENTITY l{i} "{"&l%d;" % (i - 1) * 10 if i else "lol"}">' for i in range(10))
+        parts["ppt/slides/slide1.xml"] = (
+            f'<?xml version="1.0"?><!DOCTYPE p:sld [{laughs}]>'
+            + parts["ppt/slides/slide1.xml"].split("?>", 1)[1].replace("<p:spTree>", "<p:spTree>&l9;")
+        )
+        write(parts, out)
+    elif kind == "not-a-deck":
+        parts["_rels/.rels"] = rels(("r1", "officeDocument", "word/document.xml", ""))
+        parts["word/document.xml"] = '<?xml version="1.0"?><w:document xmlns:w="urn:w"/>'
+        write(parts, out)
+    else:
+        sys.exit(f"unknown kind {kind}")
+
+
+main()
