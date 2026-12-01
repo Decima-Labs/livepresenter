@@ -30,8 +30,8 @@ pub use auth::{
 };
 pub use command::{Clear, Command, Kind, LiveCmd, Pause, Play, Scope, ShowCue, ShowText, Stop};
 pub use devices::{
-    DeckLinkCard, DeckLinkMode, DeckLinkOutput, DeckLinkReport, Duplex, PixelFormat,
-    VideoConnection,
+    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
+    DeckLinkReport, DeckLinkStatus, Duplex, PixelFormat, VideoConnection,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -56,6 +56,7 @@ pub mod routes {
     pub const ME: &str = "/v1/auth/me";
     pub const TOKEN: &str = "/v1/auth/tokens/{id}";
     pub const DECKLINK: &str = "/v1/devices/decklink";
+    pub const DECKLINK_AUDIENCE: &str = "/v1/devices/decklink/audience";
     pub const THEMES: &str = "/v1/library/themes";
     pub const THEME: &str = "/v1/library/themes/{id}";
     pub const SONGS: &str = "/v1/library/songs";
@@ -97,6 +98,7 @@ pub mod home {
     pub const MESSAGES_FILE: &str = "messages.json";
     pub const TIMERS_FILE: &str = "timers.json";
     pub const MACROS_FILE: &str = "macros.json";
+    pub const DECKLINK_FILE: &str = "decklink.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 

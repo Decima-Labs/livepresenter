@@ -11,9 +11,7 @@ use crate::library::{
 };
 use crate::problem::Problem;
 use crate::songs::Song;
-use crate::{
-    API_VERSION, Command, DeckLinkReport, Health, PRODUCT_NAME, State, Theme, ThemeList, routes,
-};
+use crate::{API_VERSION, Command, Health, PRODUCT_NAME, State, Theme, ThemeList, routes};
 
 #[must_use]
 pub fn document() -> Value {
@@ -278,19 +276,7 @@ fn add_resources(
     crate::timers::add_paths(paths, generator, problems);
     crate::macros::add_paths(paths, generator, problems);
     crate::stage::add_paths(paths, generator, problems);
-    paths.insert(
-        routes::DECKLINK.into(),
-        json!({ "get": {
-            "operationId": "decklink_devices",
-            "summary": "List the DeckLink cards and their outputs, or say why none can be used",
-            "x-scope": "live:view",
-            "x-cli": "output decklink list",
-            "responses": {
-                "200": { "description": "The cards", "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkReport>().to_value() } } },
-                "default": problems,
-            },
-        }}),
-    );
+    crate::devices::add_paths(paths, generator, problems);
 }
 
 fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, problems: &Value) {
