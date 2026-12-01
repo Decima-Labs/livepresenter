@@ -44,7 +44,13 @@ const app = {
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
-  drawn: { shelf: "", pick: "" },
+  drawn: { shelf: "", pick: "", program: "" },
+  // The live cue's slides, for Back and Next, and the engine's own picture of the screen. Each is
+  // fetched when what's live changes, and an answer for something no longer live is dropped.
+  liveSlidesFor: "",
+  liveSlides: null,
+  frameFor: "",
+  frame: null,
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -333,7 +339,12 @@ function renderLive() {
   $("#onair").textContent = !known ? "UNKNOWN" : shown ? "LIVE" : "CLEAR";
   $("#onair").className = `onair${shown ? "" : " off"}`;
   $("#program").className = `program${shown ? "" : " clear"}`;
-  $("#program").replaceChildren(slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen" : "Not connected"));
+  const frame = shown && app.frame?.key === JSON.stringify(app.live) ? app.frame.url : null;
+  if (!unchanged("program", JSON.stringify(app.live), frame)) {
+    const picture = slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen" : "Not connected");
+    if (frame) picture.append(el("img", { className: "frame", src: frame, alt: "" }));
+    $("#program").replaceChildren(picture);
+  }
   const theme = shown && themeById(shown.theme);
   $("#whatson").replaceChildren(...(shown
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : ""]
@@ -347,7 +358,61 @@ function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
   $("#clearAll").disabled = !up || app.sending || !describeLive(app.live);
+  const cue = liveCue();
+  const count = app.liveSlides?.length;
+  const last = count !== undefined && cue && cue.index >= count - 1;
+  $("#backBtn").disabled = !up || app.sending || !cue || cue.index === 0;
+  $("#nextBtn").disabled = !up || app.sending || !cue || last;
+  $("#nextUp").textContent = !cue || count === undefined ? "" : last ? "Last slide of this item" : `Next: ${(slideFace(app.liveSlides[cue.index + 1]).text ?? "").split("\n")[0]}`;
   renderPick();
+}
+
+async function loadFrame(key) {
+  let url;
+  try {
+    const bytes = new Uint8Array(await invoke("frame"));
+    let binary = "";
+    for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+    url = `data:image/png;base64,${btoa(binary)}`;
+  } catch {
+    return;
+  }
+  if (app.frameFor !== key) return;
+  app.frame = { key, url };
+  renderLive();
+}
+
+async function loadLiveSlides(cue, key) {
+  app.liveSlides = null;
+  if (!cue) return;
+  try {
+    const list = (await invoke("slides", { cue })).slides;
+    if (app.liveSlidesFor !== key) return;
+    app.liveSlides = list;
+  } catch {
+    return;
+  }
+  renderButtons();
+}
+
+function followLive() {
+  if (app.link !== "up" || app.live === null) return;
+  const key = JSON.stringify(app.live);
+  if (describeLive(app.live) && app.frameFor !== key) {
+    app.frameFor = key;
+    loadFrame(key);
+  }
+  const cue = liveCue()?.cue;
+  if (app.liveSlidesFor !== cueKey(cue)) {
+    app.liveSlidesFor = cueKey(cue);
+    loadLiveSlides(cue, app.liveSlidesFor);
+  }
+}
+
+function step(delta) {
+  const cue = liveCue();
+  if (!cue || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
+  send({ area: "live", type: "show_cue", cue: cue.cue, slide: cue.index + delta });
 }
 
 function showError(message) {
@@ -414,6 +479,7 @@ async function poll() {
   app.pollsSinceLibrary += 1;
   renderLink();
   renderLive();
+  followLive();
   if (app.link === "up" && libraryStale(was)) {
     app.pollsSinceLibrary = 0;
     loadThemes();
@@ -437,6 +503,7 @@ async function send(command) {
     app.sending = false;
     renderLink();
     renderLive();
+    followLive();
   }
 }
 
@@ -476,8 +543,14 @@ $("#ref").addEventListener("input", () => {
 });
 $("#clearAll").addEventListener("click", clearAll);
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !event.defaultPrevented) clearAll();
+  if (event.defaultPrevented) return;
+  if (event.key === "Escape") clearAll();
+  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+  if (!typing && event.key === "ArrowRight") { event.preventDefault(); step(1); }
+  if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
 });
+$("#nextBtn").addEventListener("click", () => step(1));
+$("#backBtn").addEventListener("click", () => step(-1));
 $("#themeBtn").addEventListener("click", () => {
   const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
   const mode = dark ? "light" : "dark";
