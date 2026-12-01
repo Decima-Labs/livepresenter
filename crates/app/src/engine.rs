@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use livepresenter_api::client::{Client, ClientError};
+use livepresenter_api::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
 use livepresenter_api::{Command, State, ThemeList, home};
 use serde::Serialize;
 
@@ -114,4 +115,29 @@ pub fn send(engine: tauri::State<'_, Engine>, command: Command) -> Result<State,
 #[tauri::command(async)]
 pub fn themes(engine: tauri::State<'_, Engine>) -> Result<ThemeList, Fault> {
     Ok(engine.client()?.themes()?)
+}
+
+#[tauri::command(async)]
+pub fn songs(engine: tauri::State<'_, Engine>) -> Result<SongList, Fault> {
+    Ok(engine.client()?.songs()?)
+}
+
+#[tauri::command(async)]
+pub fn playlists(engine: tauri::State<'_, Engine>) -> Result<PlaylistList, Fault> {
+    Ok(engine.client()?.playlists()?)
+}
+
+#[tauri::command(async)]
+pub fn bibles(engine: tauri::State<'_, Engine>) -> Result<BibleList, Fault> {
+    Ok(engine.client()?.bibles()?)
+}
+
+#[tauri::command(async)]
+pub fn media(engine: tauri::State<'_, Engine>) -> Result<MediaList, Fault> {
+    Ok(engine.client()?.media()?)
+}
+
+#[tauri::command(async)]
+pub fn slides(engine: tauri::State<'_, Engine>, cue: Cue) -> Result<SlideList, Fault> {
+    Ok(engine.client()?.slides(&cue)?)
 }

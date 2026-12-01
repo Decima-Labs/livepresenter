@@ -3,10 +3,25 @@
 const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
 const $ = (selector) => document.querySelector(selector);
 const POLL_MS = 1000;
-const THEMES_EVERY_POLLS = 15;
+const LIBRARY_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
 const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" };
 const CANVAS_PX_PER_CQW = 19.2;
+const SHELVES = ["playlists", "songs", "bibles", "media"];
+const SHELF_EMPTY = {
+  playlists: ["No services yet", "Make one with livepresenter playlist create, then add songs, passages and media to it."],
+  songs: ["No songs yet", "Add one with livepresenter song add."],
+  bibles: ["No Bibles yet", "Put a translation in the engine's bibles folder and restart it."],
+  media: ["No media yet", "Import a video, image or presentation with livepresenter media import."],
+};
+const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
+  + "1Kgs:1_Kings 2Kgs:2_Kings 1Chr:1_Chronicles 2Chr:2_Chronicles Ezra Neh:Nehemiah Esth:Esther Job Ps:Psalms Prov:Proverbs "
+  + "Eccl:Ecclesiastes Song:Song_of_Songs Isa:Isaiah Jer:Jeremiah Lam:Lamentations Ezek:Ezekiel Dan:Daniel Hos:Hosea Joel Amos "
+  + "Obad:Obadiah Jonah Mic:Micah Nah:Nahum Hab:Habakkuk Zeph:Zephaniah Hag:Haggai Zech:Zechariah Mal:Malachi Matt:Matthew Mark "
+  + "Luke John Acts Rom:Romans 1Cor:1_Corinthians 2Cor:2_Corinthians Gal:Galatians Eph:Ephesians Phil:Philippians Col:Colossians "
+  + "1Thess:1_Thessalonians 2Thess:2_Thessalonians 1Tim:1_Timothy 2Tim:2_Timothy Titus Phlm:Philemon Heb:Hebrews Jas:James "
+  + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
+  .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
 
 const app = {
   link: "looking",
@@ -17,7 +32,19 @@ const app = {
   polling: false,
   themesLoading: false,
   themesFault: null,
-  pollsSinceThemes: 0,
+  pollsSinceLibrary: 0,
+  // Each shelf is null until it loads, then { list } or { fault }.
+  library: { playlists: null, songs: null, bibles: null, media: null },
+  libraryLoading: false,
+  shelf: "playlists",
+  // What the middle column shows: typed words, a cue's slides, or a Bible to pick a passage from.
+  pick: { kind: "words" },
+  slides: null,
+  slidesTicket: 0,
+  // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
+  // poll never rebuilds a list under the operator's pointer.
+  loaded: 0,
+  drawn: { shelf: "", pick: "" },
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -66,12 +93,207 @@ function describeLive(live) {
     case "text": return { text: live.text, theme: live.theme, what: "Words" };
     case "cue": {
       const s = live.slide;
-      const what = `${live.cue.kind === "scripture" ? "Scripture" : live.cue.kind === "song" ? "Song" : "Media"} · slide ${live.index + 1}`;
-      if (s.kind === "text") return { text: s.text, theme: s.theme, what };
-      return { text: s.kind === "page" ? `${s.media} · page ${s.page + 1}` : `${s.media} · video`, theme: null, what };
+      const what = `${cueLabel(live.cue)} · slide ${live.index + 1}`;
+      return { ...slideFace(s), what };
     }
     default: return null;
   }
+}
+
+function shelfList(shelf) {
+  return app.library[shelf]?.list ?? [];
+}
+
+function named(shelf, id) {
+  return shelfList(shelf).find((item) => item.id === id);
+}
+
+function passageLabel(passage) {
+  const book = BOOKS.find((b) => b.id === passage.book)?.name ?? passage.book;
+  const v = passage.verses;
+  return `${book} ${passage.chapter}${v ? `:${v.first}${v.last !== v.first ? `-${v.last}` : ""}` : ""}`;
+}
+
+function cueLabel(cue) {
+  switch (cue.kind) {
+    case "song": return named("songs", cue.song)?.title ?? cue.song;
+    case "media": return named("media", cue.media)?.name ?? cue.media;
+    case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
+    default: return "Cue";
+  }
+}
+
+function cueKey(cue) {
+  if (!cue) return "";
+  const v = cue.passage?.verses;
+  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last].join("|");
+}
+
+function liveCue() {
+  return app.live?.type === "cue" ? app.live : null;
+}
+
+function slideFace(s) {
+  if (s.kind === "text") return { text: s.text, theme: s.theme };
+  const name = named("media", s.media)?.name ?? s.media;
+  return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
+}
+
+// "John 3:16-18", "Ps 23", "1 John 1:9": a book by its OSIS id, its name or the start of its name.
+function parsePassage(input) {
+  const m = /^\s*((?:[1-3]\s*)?[a-z][a-z .]*?)\.?\s*(\d{1,3})(?:\s*:\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?)?\s*$/i.exec(input);
+  if (!m) return null;
+  const squash = (text) => text.toLowerCase().replace(/[\s.]/g, "");
+  const token = squash(m[1]);
+  const book = BOOKS.find((b) => squash(b.id) === token || squash(b.name) === token)
+    ?? (token.length >= 2 ? BOOKS.find((b) => squash(b.name).startsWith(token)) : undefined);
+  if (!book) return null;
+  const passage = { book: book.id, chapter: Number(m[2]) };
+  if (m[3]) passage.verses = { first: Number(m[3]), last: Number(m[4] ?? m[3]) };
+  return passage;
+}
+
+function row(key, title, meta, { current, live, onPick }) {
+  const button = el("button", { className: `item${live ? " is-live" : ""}`, type: "button", "aria-current": String(current) },
+    el("span", { className: "t" }, title), el("span", { className: "m" }, meta));
+  button.dataset.key = key;
+  button.addEventListener("click", onPick);
+  return button;
+}
+
+function cueRow(cue, meta) {
+  const key = cueKey(cue);
+  return row(key, cueLabel(cue), meta, {
+    current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key,
+    live: cueKey(liveCue()?.cue) === key,
+    onPick: () => pickCue(cue),
+  });
+}
+
+function emptyState(head, why) {
+  return el("div", { className: "empty-state" }, el("b", {}, head), el("span", {}, why));
+}
+
+function unchanged(part, ...inputs) {
+  const key = JSON.stringify([app.loaded, app.link === "up", cueKey(liveCue()?.cue), liveCue()?.index, ...inputs]);
+  if (app.drawn[part] === key) return true;
+  app.drawn[part] = key;
+  return false;
+}
+
+function renderShelf() {
+  if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue))) return;
+  for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
+  $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
+  const shelf = app.library[app.shelf];
+  let rows;
+  if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
+  else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
+  else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf])];
+  else if (app.shelf === "playlists") {
+    rows = shelf.list.flatMap((playlist) => [
+      el("div", { className: "seg" }, playlist.name),
+      ...(playlist.items.length
+        ? playlist.items.map((cue) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media"))
+        : [el("div", { className: "small seg" }, "Nothing in it yet")]),
+    ]);
+  } else if (app.shelf === "songs") {
+    rows = shelf.list.map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
+  } else if (app.shelf === "media") {
+    rows = shelf.list.map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)));
+  } else {
+    rows = shelf.list.map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
+      current: app.pick.kind === "bible" && app.pick.bible === bible.id,
+      live: liveCue()?.cue.kind === "scripture" && liveCue().cue.bible === bible.id,
+      onPick: () => pickBible(bible.id),
+    }));
+  }
+  $("#shelf").replaceChildren(...rows);
+}
+
+function renderPick() {
+  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.sending, $("#ref").value.trim() !== "")) return;
+  const words = app.pick.kind === "words";
+  $("#wordsPane").hidden = !words;
+  $("#cuePane").hidden = words;
+  if (words) return;
+  const bible = app.pick.kind === "bible";
+  const cue = app.pick.cue;
+  $("#refField").hidden = !bible;
+  $("#cueTitle").textContent = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
+  const list = app.slides?.list;
+  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? `${list.length} slide${list.length === 1 ? "" : "s"}` : "";
+  const live = liveCue();
+  const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
+  const up = app.link === "up";
+  $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
+    const face = slideFace(s);
+    const card = el("button", { className: `card${i === liveIndex ? " is-live" : ""}`, type: "button", disabled: !up || app.sending },
+      slide(face.text, themeById(face.theme)),
+      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
+    card.dataset.index = String(i);
+    card.addEventListener("click", () => send({ area: "live", type: "show_cue", cue, slide: i }));
+    return card;
+  }));
+  let empty = null;
+  if (bible && !cue) empty = $("#ref").value.trim() ? ["Not a passage", "Try a book, chapter and verses, like John 3:16-18."] : ["Type a reference", "Like John 3:16-18 or Ps 23."];
+  else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
+  else if (list && !list.length) empty = ["No slides", "There's nothing in it to show."];
+  else if (!list) empty = ["Opening", ""];
+  $("#cueEmpty").hidden = !empty;
+  if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
+}
+
+// Answers for a cue the operator has since moved on from are dropped.
+async function loadSlides(cue) {
+  const ticket = ++app.slidesTicket;
+  app.slides = null;
+  app.loaded += 1;
+  renderPick();
+  if (!cue) return;
+  let slides;
+  try {
+    slides = { list: (await invoke("slides", { cue })).slides };
+  } catch (fault) {
+    slides = { fault };
+  }
+  if (ticket !== app.slidesTicket) return;
+  app.slides = slides;
+  app.loaded += 1;
+  renderPick();
+}
+
+function pickCue(cue) {
+  app.pick = { kind: "cue", cue };
+  renderShelf();
+  loadSlides(cue);
+}
+
+function pickBible(bible) {
+  app.pick = { kind: "bible", bible, cue: null };
+  $("#ref").value = "";
+  renderShelf();
+  loadSlides(null);
+  $("#ref").focus();
+}
+
+function pickWords() {
+  app.pick = { kind: "words" };
+  app.slidesTicket += 1;
+  renderShelf();
+  renderPick();
+}
+
+async function loadLibrary() {
+  if (app.libraryLoading) return;
+  app.libraryLoading = true;
+  const answers = await Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf] }), (fault) => ({ fault }))));
+  SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
+  app.loaded += 1;
+  app.libraryLoading = false;
+  renderShelf();
+  renderPick();
+  renderLive();
 }
 
 function renderLink() {
@@ -118,18 +340,21 @@ function renderLive() {
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   renderButtons();
+  renderShelf();
 }
 
 function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
   $("#clearAll").disabled = !up || app.sending || !describeLive(app.live);
+  renderPick();
 }
 
 function showError(message) {
-  const box = $("#sendErr");
-  box.textContent = message ?? "";
-  box.hidden = !message;
+  for (const box of [$("#sendErr"), $("#cueErr")]) {
+    box.textContent = message ?? "";
+    box.hidden = !message;
+  }
 }
 
 function linkFrom(fault) {
@@ -150,10 +375,10 @@ function faultText(fault) {
 async function loadThemes() {
   if (app.themesLoading) return;
   app.themesLoading = true;
-  app.pollsSinceThemes = 0;
   try {
     app.themes = (await invoke("themes")).themes;
     app.themesFault = null;
+    app.loaded += 1;
     if (!themeById(app.themeId)) app.themeId = app.themes[0]?.id ?? null;
   } catch (fault) {
     app.themesFault = fault;
@@ -164,9 +389,9 @@ async function loadThemes() {
   renderLive();
 }
 
-function themesStale(was) {
+function libraryStale(was) {
   const shown = describeLive(app.live);
-  return was !== "up" || app.pollsSinceThemes >= THEMES_EVERY_POLLS || (shown?.theme && !themeById(shown.theme));
+  return was !== "up" || app.pollsSinceLibrary >= LIBRARY_EVERY_POLLS || (shown?.theme && !themeById(shown.theme));
 }
 
 async function poll() {
@@ -186,10 +411,14 @@ async function poll() {
   } finally {
     app.polling = false;
   }
-  app.pollsSinceThemes += 1;
+  app.pollsSinceLibrary += 1;
   renderLink();
   renderLive();
-  if (app.link === "up" && themesStale(was)) loadThemes();
+  if (app.link === "up" && libraryStale(was)) {
+    app.pollsSinceLibrary = 0;
+    loadThemes();
+    loadLibrary();
+  }
 }
 
 async function send(command) {
@@ -232,6 +461,19 @@ $("#words").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); showWords(); }
 });
 $("#showBtn").addEventListener("click", showWords);
+$("#wordsBtn").addEventListener("click", pickWords);
+for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
+  button.addEventListener("click", () => {
+    app.shelf = button.dataset.shelf;
+    renderShelf();
+    if (app.link === "up") loadLibrary();
+  });
+}
+$("#ref").addEventListener("input", () => {
+  const passage = parsePassage($("#ref").value);
+  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage } : null;
+  loadSlides(app.pick.cue);
+});
 $("#clearAll").addEventListener("click", clearAll);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !event.defaultPrevented) clearAll();
@@ -247,5 +489,6 @@ setAppearance(localStorage.getItem("appearance"));
 renderLink();
 renderLive();
 renderThemes();
+renderShelf();
 poll();
 setInterval(poll, POLL_MS);

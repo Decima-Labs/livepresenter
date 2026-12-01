@@ -1,0 +1,105 @@
+#!/bin/bash
+loop=app-library
+usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>c.querySelector(".cap").textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),err:$("#cueErr").hidden?"":text("#cueErr")}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+files="$scratch/files"
+mkdir -p "$home/bibles" "$files"
+python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png" || { note "couldn't make test media"; exit 2; }
+# Made-up words, so the loop never carries a copyrighted lyric.
+python3 -I - "$files" <<'PY'
+import json, sys
+json.dump({
+    "id": "harbour-lights", "title": "Harbour Lights", "ccli": 1234567,
+    "author": "A. Example", "copyright": "Public domain (made up for testing)",
+    "sections": [
+        {"id": "verse-1", "text": "Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear the call\nNo one sails alone"},
+        {"id": "chorus", "text": "Bring us in, bring us in\nTo the light upon the shore"},
+        {"id": "verse-2", "text": "Morning breaks on quiet sails\nRopes are coiled and stowed"},
+    ],
+    "arrangement": ["verse-1", "chorus", "verse-2", "chorus"],
+}, open(f"{sys.argv[1]}/song.json", "w"))
+PY
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
+
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+# shelf <name>: picks a shelf tab and waits for its list to load.
+shelf() { printf 'd.$("#shelves [data-shelf=%s]").click();await d.until(s=>s.shelf==="%s"&&s.empty!=="Loading",5000);await new Promise(z=>setTimeout(z,300));' "$1" "$1"; }
+# pick <title>: clicks the shelf row with that title and waits for its slides.
+pick() { printf 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent===%s).click();await d.until(s=>s.pane==="cue"&&s.cueEmpty!=="Opening",5000);' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
+
+ask empty-services 'await d.until(s=>s.link==="up"&&s.empty!=="Loading"&&s.empty!=="Not connected",8000)'
+ask empty-songs "$(shelf songs)"
+ask empty-media "$(shelf media)"
+[ "$(ui empty-services empty)" = "No services yet" ] && [ "$(ui empty-songs empty)" = "No songs yet" ] && [ "$(ui empty-media empty)" = "No media yet" ] \
+  && ok "an empty library says so on each shelf, with how to fill it: $(ui empty-songs emptyWhy)" \
+  || fail "empty shelves: services $(ui empty-services empty), songs $(ui empty-songs empty), media $(ui empty-media empty)"
+
+"$cli" song add "$files/song.json" > /dev/null 2>> "$log"
+"$cli" media import "$files/red.png" --id red --name "Red card" > /dev/null 2>> "$log"
+"$cli" playlist create sunday "Sunday Morning" > /dev/null 2>> "$log"
+"$cli" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log"
+"$cli" playlist add sunday '{"kind":"scripture","bible":"loop","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":16}}}' > /dev/null 2>> "$log"
+"$cli" playlist add sunday '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
+"$cli" playlist create empty-one "Evening" > /dev/null 2>> "$log"
+
+ask songs "$(shelf songs)"
+[ "$(ui songs rows)" = '["Harbour Lights / Song · CCLI 1234567"]' ] \
+  && ok "a song added elsewhere appears on the Songs shelf with its CCLI number" || fail "Songs shelf: $(ui songs rows)"
+
+ask song "$(pick "Harbour Lights")"
+want='["1Lanterns on the harbour wall", "2Tide is turning, hear the call", "3Bring us in, bring us in", "4Morning breaks on quiet sails", "5Bring us in, bring us in"]'
+[ "$(ui song title)" = "Harbour Lights" ] && [ "$(ui song slides)" = "$want" ] \
+  && ok "picking the song opens its five slides in arrangement order" || fail "the song's slides: $(ui song title) $(ui song slides)"
+
+ask song-live 'd.$$("#cueSlides .card")[2].click();await d.until(s=>s.live===2&&s.onair==="LIVE",5000)'
+"$cli" live status > "$evidence/after-song.json" 2>> "$log"
+[ "$(field "$evidence/after-song.json" live type)" = cue ] && [ "$(field "$evidence/after-song.json" live cue)" = '{"kind": "song", "song": "harbour-lights"}' ] && [ "$(field "$evidence/after-song.json" live index)" = 2 ] \
+  && ok "clicking the third slide sent live cue: the engine shows Harbour Lights slide 3" \
+  || fail "after clicking slide 3 the engine shows $(field "$evidence/after-song.json" live)"
+[ "$(ui song-live live)" = 2 ] && [ "$(ui song-live liveRows)" = '["Harbour Lights"]' ] && [[ "$(ui song-live whatsonText)" == "Harbour Lights · slide 3"* ]] && [ "$(ui song-live err)" = "" ] \
+  && ok "the app marks that slide and the song LIVE and names it under the picture" || fail "after clicking slide 3 the app shows $(cat "$evidence/song-live.json")"
+
+ask services "$(shelf playlists)"
+[ "$(ui services groups)" = '["Evening", "Nothing in it yet", "Sunday Morning"]' ] \
+  && [ "$(ui services rows)" = '["Harbour Lights / Song", "John 3:16 LOOP / Scripture", "Red card / Media"]' ] \
+  && ok "the Services shelf lists each service's running order by name, and says when one is empty" \
+  || fail "Services shelf: $(ui services groups) $(ui services rows)"
+
+ask media "$(pick "Red card")"'d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0,5000)'
+"$cli" live status > "$evidence/after-media.json" 2>> "$log"
+[ "$(ui media slides)" = '["1Red card · page 1"]' ] && [ "$(field "$evidence/after-media.json" live slide)" = '{"kind": "page", "media": "red", "page": 0}' ] \
+  && ok "a picture in the service opens as one page, and clicking it puts it live" \
+  || fail "the media item: $(ui media slides); engine $(field "$evidence/after-media.json" live)"
+
+ask bibles "$(shelf bibles)"
+ask bible "$(pick "Loop Made-Up Translation")"
+ask bad-ref 'd.type("#ref","Nowhere 9");await d.until(s=>s.cueEmpty==="Not a passage",3000)'
+ask ref 'd.type("#ref","John 3:16-18");await d.until(s=>s.slides.length>0,5000)'
+[ "$(ui bibles rows)" = '["Loop Made-Up Translation / Made up for this loop"]' ] && [ "$(ui bible cueEmpty)" = "Type a reference" ] && [ "$(ui bad-ref cueEmpty)" = "Not a passage" ] \
+  && ok "the Bible shelf lists the translation, which asks for a reference and says when one isn't a passage" \
+  || fail "Bible: rows $(ui bibles rows), before typing $(ui bible cueEmpty), bad reference $(ui bad-ref cueEmpty)"
+[[ "$(ui ref slides)" == '["116 Made-up verse 16 of the third chapter'* ]] && [[ "$(ui ref meta)" == "John 3:16-18 LOOP · "* ]] \
+  && ok "typing John 3:16-18 opens the passage's slides: $(ui ref meta)" || fail "John 3:16-18: $(ui ref meta) $(ui ref slides)"
+ask ref-live 'd.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0,5000)'
+"$cli" live status > "$evidence/after-ref.json" 2>> "$log"
+[ "$(field "$evidence/after-ref.json" live cue)" = '{"bible": "loop", "kind": "scripture", "passage": {"book": "John", "chapter": 3, "verses": {"first": 16, "last": 18}}}' ] \
+  && [ "$(ui ref-live liveRows)" = '["Loop Made-Up Translation"]' ] \
+  && ok "clicking the passage's first slide puts John 3:16-18 live from that translation" \
+  || fail "after clicking the passage the engine shows $(field "$evidence/after-ref.json" live cue) and the app $(ui ref-live liveRows)"
+
+ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words",3000)'
+[ "$(ui words pane)" = words ] && ok "Type words brings the words composer back" || fail "Type words: $(cat "$evidence/words.json")"
+
+token_for() { "$cli" tokens new "$1" --kind human "${@:2}" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
+start_app noread "LIVEPRESENTER_TOKEN=$(token_for operator --scope live:view --scope live:control)"
+ask noread 'await d.until(s=>s.link==="up"&&s.empty!=="Loading"&&s.empty!=="Not connected",8000)'
+[ "$(ui noread link)" = up ] && [ "$(ui noread empty)" = "Can't read the library" ] && [ -n "$(ui noread emptyWhy)" ] \
+  && ok "a token without library:read still connects, and the shelf says why it's empty: $(ui noread emptyWhy)" \
+  || fail "with a token that can't read the library the app shows $(cat "$evidence/noread.json")"
+
+finish
