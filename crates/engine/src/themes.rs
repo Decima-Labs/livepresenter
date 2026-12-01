@@ -37,6 +37,8 @@ pub enum ImportError {
     StarterName(String),
     #[error("the library already holds {USER_THEMES_MAX} imported themes; delete one first")]
     Full,
+    #[error("no imported theme is called {0}; add it with livepresenter theme import")]
+    Unknown(String),
     #[error(transparent)]
     Save(anyhow::Error),
 }
@@ -110,6 +112,25 @@ impl Themes {
         }
         if store.imported.len() >= USER_THEMES_MAX {
             return Err(ImportError::Full);
+        }
+        let mut next = store.clone();
+        next.imported.insert(theme.id.clone(), theme.clone());
+        self.save(&mut next).map_err(ImportError::Save)?;
+        *store = next;
+        Ok(theme)
+    }
+
+    /// Replaces an imported theme with `theme`, which keeps its id.
+    pub fn update(&self, theme: Theme) -> Result<Theme, ImportError> {
+        if self.is_starter(&theme.id) {
+            return Err(ImportError::Starter(theme.id.into()));
+        }
+        if let Some(starter) = starter_named(&self.starter, &theme.name) {
+            return Err(ImportError::StarterName(starter.name.as_str().to_owned()));
+        }
+        let mut store = self.lock();
+        if !store.imported.contains_key(&theme.id) {
+            return Err(ImportError::Unknown(theme.id.into()));
         }
         let mut next = store.clone();
         next.imported.insert(theme.id.clone(), theme.clone());

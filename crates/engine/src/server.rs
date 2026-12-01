@@ -267,7 +267,7 @@ fn router(shared: Shared) -> Router {
             routes::THEME,
             guarded(Access::Scope(Scope::LibraryRead), get(theme)).merge(guarded(
                 Access::Scope(Scope::LibraryWrite),
-                axum::routing::delete(theme_delete),
+                axum::routing::delete(theme_delete).put(theme_update),
             )),
         )
         .route(
@@ -578,14 +578,43 @@ async fn theme_import(
         Ok(theme) => theme,
         Err(response) => return *response,
     };
-    match shared.themes.import(theme) {
+    theme_saved(&caller, "imported", shared.themes.import(theme))
+}
+
+async fn theme_update(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    let Ok(Path(id)) = id else {
+        return problem(ProblemCode::InvalidRequest, "the theme id isn't readable");
+    };
+    let id = match ThemeId::try_from(id) {
+        Ok(id) => id,
+        Err(error) => return problem(ProblemCode::InvalidRequest, &error.to_string()),
+    };
+    let theme: Theme = match object_body(body) {
+        Ok(theme) => theme,
+        Err(response) => return *response,
+    };
+    if theme.id != id {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the id in the body must be the one in the path",
+        );
+    }
+    theme_saved(&caller, "updated", shared.themes.update(theme))
+}
+
+fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>) -> Response {
+    match outcome {
         Ok(theme) => {
-            tracing::info!(
-                by = caller.id,
-                theme = theme.id.as_str(),
-                "imported a theme"
-            );
+            tracing::info!(by = caller.id, theme = theme.id.as_str(), "{what} a theme");
             Json(theme).into_response()
+        }
+        Err(error @ ImportError::Unknown(_)) => {
+            problem(ProblemCode::ThemeNotFound, &error.to_string())
         }
         Err(error @ ImportError::Starter(_)) => {
             problem(ProblemCode::ThemeReadOnly, &error.to_string())

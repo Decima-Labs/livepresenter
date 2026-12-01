@@ -233,6 +233,8 @@ enum ThemeAction {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Replace an imported theme with the one in a file `theme export` wrote, keeping its id
+    Update { file: PathBuf },
     /// Delete an imported theme
     Delete { id: String },
 }
@@ -552,6 +554,9 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Theme(ThemeAction::Import { file }) => {
             serde_json::to_string(&client.theme_import(&read_theme_file(&file)?.theme)?)?
+        }
+        Action::Theme(ThemeAction::Update { file }) => {
+            serde_json::to_string(&client.theme_update(&read_theme_file(&file)?.theme)?)?
         }
         Action::Theme(ThemeAction::Export { id, out }) => {
             let file = ThemeFile {
