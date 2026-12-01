@@ -51,6 +51,14 @@ const app = {
   liveSlides: null,
   frameFor: "",
   frame: null,
+  // The message over the screens and the started timers, as the last state read them.
+  message: null,
+  timers: [],
+  // The Page a parent and Timers sheets' lists: null until they load, then { list } or { fault }.
+  messages: null,
+  timerList: null,
+  msgPick: null,
+  msgValues: {},
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -103,6 +111,31 @@ function describeLive(live) {
       return { ...slideFace(s), what };
     }
     default: return null;
+  }
+}
+
+// The frame changes with what's live and with the message over it.
+function liveKey() {
+  return JSON.stringify([app.live, app.message?.text ?? null]);
+}
+
+const BLANK = /\{([^{}]*)\}/g;
+function blanksOf(text) {
+  return [...new Set([...text.matchAll(BLANK)].map((m) => m[1]))];
+}
+
+function clockText(seconds) {
+  const s = Math.abs(seconds);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, pad = (n) => String(n).padStart(2, "0");
+  return `${seconds < 0 ? "-" : ""}${h ? `${h}:${pad(m)}` : m}:${pad(s % 60)}`;
+}
+
+function timerKind(kind) {
+  switch (kind.type) {
+    case "countdown": return `Counts down from ${clockText(kind.seconds)}`;
+    case "count_up": return "Counts up from zero";
+    case "time_of_day": return `Counts down to ${kind.at}`;
+    default: return "";
   }
 }
 
@@ -339,8 +372,8 @@ function renderLive() {
   $("#onair").textContent = !known ? "UNKNOWN" : shown ? "LIVE" : "CLEAR";
   $("#onair").className = `onair${shown ? "" : " off"}`;
   $("#program").className = `program${shown ? "" : " clear"}`;
-  const frame = shown && app.frame?.key === JSON.stringify(app.live) ? app.frame.url : null;
-  if (!unchanged("program", JSON.stringify(app.live), frame)) {
+  const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
+  if (!unchanged("program", liveKey(), frame)) {
     const picture = slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen" : "Not connected");
     if (frame) picture.append(el("img", { className: "frame", src: frame, alt: "" }));
     $("#program").replaceChildren(picture);
@@ -352,6 +385,159 @@ function renderLive() {
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   renderButtons();
   renderShelf();
+  renderMessage();
+  renderTimers();
+  renderPageFill();
+}
+
+function renderMessage() {
+  $("#msgBanner").hidden = !app.message;
+  $("#msgText").textContent = app.message?.text ?? "";
+  $("#msgClear").disabled = app.link !== "up" || app.sending;
+  $("#pageBtn").disabled = app.link !== "up";
+  $("#timersBtn").disabled = app.link !== "up";
+}
+
+function emptyInto(prefix, empty) {
+  $(`#${prefix}Empty`).hidden = !empty;
+  if (empty) { $(`#${prefix}EmptyHead`).textContent = empty[0]; $(`#${prefix}EmptyWhy`).textContent = empty[1]; }
+}
+
+function sheetError(box, fault) {
+  box.textContent = fault ? faultText(fault) : "";
+  box.hidden = !fault;
+}
+
+function renderTimers() {
+  const first = app.timers[0];
+  $("#timerChip").hidden = !first;
+  $("#timerName").textContent = first?.name ?? "";
+  $("#timerClock").textContent = first?.text ?? "";
+  if (!$("#sheetTimers").open) return;
+  const list = app.timerList;
+  const timers = list?.list ?? [];
+  emptyInto("timer", !list ? ["Loading", ""] : list.fault ? ["Can't read the timers", faultText(list.fault)]
+    : !timers.length ? ["No timers yet", 'Add one with livepresenter timer add, like timer add main "Main" --countdown 5:00.'] : null);
+  const reading = (id) => app.timers.find((t) => t.timer === id);
+  const busy = app.link !== "up" || app.sending;
+  const key = JSON.stringify([timers, timers.map((t) => reading(t.id)?.running ?? null), busy]);
+  if (app.drawn.timers !== key) {
+    app.drawn.timers = key;
+    $("#timerList").replaceChildren(...timers.map((timer) => {
+      const r = reading(timer.id);
+      const act = (label, type, primary) => {
+        const button = el("button", { className: `btn sm${primary ? " primary" : ""}`, type: "button", disabled: busy }, label);
+        button.dataset.act = type;
+        button.addEventListener("click", () => timerSend(type, timer.id));
+        return button;
+      };
+      const line = el("div", {},
+        el("div", { className: "grow" }, el("div", { className: "k" }, timer.name), el("div", { className: "v" }, timerKind(timer.kind))),
+        el("span", { className: "clock" }),
+        r?.running ? act("Stop", "stop_timer") : act(r ? "Carry on" : "Start", "start_timer", true),
+        ...(r ? [act("Reset", "reset_timer")] : []));
+      line.dataset.timer = timer.id;
+      return line;
+    }));
+  }
+  for (const line of $("#timerList").children) line.querySelector(".clock").textContent = reading(line.dataset.timer)?.text ?? "";
+}
+
+async function timerSend(type, timer) {
+  sheetError($("#timerErr"), await send({ area: "live", type, timer }));
+}
+
+async function openTimers() {
+  if (app.link !== "up") return;
+  app.timerList = null;
+  sheetError($("#timerErr"), null);
+  $("#sheetTimers").showModal();
+  renderTimers();
+  try {
+    app.timerList = { list: (await invoke("timers")).timers };
+  } catch (fault) {
+    app.timerList = { fault };
+  }
+  renderTimers();
+}
+
+function pickedMessage() {
+  return (app.messages?.list ?? []).find((m) => m.id === app.msgPick) ?? null;
+}
+
+function renderPage() {
+  if (!$("#sheetPage").open) return;
+  const list = app.messages;
+  const messages = list?.list ?? [];
+  emptyInto("msg", !list ? ["Loading", ""] : list.fault ? ["Can't read the messages", faultText(list.fault)]
+    : !messages.length ? ["No messages yet", 'Add one with livepresenter message add, like "Parent of {Child}, please come to {Room}".'] : null);
+  const msg = pickedMessage();
+  const key = JSON.stringify([messages, app.msgPick]);
+  if (app.drawn.page !== key) {
+    app.drawn.page = key;
+    $("#msgKinds").hidden = !messages.length;
+    $("#msgKinds").replaceChildren(...messages.map((m) => {
+      const button = el("button", { type: "button", "aria-pressed": String(m.id === app.msgPick) }, m.name);
+      button.addEventListener("click", () => {
+        app.msgPick = m.id;
+        app.msgValues = {};
+        renderPage();
+        $("#msgFields input")?.focus();
+      });
+      return button;
+    }));
+    $("#msgFields").replaceChildren(...(msg ? blanksOf(msg.text) : []).map((name, i) => {
+      const input = el("input", { className: "input", id: `blank${i}`, autocomplete: "off", spellcheck: false, maxLength: 60, value: app.msgValues[name] ?? "" });
+      input.dataset.blank = name;
+      input.addEventListener("input", () => { app.msgValues[name] = input.value; renderPageFill(); });
+      input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); showPage(); } });
+      return el("div", { className: "field" }, el("label", { htmlFor: `blank${i}` }, name), input);
+    }));
+  }
+  $("#msgPrevWrap").hidden = !msg;
+  renderPageFill();
+}
+
+function renderPageFill() {
+  const msg = pickedMessage();
+  const missing = !msg || blanksOf(msg.text).some((name) => !(app.msgValues[name] ?? "").trim());
+  $("#pageShow").disabled = missing || app.link !== "up" || app.sending;
+  if (!$("#sheetPage").open || !msg) return;
+  const filled = msg.text.replace(BLANK, (_, name) => (app.msgValues[name] ?? "").trim());
+  if (app.drawn.pagePrev !== filled) {
+    app.drawn.pagePrev = filled;
+    $("#msgPrev").replaceChildren(slide(filled, null));
+  }
+}
+
+async function openPage() {
+  if (app.link !== "up") return;
+  sheetError($("#pageErr"), null);
+  $("#sheetPage").showModal();
+  renderPage();
+  try {
+    app.messages = { list: (await invoke("messages")).messages };
+  } catch (fault) {
+    app.messages = { fault };
+  }
+  if (!pickedMessage()) {
+    app.msgPick = app.messages.list?.[0]?.id ?? null;
+    app.msgValues = {};
+  }
+  renderPage();
+  $("#msgFields input")?.focus();
+}
+
+async function showPage() {
+  const msg = pickedMessage();
+  if (!msg || $("#pageShow").disabled) return;
+  const values = Object.fromEntries(blanksOf(msg.text).map((name) => [name, app.msgValues[name].trim()]));
+  const fault = await send({ area: "live", type: "show_message", message: msg.id, values });
+  sheetError($("#pageErr"), fault);
+  if (fault) return;
+  app.msgValues = {};
+  app.drawn.page = "";
+  $("#sheetPage").close();
 }
 
 function renderButtons() {
@@ -397,7 +583,7 @@ async function loadLiveSlides(cue, key) {
 
 function followLive() {
   if (app.link !== "up" || app.live === null) return;
-  const key = JSON.stringify(app.live);
+  const key = liveKey();
   if (describeLive(app.live) && app.frameFor !== key) {
     app.frameFor = key;
     loadFrame(key);
@@ -459,6 +645,12 @@ function libraryStale(was) {
   return was !== "up" || app.pollsSinceLibrary >= LIBRARY_EVERY_POLLS || (shown?.theme && !themeById(shown.theme));
 }
 
+function took(state) {
+  app.live = state?.live ?? null;
+  app.message = state?.message ?? null;
+  app.timers = state?.timers ?? [];
+}
+
 async function poll() {
   if (app.polling) return;
   app.polling = true;
@@ -468,11 +660,11 @@ async function poll() {
     const state = await invoke("live");
     if (epoch !== app.epoch) return;
     app.link = "up";
-    app.live = state.live;
+    took(state);
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
-    app.live = null;
+    took(null);
   } finally {
     app.polling = false;
   }
@@ -487,7 +679,9 @@ async function poll() {
   }
 }
 
+// Returns the fault when the engine refused it or couldn't be reached, else null.
 async function send(command) {
+  let refused = null;
   app.sending = true;
   app.epoch += 1;
   renderButtons();
@@ -495,8 +689,9 @@ async function send(command) {
   try {
     const state = await invoke("send", { command });
     app.epoch += 1;
-    app.live = state.live;
+    took(state);
   } catch (fault) {
+    refused = fault;
     showError(faultText(fault));
     if (fault?.kind && fault.kind !== "refused") app.link = linkFrom(fault);
   } finally {
@@ -505,6 +700,7 @@ async function send(command) {
     renderLive();
     followLive();
   }
+  return refused;
 }
 
 function showWords() {
@@ -543,13 +739,19 @@ $("#ref").addEventListener("input", () => {
 });
 $("#clearAll").addEventListener("click", clearAll);
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") clearAll();
   const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
   if (!typing && event.key === "ArrowRight") { event.preventDefault(); step(1); }
   if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
 });
 $("#nextBtn").addEventListener("click", () => step(1));
+$("#pageBtn").addEventListener("click", openPage);
+$("#pageShow").addEventListener("click", showPage);
+$("#timersBtn").addEventListener("click", openTimers);
+$("#timerChip").addEventListener("click", openTimers);
+$("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
+for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
 $("#themeBtn").addEventListener("click", () => {
   const dark = getComputedStyle(document.documentElement).colorScheme === "dark";

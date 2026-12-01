@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
+use livepresenter_api::messages::MessageList;
+use livepresenter_api::timers::TimerList;
 use livepresenter_api::{Command, State, ThemeList, home};
 use serde::Serialize;
 
@@ -115,6 +117,16 @@ pub fn send(engine: tauri::State<'_, Engine>, command: Command) -> Result<State,
 #[tauri::command(async)]
 pub fn themes(engine: tauri::State<'_, Engine>) -> Result<ThemeList, Fault> {
     Ok(engine.client()?.themes()?)
+}
+
+#[tauri::command(async)]
+pub fn messages(engine: tauri::State<'_, Engine>) -> Result<MessageList, Fault> {
+    Ok(engine.client()?.messages()?)
+}
+
+#[tauri::command(async)]
+pub fn timers(engine: tauri::State<'_, Engine>) -> Result<TimerList, Fault> {
+    Ok(engine.client()?.timers()?)
 }
 
 #[tauri::command(async)]
