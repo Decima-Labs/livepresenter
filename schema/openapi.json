@@ -1173,6 +1173,31 @@
         "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
         "type": "string"
       },
+      "SongImport": {
+        "additionalProperties": false,
+        "description": "A `SongSelect` file to add to the library as a song.",
+        "properties": {
+          "file": {
+            "description": "The file's words, as text.",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SongId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id to keep it under; made from its title when left out."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
       "SongList": {
         "additionalProperties": false,
         "properties": {
@@ -1734,6 +1759,46 @@
         },
         "summary": "Import a translation from a USFM file; one with the id of a translation already there is refused",
         "x-cli": "bible import",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/imports/songselect": {
+      "post": {
+        "operationId": "song_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SongImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            },
+            "description": "The song as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
+        "x-cli": "song import",
         "x-scope": "library:write"
       }
     },

@@ -3,6 +3,7 @@
 use livepresenter_api::client::Client;
 use livepresenter_api::library::SongId;
 use livepresenter_api::songs::Song;
+use livepresenter_api::songselect::SongImport;
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::Deserialize;
@@ -17,6 +18,7 @@ pub(crate) enum SongTool {
     Add,
     Update,
     Delete,
+    Import,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -32,12 +34,13 @@ struct WithSong {
 }
 
 impl SongTool {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::List,
         Self::Show,
         Self::Add,
         Self::Update,
         Self::Delete,
+        Self::Import,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -47,6 +50,7 @@ impl SongTool {
             Self::Add => "song_add",
             Self::Update => "song_update",
             Self::Delete => "song_delete",
+            Self::Import => "song_import",
         }
     }
 
@@ -81,6 +85,11 @@ impl SongTool {
             Self::Delete => (
                 "Delete a song from the library",
                 generator.root_schema_for::<ById>().to_value(),
+                false,
+            ),
+            Self::Import => (
+                "Add a song from the text of a CCLI SongSelect lyrics .txt or .usr file",
+                generator.root_schema_for::<SongImport>().to_value(),
                 false,
             ),
         };
@@ -120,6 +129,10 @@ impl SongTool {
             Self::Add | Self::Update => match serde_json::from_str::<WithSong>(&text) {
                 Ok(WithSong { song }) if self == Self::Add => as_text(client.song_add(&song)),
                 Ok(WithSong { song }) => as_text(client.song_update(&song)),
+                Err(failure) => wrong(failure),
+            },
+            Self::Import => match serde_json::from_str::<SongImport>(&text) {
+                Ok(import) => as_text(client.song_import(&import)),
                 Err(failure) => wrong(failure),
             },
         }

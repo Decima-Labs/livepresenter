@@ -13,6 +13,7 @@ pub mod openapi;
 pub mod playlists;
 pub mod problem;
 pub mod songs;
+pub mod songselect;
 pub mod theme;
 
 use std::borrow::Cow;
@@ -48,6 +49,7 @@ pub mod routes {
     pub const THEME: &str = "/v1/library/themes/{id}";
     pub const SONGS: &str = "/v1/library/songs";
     pub const SONG: &str = "/v1/library/songs/{id}";
+    pub const SONGSELECT_IMPORT: &str = "/v1/library/imports/songselect";
     pub const PLAYLISTS: &str = "/v1/library/playlists";
     pub const PLAYLIST: &str = "/v1/library/playlists/{id}";
     pub const PLAYLIST_ITEMS: &str = "/v1/library/playlists/{id}/items";

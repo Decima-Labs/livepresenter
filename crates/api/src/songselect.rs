@@ -1,0 +1,406 @@
+//! Reads the song files CCLI `SongSelect` gives a church to download: the lyrics `.txt` and the
+//! older `.usr`. Only the file is read; no CCLI account or credential is involved.
+//!
+//! Every refusal is one of `ImportError`'s fixed messages, so nothing from a hostile file is
+//! echoed back to whoever sent it.
+
+use schemars::{JsonSchema, SchemaGenerator};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::library::{Label, SongId};
+use crate::songs::{
+    ARRANGEMENT_MAX, CCLI_MAX, SECTION_ID_MAX_CHARS, SECTIONS_MAX, Section, SectionId, Song,
+    SongError, SongFields,
+};
+use crate::{SlideText, routes};
+
+/// A `SongSelect` file is a few kilobytes; anything past this isn't one.
+pub const SONGSELECT_MAX_BYTES: usize = 32 * 1024;
+const LINES_MAX: usize = 2000;
+
+/// A `SongSelect` file to add to the library as a song.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SongImport {
+    /// The file's words, as text.
+    pub file: String,
+    /// The id to keep it under; made from its title when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<SongId>,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ImportError {
+    #[error("a SongSelect file is at most {SONGSELECT_MAX_BYTES} bytes and {LINES_MAX} lines")]
+    TooBig,
+    #[error("it isn't UTF-8, UTF-16 or Windows-1252 text")]
+    NotText,
+    #[error("it isn't a SongSelect lyrics file: it has no title, or no section such as Verse 1")]
+    NotSongSelect,
+    #[error("its title makes no id; give one with --id")]
+    NoId,
+    #[error("its title, author or copyright holds a control or invisible character")]
+    Label,
+    #[error("a section's words hold a control or invisible character, or run past 2000 characters")]
+    Words,
+    #[error("its CCLI song number isn't 1 to {CCLI_MAX}")]
+    Ccli,
+    #[error("{0}")]
+    Song(#[from] SongError),
+}
+
+impl ImportError {
+    /// The fixed messages, which quote nothing from the file they refused.
+    pub fn rules() -> impl Iterator<Item = String> {
+        [
+            Self::TooBig,
+            Self::NotText,
+            Self::NotSongSelect,
+            Self::NoId,
+            Self::Label,
+            Self::Words,
+            Self::Ccli,
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .chain(SongError::rules())
+    }
+}
+
+/// Turns a file's bytes into text: UTF-8, or UTF-16 with its byte-order mark, or else
+/// Windows-1252, which older `.usr` files are written in.
+///
+/// # Errors
+/// The file is too big, or holds a NUL, which no text file does.
+pub fn decode(bytes: &[u8]) -> Result<String, ImportError> {
+    if bytes.len() > SONGSELECT_MAX_BYTES {
+        return Err(ImportError::TooBig);
+    }
+    let text = if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
+        String::from_utf8(rest.to_vec()).map_err(|_| ImportError::NotText)?
+    } else if let Some(rest) = bytes.strip_prefix(b"\xFF\xFE") {
+        utf16(rest, u16::from_le_bytes)?
+    } else if let Some(rest) = bytes.strip_prefix(b"\xFE\xFF") {
+        utf16(rest, u16::from_be_bytes)?
+    } else if let Ok(text) = std::str::from_utf8(bytes) {
+        text.to_owned()
+    } else {
+        bytes.iter().map(|&byte| windows_1252(byte)).collect()
+    };
+    if text.contains('\0') {
+        return Err(ImportError::NotText);
+    }
+    Ok(text)
+}
+
+fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Result<String, ImportError> {
+    let (pairs, []) = bytes.as_chunks::<2>() else {
+        return Err(ImportError::NotText);
+    };
+    String::from_utf16(&pairs.iter().map(|&pair| unit(pair)).collect::<Vec<_>>())
+        .map_err(|_| ImportError::NotText)
+}
+
+fn windows_1252(byte: u8) -> char {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž',
+        '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}',
+        'ž', 'Ÿ',
+    ];
+    match byte {
+        0x80..=0x9F => HIGH
+            .get(usize::from(byte - 0x80))
+            .copied()
+            .unwrap_or('\u{FFFD}'),
+        _ => char::from(byte),
+    }
+}
+
+/// Reads a `SongSelect` `.usr` or lyrics `.txt` file, which it tells apart by its first line.
+///
+/// # Errors
+/// The file isn't one, or what it holds breaks a rule every song keeps.
+pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
+    if text.len() > SONGSELECT_MAX_BYTES || text.lines().count() > LINES_MAX {
+        return Err(ImportError::TooBig);
+    }
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let draft = if text.trim_start().starts_with("[File]") {
+        usr(text)
+    } else {
+        lyrics(text)
+    };
+    draft?.into_song(id)
+}
+
+#[derive(Default)]
+struct Draft {
+    title: String,
+    ccli: Option<String>,
+    author: Option<String>,
+    copyright: Option<String>,
+    sections: Vec<(String, Vec<String>)>,
+}
+
+impl Draft {
+    fn into_song(self, id: Option<SongId>) -> Result<Song, ImportError> {
+        let title = label(&self.title)?.ok_or(ImportError::NotSongSelect)?;
+        let id = match id {
+            Some(id) => id,
+            None => SongId::try_from(slug(&self.title, 64)).map_err(|_| ImportError::NoId)?,
+        };
+        let ccli = match self.ccli.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(number) => Some(
+                number
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (1..=CCLI_MAX).contains(n))
+                    .ok_or(ImportError::Ccli)?,
+            ),
+        };
+        if self.sections.len() > ARRANGEMENT_MAX {
+            return Err(SongError::Arrangement.into());
+        }
+        let mut sections: Vec<Section> = Vec::new();
+        let mut arrangement = Vec::new();
+        for (place, (name, lines)) in self.sections.into_iter().enumerate() {
+            let words = lines.join("\n");
+            if words.trim().is_empty() {
+                continue;
+            }
+            let text = SlideText::try_from(words).map_err(|_| ImportError::Words)?;
+            let wanted = SectionId::try_from(slug(&name, SECTION_ID_MAX_CHARS))
+                .or_else(|_| SectionId::try_from(format!("part-{}", place + 1)))?;
+            if let Some(same) = sections.iter().find(|s| s.id == wanted && s.text == text) {
+                arrangement.push(same.id.clone());
+                continue;
+            }
+            let stem = slug(wanted.as_str(), SECTION_ID_MAX_CHARS - 4);
+            let id = std::iter::once(Ok(wanted))
+                .chain((2..=SECTIONS_MAX + 1).map(|n| SectionId::try_from(format!("{stem}-{n}"))))
+                .filter_map(Result::ok)
+                .find(|candidate| sections.iter().all(|s| &s.id != candidate))
+                .ok_or(SongError::Sections)?;
+            arrangement.push(id.clone());
+            sections.push(Section { id, text });
+        }
+        if sections.is_empty() {
+            return Err(ImportError::NotSongSelect);
+        }
+        let in_order = arrangement.len() == sections.len();
+        Ok(Song::try_from(SongFields {
+            id,
+            title,
+            ccli,
+            author: label(self.author.as_deref().unwrap_or_default())?,
+            copyright: label(self.copyright.as_deref().unwrap_or_default())?,
+            theme: None,
+            sections,
+            arrangement: if in_order { Vec::new() } else { arrangement },
+        })?)
+    }
+}
+
+/// A one-line name cut to the length a label keeps; None when blank.
+fn label(text: &str) -> Result<Option<Label>, ImportError> {
+    let text: String = text
+        .trim()
+        .chars()
+        .take(crate::library::LABEL_MAX_CHARS)
+        .collect();
+    let text = text.trim_end();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    Label::try_from(text.to_owned())
+        .map(Some)
+        .map_err(|_| ImportError::Label)
+}
+
+/// Lowercase letters, digits and single dashes, at most `max` long.
+fn slug(text: &str, max: usize) -> String {
+    let mut slug = String::new();
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            slug.push(c);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+        if slug.len() >= max {
+            break;
+        }
+    }
+    slug.trim_end_matches('-').to_owned()
+}
+
+/// The words `SongSelect` starts a section's heading with.
+const SECTION_WORDS: [&str; 18] = [
+    "verse",
+    "chorus",
+    "pre-chorus",
+    "prechorus",
+    "bridge",
+    "tag",
+    "ending",
+    "intro",
+    "outro",
+    "interlude",
+    "instrumental",
+    "vamp",
+    "refrain",
+    "misc",
+    "coda",
+    "turnaround",
+    "channel",
+    "rap",
+];
+
+fn is_heading(line: &str) -> bool {
+    let lower = line.trim().to_lowercase();
+    let mut words = lower.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    SECTION_WORDS.contains(&first)
+        && words.all(|word| word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// The lyrics `.txt`: the title, then blocks each headed like "Verse 1", then the CCLI details.
+fn lyrics(text: &str) -> Result<Draft, ImportError> {
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let mut blocks = lines
+        .split(|line| line.trim().is_empty())
+        .filter(|block| !block.is_empty());
+    let title = blocks
+        .next()
+        .and_then(|block| block.first())
+        .ok_or(ImportError::NotSongSelect)?;
+    let mut draft = Draft {
+        title: (*title).to_owned(),
+        ..Draft::default()
+    };
+    let mut details = Vec::new();
+    for block in blocks {
+        match block.split_first() {
+            Some((heading, words)) if details.is_empty() && is_heading(heading) => {
+                draft.sections.push((
+                    (*heading).to_owned(),
+                    words.iter().map(|w| (*w).to_owned()).collect(),
+                ));
+            }
+            _ => details.extend_from_slice(block),
+        }
+    }
+    for line in details.iter().map(|line| line.trim()) {
+        let lower = line.to_lowercase();
+        let boilerplate = [
+            "ccli licen",
+            "for use solely",
+            "note:",
+            "all rights reserved",
+        ]
+        .iter()
+        .any(|start| lower.starts_with(start))
+            || lower.contains("www.ccli.com");
+        if let Some(rest) = lower.strip_prefix("ccli song") {
+            draft.ccli = Some(
+                rest.chars()
+                    .skip_while(|c| !c.is_ascii_digit())
+                    .take_while(char::is_ascii_digit)
+                    .collect(),
+            );
+        } else if line.starts_with('©')
+            || lower.starts_with("copyright")
+            || lower.starts_with("(c)")
+        {
+            draft.copyright.get_or_insert_with(|| line.to_owned());
+        } else if !boilerplate {
+            draft
+                .author
+                .get_or_insert_with(|| line.replace(" | ", ", "));
+        }
+    }
+    Ok(draft)
+}
+
+/// The older `.usr`: an INI file whose `Fields` and `Words` list the sections, split by `/t`.
+fn usr(text: &str) -> Result<Draft, ImportError> {
+    let mut draft = Draft::default();
+    let mut fields = None;
+    let mut words = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(number) = line
+            .strip_prefix("[S A")
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            draft.ccli.get_or_insert_with(|| number.to_owned());
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().to_owned();
+        match key.trim().to_lowercase().as_str() {
+            "title" if draft.title.is_empty() => draft.title = value,
+            "author" => {
+                draft
+                    .author
+                    .get_or_insert_with(|| value.replace(" | ", ", ").replace('|', ", "));
+            }
+            "copyright" => {
+                draft.copyright.get_or_insert(value);
+            }
+            "fields" => {
+                fields.get_or_insert(value);
+            }
+            "words" => {
+                words.get_or_insert(value);
+            }
+            _ => {}
+        }
+    }
+    let (Some(fields), Some(words)) = (fields, words) else {
+        return Err(ImportError::NotSongSelect);
+    };
+    draft.sections = fields
+        .split("/t")
+        .zip(words.split("/t"))
+        .map(|(name, words)| {
+            (
+                name.trim().to_owned(),
+                words
+                    .split("/n")
+                    .map(|line| line.trim_end().to_owned())
+                    .collect(),
+            )
+        })
+        .collect();
+    Ok(draft)
+}
+
+pub(crate) fn add_paths(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    paths.insert(
+        routes::SONGSELECT_IMPORT.into(),
+        json!({ "post": {
+            "operationId": "song_import",
+            "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
+            "x-scope": "library:write",
+            "x-cli": "song import",
+            "requestBody": { "required": true, "content": { "application/json": {
+                "schema": generator.subschema_for::<SongImport>().to_value(),
+            } } },
+            "responses": {
+                "200": { "description": "The song as stored", "content": { "application/json": {
+                    "schema": generator.subschema_for::<Song>().to_value(),
+                } } },
+                "default": problems,
+            },
+        } }),
+    );
+}

@@ -1,0 +1,268 @@
+#!/bin/bash
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/songselect.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up SongSelect .txt and .usr files through the CLI, HTTP and MCP, cues one, and proves oversized, malformed and hostile files are refused without their words echoed back"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+bin="$(cd "$bin" && pwd)" || { echo "songselect: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "songselect: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/songselect/$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$evidence"
+home="$(mktemp -d "${TMPDIR:-/tmp}/songselect-home.XXXXXX")"
+files="$(mktemp -d "${TMPDIR:-/tmp}/songselect-files.XXXXXX")"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+stop_engine() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  engine_pid=""
+}
+cleanup() {
+  stop_engine
+  rm -rf "${home:?}" "${files:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+start_engine() {
+  local name="$1"
+  "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
+  engine_pid=$!
+  for i in $(seq 1 300); do
+    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
+    kill -0 "$engine_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  return 1
+}
+
+# Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
+expect() {
+  local name="$1" want="$2" grep_for="$3" what="$4"
+  shift 4
+  "$cli" "$@" > "$evidence/$name.out" 2> "$evidence/$name.err"
+  local code=$?
+  if [ "$code" = "$want" ] && { [ -z "$grep_for" ] || grep -qF -- "$grep_for" "$evidence/$name.out" "$evidence/$name.err"; }; then
+    ok "$what"
+  else
+    fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
+  fi
+}
+
+# Every file below is made up for this loop; none holds a real song's words.
+python3 -I - "$files" <<'PY'
+import os, sys
+d = sys.argv[1]
+def put(name, data):
+    with open(os.path.join(d, name), "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode())
+txt = """Harbour Lights
+
+Verse 1
+Out past the breakwater the evening falls
+Lanterns are swinging on the harbour walls
+
+Chorus
+Bring us in, bring us in
+To the light upon the shore
+
+Verse 2
+Nets on the shingle and the tide runs low
+Somebody's waiting where the bright lamps glow
+
+Chorus
+Bring us in, bring us in
+To the light upon the shore
+
+CCLI Song # 7000001
+Ada Example | Ben Placeholder
+© 2026 Loop Test Music
+For use solely with the SongSelect® Terms of Use. All rights reserved. www.ccli.com
+CCLI License # 1234567
+"""
+put("harbour.txt", txt)
+put("harbour-crlf.txt", "﻿" + txt.replace("Harbour Lights\n", "Harbour Lights Again\n", 1).replace("\n", "\r\n"))
+put("utf16.txt", b"\xff\xfe" + txt.replace("Harbour Lights\n", "Tidewater\n", 1).encode("utf-16-le"))
+usr = ("[File]\r\nType=SongSelect Import File\r\nVersion=3.0\r\n[S A7000002]\r\n"
+       "Title=Quiet Sails\r\nAuthor=Cara Sample | Dev Example\r\nCopyright=2026 Loop Test Music\r\n"
+       "Admin=Loop Admin\r\nThemes=Peace\r\nKeys=D\r\n"
+       "Fields=Verse 1/tChorus/tVerse 2/tChorus\r\n"
+       "Words=The sea\x92s asleep and the wind is still/nWe drift on home over Morning Hill/t"
+       "Quiet sails, quiet sails/nCarry us home/t"
+       "Stars on the water and the oars at rest/nThe harbour waits in the golden west/t"
+       "Quiet sails, quiet sails/nCarry us home/t\r\n")
+put("quiet.usr", usr.encode("latin-1"))
+put("no-sections.txt", "Just A Title\n\nSome words with no heading MARKER\nMore words\n")
+put("bidi.txt", "Evil Song\n\nVerse 1\nA line MARKER ‮ reversed\n")
+put("nul.txt", b"Nul Song\n\nVerse 1\nA line MARKER\x00here\n")
+put("long-line.txt", "Long Song\n\nVerse 1\n" + "MARKER " * 400 + "\n")
+put("many.txt", "Many Parts\n\n" + "".join(f"Verse {n}\nLine MARKER {n}\n\n" for n in range(1, 42)))
+put("big-ccli.txt", "Big Number\n\nVerse 1\nA line\n\nCCLI Song # 999999999\n")
+put("bad-title.txt", "Bad ​ Title MARKER\n\nVerse 1\nA line\n")
+put("no-id.txt", "!!!\n\nVerse 1\nA line\n")
+put("oversized.txt", "Huge\n\nVerse 1\n" + "MARKER line\n" * 4000)
+put("lines.txt", "Lines\n\nVerse 1\n" + "\n" * 2100)
+os.mkdir(os.path.join(d, "folder.txt"))
+os.mkfifo(os.path.join(d, "fifo.txt"))
+PY
+marker_free() {
+  if grep -q MARKER "$evidence/$1.out" "$evidence/$1.err" 2>/dev/null; then fail "$2 quoted the file"; else ok "$2 quotes nothing from the file"; fi
+}
+
+start_engine first && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
+
+expect import-txt 0 '"id":"harbour-lights"' "a lyrics .txt imports under an id made from its title" song import "$files/harbour.txt"
+python3 -I - "$evidence/import-txt.out" > "$evidence/txt-check.txt" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+checks = {
+    "title": s["title"] == "Harbour Lights",
+    "ccli": s.get("ccli") == 7000001,
+    "author": s.get("author") == "Ada Example, Ben Placeholder",
+    "copyright": s.get("copyright") == "© 2026 Loop Test Music",
+    "sections": [x["id"] for x in s["sections"]] == ["verse-1", "chorus", "verse-2"],
+    "arrangement": s.get("arrangement") == ["verse-1", "chorus", "verse-2", "chorus"],
+    "words": s["sections"][1]["text"] == "Bring us in, bring us in\nTo the light upon the shore",
+}
+bad = [k for k, v in checks.items() if not v]
+print("ok" if not bad else "wrong: " + " ".join(bad))
+PY
+[ "$(cat "$evidence/txt-check.txt")" = ok ] && ok "its title, CCLI number, authors, copyright, sections and the repeated chorus are read" || fail "the .txt import: $(cat "$evidence/txt-check.txt")"
+expect import-again 4 "(song_exists)" "importing the same song again exits 4" song import "$files/harbour.txt"
+expect import-id 0 '"id":"harbour-2"' "--id keeps it under another id" song import "$files/harbour.txt" --id harbour-2
+expect import-crlf 0 '"title":"Harbour Lights Again"' "a .txt with a byte-order mark and CRLF line ends imports" song import "$files/harbour-crlf.txt"
+expect import-utf16 0 '"title":"Tidewater"' "a UTF-16 .txt imports" song import "$files/utf16.txt"
+expect import-usr 0 '"id":"quiet-sails"' "a Windows-1252 .usr imports" song import "$files/quiet.usr"
+python3 -I - "$evidence/import-usr.out" > "$evidence/usr-check.txt" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+checks = {
+    "ccli": s.get("ccli") == 7000002,
+    "author": s.get("author") == "Cara Sample, Dev Example",
+    "copyright": s.get("copyright") == "2026 Loop Test Music",
+    "apostrophe": s["sections"][0]["text"].startswith("The sea’s asleep"),
+    "sections": [x["id"] for x in s["sections"]] == ["verse-1", "chorus", "verse-2"],
+    "arrangement": s.get("arrangement") == ["verse-1", "chorus", "verse-2", "chorus"],
+}
+bad = [k for k, v in checks.items() if not v]
+print("ok" if not bad else "wrong: " + " ".join(bad))
+PY
+[ "$(cat "$evidence/usr-check.txt")" = ok ] && ok "the .usr's CCLI number, authors, curly apostrophe, sections and arrangement are read" || fail "the .usr import: $(cat "$evidence/usr-check.txt")"
+expect cue 0 "Out past the breakwater" "an imported song goes live" live cue '{"kind":"song","song":"harbour-lights"}'
+
+for case in "no-sections:it isn't a SongSelect lyrics file:a file with no section headings" \
+  "bidi:control or invisible character:words holding a bidi override" \
+  "nul:it isn't UTF-8:a file holding a NUL" \
+  "long-line:run past 2000 characters:a section past the slide limit" \
+  "many:1 to 40 sections:a song of 41 sections" \
+  "big-ccli:CCLI song number isn't:a CCLI number past the largest" \
+  "bad-title:control or invisible character:a title holding a zero-width space" \
+  "no-id:give one with --id:a title that makes no id" \
+  "oversized:at most 32768 bytes:a file over 32 KiB" \
+  "lines:2000 lines:a file of more than 2000 lines"; do
+  name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; what="${rest#*:}"
+  expect "refuse-$name" 1 "$want" "$what is refused" song import "$files/$name.txt"
+  marker_free "refuse-$name" "refusing $what"
+done
+expect refuse-folder 1 "isn't a file" "a folder is refused" song import "$files/folder.txt"
+expect refuse-fifo 1 "isn't a file" "a FIFO is refused without blocking" song import "$files/fifo.txt"
+expect refuse-missing 1 "opening" "a missing file is refused" song import "$files/absent.txt"
+
+port="$(field "$home/engine.json" port)"
+token="$(cat "$home/api-token")"
+api() {
+  local body="$1" n="$2"
+  curl -s -o "$evidence/api-$n.json" -w '%{http_code}' --max-time 5 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$body" "http://127.0.0.1:$port/v1/library/imports/songselect"
+}
+python3 -I - "$files" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+put = lambda name, value: open(os.path.join(d, name), "w").write(json.dumps(value))
+put("body-big.json", {"file": "Big\n\nVerse 1\n" + "MARKER " * 4700})
+put("body-lines.json", {"file": "Lines\n\nVerse 1\nMARKER\n" + "\n" * 2100})
+put("body-extra.json", {"file": "T\n\nVerse 1\nA\n", "extra": 1})
+put("body-id.json", {"file": "T\n\nVerse 1\nA\n", "id": "Not An Id"})
+put("body-usr.json", {"file": "[File]\nTitle=Broken MARKER\nFields=Verse 1\n"})
+put("body-headless.json", {"file": "[File]\nFields=Verse 1\nWords=A line MARKER\n"})
+put("body-sections.json", {"file": "[File]\nTitle=Many\nFields=" + "/t".join(["Chorus"] * 45) + "\nWords=" + "/t".join(f"line MARKER {n}" for n in range(45)) + "\n"})
+PY
+for case in "big:at most 32768 bytes:a body whose file is over 32 KiB" \
+  "lines:2000 lines:a body whose file has more than 2000 lines" \
+  "extra:unknown field:a body with an unknown field" \
+  "id:an id is:a body with an id that isn't one" \
+  "usr:it isn't a SongSelect lyrics file:a .usr with no words" \
+  "headless:it isn't a SongSelect lyrics file:a .usr with no title" \
+  "sections:1 to 40 sections:a .usr of 45 choruses"; do
+  name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; what="${rest#*:}"
+  code="$(api "$files/body-$name.json" "$name")"
+  if [ "$code" = 422 ] && grep -qF "$want" "$evidence/api-$name.json"; then ok "$what is refused over HTTP: 422"; else fail "$what over HTTP: $code $(head -c 300 "$evidence/api-$name.json")"; fi
+  grep -q MARKER "$evidence/api-$name.json" && fail "refusing $what over HTTP quoted the file" || ok "refusing $what over HTTP quotes nothing from the file"
+done
+[ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 5 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
+
+"$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
+reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
+expect reader-import 5 "(scope_missing)" "a library:read token can't import a song (exit 5)" --token "$reader" song import "$files/harbour.txt" --id reader-copy
+
+"$cli" tokens new "Assistant" --kind agent --scope library:read --scope library:write > "$evidence/mint-agent.out" 2>&1
+agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
+python3 -I - > "$evidence/mcp.in" <<'PY'
+import json
+call = lambda i, arguments: {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "song_import", "arguments": arguments}}
+for message in [
+    {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "loop", "version": "1"}}},
+    {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    call(2, {"file": "Lantern Song\n\nVerse 1\nA made-up line for the loop\n\nCCLI Song # 7000003\n"}),
+    call(3, {"file": "Hostile\n\nVerse 1\nMARKER ‮\n"}),
+    call(4, {"file": "T\n\nVerse 1\nA\n", "extra": 1}),
+]:
+    print(json.dumps(message))
+PY
+"$cli" mcp serve --token "$agent" < "$evidence/mcp.in" > "$evidence/mcp.out" 2> "$evidence/mcp.err"
+mcp="$(python3 -I - "$evidence/mcp.out" <<'PY'
+import json, sys
+r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
+tools = {t["name"]: t for t in r[1]["result"]["tools"]}
+text = lambda i: r[i]["result"]["content"][0]["text"]
+checks = [
+    "song_import" in tools,
+    "$ref" not in json.dumps(tools.get("song_import")),
+    json.loads(text(2))["ccli"] == 7000003,
+    r[3]["result"].get("isError") is True and "MARKER" not in text(3),
+    r[4]["result"].get("isError") is True,
+]
+print("ok" if all(checks) else json.dumps(checks))
+PY
+)"
+[ "$mcp" = ok ] && ok "an assistant imports a SongSelect file through MCP, and a hostile one is an error that quotes nothing" || fail "MCP import: $mcp $(head -c 300 "$evidence/mcp.err")"
+
+if [ "$failures" -eq 0 ]; then
+  note "songselect: passed; evidence in ${evidence#"$root"/}"
+else
+  note "songselect: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi
