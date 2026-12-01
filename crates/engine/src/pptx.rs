@@ -632,24 +632,49 @@ fn rels(zip: &mut Zip, part: &str) -> Result<HashMap<String, Rel>> {
     Ok(links)
 }
 
-/// `target` as a part name, taken from the folder `dir`; refused if it climbs out of the file.
+/// `target` as a part name, taken from the folder `dir`, with each segment percent-decoded as
+/// Office does; refused if it climbs out of the file.
 fn resolve(dir: &str, target: &str) -> Result<String> {
     let outside = || anyhow!("a link in it points outside the file");
     ensure!(!target.contains(['\\', '\0', ':', '?', '#']), outside());
     let (mut parts, target) = match target.strip_prefix('/') {
         Some(rooted) => (Vec::new(), rooted),
-        None => (dir.split('/').filter(|s| !s.is_empty()).collect(), target),
+        None => (
+            dir.split('/')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            target,
+        ),
     };
     for segment in target.split('/') {
-        match segment {
+        match decode(segment).ok_or_else(outside)?.as_str() {
             "" | "." => {}
             ".." => {
                 parts.pop().ok_or_else(outside)?;
             }
-            name => parts.push(name),
+            name => parts.push(name.to_owned()),
         }
     }
     Ok(parts.join("/"))
+}
+
+/// One segment of a link with its `%XX` escapes decoded; none if an escape is malformed or
+/// decodes to text that isn't UTF-8 or to a character no part name holds.
+fn decode(segment: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(segment.len());
+    let mut rest = segment.bytes();
+    while let Some(byte) = rest.next() {
+        if byte == b'%' {
+            let high = char::from(rest.next()?).to_digit(16)?;
+            let low = char::from(rest.next()?).to_digit(16)?;
+            bytes.push(u8::try_from(high * 16 + low).ok()?);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.contains(['/', '\\', '\0', ':'])).then_some(text)
 }
 
 fn parse(text: &str) -> Result<Document<'_>> {

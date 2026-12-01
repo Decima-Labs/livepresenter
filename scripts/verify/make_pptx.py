@@ -302,6 +302,31 @@ def main():
         body = slide("".join(picture(100 * i, 100, 90, 90) for i in range(10)))
         slides(parts, [body] * 48, rels(("rImg", "image", "../media/image1.png", "")))
         write(parts, out)
+    elif kind == "many-slides":
+        # As many slides as the library takes, each with a background, a box and words.
+        blue = '<p:bg><p:bgPr><a:solidFill><a:srgbClr val="1E3A8A"/></a:solidFill></p:bgPr></p:bg>'
+        body = slide(box(100, 200, 600, 600, "00FF00") + words("LIVE WORDS"), blue)
+        slides(parts, [body] * int(sys.argv[3] if len(sys.argv) > 3 else 1000), rels())
+        write(parts, out)
+    elif kind == "encoded":
+        # Links percent-encoded and in other capitals, as PowerPoint reads them.
+        parts["ppt/_rels/presentation.xml.rels"] = (
+            parts["ppt/_rels/presentation.xml.rels"]
+            .replace('Target="slides/slide2.xml"', 'Target="slides/slide%32.xml"')
+            .replace('Target="/ppt/slides/slide3.xml"', 'Target="/PPT/Slides/Slide3.XML"')
+        )
+        parts["ppt/slides/_rels/slide3.xml.rels"] = rels(("rL", "slideLayout", "../slide%4cayouts/slideLayout1.xml", ""))
+        write(parts, out)
+    elif kind == "encoded-climb":
+        parts["ppt/_rels/presentation.xml.rels"] = parts["ppt/_rels/presentation.xml.rels"].replace(
+            'Target="slides/slide2.xml"', 'Target="%2e%2e/%2E%2E/%2e%2e/etc/passwd"'
+        )
+        write(parts, out)
+    elif kind == "encoded-slash":
+        parts["ppt/_rels/presentation.xml.rels"] = parts["ppt/_rels/presentation.xml.rels"].replace(
+            'Target="slides/slide2.xml"', 'Target="slides%2f..%2f..%2f..%2fescaped.xml"'
+        )
+        write(parts, out)
     elif kind == "not-a-deck":
         parts["_rels/.rels"] = rels(("r1", "officeDocument", "word/document.xml", ""))
         parts["word/document.xml"] = '<?xml version="1.0"?><w:document xmlns:w="urn:w"/>'
