@@ -53,6 +53,7 @@ const app = {
   frame: null,
   stageFor: "",
   stage: null,
+  video: null,
   // The message over the screens and the started timers, as the last state read them.
   message: null,
   timers: [],
@@ -109,7 +110,9 @@ function describeLive(live) {
     case "text": return { text: live.text, theme: live.theme, what: "Words" };
     case "cue": {
       const s = live.slide;
-      const what = `${cueLabel(live.cue)} · slide ${live.index + 1}`;
+      const what = s.kind === "video"
+        ? `${cueLabel(live.cue)} · video ${app.video?.playing ? "playing" : "paused"}`
+        : `${cueLabel(live.cue)} · slide ${live.index + 1}`;
       return { ...slideFace(s), what };
     }
     default: return null;
@@ -119,6 +122,11 @@ function describeLive(live) {
 // The frame changes with what's live and with the message over it.
 function liveKey() {
   return JSON.stringify([app.live, app.message?.text ?? null]);
+}
+
+// A playing video changes the frame every poll, so its picture is fetched again each time.
+function frameKey() {
+  return JSON.stringify([liveKey(), app.video?.playing ? app.video.position_ms : null]);
 }
 
 const BLANK = /\{([^{}]*)\}/g;
@@ -253,6 +261,7 @@ function renderShelf() {
 }
 
 function renderPick() {
+  renderPlayer();
   if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.sending, $("#ref").value.trim() !== "")) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
@@ -263,7 +272,7 @@ function renderPick() {
   $("#refField").hidden = !bible;
   $("#cueTitle").textContent = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
-  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? `${list.length} slide${list.length === 1 ? "" : "s"}` : "";
+  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
   const live = liveCue();
   const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
@@ -556,6 +565,45 @@ function renderButtons() {
   renderPick();
 }
 
+function pickedVideo() {
+  const list = app.pick.kind === "cue" ? app.slides?.list : null;
+  return list?.length === 1 && list[0].kind === "video";
+}
+
+function videoLive() {
+  const live = liveCue();
+  return !!live && live.slide.kind === "video" && cueKey(live.cue) === cueKey(app.pick.cue);
+}
+
+function renderPlayer() {
+  const video = pickedVideo();
+  $("#player").hidden = !video;
+  $("#cueSlides").hidden = video;
+  if (!video) return;
+  const live = videoLive();
+  const playing = live && !!app.video?.playing;
+  const up = app.link === "up";
+  $("#ppBtn").disabled = !up || app.sending;
+  $("#ppBtn").setAttribute("aria-label", playing ? "Pause" : "Play");
+  $("#ppPlay").toggleAttribute("hidden", playing);
+  $("#ppPause").toggleAttribute("hidden", !playing);
+  $("#rewindBtn").disabled = !up || app.sending || !live;
+  $("#tcE").textContent = clockText(live ? Math.floor((app.video?.position_ms ?? 0) / 1000) : 0);
+  $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
+    : playing ? "Playing on the audience screens" : "Paused on the audience screens";
+}
+
+async function playPause() {
+  if ($("#ppBtn").disabled) return;
+  if (!videoLive()) {
+    if (await send({ area: "live", type: "show_cue", cue: app.pick.cue, slide: 0 })) return;
+  } else if (app.video?.playing) {
+    send({ area: "live", type: "pause" });
+    return;
+  }
+  send({ area: "live", type: "play" });
+}
+
 async function pngUrl(command) {
   const bytes = new Uint8Array(await invoke(command));
   let binary = "";
@@ -563,7 +611,7 @@ async function pngUrl(command) {
   return `data:image/png;base64,${btoa(binary)}`;
 }
 
-async function loadFrame(key) {
+async function loadFrame(key, shows) {
   let url;
   try {
     url = await pngUrl("frame");
@@ -571,7 +619,7 @@ async function loadFrame(key) {
     return;
   }
   if (app.frameFor !== key) return;
-  app.frame = { key, url };
+  app.frame = { key: shows, url };
   renderLive();
 }
 
@@ -621,10 +669,10 @@ function followLive() {
     app.stageFor = stageKey();
     loadStage(app.stageFor);
   }
-  const key = liveKey();
+  const key = frameKey();
   if (describeLive(app.live) && app.frameFor !== key) {
     app.frameFor = key;
-    loadFrame(key);
+    loadFrame(key, liveKey());
   }
   const cue = liveCue()?.cue;
   if (app.liveSlidesFor !== cueKey(cue)) {
@@ -687,6 +735,7 @@ function took(state) {
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
   app.timers = state?.timers ?? [];
+  app.video = state?.video ?? null;
 }
 
 async function poll() {
@@ -776,6 +825,8 @@ $("#ref").addEventListener("input", () => {
   loadSlides(app.pick.cue);
 });
 $("#clearAll").addEventListener("click", clearAll);
+$("#ppBtn").addEventListener("click", playPause);
+$("#rewindBtn").addEventListener("click", () => { if (!$("#rewindBtn").disabled) send({ area: "live", type: "stop" }); });
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") clearAll();
