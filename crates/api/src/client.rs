@@ -181,6 +181,14 @@ impl Client {
         self.get_json(&routes::THEME.replace("{id}", id.as_str()))
     }
 
+    pub fn theme_import(&self, theme: &crate::Theme) -> Result<crate::Theme, ClientError> {
+        self.post_json(routes::THEMES, theme)
+    }
+
+    pub fn theme_delete(&self, id: &crate::ThemeId) -> Result<crate::ThemeList, ClientError> {
+        self.delete_json(&routes::THEME.replace("{id}", id.as_str()))
+    }
+
     pub fn me(&self) -> Result<Me, ClientError> {
         self.get_json(routes::ME)
     }

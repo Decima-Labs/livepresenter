@@ -8,6 +8,8 @@ pub const THEME_NAME_MAX_CHARS: usize = 80;
 pub const FONT_SIZE_MIN: u16 = 16;
 pub const FONT_SIZE_MAX: u16 = 240;
 pub const MARGIN_MAX: u16 = 480;
+pub const THEME_FILE_MAX_BYTES: u64 = 64 * 1024;
+pub const USER_THEMES_MAX: usize = 200;
 
 /// How words look on the audience screens: the background, and the font, size, colour and place
 /// of the text. Sizes are pixels on a 1920 by 1080 canvas and scale with the screen.
@@ -48,6 +50,21 @@ pub enum FontFamily {
     Serif,
     /// DM Mono
     Monospace,
+}
+
+/// One theme in a file of its own, to carry between engines: `livepresenter theme export` writes
+/// it and `livepresenter theme import` reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeFile {
+    pub format: ThemeFileFormat,
+    pub theme: Theme,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum ThemeFileFormat {
+    #[serde(rename = "livepresenter-theme/1")]
+    V1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

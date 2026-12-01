@@ -23,6 +23,10 @@ pub enum ProblemCode {
     FrameFailed,
     TokenStoreFailed,
     ThemeNotFound,
+    ThemeExists,
+    ThemeReadOnly,
+    LibraryFull,
+    ThemeStoreFailed,
 }
 
 impl ProblemCode {
@@ -37,10 +41,11 @@ impl ProblemCode {
             | Self::BrowserRequest => 403,
             Self::NotFound | Self::ThemeNotFound => 404,
             Self::MethodNotAllowed => 405,
+            Self::ThemeExists | Self::ThemeReadOnly | Self::LibraryFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest => 422,
-            Self::FrameFailed | Self::TokenStoreFailed => 500,
+            Self::FrameFailed | Self::TokenStoreFailed | Self::ThemeStoreFailed => 500,
             Self::ShuttingDown => 503,
             Self::RendererTimeout => 504,
         }
@@ -67,6 +72,10 @@ impl ProblemCode {
             Self::FrameFailed => "The frame couldn't be captured",
             Self::TokenStoreFailed => "The token file couldn't be saved; nothing was changed",
             Self::ThemeNotFound => "No theme has that id",
+            Self::ThemeExists => "A theme already has that id; nothing was changed",
+            Self::ThemeReadOnly => "The starter themes can't be changed or deleted",
+            Self::LibraryFull => "The library holds as many themes as it can; delete one first",
+            Self::ThemeStoreFailed => "The theme file couldn't be saved; nothing was changed",
         }
     }
 }

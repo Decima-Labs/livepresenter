@@ -5,6 +5,7 @@ mod decklink;
 mod home;
 mod render;
 mod server;
+mod themes;
 mod tokens;
 
 use std::io::IsTerminal;
@@ -57,6 +58,7 @@ fn main() -> Result<()> {
                 home.dir().join(livepresenter_api::home::TOKENS_FILE),
                 home.token(),
             )?,
+            themes: themes::Themes::open(home.dir().join(livepresenter_api::home::THEMES_FILE))?,
             engine_file: home.engine_file(),
             decklink: decklink::DeckLink::start(),
         },
