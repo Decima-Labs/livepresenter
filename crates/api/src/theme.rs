@@ -23,7 +23,7 @@ pub struct Theme {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "TextStyleFields")]
 pub struct TextStyle {
     pub color: Rgb,
     pub font: FontFamily,
@@ -31,6 +31,43 @@ pub struct TextStyle {
     pub align: Align,
     pub position: Position,
     pub margin: Margin,
+}
+
+pub const CANVAS_WIDTH: u32 = 1920;
+pub const CANVAS_HEIGHT: u32 = 1080;
+pub const LINE_SPACING: f32 = 1.25;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "TextStyle")]
+struct TextStyleFields {
+    color: Rgb,
+    font: FontFamily,
+    size: FontSize,
+    align: Align,
+    position: Position,
+    margin: Margin,
+}
+
+impl TryFrom<TextStyleFields> for TextStyle {
+    type Error = ThemeError;
+
+    fn try_from(fields: TextStyleFields) -> Result<Self, ThemeError> {
+        let size = fields.size.get();
+        let margin = fields.margin.get();
+        let needed = 2.0 * f64::from(margin) + f64::from(size) * f64::from(LINE_SPACING);
+        if needed > f64::from(CANVAS_HEIGHT) {
+            return Err(ThemeError::NoRoom { size, margin });
+        }
+        Ok(Self {
+            color: fields.color,
+            font: fields.font,
+            size: fields.size,
+            align: fields.align,
+            position: fields.position,
+            margin: fields.margin,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -89,7 +126,9 @@ pub enum ThemeError {
         "a theme id is 1 to {THEME_ID_MAX_CHARS} lowercase letters, digits and dashes, starting with a letter or digit"
     )]
     Id,
-    #[error("a theme name is 1 to {THEME_NAME_MAX_CHARS} characters with no control characters")]
+    #[error(
+        "a theme name is 1 to {THEME_NAME_MAX_CHARS} letters, digits, spaces and punctuation, with no space at either end"
+    )]
     Name,
     #[error("a colour is written #rrggbb, such as #0b1d3a")]
     Color,
@@ -97,6 +136,25 @@ pub enum ThemeError {
     FontSize,
     #[error("a margin is 0 to {MARGIN_MAX} pixels")]
     Margin,
+    #[error(
+        "a margin of {margin} leaves no room for one line of size {size}: twice the margin plus {LINE_SPACING} times the size must fit in {CANVAS_HEIGHT} pixels"
+    )]
+    NoRoom { size: u16, margin: u16 },
+}
+
+impl ThemeError {
+    /// The fixed messages, which quote nothing from the input they refused.
+    pub fn rules() -> impl Iterator<Item = String> {
+        [
+            Self::Id,
+            Self::Name,
+            Self::Color,
+            Self::FontSize,
+            Self::Margin,
+        ]
+        .iter()
+        .map(ToString::to_string)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -157,6 +215,8 @@ impl JsonSchema for ThemeId {
 #[serde(try_from = "String", into = "String")]
 pub struct ThemeName(String);
 
+const NAME_PUNCTUATION: [char; 7] = ['‘', '’', '“', '”', '–', '—', '…'];
+
 impl ThemeName {
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -169,7 +229,13 @@ impl TryFrom<String> for ThemeName {
 
     fn try_from(name: String) -> Result<Self, Self::Error> {
         let count = name.chars().count();
-        if (1..=THEME_NAME_MAX_CHARS).contains(&count) && !name.chars().any(char::is_control) {
+        let readable = name.chars().all(|c| {
+            (c.is_alphanumeric() && !crate::auth::INVISIBLE_LETTERS.contains(&c))
+                || c == ' '
+                || c.is_ascii_punctuation()
+                || NAME_PUNCTUATION.contains(&c)
+        });
+        if (1..=THEME_NAME_MAX_CHARS).contains(&count) && readable && name.trim() == name {
             Ok(Self(name))
         } else {
             Err(ThemeError::Name)
@@ -193,7 +259,8 @@ impl JsonSchema for ThemeName {
             "type": "string",
             "minLength": 1,
             "maxLength": THEME_NAME_MAX_CHARS,
-            "description": "A theme's name as people see it; no control characters",
+            "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N} !-/:-@\\[-`{-~‘’“”–—…]+(?<! )$",
+            "description": "A theme's name as people see it: letters, digits, spaces and punctuation",
         })
     }
 }

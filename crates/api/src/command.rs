@@ -126,11 +126,13 @@ impl Kind {
         }
     }
 
-    pub fn parse(self, body: serde_json::Value) -> Result<Command, serde_json::Error> {
+    /// Parses a request body; from text, not a `serde_json::Value`, so a repeated key is refused
+    /// rather than the last one silently winning.
+    pub fn parse(self, body: &str) -> Result<Command, serde_json::Error> {
         Ok(match self {
             Self::Live(kind) => Command::Live(match kind {
-                LiveKind::ShowText => LiveCmd::ShowText(serde_json::from_value(body)?),
-                LiveKind::Clear => LiveCmd::Clear(serde_json::from_value(body)?),
+                LiveKind::ShowText => LiveCmd::ShowText(serde_json::from_str(body)?),
+                LiveKind::Clear => LiveCmd::Clear(serde_json::from_str(body)?),
             }),
         })
     }

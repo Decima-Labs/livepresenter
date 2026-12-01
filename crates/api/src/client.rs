@@ -185,7 +185,7 @@ impl Client {
         self.post_json(routes::THEMES, theme)
     }
 
-    pub fn theme_delete(&self, id: &crate::ThemeId) -> Result<crate::ThemeList, ClientError> {
+    pub fn theme_delete(&self, id: &crate::ThemeId) -> Result<crate::Theme, ClientError> {
         self.delete_json(&routes::THEME.replace("{id}", id.as_str()))
     }
 

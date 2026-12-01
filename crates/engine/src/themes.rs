@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail};
+use livepresenter_api::theme::ThemeName;
 use livepresenter_api::theme::{USER_THEMES_MAX, starter_pack};
 use livepresenter_api::{Theme, ThemeId, ThemeList};
 
@@ -29,6 +30,8 @@ pub enum ImportError {
     Starter(String),
     #[error("a theme called {0} is already in the library; delete it first to replace it")]
     Exists(String),
+    #[error("{0} is a starter theme's name; give yours another so the two can be told apart")]
+    StarterName(String),
     #[error("the library already holds {USER_THEMES_MAX} imported themes; delete one first")]
     Full,
     #[error(transparent)]
@@ -50,14 +53,15 @@ impl Themes {
     /// The themes file can't be read, or isn't one this engine wrote.
     pub fn open(path: PathBuf) -> Result<Self> {
         let starter = starter_pack();
-        let on_disk = read_if_present(&path)?;
+        let move_aside = || {
+            format!(
+                "{} isn't a valid themes file; move it aside to start with only the starter themes",
+                path.display()
+            )
+        };
+        let on_disk = read_if_present(&path).with_context(move_aside)?;
         let imported = match &on_disk {
-            Some(bytes) => load(bytes, &starter).with_context(|| {
-                format!(
-                    "{} isn't a valid themes file; move it aside to start with only the starter themes",
-                    path.display()
-                )
-            })?,
+            Some(bytes) => load(bytes, &starter).with_context(move_aside)?,
             None => BTreeMap::new(),
         };
         Ok(Self {
@@ -94,6 +98,9 @@ impl Themes {
         if self.is_starter(&theme.id) {
             return Err(ImportError::Starter(theme.id.into()));
         }
+        if let Some(starter) = self.starter_named(&theme.name) {
+            return Err(ImportError::StarterName(starter.name.as_str().to_owned()));
+        }
         let mut store = self.lock();
         if store.imported.contains_key(&theme.id) {
             return Err(ImportError::Exists(theme.id.into()));
@@ -108,20 +115,25 @@ impl Themes {
         Ok(theme)
     }
 
-    pub fn delete(&self, id: &ThemeId) -> Result<ThemeList, DeleteError> {
+    pub fn delete(&self, id: &ThemeId) -> Result<Theme, DeleteError> {
         if self.is_starter(id) {
             return Err(DeleteError::Starter(id.as_str().to_owned()));
         }
-        {
-            let mut store = self.lock();
-            let mut next = store.clone();
-            if next.imported.remove(id).is_none() {
-                return Err(DeleteError::Unknown(id.as_str().to_owned()));
-            }
-            self.save(&mut next).map_err(DeleteError::Save)?;
-            *store = next;
-        }
-        Ok(self.list())
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let Some(deleted) = next.imported.remove(id) else {
+            return Err(DeleteError::Unknown(id.as_str().to_owned()));
+        };
+        self.save(&mut next).map_err(DeleteError::Save)?;
+        *store = next;
+        Ok(deleted)
+    }
+
+    fn starter_named(&self, name: &ThemeName) -> Option<&Theme> {
+        let name = name.as_str().to_lowercase();
+        self.starter
+            .iter()
+            .find(|theme| theme.name.as_str().to_lowercase() == name)
     }
 
     fn is_starter(&self, id: &ThemeId) -> bool {
@@ -161,6 +173,12 @@ fn load(bytes: &[u8], starter: &[Theme]) -> Result<BTreeMap<ThemeId, Theme>> {
     for theme in file.themes {
         if starter.iter().any(|known| known.id == theme.id) {
             bail!("{} is a starter theme's id", theme.id.as_str());
+        }
+        if starter
+            .iter()
+            .any(|known| known.name.as_str().to_lowercase() == theme.name.as_str().to_lowercase())
+        {
+            bail!("{} is a starter theme's name", theme.name.as_str());
         }
         let id = theme.id.clone();
         if imported.insert(id.clone(), theme).is_some() {

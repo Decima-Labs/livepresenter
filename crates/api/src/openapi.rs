@@ -257,7 +257,7 @@ fn add_resources(
                 "x-scope": "library:write",
                 "x-cli": "theme delete",
                 "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-                "responses": ok("The themes left", generator.subschema_for::<ThemeList>().to_value()),
+                "responses": ok("The theme that was deleted", generator.subschema_for::<Theme>().to_value()),
             },
         }),
     );

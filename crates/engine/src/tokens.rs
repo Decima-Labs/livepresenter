@@ -220,12 +220,51 @@ fn load(bytes: &[u8]) -> Result<BTreeMap<String, TokenInfo>> {
     Ok(tokens)
 }
 
+const STORE_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Reads one of the engine's own files: never through a symlink, never a FIFO or device that
+/// could block the engine, and never more than it could have written.
 pub(crate) fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) => {
+            bail!(
+                "{} is a symlink; the engine only reads files it wrote",
+                path.display()
+            )
+        }
+        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    let metadata = file
+        .metadata()
+        .with_context(|| format!("reading {}", path.display()))?;
+    if !metadata.is_file() {
+        bail!(
+            "{} isn't a plain file; the engine only reads files it wrote",
+            path.display()
+        );
     }
+    let mut bytes = Vec::new();
+    file.take(STORE_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", path.display()))?;
+    if bytes.len() as u64 > STORE_MAX_BYTES {
+        bail!(
+            "{} is over {} MiB, far more than the engine writes",
+            path.display(),
+            STORE_MAX_BYTES / 1024 / 1024
+        );
+    }
+    Ok(Some(bytes))
 }
 
 fn make_private(path: &Path) -> Result<()> {

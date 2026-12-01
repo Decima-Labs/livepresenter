@@ -307,7 +307,7 @@ fn call(
                 },
             }
         }
-        Tool::Command(kind) => match kind.parse(arguments) {
+        Tool::Command(kind) => match kind.parse(&arguments.to_string()) {
             Ok(command) => as_text(client.send(&command)),
             Err(failure) => refused(&format!("those aren't {name}'s arguments: {failure}")),
         },
