@@ -45,15 +45,28 @@ impl<'a> Reader<'a> {
         self.take(end)
     }
 
-    /// Skips a heading's line, stopping early where a chapter or verse starts on it.
+    /// Skips a heading's line, stopping early where a chapter or verse starts on it. It reads
+    /// only what it skips, so a line of a thousand headings costs no more than one.
     fn skip_heading(&mut self) {
-        let line = self.rest.find('\n').unwrap_or(self.rest.len());
-        let on_line = self.rest.get(..line).unwrap_or_default();
-        let end = [on_line.find("\\c "), on_line.find("\\v ")]
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap_or(line);
+        let mut end = 0;
+        while let Some(at) = self.rest.get(end..).and_then(|r| r.find(['\n', '\\'])) {
+            end += at;
+            if self
+                .rest
+                .get(end..)
+                .is_some_and(|r| r.starts_with('\n') || starts_verse(r))
+            {
+                break;
+            }
+            end += 1;
+        }
+        if !self
+            .rest
+            .get(end..)
+            .is_some_and(|r| r.starts_with(['\n', '\\']))
+        {
+            end = self.rest.len();
+        }
         self.take(end);
     }
 
@@ -78,39 +91,62 @@ impl<'a> Reader<'a> {
         Ok((name, false))
     }
 
-    /// The number after `\c` or `\v`; a range such as `1-2` or a part such as `3a` counts as its
-    /// first verse.
-    fn number(&mut self) -> Result<u16, ImportError> {
+    /// The number after `\c` or `\v`, and whether it is a later part of a verse such as `3b`. A
+    /// range such as `1-2` counts as its first verse; anything else glued to the number is refused
+    /// rather than dropped.
+    fn number(&mut self) -> Result<(u16, bool), ImportError> {
         let word = self.rest.trim_start();
         self.take(self.rest.len() - word.len());
-        let length = word.find(char::is_whitespace).unwrap_or(word.len());
+        let length = word
+            .find(|c: char| c.is_whitespace() || c == '\\')
+            .unwrap_or(word.len());
         let word = self.take(length);
-        let digits = word
-            .find(|c: char| !c.is_ascii_digit())
-            .map_or(word, |end| word.get(..end).unwrap_or_default());
-        if digits.is_empty() {
-            return Err(self.fault(Fault::Number));
-        }
-        digits
+        let digits = word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (number, rest) = word.split_at(digits);
+        let part = rest.chars().next().filter(char::is_ascii_lowercase);
+        let range = if part.is_some() {
+            rest.get(1..).unwrap_or_default()
+        } else {
+            rest
+        };
+        let suffix_ok = range.is_empty()
+            || range.strip_prefix('-').is_some_and(|end| {
+                end.trim_end_matches(|c: char| c.is_ascii_lowercase())
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+            });
+        number
             .parse::<u16>()
             .ok()
-            .filter(|n| (1..=VERSE_NUMBER_MAX).contains(n))
+            .filter(|n| (1..=VERSE_NUMBER_MAX).contains(n) && suffix_ok)
+            .map(|n| (n, part.is_some_and(|p| p != 'a')))
             .ok_or_else(|| self.fault(Fault::Number))
     }
 
-    fn skip_span(&mut self, name: &str) -> Result<(), ImportError> {
-        let close = format!("\\{name}*");
-        let plus = format!("\\+{name}*");
-        let closed = self.rest.find(&close).map(|at| at + close.len());
-        let searched = self
-            .rest
-            .get(..closed.unwrap_or(self.rest.len()))
-            .unwrap_or_default();
-        let end = searched
-            .find(&plus)
-            .map(|at| at + plus.len())
-            .or(closed)
-            .ok_or_else(|| self.fault(Fault::Unclosed))?;
+    /// Skips a note up to its closer, which must come before the next chapter or verse. It reads
+    /// only what it skips.
+    fn skip_span(&mut self, close: &str) -> Result<(), ImportError> {
+        let mut end = 0;
+        loop {
+            let at = self
+                .rest
+                .get(end..)
+                .and_then(|r| r.find('\\'))
+                .ok_or_else(|| self.fault(Fault::Unclosed))?;
+            end += at;
+            let marker = self.rest.get(end + 1..).unwrap_or_default();
+            let marker = marker.strip_prefix('+').unwrap_or(marker);
+            if let Some(after) = marker.strip_prefix(close)
+                && (close.ends_with('*') || !after.starts_with(|c: char| c.is_ascii_alphanumeric()))
+            {
+                end = self.rest.len() - after.len();
+                break;
+            }
+            if starts_verse(self.rest.get(end..).unwrap_or_default()) {
+                return Err(self.fault(Fault::Unclosed));
+            }
+            end += 1;
+        }
         self.take(end);
         Ok(())
     }
@@ -123,11 +159,19 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Whether a chapter, verse or book starts here.
+fn starts_verse(rest: &str) -> bool {
+    ["\\c", "\\v", "\\id"].iter().any(|marker| {
+        rest.strip_prefix(marker)
+            .is_some_and(|after| after.starts_with(char::is_whitespace))
+    })
+}
+
 #[derive(Default)]
 struct Verse {
     book: Option<Book>,
     chapter: u16,
-    number: Option<(u16, usize)>,
+    number: Option<(u16, bool, usize)>,
     words: String,
 }
 
@@ -144,7 +188,16 @@ pub fn parse(source: &str) -> Result<Parsed, ImportError> {
             let end = reader.rest.find('\\').unwrap_or(reader.rest.len());
             let text = reader.take(end);
             if verse.number.is_some() {
-                let words = text.split_once('|').map_or(text, |(words, _)| words);
+                let closes = reader.rest.strip_prefix('\\').is_some_and(|marker| {
+                    marker
+                        .trim_start_matches('+')
+                        .trim_start_matches(|c: char| c.is_ascii_alphanumeric())
+                        .starts_with('*')
+                });
+                let words = match text.rsplit_once('|') {
+                    Some((words, _)) if closes => words,
+                    _ => text,
+                };
                 clean_into(&mut verse.words, words);
             }
             continue;
@@ -174,16 +227,18 @@ pub fn parse(source: &str) -> Result<Parsed, ImportError> {
                 if !in_book {
                     return Err(reader.fault(Fault::NoBook));
                 }
-                verse.chapter = reader.number()?;
+                verse.chapter = reader.number()?.0;
             }
             "v" => {
                 flush(&mut parsed, &mut verse)?;
                 if verse.chapter == 0 {
                     return Err(reader.fault(Fault::NoChapter));
                 }
-                verse.number = Some((reader.number()?, reader.line + 1));
+                let (number, part) = reader.number()?;
+                verse.number = Some((number, part, reader.line + 1));
             }
-            _ if SPAN_MARKERS.contains(&name) => reader.skip_span(name)?,
+            "esb" => reader.skip_span("esbe")?,
+            _ if SPAN_MARKERS.contains(&name) => reader.skip_span(&format!("{name}*"))?,
             _ if LINE_MARKERS.contains(&stem) || (name.starts_with('i') && name != "it") => {
                 reader.skip_heading();
             }
@@ -197,12 +252,12 @@ pub fn parse(source: &str) -> Result<Parsed, ImportError> {
 
 fn flush(parsed: &mut Parsed, verse: &mut Verse) -> Result<(), ImportError> {
     let words = std::mem::take(&mut verse.words);
-    let (Some(book), Some((number, line))) = (verse.book, verse.number.take()) else {
+    let (Some(book), Some((number, part, line))) = (verse.book, verse.number.take()) else {
         return Ok(());
     };
     parsed
         .text
-        .insert(book, verse.chapter, number, &words)
+        .insert(book, verse.chapter, number, &words, part)
         .map_err(|error| ImportError::At {
             line,
             fault: Fault::Verse(error),
