@@ -79,3 +79,6 @@
 ^crates/(engine|api|cli|mcp)/	stage.sh
 ^Cargo\.(toml|lock)$	stage.sh
 ^scripts/verify/stage\.sh$	stage.sh
+^crates/(engine|api|cli|mcp)/	macros.sh
+^Cargo\.(toml|lock)$	macros.sh
+^scripts/verify/macros\.sh$	macros.sh

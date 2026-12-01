@@ -12,7 +12,8 @@ use crate::library::{
     BibleId, BibleList, BibleSummary, Cue, Label, MediaId, MediaList, MediaSummary, Playlist,
     PlaylistId, PlaylistList, SlideList, SongId, SongList,
 };
-use crate::library::{MessageId, TimerId};
+use crate::library::{MacroId, MessageId, TimerId};
+use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistMove};
 use crate::propresenter::ProImport;
@@ -319,6 +320,28 @@ impl Client {
 
     pub fn timer_delete(&self, id: &TimerId) -> Result<Timer, ClientError> {
         self.delete_json(&routes::TIMER.replace("{id}", &id.to_string()))
+    }
+
+    pub fn macros(&self) -> Result<MacroList, ClientError> {
+        self.get_json(routes::MACROS)
+    }
+
+    pub fn macro_add(&self, stored: &Macro) -> Result<Macro, ClientError> {
+        self.post_json(routes::MACROS, stored)
+    }
+
+    pub fn macro_update(&self, stored: &Macro) -> Result<Macro, ClientError> {
+        let path = routes::MACRO.replace("{id}", &stored.id.to_string());
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{path}", self.base)))
+                .send_json(stored)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn macro_delete(&self, id: &MacroId) -> Result<Macro, ClientError> {
+        self.delete_json(&routes::MACRO.replace("{id}", &id.to_string()))
     }
 
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {

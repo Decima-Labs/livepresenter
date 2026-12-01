@@ -276,6 +276,7 @@ fn add_resources(
     crate::usage::add_paths(paths, generator, problems);
     crate::messages::add_paths(paths, generator, problems);
     crate::timers::add_paths(paths, generator, problems);
+    crate::macros::add_paths(paths, generator, problems);
     crate::stage::add_paths(paths, generator, problems);
     paths.insert(
         routes::DECKLINK.into(),

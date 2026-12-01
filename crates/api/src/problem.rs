@@ -60,6 +60,11 @@ pub enum ProblemCode {
     TimerStoreFailed,
     TimerCantHold,
     BibleBusy,
+    MacroNotFound,
+    MacroExists,
+    MacroLibraryFull,
+    MacroStoreFailed,
+    MacroStopped,
 }
 
 impl ProblemCode {
@@ -81,7 +86,8 @@ impl ProblemCode {
             | Self::SlideNotFound
             | Self::PlaylistNotFound
             | Self::MessageNotFound
-            | Self::TimerNotFound => 404,
+            | Self::TimerNotFound
+            | Self::MacroNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -99,7 +105,9 @@ impl ProblemCode {
             | Self::MessageLibraryFull
             | Self::TimerExists
             | Self::TimerLibraryFull
-            | Self::TimerCantHold => 409,
+            | Self::TimerCantHold
+            | Self::MacroExists
+            | Self::MacroLibraryFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest | Self::MediaUnreadable | Self::BibleFileRejected => 422,
@@ -111,7 +119,9 @@ impl ProblemCode {
             | Self::MediaStoreFailed
             | Self::BibleStoreFailed
             | Self::MessageStoreFailed
-            | Self::TimerStoreFailed => 500,
+            | Self::TimerStoreFailed
+            | Self::MacroStoreFailed
+            | Self::MacroStopped => 500,
             Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy | Self::BibleBusy => 503,
             Self::RendererTimeout => 504,
         }
@@ -187,6 +197,11 @@ impl ProblemCode {
                 "A time-of-day timer counts to its time and can't be held; reset it to take it away"
             }
             Self::BibleBusy => "Another translation is being imported; try again once it finishes",
+            Self::MacroNotFound => "No macro has that id",
+            Self::MacroExists => "A macro already has that id; nothing was changed",
+            Self::MacroLibraryFull => "There are as many macros as there can be; delete one first",
+            Self::MacroStoreFailed => "The macros couldn't be saved; nothing was changed",
+            Self::MacroStopped => "The macro stopped part way; the commands before it stay done",
         }
     }
 }

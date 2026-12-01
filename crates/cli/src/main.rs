@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bibles;
+mod macros;
 mod messages;
 mod playlists;
 mod songs;
@@ -75,6 +76,9 @@ enum Action {
     /// The stage screen: the live words, the next slide's, a timer and the clock
     #[command(subcommand)]
     Stage(stage::StageAction),
+    /// Macros: one command that runs a stored list of commands in order
+    #[command(subcommand)]
+    Macro(macros::MacroAction),
     /// The CCLI usage log: each song shown live, once for each day it was shown
     #[command(subcommand)]
     Usage(usage::UsageAction),
@@ -484,6 +488,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,
         Action::Timer(action) => timers::run(action, client)?,
+        Action::Macro(action) => macros::run(action, client)?,
         Action::Stage(action) => stage::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,

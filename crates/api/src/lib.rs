@@ -9,6 +9,7 @@ pub mod client;
 pub mod command;
 pub mod devices;
 pub mod library;
+pub mod macros;
 pub mod messages;
 pub mod openapi;
 pub mod playlists;
@@ -78,6 +79,8 @@ pub mod routes {
     pub const MESSAGE: &str = "/v1/library/messages/{id}";
     pub const TIMERS: &str = "/v1/library/timers";
     pub const TIMER: &str = "/v1/library/timers/{id}";
+    pub const MACROS: &str = "/v1/library/macros";
+    pub const MACRO: &str = "/v1/library/macros/{id}";
 }
 
 pub mod home {
@@ -93,6 +96,7 @@ pub mod home {
     pub const MEDIA_FILE: &str = "media.json";
     pub const MESSAGES_FILE: &str = "messages.json";
     pub const TIMERS_FILE: &str = "timers.json";
+    pub const MACROS_FILE: &str = "macros.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 

@@ -39,6 +39,7 @@ enum Reading {
     Themes,
     Messages,
     Timers,
+    Macros,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +63,7 @@ impl Tool {
             Reading::Themes,
             Reading::Messages,
             Reading::Timers,
+            Reading::Macros,
         ]
         .into_iter()
         .map(Self::Read)
@@ -83,6 +85,7 @@ impl Tool {
             Self::Read(Reading::Themes) => "themes",
             Self::Read(Reading::Messages) => "messages",
             Self::Read(Reading::Timers) => "timers",
+            Self::Read(Reading::Macros) => "macros",
             Self::Command(kind) => kind.operation().id,
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
@@ -114,6 +117,9 @@ impl Tool {
             Self::Read(Reading::StageFrame) => read("See the stage screen as a PNG image"),
             Self::Read(Reading::DeckLinkDevices) => read(
                 "List the Blackmagic DeckLink cards and their outputs, or say why none can be used",
+            ),
+            Self::Read(Reading::Macros) => read(
+                "List the stored macros, each a list of commands that live_run_macro runs in order",
             ),
             Self::Read(Reading::Timers) => read(
                 "List the stored timers the stage can show: countdowns, count-ups and countdowns to a time of day, each started with live_start_timer",
@@ -341,6 +347,7 @@ fn call(
                 Reading::Themes => as_text(client.themes()),
                 Reading::Messages => as_text(client.messages()),
                 Reading::Timers => as_text(client.timers()),
+                Reading::Macros => as_text(client.macros()),
                 Reading::Stage => as_text(client.stage(None)),
                 Reading::AudienceFrame => as_image(client.audience_frame()),
                 Reading::StageFrame => as_image(client.stage_frame(None)),
