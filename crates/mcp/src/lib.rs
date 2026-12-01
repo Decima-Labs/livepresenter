@@ -32,6 +32,8 @@ enum Reading {
     LiveStatus,
     AiArmStatus,
     AudienceFrame,
+    Stage,
+    StageFrame,
     DeckLinkDevices,
     Themes,
     Messages,
@@ -52,6 +54,8 @@ impl Tool {
             Reading::LiveStatus,
             Reading::AiArmStatus,
             Reading::AudienceFrame,
+            Reading::Stage,
+            Reading::StageFrame,
             Reading::DeckLinkDevices,
             Reading::Themes,
             Reading::Messages,
@@ -70,6 +74,8 @@ impl Tool {
             Self::Read(Reading::LiveStatus) => "live_status",
             Self::Read(Reading::AiArmStatus) => "ai_arm_status",
             Self::Read(Reading::AudienceFrame) => "audience_frame",
+            Self::Read(Reading::Stage) => "stage",
+            Self::Read(Reading::StageFrame) => "stage_frame",
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
             Self::Read(Reading::Themes) => "themes",
             Self::Read(Reading::Messages) => "messages",
@@ -97,6 +103,10 @@ impl Tool {
                 "Say whether a person has let AI run the screens, and for how many more seconds",
             ),
             Self::Read(Reading::AudienceFrame) => read("See the audience screen as a PNG image"),
+            Self::Read(Reading::Stage) => read(
+                "Read what the stage screen shows: the live words, the next slide's, the first started timer and the clock",
+            ),
+            Self::Read(Reading::StageFrame) => read("See the stage screen as a PNG image"),
             Self::Read(Reading::DeckLinkDevices) => read(
                 "List the Blackmagic DeckLink cards and their outputs, or say why none can be used",
             ),
@@ -326,14 +336,9 @@ fn call(
                 Reading::Themes => as_text(client.themes()),
                 Reading::Messages => as_text(client.messages()),
                 Reading::Timers => as_text(client.timers()),
-                Reading::AudienceFrame => match client.audience_frame() {
-                    Ok(png) => json!({ "content": [{
-                        "type": "image",
-                        "mimeType": "image/png",
-                        "data": base64::engine::general_purpose::STANDARD.encode(png),
-                    }] }),
-                    Err(failure) => refused(&failure.to_string()),
-                },
+                Reading::Stage => as_text(client.stage(None)),
+                Reading::AudienceFrame => as_image(client.audience_frame()),
+                Reading::StageFrame => as_image(client.stage_frame(None)),
             }
         }
         Tool::Command(kind) => match kind.parse(&arguments.to_string()) {
@@ -354,6 +359,17 @@ fn as_text<T: serde::Serialize>(outcome: Result<T, ClientError>) -> Value {
             Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
             Err(failure) => refused(&failure.to_string()),
         },
+        Err(failure) => refused(&failure.to_string()),
+    }
+}
+
+fn as_image(outcome: Result<Vec<u8>, ClientError>) -> Value {
+    match outcome {
+        Ok(png) => json!({ "content": [{
+            "type": "image",
+            "mimeType": "image/png",
+            "data": base64::engine::general_purpose::STANDARD.encode(png),
+        }] }),
         Err(failure) => refused(&failure.to_string()),
     }
 }

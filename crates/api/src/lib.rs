@@ -16,6 +16,7 @@ pub mod problem;
 pub mod propresenter;
 pub mod songs;
 pub mod songselect;
+pub mod stage;
 pub mod theme;
 pub mod timers;
 pub mod usage;
@@ -43,6 +44,8 @@ pub mod routes {
     pub const LIVE: &str = "/v1/live";
     pub const COMMANDS: &str = "/v1/commands";
     pub const AUDIENCE_FRAME: &str = "/v1/screens/audience/frame.png";
+    pub const STAGE: &str = "/v1/screens/stage";
+    pub const STAGE_FRAME: &str = "/v1/screens/stage/frame.png";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";

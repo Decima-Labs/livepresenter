@@ -73,3 +73,6 @@
 ^crates/(engine|api|cli|mcp)/	timers.sh
 ^Cargo\.(toml|lock)$	timers.sh
 ^scripts/verify/timers\.sh$	timers.sh
+^crates/(engine|api|cli|mcp)/	stage.sh
+^Cargo\.(toml|lock)$	stage.sh
+^scripts/verify/stage\.sh$	stage.sh

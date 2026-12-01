@@ -18,6 +18,7 @@ use crate::playlists::{PlaylistAdd, PlaylistMove};
 use crate::propresenter::ProImport;
 use crate::songs::Song;
 use crate::songselect::SongImport;
+use crate::stage::StageView;
 use crate::timers::{Timer, TimerList};
 use crate::{
     AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
@@ -25,6 +26,14 @@ use crate::{
 };
 
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A timer id is only letters, digits and dashes, so it needs no escaping in a query.
+fn stage_path(route: &str, timer: Option<&TimerId>) -> String {
+    match timer {
+        Some(timer) => format!("{route}?timer={timer}"),
+        None => route.to_owned(),
+    }
+}
 /// Long enough to send a large file and for the engine to check and convert it.
 const IMPORT_WITHIN: Duration = Duration::from_secs(600);
 
@@ -158,12 +167,22 @@ impl Client {
     }
 
     pub fn audience_frame(&self) -> Result<Vec<u8>, ClientError> {
+        self.png(routes::AUDIENCE_FRAME)
+    }
+
+    /// What the stage screen shows, with `timer` on it rather than the first started one.
+    pub fn stage(&self, timer: Option<&TimerId>) -> Result<StageView, ClientError> {
+        self.get_json(&stage_path(routes::STAGE, timer))
+    }
+
+    pub fn stage_frame(&self, timer: Option<&TimerId>) -> Result<Vec<u8>, ClientError> {
+        self.png(&stage_path(routes::STAGE_FRAME, timer))
+    }
+
+    fn png(&self, path: &str) -> Result<Vec<u8>, ClientError> {
         Ok(accept(
-            self.authorized(
-                self.agent
-                    .get(format!("{}{}", self.base, routes::AUDIENCE_FRAME)),
-            )
-            .call()?,
+            self.authorized(self.agent.get(format!("{}{path}", self.base)))
+                .call()?,
         )?
         .body_mut()
         .with_config()
