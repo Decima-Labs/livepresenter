@@ -3,13 +3,16 @@
 
 mod books;
 mod format;
+mod import;
 mod slides;
+mod usfm;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail};
+use livepresenter_api::bible::{BibleImport, BibleImported};
 use livepresenter_api::library::{BibleId, BibleList, BibleSummary, Passage, Slide};
 
 use crate::tokens::read_if_present;
@@ -23,6 +26,7 @@ pub const IMPORTED_MAX: usize = 50;
 
 #[derive(Debug)]
 pub struct Bibles {
+    dir: PathBuf,
     store: Mutex<BTreeMap<BibleId, Entry>>,
 }
 
@@ -36,6 +40,20 @@ struct Entry {
 pub enum Missing {
     Bible,
     Passage,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("the file can't be imported: {0}")]
+    Rejected(String),
+    #[error("a translation called {0} is already in the library; delete it first")]
+    Exists(String),
+    #[error(
+        "the library holds {IMPORTED_MAX} translations, the most an engine keeps; delete one first"
+    )]
+    Full,
+    #[error(transparent)]
+    Save(anyhow::Error),
 }
 
 impl Bibles {
@@ -95,6 +113,7 @@ impl Bibles {
             );
         }
         Ok(Self {
+            dir: dir.to_owned(),
             store: Mutex::new(store),
         })
     }
@@ -118,7 +137,57 @@ impl Bibles {
         slides::slides(id, passage, verses).ok_or(Missing::Passage)
     }
 
+    /// Reads a translation from a file other Bible software writes, and keeps it.
+    ///
+    /// # Errors
+    /// The file isn't one it reads, the id is taken, the library is full, or the file can't be
+    /// saved.
+    pub fn import(&self, about: BibleImport, bytes: &[u8]) -> Result<BibleImported, StoreError> {
+        let parsed =
+            import::read(bytes).map_err(|error| StoreError::Rejected(error.to_string()))?;
+        let summary = BibleSummary::from(about);
+        let file = format::encode(&summary, &parsed.text)
+            .map_err(|error| StoreError::Rejected(error.to_string()))?;
+        let imported = BibleImported {
+            bible: summary.clone(),
+            books: count(parsed.text.book_count()),
+            verses: count(parsed.text.verse_count()),
+            skipped_books: parsed.skipped_books,
+        };
+        let mut store = self.lock();
+        if store.contains_key(&summary.id) {
+            return Err(StoreError::Exists(summary.id.to_string()));
+        }
+        if store.len() >= IMPORTED_MAX {
+            return Err(StoreError::Full);
+        }
+        let path = self.path(&summary.id);
+        crate::home::replace_own_file(&path, None, &file).map_err(|error| {
+            if path.exists() {
+                StoreError::Exists(summary.id.to_string())
+            } else {
+                StoreError::Save(error)
+            }
+        })?;
+        store.insert(
+            summary.id.clone(),
+            Entry {
+                summary,
+                text: Arc::new(parsed.text),
+            },
+        );
+        Ok(imported)
+    }
+
+    fn path(&self, id: &BibleId) -> PathBuf {
+        self.dir.join(format!("{id}.{FILE_EXTENSION}"))
+    }
+
     fn lock(&self) -> MutexGuard<'_, BTreeMap<BibleId, Entry>> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }

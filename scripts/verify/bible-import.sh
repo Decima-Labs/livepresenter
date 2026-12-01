@@ -1,0 +1,181 @@
+#!/bin/bash
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports a made-up USFM translation through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+bin="$(cd "$bin" && pwd)" || { echo "bible-import: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "bible-import: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/bible-import/$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$evidence"
+home="$(mktemp -d "${TMPDIR:-/tmp}/bible-import-home.XXXXXX")"
+files="$(mktemp -d "${TMPDIR:-/tmp}/bible-import-files.XXXXXX")"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+make="$root/scripts/verify/make_usfm.py"
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+stop_engine() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  engine_pid=""
+}
+cleanup() {
+  stop_engine
+  rm -rf "${home:?}" "${files:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+start_engine() {
+  rm -f "$home/engine.json"
+  "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  for i in $(seq 1 300); do
+    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
+    kill -0 "$engine_pid" 2>/dev/null || return 1
+    sleep 0.1
+  done
+  return 1
+}
+start_engine && ok "engine ready on an empty home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+
+expect() {
+  local n="$1" want_code="$2" want="$3" what="$4"
+  shift 4
+  "$cli" "$@" > "$evidence/$n.out" 2> "$evidence/$n.err"
+  local code=$?
+  if [ "$code" = "$want_code" ] && grep -qF -- "$want" "$evidence/$n.out" "$evidence/$n.err" && ! grep -qF QUOTEME "$evidence/$n.out" "$evidence/$n.err"; then
+    ok "$what"
+  else
+    fail "$what: exit $code $(head -c 300 "$evidence/$n.out") $(head -c 300 "$evidence/$n.err")"
+  fi
+}
+import() { "$cli" bible import --id "$1" --name "Loop $1" --license "Made up for this loop" "${@:2}"; }
+
+python3 -I "$make" "$files/good.usfm" good
+import made "$files/good.usfm" > "$evidence/import.json" 2> "$evidence/import.err"
+[ "$(cat "$evidence/import.json")" = '{"bible":{"id":"made","name":"Loop made","license":"Made up for this loop"},"books":1,"verses":6,"skipped_books":1}' ] \
+  && ok "bible import reads the made-up USFM: 1 book, 6 verses, the book outside the canon skipped and counted" \
+  || fail "import: $(head -c 300 "$evidence/import.json") $(head -c 300 "$evidence/import.err")"
+
+verses() {
+  python3 -I - "$cli" "$make" "$1" <<'PY'
+import json, runpy, subprocess, sys
+cli, make, out = sys.argv[1:]
+want = runpy.run_path(make, run_name="loop")["WANT"]
+problems = []
+for (chapter, verse), text in want.items():
+    cue = {"kind": "scripture", "bible": "made", "passage": {"book": "John", "chapter": chapter, "verses": {"first": verse, "last": verse}}}
+    run = subprocess.run([cli, "library", "slides", json.dumps(cue)], capture_output=True, text=True)
+    got = run.stdout and json.loads(run.stdout)["slides"]
+    if got != [{"kind": "text", "theme": "bible-verse", "text": f"{text}\n\nJohn {chapter}:{verse} MADE"}]:
+        problems.append(f"{chapter}:{verse} {got or run.stderr[:200]}")
+cue = {"kind": "scripture", "bible": "made", "passage": {"book": "John", "chapter": 1, "verses": {"first": 5, "last": 5}}}
+if subprocess.run([cli, "library", "slides", json.dumps(cue)], capture_output=True).returncode != 3:
+    problems.append("1:5, joined into 1:4, should be missing")
+open(out, "w").write(json.dumps(problems))
+print("same" if not problems else json.dumps(problems)[:600])
+PY
+}
+check="$(verses "$evidence/verses.json")"
+[ "$check" = same ] && ok "each verse opens as its words: markers' words kept, poetry lines joined, bidi, zero-width and control characters gone" || fail "verses: $check"
+
+expect again 4 "(bible_exists)" "importing the same id again exits 4, bible_exists" bible import --id made --name "Again" --license "x" "$files/good.usfm"
+
+refuse() {
+  local kind="$1" want="$2" what="$3"
+  python3 -I "$make" "$files/$kind.usfm" "$kind"
+  expect "refuse-$kind" 1 "$want" "$what is refused, quoting none of it" bible import --id "bad-$kind" --name "Bad" --license "x" "$files/$kind.usfm"
+  grep -qF "(bible_file_rejected)" "$evidence/refuse-$kind.err" || fail "$what: not bible_file_rejected: $(head -c 200 "$evidence/refuse-$kind.err")"
+}
+refuse latin1 "isn't UTF-8" "a file that isn't UTF-8"
+refuse words "isn't a USFM file" "a file with no USFM markers"
+refuse verse-201 "line 3: a chapter or verse number is missing or outside 1 to 200" "verse 201"
+refuse verse-huge "line 3: a chapter or verse number" "a verse number of 20 digits"
+refuse chapter-0 "line 2: a chapter or verse number" "chapter 0"
+refuse no-chapter "line 2: a verse starts before any" "a verse before any chapter"
+refuse no-book "line 1: a chapter starts before any" "a chapter before any book"
+refuse twice "line 4: a verse appears twice" "a verse given twice"
+refuse long-verse "line 3: a verse is over 1500 characters" "a verse over 1500 characters"
+refuse no-canon "no verses of the 66-book canon" "a file with no book of the canon"
+refuse bare-backslash "line 3: a backslash starts no marker" "a backslash starting no marker"
+refuse huge-book "a book is over 2097152 bytes of text" "a book of 2.4 MB of text"
+
+port="$(field "$home/engine.json" port)"
+token="$(cat "$home/api-token")"
+raw() {
+  local n="$1" query="$2" body="$3" type="${4:-application/octet-stream}"
+  curl -s -o "$evidence/raw-$n.json" -w '%{http_code}' --max-time 20 -X POST -H "Authorization: Bearer $token" -H "Content-Type: $type" --data-binary "@$body" "http://127.0.0.1:$port/v1/library/bibles?$query"
+}
+raw_refused() {
+  local n="$1" want_code="$2" want="$3" what="$4" query="$5" body="${6:-$files/good.usfm}"
+  local code
+  code="$(raw "$n" "$query" "$body")"
+  if [ "$code" = "$want_code" ] && grep -qF -- "$want" "$evidence/raw-$n.json" && grep -qF '"code":' "$evidence/raw-$n.json" && ! grep -qF QUOTEME "$evidence/raw-$n.json"; then ok "$what: $code"; else fail "$what: $code $(head -c 300 "$evidence/raw-$n.json")"; fi
+}
+raw_refused license 422 "license" "an import without a licence" "id=raw&name=Raw"
+raw_refused unknown 422 "unknown field" "an import with an unknown query field" "id=raw&name=Raw&license=x&evil=1"
+raw_refused upper 422 "lowercase" "an id with capitals" "id=RAW&name=Raw&license=x"
+raw_refused traversal 422 "lowercase" "an id that climbs out of the folder" "id=..%2Fescape&name=Raw&license=x"
+raw_refused bidi 422 "invisible" "a name with a bidi override" "id=raw&name=Evil%E2%80%AEQUOTEME&license=x"
+dd if=/dev/zero of="$files/big.usfm" bs=1048576 count=33 2> /dev/null
+raw_refused big 413 "33554432" "a body over 32 MiB" "id=raw&name=Raw&license=x" "$files/big.usfm"
+expect cli-big 1 "more than a Bible file can be" "the CLI refuses files over 32 MiB before sending them" bible import --id raw --name Raw --license x "$files/big.usfm"
+rm -f "${files:?}/big.usfm"
+
+"$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
+reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
+expect reader-import 5 "(scope_missing)" "a library:read token can't import a translation (exit 5)" --token "$reader" bible import --id raw --name Raw --license x "$files/good.usfm"
+
+[ "$(ls "$home/bibles")" = "made.lpb" ] && [ "$("$cli" bible list | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))')" = made ] \
+  && ok "no refused import left a file or a translation behind" || fail "the library changed after refusals: $(ls -a "$home/bibles")"
+
+python3 -I "$make" "$files/race.usfm" tiny-race
+import race "$files/race.usfm" > "$evidence/race-a.out" 2> "$evidence/race-a.err" & a=$!
+import race "$files/race.usfm" > "$evidence/race-b.out" 2> "$evidence/race-b.err" & b=$!
+wait "$a"; code_a=$?
+wait "$b"; code_b=$?
+[ "$(printf '%s\n' "$code_a" "$code_b" | sort | tr '\n' ' ')" = "0 4 " ] && [ "$(ls "$home/bibles" | tr '\n' ' ')" = "made.lpb race.lpb " ] \
+  && ok "two imports of one id at once: one lands, the other exits 4, one file" || fail "race: exits $code_a $code_b, files $(ls -a "$home/bibles" | tr '\n' ' ')"
+
+stop_engine
+start_engine && ok "the engine restarts with the imported translations" || fail "restart: $(tail -c 300 "$evidence/engine.log")"
+check="$(verses "$evidence/verses-restart.json")"
+[ "$check" = same ] && ok "after a restart each verse still opens the same" || fail "after restart: $check"
+
+for n in $(seq 3 50); do
+  python3 -I "$make" "$files/tiny.usfm" "tiny-$n"
+  import "fill-$n" "$files/tiny.usfm" > /dev/null 2>> "$evidence/fill.err" || fail "filling the library: translation $n was refused"
+done
+expect full 4 "(bible_library_full)" "the 51st translation exits 4, bible_library_full" bible import --id one-more --name "One more" --license x "$files/tiny.usfm"
+[ "$(ls "$home/bibles" | wc -l | tr -d ' ')" = 50 ] && ok "the library keeps 50 translations" || fail "files: $(ls "$home/bibles" | wc -l)"
+
+if [ "$failures" -eq 0 ]; then
+  note "bible-import: passed; evidence in ${evidence#"$root"/}"
+else
+  note "bible-import: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi

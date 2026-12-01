@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod bibles;
 mod playlists;
 mod songs;
 
@@ -63,7 +64,7 @@ enum Action {
     Playlist(playlists::PlaylistAction),
     /// The Bible translations
     #[command(subcommand)]
-    Bible(ListAction),
+    Bible(bibles::BibleAction),
     /// Videos, images and presentations
     #[command(subcommand)]
     Media(MediaAction),
@@ -81,12 +82,6 @@ enum Action {
     },
     /// Print the `OpenAPI` 3.1 document for the engine's API
     Openapi,
-}
-
-#[derive(Debug, Subcommand)]
-enum ListAction {
-    /// List them as JSON
-    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -458,7 +453,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
-        Action::Bible(ListAction::List) => serde_json::to_string(&client.bibles()?)?,
+        Action::Bible(action) => bibles::run(action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?

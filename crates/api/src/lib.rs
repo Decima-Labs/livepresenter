@@ -3,6 +3,7 @@
 //! truth; `schema/openapi.json` is generated from them and checked for drift.
 
 pub mod auth;
+pub mod bible;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod command;

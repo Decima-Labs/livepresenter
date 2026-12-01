@@ -33,6 +33,7 @@ use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 
+mod bible_routes;
 mod playlist_routes;
 mod song_routes;
 
@@ -240,6 +241,7 @@ fn router(shared: Shared) -> Router {
             ),
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
+    router = bible_routes::routes(router);
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,

@@ -63,6 +63,37 @@
         "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
         "type": "string"
       },
+      "BibleImported": {
+        "additionalProperties": false,
+        "properties": {
+          "bible": {
+            "$ref": "#/components/schemas/BibleSummary"
+          },
+          "books": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_books": {
+            "description": "Books in the file outside the 66-book canon, such as the Apocrypha, which were left out.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verses": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bible",
+          "books",
+          "verses",
+          "skipped_books"
+        ],
+        "type": "object"
+      },
       "BibleList": {
         "additionalProperties": false,
         "properties": {
@@ -888,7 +919,11 @@
           "media_full",
           "media_unreadable",
           "media_tools_missing",
-          "media_store_failed"
+          "media_store_failed",
+          "bible_file_rejected",
+          "bible_exists",
+          "bible_library_full",
+          "bible_store_failed"
         ],
         "type": "string"
       },
@@ -1631,6 +1666,75 @@
         "summary": "List the Bible translations",
         "x-cli": "bible list",
         "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "bible_import",
+        "parameters": [
+          {
+            "description": "The id it is cued by, such as kjv",
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its full name, such as King James Version",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Who may copy it, such as Public domain",
+            "in": "query",
+            "name": "license",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "maxLength": 33554432,
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BibleImported"
+                }
+              }
+            },
+            "description": "What was imported"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Import a translation from a USFM file; one with the id of a translation already there is refused",
+        "x-cli": "bible import",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/media": {
