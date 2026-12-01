@@ -216,7 +216,7 @@ fn load(bytes: &[u8]) -> Result<BTreeMap<String, TokenInfo>> {
     Ok(tokens)
 }
 
-const STORE_MAX_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const STORE_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Reads one of the engine's own files: never through a symlink, never a FIFO or device that
 /// could block the engine, and never more than it could have written.

@@ -833,7 +833,10 @@
           "bible_not_found",
           "passage_not_found",
           "media_not_found",
-          "slide_not_found"
+          "slide_not_found",
+          "song_exists",
+          "song_library_full",
+          "song_store_failed"
         ],
         "type": "string"
       },
@@ -852,6 +855,28 @@
           "outputs:admin",
           "admin"
         ],
+        "type": "string"
+      },
+      "Section": {
+        "additionalProperties": false,
+        "description": "One part of a song. A blank line in its words starts a new slide.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/SectionId"
+          },
+          "text": {
+            "$ref": "#/components/schemas/SlideText"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "SectionId": {
+        "description": "A part of a song, such as verse-1, chorus or bridge",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,23}$",
         "type": "string"
       },
       "ShowCue": {
@@ -983,6 +1008,78 @@
         "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates, line separators and zero-width spaces are refused.",
         "maxLength": 2000,
         "type": "string"
+      },
+      "Song": {
+        "additionalProperties": false,
+        "properties": {
+          "arrangement": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SectionId"
+            },
+            "type": "array"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "ccli": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "copyright": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "id": {
+            "$ref": "#/components/schemas/SongId"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/Section"
+            },
+            "type": "array"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "sections"
+        ],
+        "type": "object"
       },
       "SongId": {
         "description": "The id of a song in the library, such as amazing-grace",
@@ -1612,6 +1709,170 @@
         "summary": "List the songs in the library",
         "x-cli": "song list",
         "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "song_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Song"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            },
+            "description": "The song as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a song to the library; one with the id of a song already there is refused",
+        "x-cli": "song add",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/songs/{id}": {
+      "delete": {
+        "operationId": "song_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SongId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            },
+            "description": "The song that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a song",
+        "x-cli": "song delete",
+        "x-scope": "library:write"
+      },
+      "get": {
+        "operationId": "song",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SongId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            },
+            "description": "The song"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read one song: its details, sections and arrangement",
+        "x-cli": "song show",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "song_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SongId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Song"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            },
+            "description": "The song as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace a song; the id in the body must be the one in the path",
+        "x-cli": "song update",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/themes": {

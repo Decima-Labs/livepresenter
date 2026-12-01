@@ -314,6 +314,13 @@ impl TryFrom<String> for Label {
     }
 }
 
+impl Label {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl From<Label> for String {
     fn from(label: Label) -> Self {
         label.0

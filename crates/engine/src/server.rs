@@ -30,6 +30,8 @@ use crate::songs::Songs;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 
+mod song_routes;
+
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -38,6 +40,7 @@ pub struct Config {
     pub port: u16,
     pub tokens: Tokens,
     pub themes: Themes,
+    pub songs: Songs,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
 }
@@ -103,7 +106,7 @@ pub fn spawn(
         openapi: livepresenter_api::openapi::document().to_string().into(),
         decklink: Arc::new(config.decklink),
         themes: Arc::new(config.themes),
-        songs: Arc::default(),
+        songs: Arc::new(config.songs),
         bibles: Arc::default(),
         media: Arc::default(),
     };
@@ -226,7 +229,7 @@ fn router(shared: Shared) -> Router {
                 axum::routing::delete(token_revoke),
             ),
         );
-    router = library_routes(router);
+    router = song_routes::routes(library_routes(router));
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,

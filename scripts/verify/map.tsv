@@ -28,3 +28,6 @@
 ^crates/(engine|api|cli|mcp)/	library.sh
 ^Cargo\.(toml|lock)$	library.sh
 ^scripts/verify/library\.sh$	library.sh
+^crates/(engine|api|cli|mcp)/	songs.sh
+^Cargo\.(toml|lock)$	songs.sh
+^scripts/verify/(songs\.sh|png_stats\.py)$	songs.sh

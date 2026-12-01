@@ -10,6 +10,7 @@ pub mod devices;
 pub mod library;
 pub mod openapi;
 pub mod problem;
+pub mod songs;
 pub mod theme;
 
 use std::borrow::Cow;
@@ -44,6 +45,7 @@ pub mod routes {
     pub const THEMES: &str = "/v1/library/themes";
     pub const THEME: &str = "/v1/library/themes/{id}";
     pub const SONGS: &str = "/v1/library/songs";
+    pub const SONG: &str = "/v1/library/songs/{id}";
     pub const PLAYLISTS: &str = "/v1/library/playlists";
     pub const BIBLES: &str = "/v1/library/bibles";
     pub const MEDIA: &str = "/v1/library/media";
@@ -57,6 +59,7 @@ pub mod home {
     pub const TOKEN_FILE: &str = "api-token";
     pub const TOKENS_FILE: &str = "tokens.json";
     pub const THEMES_FILE: &str = "themes.json";
+    pub const SONGS_FILE: &str = "songs.json";
     pub const LOCK_FILE: &str = "engine.lock";
 
     #[must_use]

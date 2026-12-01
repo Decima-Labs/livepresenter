@@ -32,6 +32,9 @@ pub enum ProblemCode {
     PassageNotFound,
     MediaNotFound,
     SlideNotFound,
+    SongExists,
+    SongLibraryFull,
+    SongStoreFailed,
 }
 
 impl ProblemCode {
@@ -52,11 +55,18 @@ impl ProblemCode {
             | Self::MediaNotFound
             | Self::SlideNotFound => 404,
             Self::MethodNotAllowed => 405,
-            Self::ThemeExists | Self::ThemeReadOnly | Self::LibraryFull => 409,
+            Self::ThemeExists
+            | Self::ThemeReadOnly
+            | Self::LibraryFull
+            | Self::SongExists
+            | Self::SongLibraryFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest => 422,
-            Self::FrameFailed | Self::TokenStoreFailed | Self::ThemeStoreFailed => 500,
+            Self::FrameFailed
+            | Self::TokenStoreFailed
+            | Self::ThemeStoreFailed
+            | Self::SongStoreFailed => 500,
             Self::ShuttingDown => 503,
             Self::RendererTimeout => 504,
         }
@@ -92,6 +102,11 @@ impl ProblemCode {
             Self::PassageNotFound => "That translation has no such passage",
             Self::MediaNotFound => "No video, image or presentation has that id",
             Self::SlideNotFound => "The cue has no slide with that number",
+            Self::SongExists => "A song already has that id; nothing was changed",
+            Self::SongLibraryFull => {
+                "The song library is as large as it can be; delete a song first"
+            }
+            Self::SongStoreFailed => "The song library couldn't be saved; nothing was changed",
         }
     }
 }
