@@ -1548,7 +1548,8 @@
           "macro_stopped",
           "decklink_choice_refused",
           "decklink_failed",
-          "decklink_store_failed"
+          "decklink_store_failed",
+          "decklink_unfinished"
         ],
         "type": "string"
       },

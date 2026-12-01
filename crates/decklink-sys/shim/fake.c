@@ -26,7 +26,9 @@
  * model naming YUV outputs only YUV. Output started on an endpoint is written, frame by frame, to
  * LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<persistent id in hex>.frame: one line of "width height mode
  * connection format frames", then the BGRA rows. Starting writes the line alone; stopping removes
- * the file.
+ * the file. To stand in for a card misbehaving, LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS makes each
+ * start take that long, LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR makes every frame after an output's
+ * second return that error code, and LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS makes stop fail.
  *
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
  * Add -DLP_FAKE_ABI=N to build one that claims another ABI version.
@@ -258,6 +260,8 @@ int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t
     if (i < 0) return LP_DL_ERR_OUT_OF_RANGE;
     if (connection == 0 || (connection & (connection - 1)) != 0) return LP_DL_ERR_UNSUPPORTED;
     if (pixel_format == 0 || (pixel_format & (pixel_format - 1)) != 0) return LP_DL_ERR_UNSUPPORTED;
+    const char *delay = getenv("LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS");
+    if (delay != NULL) sleep((unsigned)atoi(delay));
     list_modes(&endpoints[i]);
     for (int m = 0; m < mode_total; m++) {
         if (modes[m].display_mode != display_mode) continue;
@@ -300,6 +304,8 @@ int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t
     if (width != outputs[i].width || height != outputs[i].height || row_bytes < width * 4) {
         return LP_DL_ERR_UNSUPPORTED;
     }
+    const char *error = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR");
+    if (error != NULL && outputs[i].frames >= 2) return (int32_t)atoi(error);
     outputs[i].frames++;
     return write_frame(i, persistent_id, bgra, row_bytes);
 }
@@ -307,6 +313,7 @@ int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t
 int32_t lp_dl_output_stop(uint64_t persistent_id) {
     int i = find(persistent_id);
     if (i < 0) return LP_DL_ERR_OUT_OF_RANGE;
+    if (getenv("LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS") != NULL) return LP_DL_ERR_FAILED;
     outputs[i].running = 0;
     char path[1024];
     if (frame_path(path, sizeof path, persistent_id, "")) unlink(path);
