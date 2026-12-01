@@ -4,18 +4,21 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{ErrorKind, Write as _};
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
 use livepresenter_api::sync::{LIBRARY_FOLDER, SyncCreated, SyncStatus};
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use crate::home::{parse_own_file, replace_own_file};
-use crate::tokens::{digest_bytes, read_if_present, read_own_file};
+use crate::tokens::{digest_bytes, read_if_present};
 
 const HEADER_FILE: &str = "library.json";
 const HEADER_MAX_BYTES: u64 = 4096;
@@ -120,10 +123,10 @@ impl Sharing {
             return Err(Refusal::On(joined.library.clone()));
         }
         let folder = existing_folder(folder)?;
-        let library_dir = folder.join(LIBRARY_FOLDER);
-        match fs::create_dir(&library_dir) {
+        let parent = open_folder(&folder)?;
+        match rustix::fs::mkdirat(&parent, LIBRARY_FOLDER, Mode::from_raw_mode(0o755)) {
             Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            Err(Errno::EXIST) => {
                 return Err(Refusal::Folder(format!(
                     "{} already holds a {LIBRARY_FOLDER} folder; join it with its code, or pick another folder",
                     folder.display()
@@ -131,9 +134,8 @@ impl Sharing {
             }
             Err(error) => {
                 return Err(Refusal::Folder(format!(
-                    "couldn't make the library's folder in {}: {}",
-                    folder.display(),
-                    error.kind()
+                    "couldn't make the library's folder in {}: {error}",
+                    folder.display()
                 )));
             }
         }
@@ -149,12 +151,19 @@ impl Sharing {
             library: joined.library.clone(),
             check: hex(&check(&key, &joined.library)),
         };
-        if let Err(error) = write_header(&library_dir, &header) {
-            let _ = fs::remove_dir_all(&library_dir);
+        let library = match open_library(&parent) {
+            Ok(library) => library,
+            Err(refusal) => {
+                undo_create(&parent, None);
+                return Err(refusal);
+            }
+        };
+        if let Err(error) = write_header(&library, &header) {
+            undo_create(&parent, None);
             return Err(Refusal::Folder(format!("{error:#}")));
         }
         if let Err(refusal) = self.save(&mut state, Some(joined.clone())) {
-            let _ = fs::remove_dir_all(&library_dir);
+            undo_create(&parent, Some(&library));
             return Err(refusal);
         }
         Ok(SyncCreated {
@@ -171,7 +180,7 @@ impl Sharing {
         }
         let key = key_from_code(typed)?;
         let folder = existing_folder(folder)?;
-        let header = read_header(&folder.join(LIBRARY_FOLDER))?;
+        let header = read_header(&open_library(&open_folder(&folder)?)?)?;
         let mut mac = keyed(&key);
         mac.update(CHECK_LABEL);
         mac.update(header.library.as_bytes());
@@ -278,53 +287,121 @@ fn existing_folder(folder: &str) -> Result<PathBuf, Refusal> {
     Ok(resolved)
 }
 
+fn open_folder(folder: &Path) -> Result<OwnedFd, Refusal> {
+    rustix::fs::open(
+        folder,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| Refusal::Folder(format!("couldn't open {}: {error}", folder.display())))
+}
+
+/// Everything in the library's folder is reached through this handle, never by path, so a link or
+/// another folder swapped in for it after the check is never followed.
+fn open_library(parent: &OwnedFd) -> Result<OwnedFd, Refusal> {
+    rustix::fs::openat(
+        parent,
+        LIBRARY_FOLDER,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| match error {
+        Errno::NOENT => Refusal::Folder(format!(
+            "there's no {LIBRARY_FOLDER} folder in that folder; give the folder create was given, as this Mac sees it"
+        )),
+        Errno::LOOP | Errno::NOTDIR => Refusal::Folder(format!(
+            "{LIBRARY_FOLDER} there is a link or a file, not the folder LivePresenter made"
+        )),
+        error => Refusal::Folder(format!("couldn't open {LIBRARY_FOLDER}: {error}")),
+    })
+}
+
+/// Takes back only what create wrote. The folder goes only if it is then empty, so a folder
+/// swapped in for it, or one a folder service filled meanwhile, is never deleted.
+fn undo_create(parent: &OwnedFd, library: Option<&OwnedFd>) {
+    if let Some(library) = library {
+        let _ = rustix::fs::unlinkat(library, HEADER_FILE, AtFlags::empty());
+    }
+    let _ = rustix::fs::unlinkat(parent, LIBRARY_FOLDER, AtFlags::REMOVEDIR);
+}
+
 /// Written whole to a hidden name and then renamed, so a folder service never uploads half of it;
 /// the dot keeps the services from syncing the unfinished file.
-fn write_header(library_dir: &Path, header: &Header) -> Result<()> {
-    let path = library_dir.join(HEADER_FILE);
-    let unfinished = library_dir.join(format!(".{HEADER_FILE}.{}.partial", hex(&random::<8>()?)));
+fn write_header(library: &OwnedFd, header: &Header) -> Result<()> {
+    let unfinished = format!(".{HEADER_FILE}.{}.partial", hex(&random::<8>()?));
     let bytes = serde_json::to_vec_pretty(header)?;
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&unfinished)
-        .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.sync_all()))
-        .and_then(|()| fs::rename(&unfinished, &path));
+    let written = rustix::fs::openat(
+        library,
+        unfinished.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o644),
+    )
+    .map_err(std::io::Error::from)
+    .and_then(|fd| {
+        let mut file = fs::File::from(fd);
+        file.write_all(&bytes).and_then(|()| file.sync_all())
+    })
+    .and_then(|()| {
+        match rustix::fs::renameat_with(
+            library,
+            unfinished.as_str(),
+            library,
+            HEADER_FILE,
+            RenameFlags::NOREPLACE,
+        ) {
+            Err(Errno::NOTSUP) => {
+                rustix::fs::renameat(library, unfinished.as_str(), library, HEADER_FILE)
+            }
+            other => other,
+        }
+        .map_err(std::io::Error::from)
+    });
     if let Err(error) = written {
-        let _ = fs::remove_file(&unfinished);
-        return Err(anyhow::Error::from(error).context(format!("writing {}", path.display())));
+        let _ = rustix::fs::unlinkat(library, unfinished.as_str(), AtFlags::empty());
+        return Err(anyhow::Error::from(error).context(format!("writing {HEADER_FILE}")));
     }
     Ok(())
 }
 
-fn read_header(library_dir: &Path) -> Result<Header, Refusal> {
-    let not_here = || {
-        Refusal::Folder(format!(
-            "there's no {LIBRARY_FOLDER} folder in that folder; give the folder create was given, as this Mac sees it"
-        ))
+fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
+    let foreign = || Refusal::Folder(format!("{HEADER_FILE} there isn't one LivePresenter wrote"));
+    let fd = match rustix::fs::openat(
+        library,
+        HEADER_FILE,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT) => {
+            let placeholder = format!(".{HEADER_FILE}.icloud");
+            return Err(
+                if rustix::fs::statat(library, placeholder.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+                    .is_ok()
+                {
+                    Refusal::Folder(format!(
+                        "iCloud Drive hasn't downloaded {HEADER_FILE} to this Mac yet; wait for it, then join again"
+                    ))
+                } else {
+                    Refusal::Folder(format!(
+                        "there's no {HEADER_FILE} in {LIBRARY_FOLDER}; it may not have synced to this Mac yet"
+                    ))
+                },
+            );
+        }
+        Err(_) => return Err(foreign()),
     };
-    let is_folder = fs::symlink_metadata(library_dir)
-        .map_err(|_| not_here())?
-        .file_type()
-        .is_dir();
-    if !is_folder {
-        return Err(Refusal::Folder(format!(
-            "{LIBRARY_FOLDER} there is a link or a file, not the folder LivePresenter made"
-        )));
+    let file = fs::File::from(fd);
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Err(foreign());
     }
-    let foreign = |_| Refusal::Folder(format!("{HEADER_FILE} there isn't one LivePresenter wrote"));
-    let bytes = read_own_file(&library_dir.join(HEADER_FILE), HEADER_MAX_BYTES)
-        .map_err(|error| foreign(error.to_string()))?
-        .ok_or_else(|| {
-            if library_dir.join(format!(".{HEADER_FILE}.icloud")).exists() {
-                Refusal::Folder(format!(
-                    "iCloud Drive hasn't downloaded {HEADER_FILE} to this Mac yet; wait for it, then join again"
-                ))
-            } else {
-                not_here()
-            }
-        })?;
-    let header: Header = parse_own_file(&bytes).map_err(|error| foreign(error.to_string()))?;
+    let mut bytes = Vec::new();
+    file.take(HEADER_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| foreign())?;
+    if bytes.len() as u64 > HEADER_MAX_BYTES {
+        return Err(foreign());
+    }
+    let header: Header = parse_own_file(&bytes).map_err(|_| foreign())?;
     if header.format != FORMAT {
         return Err(Refusal::Folder(format!(
             "that library was made by a newer LivePresenter (format {}); update this one first",
@@ -332,7 +409,7 @@ fn read_header(library_dir: &Path) -> Result<Header, Refusal> {
         )));
     }
     if unhex::<16>(&header.library).is_none() {
-        return Err(foreign(String::new()));
+        return Err(foreign());
     }
     Ok(header)
 }

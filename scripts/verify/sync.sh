@@ -124,6 +124,13 @@ stdin="$files/code-lower" expect "$home_b" join-placeholder 1 "hasn't downloaded
 ls -A "$shared/LivePresenter Library" > "$evidence/library-files.txt"
 [ "$(cat "$evidence/library-files.txt")" = library.json ] && ok "create left only library.json in the folder, no unfinished file" || fail "the library folder holds $(tr '\n' ' ' < "$evidence/library-files.txt")"
 printf 'not json' > "$shared/LivePresenter Library/library (Booth's conflicted copy).json"
+mkdir -p "$files/undo"
+printf 'kept' > "$files/elsewhere"
+ln -s "$files/elsewhere" "$home_b/sync.json"
+expect "$home_b" create-unsaved 1 "(sync_store_failed)" "a create whose key can't be saved is refused" sync create --folder "$files/undo"
+[ -z "$(ls -A "$files/undo")" ] && ok "the refused create took back the library folder it made" || fail "a refused create left $(ls -A "$files/undo")"
+[ "$(cat "$files/elsewhere")" = kept ] && ok "the refused create didn't write through a linked key file" || fail "the key file's link target changed"
+rm -f "${home_b:?}/sync.json"
 expect "$home_b" create-over 1 "(sync_folder_refused)" "starting a library over one already there is refused" sync create --folder "$shared"
 expect "$home_b" status-still-off 0 '{"state":"off"}' "after every refusal engine B still shares nothing" sync status
 
@@ -155,7 +162,7 @@ expect "$home_b" leave-twice 4 "(sync_off)" "leaving when not sharing says so (e
 
 stop "$pid_b"
 printf '{"library":"x"}' > "$home_b/sync.json"
-if pid_b="$(start_engine b-bad "$home_b")"; then fail "the engine started with a sync file it didn't write"; else grep -qF "move it aside" "$evidence/engine-b-bad.log" && ok "a hand-made sync file stops the engine, saying to move it aside" || fail "the engine stopped without saying why; $(tail -c 300 "$evidence/engine-b-bad.log")"; fi
+if pid_b="$(start_engine b-bad "$home_b")"; then fail "the engine started with a sync file it didn't write"; else grep -qF "move it aside" "$evidence/engine-b-bad.log" && ok "a sync file the engine can't read stops it, saying to move it aside" || fail "the engine stopped without saying why; $(tail -c 300 "$evidence/engine-b-bad.log")"; fi
 
 if grep -rqiF -e "$key" -e "$bare" -e "$code" "$evidence"; then fail "the key or the code reached the evidence or an engine log"; else ok "no log or evidence holds the key or the code"; fi
 
