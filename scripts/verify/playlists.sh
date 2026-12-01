@@ -165,6 +165,58 @@ expect reader-delete 5 "(scope_missing)" "a library:read token can't delete a pl
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 expect viewer-show 5 "(scope_missing)" "a token without library:read can't read a playlist (exit 5)" --token "$viewer" playlist show sunday-0900
 
+"$cli" tokens new "Assistant" --kind agent --scope library:read --scope library:write > "$evidence/mint-agent.out" 2>&1
+agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
+python3 -I - > "$evidence/mcp.in" <<'PY'
+import json
+song = {"kind": "song", "song": "harbour-lights"}
+media = {"kind": "media", "media": "welcome-loop"}
+call = lambda i, name, arguments: {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+for message in [
+    {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "loop", "version": "1"}}},
+    {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    call(2, "playlist_create", {"id": "evening", "name": "Evening"}),
+    call(3, "playlist_add", {"id": "evening", "cue": song}),
+    call(4, "playlist_add", {"id": "evening", "cue": media, "at": 0}),
+    call(5, "playlist_move", {"id": "evening", "from": 0, "to": 1}),
+    call(6, "playlist", {"id": "evening"}),
+    call(7, "playlist_remove", {"id": "evening", "at": 0}),
+    call(8, "playlists", {}),
+    call(9, "playlist_add", {"id": "evening", "cue": song, "at": 9}),
+    call(10, "playlist_add", {"id": "evening", "cue": song, "extra": 1}),
+    call(11, "playlist_delete", {"id": "evening"}),
+    call(12, "playlist", {"id": "evening"}),
+]:
+    print(json.dumps(message))
+PY
+"$cli" mcp serve --token "$agent" < "$evidence/mcp.in" > "$evidence/mcp.out" 2> "$evidence/mcp.err"
+mcp="$(python3 -I - "$evidence/mcp.out" <<'PY'
+import json, sys
+r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
+tools = {t["name"]: t for t in r[1]["result"]["tools"]}
+text = lambda i: r[i]["result"]["content"][0]["text"]
+kinds = lambda i: [item["kind"] for item in json.loads(text(i))["items"]]
+error = lambda i: r[i]["result"].get("isError") is True
+names = {"playlists", "playlist", "playlist_create", "playlist_add", "playlist_remove", "playlist_move", "playlist_delete"}
+checks = [
+    names <= set(tools),
+    "$ref" not in json.dumps([tools.get(n) for n in names]),
+    tools["playlist"]["annotations"]["readOnlyHint"] is True,
+    tools["playlist_delete"]["annotations"]["destructiveHint"] is True,
+    json.loads(text(2))["items"] == [],
+    kinds(4) == ["media", "song"],
+    kinds(6) == ["song", "media"],
+    kinds(7) == ["media"],
+    "evening" in [p["id"] for p in json.loads(text(8))["playlists"]],
+    error(9), error(10),
+    json.loads(text(11))["id"] == "evening",
+    error(12),
+]
+print("ok" if all(checks) else json.dumps(checks))
+PY
+)"
+[ "$mcp" = ok ] && ok "an assistant creates, fills, reorders, trims and deletes a playlist through MCP, and a bad place or key is an error" || fail "MCP playlists: $mcp $(head -c 300 "$evidence/mcp.err")"
+
 stop_engine
 start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }
 expect after-restart 0 "" "the playlist survives a restart" playlist show sunday-0900

@@ -34,6 +34,6 @@
 ^crates/(app|api|engine|cli)/	app-live.sh
 ^Cargo\.(toml|lock)$	app-live.sh
 ^scripts/verify/(app-live\.sh|windows\.swift)$	app-live.sh
-^crates/(engine|api|cli)/	playlists.sh
+^crates/(engine|api|cli|mcp)/	playlists.sh
 ^Cargo\.(toml|lock)$	playlists.sh
 ^scripts/verify/playlists\.sh$	playlists.sh

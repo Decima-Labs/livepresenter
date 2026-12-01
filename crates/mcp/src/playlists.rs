@@ -1,0 +1,176 @@
+//! The playlists' tools: projections of the playlist routes.
+
+use livepresenter_api::client::Client;
+use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
+use schemars::JsonSchema;
+use schemars::generate::SchemaSettings;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::{as_text, refused};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlaylistTool {
+    List,
+    Show,
+    Create,
+    Add,
+    Remove,
+    Move,
+    Delete,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ById {
+    id: PlaylistId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    id: PlaylistId,
+    name: Label,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Add {
+    id: PlaylistId,
+    cue: Cue,
+    /// Where it goes, counting from 0; the end when left out
+    at: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Remove {
+    id: PlaylistId,
+    /// The place of the cue to take out, counting from 0
+    at: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Move {
+    id: PlaylistId,
+    from: u32,
+    to: u32,
+}
+
+impl PlaylistTool {
+    pub(crate) const ALL: [Self; 7] = [
+        Self::List,
+        Self::Show,
+        Self::Create,
+        Self::Add,
+        Self::Remove,
+        Self::Move,
+        Self::Delete,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::List => "playlists",
+            Self::Show => "playlist",
+            Self::Create => "playlist_create",
+            Self::Add => "playlist_add",
+            Self::Remove => "playlist_remove",
+            Self::Move => "playlist_move",
+            Self::Delete => "playlist_delete",
+        }
+    }
+
+    pub(crate) fn describe(self) -> Value {
+        let mut generator = SchemaSettings::draft2020_12()
+            .with(|settings| {
+                settings.inline_subschemas = true;
+                settings.meta_schema = None;
+            })
+            .into_generator();
+        let (description, schema) = match self {
+            Self::List => (
+                "List the playlists: each service's running order of cues",
+                json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            ),
+            Self::Show => (
+                "Read one playlist and its cues in order",
+                generator.root_schema_for::<ById>().to_value(),
+            ),
+            Self::Create => (
+                "Create an empty playlist",
+                generator.root_schema_for::<Create>().to_value(),
+            ),
+            Self::Add => (
+                "Put a song, passage or media cue in a playlist, at a place or at the end",
+                generator.root_schema_for::<Add>().to_value(),
+            ),
+            Self::Remove => (
+                "Take the cue at a place out of a playlist",
+                generator.root_schema_for::<Remove>().to_value(),
+            ),
+            Self::Move => (
+                "Move the cue at one place in a playlist to another",
+                generator.root_schema_for::<Move>().to_value(),
+            ),
+            Self::Delete => (
+                "Delete a playlist; the songs and media it names stay in the library",
+                generator.root_schema_for::<ById>().to_value(),
+            ),
+        };
+        json!({
+            "name": self.name(),
+            "description": description,
+            "inputSchema": schema,
+            "annotations": {
+                "readOnlyHint": matches!(self, Self::List | Self::Show),
+                "destructiveHint": matches!(self, Self::Remove | Self::Delete),
+                "openWorldHint": false,
+            },
+        })
+    }
+
+    pub(crate) fn call(self, client: &Client, arguments: &Value) -> Value {
+        match self {
+            Self::List => {
+                if arguments.as_object().is_some_and(|given| !given.is_empty()) {
+                    return refused("playlists takes no arguments");
+                }
+                as_text(client.playlists())
+            }
+            Self::Show => self.with(arguments, |ById { id }| as_text(client.playlist(&id))),
+            Self::Delete => self.with(arguments, |ById { id }| {
+                as_text(client.playlist_delete(&id))
+            }),
+            Self::Create => self.with(arguments, |Create { id, name }| {
+                as_text(client.playlist_create(&Playlist {
+                    id,
+                    name,
+                    items: Vec::new(),
+                }))
+            }),
+            Self::Add => self.with(arguments, |Add { id, cue, at }| {
+                as_text(client.playlist_add(&id, &PlaylistAdd { cue, at }))
+            }),
+            Self::Remove => self.with(arguments, |Remove { id, at }| {
+                as_text(client.playlist_remove(&id, at))
+            }),
+            Self::Move => self.with(arguments, |Move { id, from, to }| {
+                as_text(client.playlist_move(&id, PlaylistMove { from, to }))
+            }),
+        }
+    }
+
+    fn with<A: DeserializeOwned>(self, arguments: &Value, run: impl FnOnce(A) -> Value) -> Value {
+        match serde_json::from_str::<A>(&arguments.to_string()) {
+            Ok(given) => run(given),
+            Err(failure) => refused(&format!(
+                "those aren't {}'s arguments: {}",
+                self.name(),
+                livepresenter_api::songs::file_fault(&failure)
+            )),
+        }
+    }
+}
