@@ -1,5 +1,8 @@
-use schemars::JsonSchema;
+use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::routes;
 
 /// The DeckLink cards this engine can see. `unavailable` says why none can be used, when so.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -81,4 +84,89 @@ pub enum Duplex {
     Half,
     Full,
     Simplex,
+}
+
+/// Where the audience screen goes out: an output, one of its connections, one of its modes, and
+/// a pixel format that mode offers there. With no format, the engine picks the best one offered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLinkAudienceChoice {
+    /// The output's persistent id, in hex, as `output decklink list` gives it.
+    pub output: String,
+    pub connection: VideoConnection,
+    /// The mode's four-letter code, such as `Hp59`.
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<PixelFormat>,
+}
+
+/// The DeckLink output the audience screen goes to, if one is chosen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLinkStatus {
+    pub audience: Option<DeckLinkAudience>,
+}
+
+/// The chosen audience output, and whether frames are going out on it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLinkAudience {
+    pub output: String,
+    pub connection: VideoConnection,
+    pub mode: String,
+    pub format: PixelFormat,
+    pub running: bool,
+    /// Why it isn't running, when it isn't; the engine tries again each time the status is read.
+    pub problem: Option<String>,
+}
+
+pub(crate) fn add_paths(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    paths.insert(
+        routes::DECKLINK.into(),
+        json!({ "get": {
+            "operationId": "decklink_devices",
+            "summary": "List the DeckLink cards and their outputs, or say why none can be used",
+            "x-scope": "live:view",
+            "x-cli": "output decklink list",
+            "responses": {
+                "200": { "description": "The cards", "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkReport>().to_value() } } },
+                "default": problems,
+            },
+        }}),
+    );
+    let status = json!({
+        "200": { "description": "The audience output", "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkStatus>().to_value() } } },
+        "default": problems,
+    });
+    paths.insert(
+        routes::DECKLINK_AUDIENCE.into(),
+        json!({
+            "get": {
+                "operationId": "decklink_status",
+                "summary": "Say which DeckLink output the audience screen goes to and whether it's running; a chosen output that isn't running is tried again",
+                "x-scope": "live:view",
+                "x-cli": "output decklink audience show",
+                "responses": status,
+            },
+            "post": {
+                "operationId": "decklink_audience",
+                "summary": "Send the audience screen to a DeckLink output, on a connection and in a mode and format the card offers there; the choice is kept across restarts",
+                "x-scope": "outputs:admin",
+                "x-cli": "output decklink audience set",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<DeckLinkAudienceChoice>().to_value() } } },
+                "responses": status,
+            },
+            "delete": {
+                "operationId": "decklink_audience_off",
+                "summary": "Stop sending the audience screen to a DeckLink output",
+                "x-scope": "outputs:admin",
+                "x-cli": "output decklink audience off",
+                "responses": status,
+            },
+        }),
+    );
 }

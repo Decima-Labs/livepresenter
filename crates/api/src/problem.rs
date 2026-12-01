@@ -66,6 +66,9 @@ pub enum ProblemCode {
     MacroLibraryFull,
     MacroStoreFailed,
     MacroStopped,
+    DecklinkChoiceRefused,
+    DecklinkFailed,
+    DecklinkStoreFailed,
 }
 
 impl ProblemCode {
@@ -112,7 +115,10 @@ impl ProblemCode {
             | Self::MacroLibraryFull => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
-            Self::InvalidRequest | Self::MediaUnreadable | Self::BibleFileRejected => 422,
+            Self::InvalidRequest
+            | Self::MediaUnreadable
+            | Self::BibleFileRejected
+            | Self::DecklinkChoiceRefused => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -123,8 +129,13 @@ impl ProblemCode {
             | Self::MessageStoreFailed
             | Self::TimerStoreFailed
             | Self::MacroStoreFailed
-            | Self::MacroStopped => 500,
-            Self::ShuttingDown | Self::MediaToolsMissing | Self::MediaBusy | Self::BibleBusy => 503,
+            | Self::MacroStopped
+            | Self::DecklinkStoreFailed => 500,
+            Self::ShuttingDown
+            | Self::MediaToolsMissing
+            | Self::MediaBusy
+            | Self::BibleBusy
+            | Self::DecklinkFailed => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -207,6 +218,13 @@ impl ProblemCode {
             Self::MacroLibraryFull => "There are as many macros as there can be; delete one first",
             Self::MacroStoreFailed => "The macros couldn't be saved; nothing was changed",
             Self::MacroStopped => "The macro stopped part way; the commands before it stay done",
+            Self::DecklinkChoiceRefused => {
+                "No DeckLink output offers that connection, mode and format; nothing was changed"
+            }
+            Self::DecklinkFailed => "The DeckLink output couldn't be started; nothing was changed",
+            Self::DecklinkStoreFailed => {
+                "The DeckLink settings couldn't be saved; nothing was changed"
+            }
         }
     }
 }

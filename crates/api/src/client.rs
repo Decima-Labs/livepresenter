@@ -207,6 +207,21 @@ impl Client {
         self.get_json(routes::DECKLINK)
     }
 
+    pub fn decklink_status(&self) -> Result<crate::DeckLinkStatus, ClientError> {
+        self.get_json(routes::DECKLINK_AUDIENCE)
+    }
+
+    pub fn decklink_audience(
+        &self,
+        choice: &crate::DeckLinkAudienceChoice,
+    ) -> Result<crate::DeckLinkStatus, ClientError> {
+        self.post_json(routes::DECKLINK_AUDIENCE, choice)
+    }
+
+    pub fn decklink_audience_off(&self) -> Result<crate::DeckLinkStatus, ClientError> {
+        self.delete_json(routes::DECKLINK_AUDIENCE)
+    }
+
     pub fn themes(&self) -> Result<crate::ThemeList, ClientError> {
         self.get_json(routes::THEMES)
     }

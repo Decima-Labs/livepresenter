@@ -77,6 +77,8 @@ fn main() -> Result<()> {
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let player = std::sync::Arc::new(video::Player::new(event_loop.create_proxy()));
     let on_screen = player.on_screen();
+    let decklink =
+        decklink::DeckLink::start(home.dir().join(livepresenter_api::home::DECKLINK_FILE))?;
     let server = server::spawn(
         server::Config {
             port: args.port,
@@ -95,7 +97,7 @@ fn main() -> Result<()> {
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
             engine_file: home.engine_file(),
-            decklink: decklink::DeckLink::start(),
+            decklink,
             player,
         },
         event_loop.create_proxy(),
