@@ -210,10 +210,12 @@ rm -f "$home/songs.json"
 printf '{"songs":[{"id":"x","title":"%s"' "$marker" > "$files/broken.json"
 ln -s "$files/broken.json" "$home/songs.json"
 start_engine symlink && fail "the engine started with a symlinked songs file" || true
+stop_engine
 grep -qF "is a symlink" "$evidence/engine-symlink.log" && ! grep -qF "$marker" "$evidence/engine-symlink.log" && ok "a symlinked songs file stops the engine, quoting nothing from it" || fail "symlinked songs file: $(tail -c 300 "$evidence/engine-symlink.log")"
 rm -f "$home/songs.json"
 cp "$files/broken.json" "$home/songs.json"
 start_engine broken && fail "the engine started with a broken songs file" || true
+stop_engine
 grep -qF "move it aside" "$evidence/engine-broken.log" && ! grep -qF "$marker" "$evidence/engine-broken.log" && ok "a broken songs file stops the engine with the fix, quoting nothing from it" || fail "broken songs file: $(tail -c 300 "$evidence/engine-broken.log")"
 cp "$files/real-songs.json" "$home/songs.json"
 start_engine third || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-third.log")"; exit 1; }

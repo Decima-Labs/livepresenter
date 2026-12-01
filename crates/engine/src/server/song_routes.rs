@@ -10,7 +10,7 @@ use livepresenter_api::songs::Song;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
-use crate::songs::StoreError;
+use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -42,7 +42,10 @@ async fn show(State(shared): State<Shared>, id: Result<Path<String>, PathRejecti
     };
     match shared.songs.find(&id) {
         Some(song) => Json(song).into_response(),
-        None => stored(Err(StoreError::Unknown(id.to_string()))),
+        None => problem(
+            ProblemCode::SongNotFound,
+            &format!("no song is called {id}; see livepresenter song list"),
+        ),
     }
 }
 
@@ -108,14 +111,30 @@ async fn delete(
 fn stored(outcome: Result<Song, StoreError>) -> Response {
     match outcome {
         Ok(song) => Json(song).into_response(),
-        Err(error @ StoreError::Exists(_)) => problem(ProblemCode::SongExists, &error.to_string()),
-        Err(error @ StoreError::Unknown(_)) => {
-            problem(ProblemCode::SongNotFound, &error.to_string())
-        }
-        Err(error @ StoreError::Full) => problem(ProblemCode::SongLibraryFull, &error.to_string()),
-        Err(StoreError::Save(error)) => {
-            tracing::error!(error = format!("{error:#}"), "couldn't save the songs file");
-            problem(ProblemCode::SongStoreFailed, "see the engine log")
+        Err(error) => refused(
+            &error,
+            [
+                ProblemCode::SongExists,
+                ProblemCode::SongNotFound,
+                ProblemCode::SongLibraryFull,
+                ProblemCode::SongStoreFailed,
+            ],
+        ),
+    }
+}
+
+/// The problem for a library that refused a change, given its codes for an id taken, an id
+/// unknown, no room, and a file that couldn't be saved.
+pub(super) fn refused(error: &StoreError, codes: [ProblemCode; 4]) -> Response {
+    let [exists, unknown, full, failed] = codes;
+    match error {
+        StoreError::Exists(why) => problem(exists, why),
+        StoreError::Unknown(why) => problem(unknown, why),
+        StoreError::Full(why) => problem(full, why),
+        StoreError::Invalid(why) => problem(ProblemCode::InvalidRequest, why),
+        StoreError::Save(error) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't save a library file");
+            problem(failed, "see the engine log")
         }
     }
 }
