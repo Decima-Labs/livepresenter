@@ -52,6 +52,33 @@ def words(text, size=8000):
     )
 
 
+def png(width, height, rgb):
+    """A plain PNG of one colour."""
+    def chunk(kind, data):
+        return struct.pack(">L", len(data)) + kind + data + struct.pack(">L", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + bytes(rgb) * width for _ in range(height))
+    head = struct.pack(">2L5B", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def group(inner, x=100, y=200, side=600):
+    """A group whose child coordinates are half its size, so its shapes are drawn twice as big."""
+    return (
+        '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+        f'<p:grpSpPr><a:xfrm><a:off x="{x * EMU}" y="{y * EMU}"/><a:ext cx="{side * EMU}" cy="{side * EMU}"/>'
+        f'<a:chOff x="0" y="0"/><a:chExt cx="{side // 2 * EMU}" cy="{side // 2 * EMU}"/></a:xfrm></p:grpSpPr>'
+        f"{inner}</p:grpSp>"
+    )
+
+
+def picture(x, y, w, h):
+    return (
+        '<p:pic><p:nvPicPr><p:cNvPr id="6" name="picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'
+        '<p:blipFill><a:blip r:embed="rImg"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+        f"<p:spPr>{xfrm(x, y, w, h)}</p:spPr></p:pic>"
+    )
+
+
 def good():
     blue = '<p:bg><p:bgPr><a:solidFill><a:srgbClr val="1E3A8A"/></a:solidFill></p:bgPr></p:bg>'
     title = '<p:ph type="title"/>'
@@ -76,7 +103,7 @@ def good():
         "_rels/.rels": rels(("r1", "officeDocument", "ppt/presentation.xml", "")),
         "ppt/presentation.xml": (
             f'<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
-            '<p:sldIdLst><p:sldId id="256" r:id="s1"/><p:sldId id="257" r:id="s2"/><p:sldId id="258" r:id="s3"/><p:sldId id="259" r:id="s4"/></p:sldIdLst>'
+            '<p:sldIdLst><p:sldId id="256" r:id="s1"/><p:sldId id="257" r:id="s2"/><p:sldId id="258" r:id="s3"/><p:sldId id="259" r:id="s4"/><p:sldId id="260" r:id="s5"/></p:sldIdLst>'
             '<p:sldSz cx="12192000" cy="6858000"/></p:presentation>'
         ),
         "ppt/_rels/presentation.xml.rels": rels(
@@ -84,6 +111,7 @@ def good():
             ("s2", "slide", "slides/slide2.xml", ""),
             ("s3", "slide", "/ppt/slides/slide3.xml", ""),
             ("s4", "slide", "slides/slide4.xml", ""),
+            ("s5", "slide", "slides/slide5.xml", ""),
         ),
         "ppt/slides/slide1.xml": slide("", blue),
         "ppt/slides/_rels/slide1.xml.rels": rels(
@@ -94,6 +122,9 @@ def good():
         "ppt/slides/slide3.xml": slide(placed),
         "ppt/slides/_rels/slide3.xml.rels": rels(layout_rel),
         "ppt/slides/slide4.xml": slide(words("LIVE WORDS")),
+        "ppt/slides/slide5.xml": slide(group(box(0, 0, 150, 150, "0000FF")) + picture(1200, 600, 400, 200)),
+        "ppt/slides/_rels/slide5.xml.rels": rels(("rImg", "image", "../media/image1.png", "")),
+        "ppt/media/image1.png": png(4, 4, (255, 0, 255)),
         "ppt/slideLayouts/slideLayout1.xml": layout,
         "ppt/slideLayouts/_rels/slideLayout1.xml.rels": rels(
             ("rM", "slideMaster", "../slideMasters/slideMaster1.xml", "")
@@ -193,6 +224,15 @@ def main():
         write(parts, out)
     elif kind == "wordy":
         parts["ppt/slides/slide4.xml"] = slide(words("W " * 15_000, 100))
+        write(parts, out)
+    elif kind == "playlist-picture":
+        parts["ppt/media/image1.png"] = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n"
+        write(parts, out)
+    elif kind == "deep-groups":
+        inner = box(0, 0, 10, 10, "0000FF")
+        for _ in range(9):
+            inner = group(inner)
+        parts["ppt/slides/slide5.xml"] = slide(inner)
         write(parts, out)
     elif kind == "not-a-deck":
         parts["_rels/.rels"] = rels(("r1", "officeDocument", "word/document.xml", ""))

@@ -331,16 +331,24 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let source = staging.dir.join(SOURCE);
         let mut unsaved = None;
-        let drawn = crate::pptx::render(&source, |number, rgba, width, height| {
-            crate::render::encode_png(rgba, width, height)
-                .and_then(|png| {
-                    crate::home::write_private(&staging.dir.join(page_file(number)), &png)
-                })
-                .map_err(|error| {
-                    unsaved = Some(error);
-                    anyhow::anyhow!("a page couldn't be saved")
-                })
-        });
+        let tools = self.tools().ok();
+        let picture = staging.dir.join(".picture");
+        let drawn = crate::pptx::render(
+            &source,
+            tools.as_ref(),
+            &picture,
+            |number, rgba, width, height| {
+                crate::render::encode_png(rgba, width, height)
+                    .and_then(|png| {
+                        crate::home::write_private(&staging.dir.join(page_file(number)), &png)
+                    })
+                    .map_err(|error| {
+                        unsaved = Some(error);
+                        anyhow::anyhow!("a page couldn't be saved")
+                    })
+            },
+        );
+        let _ = fs::remove_file(&picture);
         if let Some(error) = unsaved {
             return Err(ImportError::Save(error));
         }

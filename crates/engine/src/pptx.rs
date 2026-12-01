@@ -1,10 +1,11 @@
 //! Presentations in .pptx files, turned into one picture per slide without trusting the file. The
 //! zip is read by `crate::zip`, which refuses zip bombs and names outside the file; here links
 //! that climb out of the file or point at anything outside it are refused, and XML is parsed with
-//! no DTD and a node limit. Slides are drawn on the CPU from their own shapes: fills and words.
+//! no DTD and a node limit. Slides are drawn on the CPU from their own shapes: fills, words, groups and pictures, with
+//! pictures decoded one at a time by the LGPL FFmpeg as stills only.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -14,12 +15,16 @@ use livepresenter_api::library::MEDIA_PAGES_MAX;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use roxmltree::{Document, Node, ParsingOptions};
 
+use crate::ffmpeg::{IMAGE_CODECS, Tools};
 use crate::render::SANS;
 use crate::zip::Zip;
 
 const XML_MAX_BYTES: u64 = 8 << 20;
 const XML_NODES_MAX: u32 = 200_000;
 const SLIDE_TEXT_MAX_CHARS: usize = 20_000;
+const PICTURE_MAX_BYTES: u64 = 64 << 20;
+const PICTURES_MAX: usize = 500;
+const GROUP_DEPTH_MAX: u32 = 8;
 const IMPORT_WITHIN: Duration = Duration::from_secs(300);
 const EMU_PER_POINT: f32 = 12_700.0;
 /// The smallest and largest slide sides the .pptx format allows, in EMU.
@@ -27,9 +32,12 @@ const SIDE_EMU: std::ops::RangeInclusive<u64> = 914_400..=51_206_400;
 const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 /// Draws each slide of the presentation at `source` as RGBA no larger than the canvas, handing
-/// each page to `page` in order. The page count and size.
+/// each page to `page` in order. Pictures are decoded through `tools`, using `scratch` as the
+/// one file they pass through, and left out without them. The page count and size.
 pub fn render(
     source: &Path,
+    tools: Option<&Tools>,
+    scratch: &Path,
     mut page: impl FnMut(u32, &[u8], u32, u32) -> Result<()>,
 ) -> Result<(u32, u32, u32)> {
     let started = Instant::now();
@@ -84,6 +92,9 @@ pub fn render(
         zip,
         fonts: crate::render::bundled_fonts(),
         glyphs: SwashCache::new(),
+        tools,
+        picture_file: scratch.to_owned(),
+        pictures: 0,
         deadline: started + IMPORT_WITHIN,
     };
     (0_u32..).zip(&slides).try_for_each(|(number, slide)| {
@@ -102,11 +113,53 @@ pub fn render(
     Ok((pages, width, height))
 }
 
-struct Drawing {
+struct Drawing<'t> {
     zip: Zip,
     fonts: FontSystem,
     glyphs: SwashCache,
+    tools: Option<&'t Tools>,
+    picture_file: PathBuf,
+    pictures: usize,
     deadline: Instant,
+}
+
+/// Where a shape's EMU land on the page: `x * scale + left`.
+#[derive(Clone, Copy)]
+struct Place {
+    scale: f32,
+    left: f32,
+    top: f32,
+}
+
+impl Place {
+    fn rect(self, (x, y, w, h): (f32, f32, f32, f32)) -> Rect {
+        Rect {
+            x: self.left + x * self.scale,
+            y: self.top + y * self.scale,
+            w: w * self.scale,
+            h: h * self.scale,
+        }
+    }
+
+    /// The place of a group's shapes, which use the group's own child coordinates.
+    fn group(self, xfrm: Node<'_, '_>) -> Self {
+        let pair = |name, a, b| child(xfrm, name).map_or((0.0, 0.0), |n| (num(n, a), num(n, b)));
+        let (offset_left, offset_top) = pair("off", "x", "y");
+        let (wide, _) = pair("ext", "cx", "cy");
+        let (inner_left, inner_top) = pair("chOff", "x", "y");
+        let (inner_wide, _) = pair("chExt", "cx", "cy");
+        let ratio = if inner_wide > 0.0 {
+            wide / inner_wide
+        } else {
+            1.0
+        };
+        let scale = self.scale * ratio;
+        Self {
+            scale,
+            left: self.left + self.scale * offset_left - scale * inner_left,
+            top: self.top + self.scale * offset_top - scale * inner_top,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -117,7 +170,7 @@ struct Rect {
     h: f32,
 }
 
-impl Drawing {
+impl Drawing<'_> {
     fn slide(&mut self, part: &str, canvas: &mut Canvas, scale: f32) -> Result<()> {
         let text = self.zip.text(part, XML_MAX_BYTES)?;
         let slide = parse(&text)?;
@@ -175,23 +228,107 @@ impl Drawing {
         let Some(shapes) = tree(slide.root_element()) else {
             return Ok(());
         };
-        for shape in shapes.children().filter(|n| n.has_tag_name("sp")) {
-            let frame = frame(shape).or_else(|| placeholder(shape, &places).and_then(frame));
-            let Some((x, y, w, h)) = frame else {
-                continue;
-            };
-            let rect = Rect {
-                x: x * scale,
-                y: y * scale,
-                w: w * scale,
-                h: h * scale,
-            };
-            if let Some(fill) = child(shape, "spPr").and_then(solid_fill) {
-                canvas.fill(rect, fill);
+        let place = Place {
+            scale,
+            left: 0.0,
+            top: 0.0,
+        };
+        self.shapes(shapes, &links, &places, canvas, place, 0)
+    }
+
+    fn shapes(
+        &mut self,
+        tree: Node<'_, '_>,
+        links: &HashMap<String, Rel>,
+        places: &[Node<'_, '_>],
+        canvas: &mut Canvas,
+        place: Place,
+        depth: u32,
+    ) -> Result<()> {
+        ensure!(
+            depth <= GROUP_DEPTH_MAX,
+            "its groups nest more than {GROUP_DEPTH_MAX} deep"
+        );
+        for shape in tree.children().filter(Node::is_element) {
+            match shape.tag_name().name() {
+                "sp" => {
+                    let frame = frame(shape).or_else(|| placeholder(shape, places).and_then(frame));
+                    let Some(rect) = frame.map(|f| place.rect(f)) else {
+                        continue;
+                    };
+                    if let Some(fill) = child(shape, "spPr").and_then(solid_fill) {
+                        canvas.fill(rect, fill);
+                    }
+                    if let Some(body) = child(shape, "txBody") {
+                        self.words(body, rect, place.scale, canvas);
+                    }
+                }
+                "pic" => {
+                    let Some(rect) = frame(shape).map(|f| place.rect(f)) else {
+                        continue;
+                    };
+                    let target = shape
+                        .descendants()
+                        .find(|n| n.has_tag_name("blip"))
+                        .and_then(|blip| blip.attribute((NS_R, "embed")))
+                        .and_then(|id| links.get(id))
+                        .map(|rel| rel.target.clone());
+                    if let Some(target) = target {
+                        self.picture(&target, rect, canvas)?;
+                    }
+                }
+                "grpSp" => {
+                    let inner = child(shape, "grpSpPr")
+                        .and_then(|p| child(p, "xfrm"))
+                        .map_or(place, |xfrm| place.group(xfrm));
+                    self.shapes(shape, links, places, canvas, inner, depth + 1)?;
+                }
+                _ => {}
             }
-            if let Some(body) = child(shape, "txBody") {
-                self.words(body, rect, scale, canvas);
-            }
+        }
+        Ok(())
+    }
+
+    /// Draws a picture part stretched into `rect`. One FFmpeg can't read as a still, such as a
+    /// drawing kept as a vector, is left out rather than refusing the slide.
+    fn picture(&mut self, part: &str, rect: Rect, canvas: &mut Canvas) -> Result<()> {
+        let Some(tools) = self.tools else {
+            return Ok(());
+        };
+        self.pictures += 1;
+        ensure!(
+            self.pictures <= PICTURES_MAX,
+            "it holds more than {PICTURES_MAX} pictures"
+        );
+        ensure!(
+            Instant::now() < self.deadline,
+            "it took longer than {} minutes to draw",
+            IMPORT_WITHIN.as_secs() / 60
+        );
+        let most = |side: u32| 2 * i64::from(side);
+        let (w, h) = (whole(rect.w), whole(rect.h));
+        let (Ok(w), Ok(h)) = (u32::try_from(w), u32::try_from(h)) else {
+            return Ok(());
+        };
+        if w == 0
+            || h == 0
+            || i64::from(w) > most(canvas.width)
+            || i64::from(h) > most(canvas.height)
+        {
+            return Ok(());
+        }
+        let bytes = self.zip.read(part, PICTURE_MAX_BYTES)?;
+        crate::home::write_private(&self.picture_file, &bytes)?;
+        let decoded = tools.probe(&self.picture_file).and_then(|probe| {
+            ensure!(
+                probe.format.ends_with("_pipe") && IMAGE_CODECS.contains(&probe.codec.as_str()),
+                "not a still picture"
+            );
+            tools.picture(&self.picture_file, w, h)
+        });
+        match decoded {
+            Ok(rgba) => canvas.blit((whole(rect.x), whole(rect.y)), (w, h), &rgba),
+            Err(error) => tracing::warn!(%error, "left out a picture FFmpeg couldn't read"),
         }
         Ok(())
     }
@@ -329,6 +466,24 @@ impl Canvas {
         for row in span(y, h.into(), self.height) {
             for column in columns.clone() {
                 self.blend(column, row, color);
+            }
+        }
+    }
+
+    /// Lays `rgba`, a `w` x `h` picture, over the page with its top left at `x`, `y`.
+    fn blit(&mut self, (x, y): (i64, i64), (w, h): (u32, u32), rgba: &[u8]) {
+        let columns = span(x, w.into(), self.width);
+        for row in span(y, h.into(), self.height) {
+            for column in columns.clone() {
+                let inside =
+                    |at: usize, from: i64| usize::try_from(i64::try_from(at).unwrap_or(0) - from);
+                let (Ok(across), Ok(down)) = (inside(column, x), inside(row, y)) else {
+                    continue;
+                };
+                let at = (down * pixel_index(w) + across) * 4;
+                if let Some(&[red, green, blue, alpha]) = rgba.get(at..at + 4) {
+                    self.blend(column, row, [red, green, blue, alpha]);
+                }
             }
         }
     }
