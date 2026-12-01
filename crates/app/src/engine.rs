@@ -8,12 +8,18 @@
 use std::path::PathBuf;
 
 use livepresenter_api::client::{Client, ClientError};
-use livepresenter_api::library::{BibleList, Cue, MediaList, PlaylistList, SlideList, SongList};
+use livepresenter_api::library::{
+    BibleList, Cue, Label, MediaId, MediaList, MediaSummary, PlaylistList, SlideList, SongList,
+};
 use livepresenter_api::macros::MacroList;
 use livepresenter_api::messages::MessageList;
+use livepresenter_api::propresenter::{self, ProImport};
+use livepresenter_api::songs::Song;
+use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::{Command, State, ThemeList, home};
 use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request};
 
 #[derive(Debug)]
 pub struct Engine {
@@ -50,6 +56,16 @@ pub enum Fault {
     Unreachable {
         detail: String,
     },
+    /// A file the operator picked that the app can't read as what it says it is.
+    Unreadable {
+        detail: String,
+    },
+}
+
+fn unreadable(detail: impl ToString) -> Fault {
+    Fault::Unreadable {
+        detail: detail.to_string(),
+    }
 }
 
 impl From<ClientError> for Fault {
@@ -181,4 +197,122 @@ pub fn stage_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Respo
 #[tauri::command(async)]
 pub fn stream_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(engine.client()?.stream_frame()?))
+}
+
+/// A song file the operator picked, read but not yet imported: what the import sheet shows.
+#[derive(Debug, Serialize)]
+pub struct SongFile {
+    song: Song,
+    slides: usize,
+    exists: bool,
+}
+
+/// The bytes the web view sent as the request's raw body.
+fn body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], Fault> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(bytes),
+        InvokeBody::Json(_) => Err(unreadable("the app sent no file")),
+    }
+}
+
+/// A header the web view set, which it percent-encodes so names outside ASCII survive.
+fn header(request: &Request<'_>, name: &str) -> Result<String, Fault> {
+    let bad = || unreadable(format!("the app sent no readable {name}"));
+    let text = request
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(bad)?;
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&first, tail)) = rest.split_first() {
+        if first == b'%' {
+            let (hex, after) = tail.split_at_checked(2).ok_or_else(bad)?;
+            let hex = std::str::from_utf8(hex).map_err(|_| bad())?;
+            bytes.push(u8::from_str_radix(hex, 16).map_err(|_| bad())?);
+            rest = after;
+        } else {
+            bytes.push(first);
+            rest = tail;
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| bad())
+}
+
+enum SongFormat {
+    SongSelect,
+    ProPresenter,
+}
+
+fn song_format(request: &Request<'_>) -> Result<SongFormat, Fault> {
+    match header(request, "x-format")?.as_str() {
+        "songselect" => Ok(SongFormat::SongSelect),
+        "propresenter" => Ok(SongFormat::ProPresenter),
+        _ => Err(unreadable(
+            "the app can import SongSelect and ProPresenter song files",
+        )),
+    }
+}
+
+/// Reads a picked song file with the same parser the engine runs, so the sheet can show what
+/// importing it would store before anything is stored.
+#[tauri::command(async)]
+pub fn song_file(
+    engine: tauri::State<'_, Engine>,
+    request: Request<'_>,
+) -> Result<SongFile, Fault> {
+    let file = body(&request)?;
+    let song = match song_format(&request)? {
+        SongFormat::SongSelect => {
+            songselect::parse(&songselect::decode(file).map_err(unreadable)?, None)
+                .map_err(unreadable)?
+        }
+        SongFormat::ProPresenter => propresenter::parse(file, None).map_err(unreadable)?,
+    };
+    let exists = engine
+        .client()?
+        .songs()?
+        .songs
+        .iter()
+        .any(|stored| stored.id == song.id);
+    let slides = song
+        .sections
+        .iter()
+        .map(|section| section.slides().count())
+        .sum();
+    Ok(SongFile {
+        song,
+        slides,
+        exists,
+    })
+}
+
+#[tauri::command(async)]
+pub fn song_file_import(
+    engine: tauri::State<'_, Engine>,
+    request: Request<'_>,
+) -> Result<Song, Fault> {
+    let file = body(&request)?;
+    let client = engine.client()?;
+    Ok(match song_format(&request)? {
+        SongFormat::SongSelect => client.song_import(&SongImport {
+            file: songselect::decode(file).map_err(unreadable)?,
+            id: None,
+        })?,
+        SongFormat::ProPresenter => client.song_import_pro(&ProImport { id: None }, file)?,
+    })
+}
+
+/// Sends a picked file, such as a slide deck, to the media library under the id and name the
+/// web view chose for it.
+#[tauri::command(async)]
+pub fn media_file_import(
+    engine: tauri::State<'_, Engine>,
+    request: Request<'_>,
+) -> Result<MediaSummary, Fault> {
+    let id = MediaId::try_from(header(&request, "x-id")?).map_err(unreadable)?;
+    let name = Label::try_from(header(&request, "x-name")?).map_err(unreadable)?;
+    Ok(engine
+        .client()?
+        .media_import_bytes(&id, &name, body(&request)?)?)
 }

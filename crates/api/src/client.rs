@@ -534,6 +534,25 @@ impl Client {
         name: &Label,
         file: std::fs::File,
     ) -> Result<MediaSummary, ClientError> {
+        self.media_send(id, name, file)
+    }
+
+    /// Sends a file already in memory to the media library, as `media_import` does.
+    pub fn media_import_bytes(
+        &self,
+        id: &MediaId,
+        name: &Label,
+        file: &[u8],
+    ) -> Result<MediaSummary, ClientError> {
+        self.media_send(id, name, file)
+    }
+
+    fn media_send(
+        &self,
+        id: &MediaId,
+        name: &Label,
+        file: impl ureq::AsSendBody,
+    ) -> Result<MediaSummary, ClientError> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(IMPORT_WITHIN))
             .http_status_as_error(false)

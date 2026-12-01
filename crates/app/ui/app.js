@@ -1,6 +1,6 @@
 "use strict";
 
-const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
+const invoke = (command, args, options) => window.__TAURI_INTERNALS__.invoke(command, args, options);
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
@@ -68,6 +68,8 @@ const app = {
   messages: null,
   timerList: null,
   macroList: null,
+  // The file the operator picked to import: { name, size, kind, bytes, preview, fault, busy }.
+  importing: null,
   msgPick: null,
   msgValues: {},
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
@@ -443,6 +445,8 @@ function renderMessage() {
   $("#pageBtn").disabled = app.link !== "up";
   $("#timersBtn").disabled = app.link !== "up";
   $("#macrosBtn").disabled = app.link !== "up";
+  $("#importBtn").disabled = app.link !== "up";
+  renderImport();
 }
 
 function emptyInto(prefix, empty) {
@@ -564,6 +568,98 @@ async function openMacros() {
     app.macroList = { fault };
   }
   renderMacros();
+}
+
+const IMPORT_KINDS = { usr: "songselect", txt: "songselect", pro: "propresenter", pptx: "pptx" };
+
+// "verse-1" reads as "Verse 1".
+function sectionLabel(id) {
+  const words = id.replaceAll("-", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function megabytes(size) {
+  return size < 1e6 ? `${Math.max(1, Math.round(size / 1e3))} KB` : `${(size / 1e6).toFixed(1)} MB`;
+}
+
+// A media id from the file's name that no media item has yet, like "advent-week-2".
+function mediaIdFor(stem) {
+  const base = stem.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56) || "presentation";
+  const taken = new Set((app.library.media?.list ?? []).map((item) => item.id));
+  let id = base;
+  for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
+  return id;
+}
+
+async function importPicked(file) {
+  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
+  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  app.importing = { name: file.name, size: file.size, kind, bytes: new Uint8Array(await file.arrayBuffer()), preview: null, fault: null, busy: false };
+  if (kind === "pptx") {
+    sheetError($("#pptxErr"), null);
+    $("#sheetPptx").showModal();
+    renderImport();
+    return;
+  }
+  sheetError($("#songErr"), null);
+  $("#sheetSong").showModal();
+  renderImport();
+  const picked = app.importing;
+  try {
+    picked.preview = await invoke("song_file", picked.bytes, { headers: { "x-format": kind } });
+  } catch (fault) {
+    picked.fault = fault;
+  }
+  renderImport();
+}
+
+function renderImport() {
+  const imp = app.importing;
+  if (!imp) return;
+  const ready = app.link === "up" && !imp.busy;
+  if ($("#sheetPptx").open) {
+    $("#pptxFileName").textContent = imp.name;
+    $("#pptxFileSize").textContent = `PowerPoint presentation · ${megabytes(imp.size)}`;
+    $("#pptxImport").disabled = !ready;
+    $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
+  }
+  if (!$("#sheetSong").open) return;
+  const pro = imp.kind === "propresenter";
+  const song = imp.preview?.song;
+  $("#songH").textContent = pro ? "Import a ProPresenter file" : "Import a SongSelect file";
+  $("#songFileName").textContent = imp.name;
+  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
+  emptyInto("song", imp.fault ? ["Can't import it", faultText(imp.fault)] : !song ? ["Reading the file", ""] : null);
+  const fact = (k, ...v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, ...v));
+  const order = song ? (song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id)) : [];
+  $("#songFacts").replaceChildren(...(song ? [
+    fact("Title", song.title),
+    fact("Groups found", el("span", { className: "groups" }, ...order.map((id) => el("span", {}, sectionLabel(id))))),
+    fact("Slides", `${imp.preview.slides} slide${imp.preview.slides === 1 ? "" : "s"}`),
+    fact("Already in library?", imp.preview.exists ? "Yes. Importing replaces the stored words." : "No. It comes in as a new song."),
+  ] : []));
+  $("#songImport").disabled = !ready || !song;
+  $("#songImport").textContent = imp.busy ? "Importing…" : imp.preview?.exists ? "Replace song" : "Import song";
+}
+
+// Imports the picked file, then shows what it became in the library.
+async function importNow(command, headers, sheet, err, shelf, cueFor) {
+  const imp = app.importing;
+  imp.busy = true;
+  sheetError($(err), null);
+  renderImport();
+  try {
+    const stored = await invoke(command, imp.bytes, { headers });
+    $(sheet).close();
+    app.shelf = shelf;
+    await loadLibrary();
+    pickCue(cueFor(stored));
+  } catch (fault) {
+    sheetError($(err), fault);
+  } finally {
+    imp.busy = false;
+    renderImport();
+  }
 }
 
 function pickedMessage() {
@@ -1029,6 +1125,13 @@ $("#pageShow").addEventListener("click", showPage);
 $("#timersBtn").addEventListener("click", openTimers);
 $("#timerChip").addEventListener("click", openTimers);
 $("#macrosBtn").addEventListener("click", openMacros);
+$("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
+$("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });
+$("#songImport").addEventListener("click", () => importNow("song_file_import", { "x-format": app.importing.kind }, "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
+$("#pptxImport").addEventListener("click", () => {
+  const stem = app.importing.name.replace(/\.[^.]*$/, "");
+  importNow("media_file_import", { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(stem) }, "#sheetPptx", "#pptxErr", "media", (item) => ({ kind: "media", media: item.id }));
+});
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));

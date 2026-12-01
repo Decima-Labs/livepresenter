@@ -107,8 +107,8 @@ while IFS=$'\t' read -r pattern loop; do
   if touches "$pattern" && [[ ! " ${loops[*]-} " == *" $loop "* ]]; then loops+=("$loop"); fi
 done < scripts/verify/map.tsv
 binaries=()
-[[ " ${loops[*]-} " == *" text-slide.sh "* || " ${loops[*]-} " == *" scopes.sh "* || " ${loops[*]-} " == *" decklink.sh "* || " ${loops[*]-} " == *" mcp.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" app-screens.sh "* || " ${loops[*]-} " == *" app-macros.sh "* || " ${loops[*]-} " == *" media.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
-[[ " ${loops[*]-} " == *" app-window.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" app-screens.sh "* || " ${loops[*]-} " == *" app-macros.sh "* ]] && binaries+=(-p livepresenter-app)
+[[ " ${loops[*]-} " == *" text-slide.sh "* || " ${loops[*]-} " == *" scopes.sh "* || " ${loops[*]-} " == *" decklink.sh "* || " ${loops[*]-} " == *" mcp.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" app-screens.sh "* || " ${loops[*]-} " == *" app-macros.sh "* || " ${loops[*]-} " == *" app-import.sh "* || " ${loops[*]-} " == *" media.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
+[[ " ${loops[*]-} " == *" app-window.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" app-screens.sh "* || " ${loops[*]-} " == *" app-macros.sh "* || " ${loops[*]-} " == *" app-import.sh "* ]] && binaries+=(-p livepresenter-app)
 if [ "${#binaries[@]}" -gt 0 ]; then
   step "build the loops' binaries" cargo build --locked "${binaries[@]}"
 fi
