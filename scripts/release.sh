@@ -30,10 +30,12 @@ if ! "$dry_run"; then
   grep -q "^[^ ]* $sha green$" evidence/main-run/history.log 2>/dev/null || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
 fi
 
+keychain="${LIVEPRESENTER_SIGN_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
+[ -f "$keychain" ] || fail "no keychain at $keychain; make a Developer ID Application certificate in Xcode (Settings > Accounts > Manage Certificates), or set LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds one"
 identity="${LIVEPRESENTER_SIGN_IDENTITY:-}"
 if [ -z "$identity" ]; then
-  identity="$(security find-identity -v -p codesigning | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "(Developer ID Application: [^"]+)"$/\1/p' | sort -u)"
-  [ "$(grep -c . <<<"$identity")" = 1 ] || fail "found $(grep -c . <<<"$identity") Developer ID Application identities; set LIVEPRESENTER_SIGN_IDENTITY to the one to sign with"
+  identity="$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "(Developer ID Application: [^"]+)"$/\1/p' | sort -u)"
+  [ "$(grep -c . <<<"$identity")" = 1 ] || fail "found $(grep -c . <<<"$identity") Developer ID Application identities; set LIVEPRESENTER_SIGN_IDENTITY to the one to sign with, or LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds it; searched $keychain"
 fi
 if [ -n "${ASC_KEY_PATH:-}" ]; then
   notary=(--key "$ASC_KEY_PATH" --key-id "${ASC_KEY_ID:?set ASC_KEY_ID with ASC_KEY_PATH}" --issuer "${ASC_ISSUER_ID:?set ASC_ISSUER_ID with ASC_KEY_PATH}")
@@ -118,9 +120,9 @@ done
 step "signing with $identity"
 for binary in "$app/Contents/MacOS/"*; do
   [ "$(basename "$binary")" = livepresenter-app ] && continue
-  codesign --force --sign "$identity" --options runtime --timestamp "$binary"
+  codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$binary"
 done
-codesign --force --sign "$identity" --options runtime --timestamp "$app"
+codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$app"
 codesign --verify --deep --strict "$app"
 
 notarize() {
@@ -145,7 +147,7 @@ mkdir -p "$work/image"
 ditto "$app" "$work/image/LivePresenter.app"
 ln -s /Applications "$work/image/Applications"
 hdiutil create -quiet -volname "LivePresenter $version" -srcfolder "$work/image" -format UDZO -fs APFS "$dmg"
-codesign --force --sign "$identity" --timestamp "$dmg"
+codesign --force --sign "$identity" --keychain "$keychain" --timestamp "$dmg"
 notarize "$dmg"
 cp "$source_tarball" "$out/"
 
