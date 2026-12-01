@@ -149,6 +149,9 @@ enum LiveAction {
         /// The theme to show them in, such as lyrics; see `livepresenter theme list`
         #[arg(long)]
         theme: Option<String>,
+        /// The layout to place them in; see `livepresenter layout list`
+        #[arg(long)]
+        layout: Option<String>,
     },
     /// Put one slide of a song, passage or media item on every audience screen
     Cue {
@@ -465,10 +468,21 @@ fn home_dir(home: Option<PathBuf>, token: Option<&str>) -> Result<PathBuf> {
 
 fn live(action: LiveAction, client: &Client) -> Result<String> {
     Ok(match action {
-        LiveAction::Show { text, theme } => {
+        LiveAction::Show {
+            text,
+            theme,
+            layout,
+        } => {
             let text = SlideText::try_from(text)?;
             let theme = theme.map(ThemeId::try_from).transpose()?;
-            let command = Command::Live(LiveCmd::ShowText(ShowText { text, theme }));
+            let layout = layout
+                .map(livepresenter_api::library::LayoutId::try_from)
+                .transpose()?;
+            let command = Command::Live(LiveCmd::ShowText(ShowText {
+                text,
+                theme,
+                layout,
+            }));
             serde_json::to_string(&client.send(&command)?)?
         }
         action @ (LiveAction::Clear

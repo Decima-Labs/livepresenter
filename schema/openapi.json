@@ -413,6 +413,17 @@
             "oneOf": [
               {
                 "properties": {
+                  "layout": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/LayoutId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The layout to place the words in; see `GET /v1/library/layouts`. Left out, the words\nfill the theme's margins."
+                  },
                   "text": {
                     "$ref": "#/components/schemas/SlideText"
                   },
@@ -1527,7 +1538,7 @@
       },
       "Layout": {
         "additionalProperties": false,
-        "description": "Things placed on a slide, drawn in order over the theme's background, so a later item covers\nan earlier one.",
+        "description": "Things placed on a slide over the theme's background. Shapes and pictures are drawn in order,\nso a later one covers an earlier one, and words and text are drawn over all of them.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/LayoutId"
@@ -1575,6 +1586,41 @@
         ],
         "type": "object"
       },
+      "LayoutPreview": {
+        "additionalProperties": false,
+        "description": "A layout drawn as the audience would see it, without saving it or changing what is live.",
+        "properties": {
+          "layout": {
+            "$ref": "#/components/schemas/Layout"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The words to put in the layout's words box; left out, a sample line."
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme the words are shown in; left out, the plain theme."
+          }
+        },
+        "required": [
+          "layout"
+        ],
+        "type": "object"
+      },
       "Live": {
         "oneOf": [
           {
@@ -1593,6 +1639,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "layout": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LayoutId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The layout the words are placed in; absent when they fill the theme's margins."
+              },
               "text": {
                 "$ref": "#/components/schemas/SlideText"
               },
@@ -2374,6 +2431,17 @@
       "ShowText": {
         "additionalProperties": false,
         "properties": {
+          "layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The layout to place the words in; see `GET /v1/library/layouts`. Left out, the words\nfill the theme's margins."
+          },
           "text": {
             "$ref": "#/components/schemas/SlideText"
           },
@@ -4076,6 +4144,47 @@
         "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
         "x-cli": "song import",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/library/layout-preview": {
+      "post": {
+        "operationId": "layout_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The drawn slide"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Draw a layout as the audience would see it, without saving it or changing what is live",
+        "x-cli": "layout preview",
+        "x-scope": "library:read"
       }
     },
     "/v1/library/layouts": {

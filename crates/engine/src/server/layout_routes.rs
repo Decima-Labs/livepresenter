@@ -2,15 +2,18 @@
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use livepresenter_api::layouts::{Content, Layout, LayoutList};
+use livepresenter_api::layouts::{Content, Layout, LayoutList, LayoutPreview};
 use livepresenter_api::library::{LayoutId, Slide};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{Live, ProblemCode, Scope, SlideText, ThemeId, routes};
 
 use super::song_routes::refused;
-use super::{Access, Shared, guarded, object_body, problem};
+use super::{Access, Shared, ask, find_theme, guarded, object_body, place, problem};
+use crate::app::UserEvent;
+use crate::render::Scene;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -26,6 +29,17 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
             routes::LAYOUT,
             read(get(show)).merge(write(put(update).delete(remove))),
         )
+        .route(routes::LAYOUT_PREVIEW, read(post(preview)))
+}
+
+/// The stored layout called `id`.
+pub(super) fn find(shared: &Shared, id: &LayoutId) -> Result<Layout, Box<Response>> {
+    shared.layouts.find(id).ok_or_else(|| {
+        Box::new(problem(
+            ProblemCode::LayoutNotFound,
+            &format!("no layout is called {id}; see livepresenter layout list"),
+        ))
+    })
 }
 
 fn layout_id(id: Id) -> Result<LayoutId, Box<Response>> {
@@ -42,6 +56,11 @@ fn layout_id(id: Id) -> Result<LayoutId, Box<Response>> {
 /// The layout, once every picture it places is a still in the media library.
 fn placed(shared: &Shared, body: Body) -> Result<Layout, Box<Response>> {
     let layout = object_body::<Layout>(body)?;
+    stills(shared, &layout)?;
+    Ok(layout)
+}
+
+fn stills(shared: &Shared, layout: &Layout) -> Result<(), Box<Response>> {
     for item in layout.items.items() {
         let Content::Media { media, .. } = &item.content else {
             continue;
@@ -62,7 +81,54 @@ fn placed(shared: &Shared, body: Body) -> Result<Layout, Box<Response>> {
             }
         }
     }
-    Ok(layout)
+    Ok(())
+}
+
+async fn preview(State(shared): State<Shared>, body: Body) -> Response {
+    let preview = match object_body::<LayoutPreview>(body) {
+        Ok(preview) => preview,
+        Err(response) => return *response,
+    };
+    if let Err(response) = stills(&shared, &preview.layout) {
+        return *response;
+    }
+    let look = match find_theme(&shared, &preview.theme.unwrap_or_else(ThemeId::plain)) {
+        Ok(look) => look,
+        Err(response) => return *response,
+    };
+    let text = match preview.text {
+        Some(text) => text,
+        None => match SlideText::try_from("The words of each slide go here".to_owned()) {
+            Ok(text) => text,
+            Err(error) => return problem(ProblemCode::InvalidRequest, &error.to_string()),
+        },
+    };
+    let live = Live::Text {
+        text,
+        theme: look.id.clone(),
+        layout: Some(preview.layout.id.clone()),
+    };
+    let placed = match place(&shared, preview.layout).await {
+        Ok(placed) => placed,
+        Err(response) => return *response,
+    };
+    let scene = Scene {
+        look: Some(look),
+        picture: None,
+        placed: Some(placed),
+    };
+    match ask(&shared.proxy, None, |reply| {
+        UserEvent::Preview(live, scene, reply)
+    })
+    .await
+    {
+        Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
+        Ok(Err(message)) => {
+            tracing::error!(error = message, "drawing a layout preview failed");
+            problem(ProblemCode::FrameFailed, "see the engine log")
+        }
+        Err(response) => response,
+    }
 }
 
 async fn list(State(shared): State<Shared>) -> Json<LayoutList> {
@@ -76,15 +142,10 @@ async fn show(State(shared): State<Shared>, id: Id) -> Response {
         Ok(id) => id,
         Err(response) => return *response,
     };
-    shared.layouts.find(&id).map_or_else(
-        || {
-            problem(
-                ProblemCode::LayoutNotFound,
-                &format!("no layout is called {id}; see livepresenter layout list"),
-            )
-        },
-        |layout| Json(layout).into_response(),
-    )
+    match find(&shared, &id) {
+        Ok(layout) => Json(layout).into_response(),
+        Err(response) => *response,
+    }
 }
 
 async fn add(

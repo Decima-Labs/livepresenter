@@ -112,4 +112,7 @@
 ^crates/(engine|api|cli|mcp)/	layouts.sh
 ^Cargo\.(toml|lock)$	layouts.sh
 ^scripts/(verify/layouts\.sh|lgpl-ffmpeg\.sh)$	layouts.sh
+^crates/(engine|api|cli)/	layout-draw.sh
+^Cargo\.(toml|lock)$	layout-draw.sh
+^scripts/(verify/(layout-draw\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	layout-draw.sh
 ^scripts/(release|notarized|verify/signing)\.sh$	signing.sh
