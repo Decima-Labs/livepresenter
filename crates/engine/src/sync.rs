@@ -277,10 +277,13 @@ fn open_folder(folder: &str) -> Result<(PathBuf, OwnedFd), Refusal> {
             "the folder must be an absolute path".into(),
         ));
     }
-    let resolved = fs::canonicalize(folder).map_err(|_| missing())?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let handle = rustix::fs::open(&resolved, flags, Mode::empty()).map_err(|_| missing())?;
-    Ok((resolved, handle))
+    let handle = rustix::fs::open(folder, flags, Mode::empty()).map_err(|_| missing())?;
+    let resolved = rustix::fs::getpath(&handle)
+        .ok()
+        .and_then(|path| path.into_string().ok())
+        .ok_or_else(missing)?;
+    Ok((PathBuf::from(resolved), handle))
 }
 
 /// Everything in the library's folder is reached through this handle, never by path, so a link or
