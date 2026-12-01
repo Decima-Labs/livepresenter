@@ -313,8 +313,9 @@ fn same_as(kind: Kind, value: Option<&Value>, digest: Option<&str>) -> bool {
     fn typed<T: Serialize + DeserializeOwned>(value: Option<&Value>, digest: Option<&str>) -> bool {
         match value {
             None => digest.is_none(),
-            Some(value) => T::deserialize(value)
-                .is_ok_and(|item| digest == Some(digest_of(&item).as_str())),
+            Some(value) => {
+                T::deserialize(value).is_ok_and(|item| digest == Some(digest_of(&item).as_str()))
+            }
         }
     }
     match kind {
@@ -479,7 +480,9 @@ fn take(
             let dropped = if tie && digest != known.digest {
                 Some(std::mem::take(&mut known.device))
             } else {
-                record.dropped.filter(|dropped| unhex::<8>(dropped).is_some())
+                record
+                    .dropped
+                    .filter(|dropped| unhex::<8>(dropped).is_some())
             };
             known.lamport = record.lamport;
             known.device = record.device;

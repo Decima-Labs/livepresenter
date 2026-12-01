@@ -177,7 +177,11 @@ impl Sharing {
             device: joined.device.clone(),
             folder: joined.folder.display().to_string(),
             last_pass: report.last.clone().filter(|_| ours),
-            conflicts: if ours { report.conflicts.clone() } else { Vec::new() },
+            conflicts: if ours {
+                report.conflicts.clone()
+            } else {
+                Vec::new()
+            },
         }
     }
 
