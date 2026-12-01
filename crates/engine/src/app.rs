@@ -23,14 +23,22 @@ pub enum UserEvent {
         oneshot::Sender<State>,
     ),
     State(oneshot::Sender<State>),
-    /// Plays or holds the live video, back on its first frame when given one.
-    Playback(bool, Option<Picture>, oneshot::Sender<State>),
+    /// Plays or holds the live video.
+    Playback(bool, Rewind, oneshot::Sender<State>),
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64),
     VideoEnded(u64),
     Frame(oneshot::Sender<Result<Vec<u8>, String>>),
     Shutdown,
     Fail(anyhow::Error),
+}
+
+/// Whether playback goes back to the start of the video, showing its first frame when it could
+/// be read.
+#[derive(Debug)]
+pub enum Rewind {
+    Hold,
+    ToStart(Option<Picture>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -192,12 +200,12 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Playback(playing, rewind, reply) => {
                 if let Some(video) = &mut self.state.video {
                     video.playing = playing;
-                    if rewind.is_some() {
+                    if let Rewind::ToStart(first) = rewind {
                         video.position_ms = 0;
+                        if let Some(first) = &first {
+                            self.show_picture(first);
+                        }
                     }
-                }
-                if let Some(first) = rewind.filter(|_| self.state.video.is_some()) {
-                    self.show_picture(&first);
                 }
                 let _ = reply.send(self.state.clone());
             }

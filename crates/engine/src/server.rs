@@ -25,7 +25,7 @@ use livepresenter_api::{Live, LiveCmd, ShowCue, ShowText};
 use tokio::sync::oneshot;
 use winit::event_loop::EventLoopProxy;
 
-use crate::app::{Ticket, UserEvent};
+use crate::app::{Rewind, Ticket, UserEvent};
 use crate::bibles::{Bibles, Missing};
 use crate::decklink::DeckLink;
 use crate::media::{self, Media};
@@ -921,7 +921,7 @@ async fn play(shared: &Shared) -> Response {
     if let Err(error) = started {
         return import_refused(error);
     }
-    playback(shared, true, None).await
+    playback(shared, true, Rewind::Hold).await
 }
 
 async fn pause(shared: &Shared) -> Response {
@@ -929,7 +929,7 @@ async fn pause(shared: &Shared) -> Response {
         return response;
     }
     shared.player.pause();
-    playback(shared, false, None).await
+    playback(shared, false, Rewind::Hold).await
 }
 
 async fn stop(shared: &Shared) -> Response {
@@ -938,13 +938,11 @@ async fn stop(shared: &Shared) -> Response {
         Err(response) => return response,
     };
     shared.player.stop();
-    match picture(shared, &live).await {
-        Ok(first) => playback(shared, false, first).await,
-        Err(response) => *response,
-    }
+    let first = picture(shared, &live).await.unwrap_or(None);
+    playback(shared, false, Rewind::ToStart(first)).await
 }
 
-async fn playback(shared: &Shared, playing: bool, rewind: Option<Picture>) -> Response {
+async fn playback(shared: &Shared, playing: bool, rewind: Rewind) -> Response {
     let event = |reply| UserEvent::Playback(playing, rewind, reply);
     match ask(&shared.proxy, None, event).await {
         Ok(state) => Json::<State>(state).into_response(),

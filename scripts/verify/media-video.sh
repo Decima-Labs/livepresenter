@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, and that it stops when something else goes live"
+usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that stop still works on a video deleted while it played, and that play, pause and stop refuse a body that isn't a JSON object"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -65,6 +65,7 @@ video() { field "$evidence/status-$1.json" video "$2" 2>/dev/null; }
 decoders() { pgrep -f "file:$home/media/" 2>/dev/null; }
 
 make -f lavfi -i "color=c=black:s=640x360:r=30:d=8,format=gbrp,geq=r='min(N\,255)':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/ramp.mp4"
+make -f lavfi -i "testsrc2=s=1920x1080:r=60:d=8" -c:v h264_videotoolbox -b:v 8M -pix_fmt yuv420p "$files/big.mp4"
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
@@ -151,6 +152,37 @@ printf '%s\n' "$init" \
 "$cli" mcp serve --token "$agent" < "$evidence/mcp-stop.in" > "$evidence/mcp-stop.out" 2> "$evidence/mcp-stop.err"
 mcp="$(python3 -I "$root/scripts/verify/mcp_video.py" "$evidence/mcp-play.out" "$evidence/mcp-stop.out")"
 [ "$mcp" = ok ] && [ -z "$(decoders)" ] && ok "an assistant plays, pauses and stops the video through MCP" || fail "MCP video: $mcp $(head -c 300 "$evidence/mcp-stop.err")"
+
+# rss: the engine's resident memory in MiB
+rss() { echo $(( $(ps -o rss= -p "$engine_pid" 2>/dev/null || echo 0) / 1024 )); }
+"$cli" media import "$files/big.mp4" --id big > /dev/null 2>> "$log" || fail "importing big.mp4"
+cue big && "$cli" live play > /dev/null 2>> "$log"
+sleep 1
+before="$(rss)"
+sleep 3
+after="$(rss)"
+"$cli" live stop > /dev/null 2>> "$log"
+[ "$before" -gt 0 ] && [ $((after - before)) -lt 150 ] \
+  && ok "a 1080p60 video plays without the engine's memory growing (${before} then ${after} MiB)" || fail "memory while a 1080p60 video plays: ${before} MiB then ${after} MiB three seconds later"
+
+cue ramp && "$cli" live play > /dev/null 2>> "$log"
+sleep 0.5
+"$cli" media delete ramp > /dev/null 2>> "$log"
+"$cli" live stop > /dev/null 2> "$evidence/stop-deleted.err"
+stopped=$?
+sleep 0.3
+status stop-deleted
+[ "$stopped" -eq 0 ] && [ "$(video stop-deleted playing)" = False ] && [ "$(video stop-deleted position_ms)" = 0 ] && [ -z "$(decoders)" ] \
+  && ok "stop ends a video deleted while it played" || fail "stop after deleting the playing video: exit $stopped, status $(cat "$evidence/status-stop-deleted.json"), decoders $(decoders) $(head -c 300 "$evidence/stop-deleted.err")"
+
+base="http://127.0.0.1:$(field "$home/engine.json" port)"
+token="$(cat "$home/api-token")"
+codes=""
+for kind in play pause stop; do
+  curl -s -o "$evidence/api-$kind-array.json" --max-time 5 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '[]' "$base/v1/live/$kind"
+  codes="$codes $(field "$evidence/api-$kind-array.json" code 2>/dev/null)"
+done
+[ "$codes" = " invalid_request invalid_request invalid_request" ] && ok "play, pause and stop refuse a body that isn't a JSON object" || fail "a [] body to play, pause and stop answered$codes"
 
 kill -0 "$engine_pid" 2>/dev/null && ok "the engine is still running" || fail "the engine died; $(tail -c 300 "$evidence/engine.log")"
 
