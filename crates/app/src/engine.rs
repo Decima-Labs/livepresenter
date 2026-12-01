@@ -14,7 +14,16 @@ use serde::Serialize;
 #[derive(Debug)]
 pub struct Engine {
     home: Option<PathBuf>,
-    token: Option<String>,
+    token: Token,
+}
+
+#[derive(Debug)]
+enum Token {
+    Local,
+    Given(String),
+    /// Set but unusable. Never fall back to the home's own token, which may hold more scopes than
+    /// the one the operator meant to run with.
+    Unusable,
 }
 
 /// Why a request didn't reach the engine or was refused, in a shape the UI can branch on.
@@ -22,6 +31,7 @@ pub struct Engine {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Fault {
     NoHome,
+    BadToken,
     NotRunning {
         detail: String,
     },
@@ -71,14 +81,23 @@ impl Engine {
             home: set("LIVEPRESENTER_HOME")
                 .map(PathBuf::from)
                 .or_else(home::default_dir),
-            token: set("LIVEPRESENTER_TOKEN").and_then(|token| token.into_string().ok()),
+            token: match set("LIVEPRESENTER_TOKEN").map(std::ffi::OsString::into_string) {
+                None => Token::Local,
+                Some(Ok(token)) if !token.chars().any(char::is_control) => Token::Given(token),
+                Some(_) => Token::Unusable,
+            },
         }
     }
 
     /// A fresh client each call, so the app finds an engine that started or restarted after it.
     fn client(&self) -> Result<Client, Fault> {
         let home = self.home.as_deref().ok_or(Fault::NoHome)?;
-        Ok(Client::from_home(home, self.token.as_deref())?)
+        let token = match &self.token {
+            Token::Local => None,
+            Token::Given(token) => Some(token.as_str()),
+            Token::Unusable => return Err(Fault::BadToken),
+        };
+        Ok(Client::from_home(home, token)?)
     }
 }
 
