@@ -49,6 +49,9 @@
 ^crates/(app|api|engine|cli)/	app-import.sh
 ^Cargo\.(toml|lock)$	app-import.sh
 ^scripts/verify/(app-import\.sh|app_drive\.sh|make_pptx\.py|windows\.swift)$	app-import.sh
+^crates/(app|api|engine|cli)/	app-setup.sh
+^Cargo\.(toml|lock)$	app-setup.sh
+^scripts/verify/(app-setup\.sh|app_drive\.sh|windows\.swift)$	app-setup.sh
 ^crates/(app|api|engine|cli)/	app-video.sh
 ^Cargo\.(toml|lock)$	app-video.sh
 ^scripts/(verify/(app-video\.sh|app_drive\.sh|windows\.swift)|lgpl-ffmpeg\.sh)$	app-video.sh
@@ -109,4 +112,7 @@
 ^crates/(engine|api|cli|mcp)/	layouts.sh
 ^Cargo\.(toml|lock)$	layouts.sh
 ^scripts/(verify/layouts\.sh|lgpl-ffmpeg\.sh)$	layouts.sh
+^crates/(engine|api|cli)/	layout-draw.sh
+^Cargo\.(toml|lock)$	layout-draw.sh
+^scripts/(verify/(layout-draw\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	layout-draw.sh
 ^scripts/(release|notarized|verify/signing)\.sh$	signing.sh

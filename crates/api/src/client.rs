@@ -420,6 +420,23 @@ impl Client {
         self.post_json(routes::LAYOUTS, layout)
     }
 
+    pub fn layout_preview(
+        &self,
+        preview: &crate::layouts::LayoutPreview,
+    ) -> Result<Vec<u8>, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .post(format!("{}{}", self.base, routes::LAYOUT_PREVIEW)),
+            )
+            .send_json(preview)?,
+        )?
+        .body_mut()
+        .with_config()
+        .limit(FRAME_LIMIT_BYTES)
+        .read_to_vec()?)
+    }
+
     pub fn layout_update(&self, layout: &Layout) -> Result<Layout, ClientError> {
         let path = routes::LAYOUT.replace("{id}", &layout.id.to_string());
         Ok(accept(
@@ -538,16 +555,6 @@ impl Client {
         id: &MediaId,
         name: &Label,
         file: std::fs::File,
-    ) -> Result<MediaSummary, ClientError> {
-        self.media_send(id, name, file)
-    }
-
-    /// Sends a file already in memory to the media library, as `media_import` does.
-    pub fn media_import_bytes(
-        &self,
-        id: &MediaId,
-        name: &Label,
-        file: &[u8],
     ) -> Result<MediaSummary, ClientError> {
         self.media_send(id, name, file)
     }

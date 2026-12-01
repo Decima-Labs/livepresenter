@@ -7,7 +7,7 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 files="$scratch/files"
 mkdir -p "$files"
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=30" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4" || { note "couldn't make test media"; exit 2; }
+"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=60" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4" || { note "couldn't make test media"; exit 2; }
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
 "$cli" media import "$files/clip.mp4" --id clip --name "Harbour clip" > /dev/null 2>> "$log" || fail "importing the video"
 
@@ -46,13 +46,13 @@ for _ in $(seq 100); do [ "$(position)" -gt "$held" ] && break; sleep 0.1; done
 [ "$(status 's["video"]["playing"]')" = true ] && [ "$(position)" -gt "$held" ] \
   && ok "Play carries on from where it was held" || fail "carrying on: held $held, now $(position)"
 
-[ "$(ui resumed scrubOff)" = false ] && [ "$(ui picked scrubOff)" = true ] && [ "$(ui picked rem)" = "-0:30" ] \
-  && ok "the scrubber is live only while the video is on screen, and the player shows the video's 30 seconds still to run" || fail "the scrubber and remaining time: picked $(cat "$evidence/picked.json"), playing $(cat "$evidence/resumed.json")"
+[ "$(ui resumed scrubOff)" = false ] && [ "$(ui picked scrubOff)" = true ] && [ "$(ui picked rem)" = "-1:00" ] \
+  && ok "the scrubber is live only while the video is on screen, and the player shows the video's 60 seconds still to run" || fail "the scrubber and remaining time: picked $(cat "$evidence/picked.json"), playing $(cat "$evidence/resumed.json")"
 
 since="$(now_ms)"
-ask scrubbed 'const r=d.$("#scrub").getBoundingClientRect(),o={clientX:r.left+r.width*0.75,clientY:r.top+r.height/2,pointerId:7,bubbles:true};d.$("#scrub").dispatchEvent(new PointerEvent("pointerdown",o));d.$("#scrub").dispatchEvent(new PointerEvent("pointerup",o));await d.until(s=>s.tc>="0:22"&&s.tc<="0:24",5000)'
+ask scrubbed 'const r=d.$("#scrub").getBoundingClientRect(),o={clientX:r.left+r.width*0.75,clientY:r.top+r.height/2,pointerId:7,bubbles:true};d.$("#scrub").dispatchEvent(new PointerEvent("pointerdown",o));d.$("#scrub").dispatchEvent(new PointerEvent("pointerup",o));await d.until(s=>s.tc>="0:45"&&s.tc<="0:47",5000)'
 at="$(position)"
-[ "$at" -ge 22000 ] && [ "$at" -le $((22500 + $(now_ms) - since + 1000)) ] && [ "$(status 's["video"]["playing"]')" = true ] \
+[ "$at" -ge 45000 ] && [ "$at" -le $((45000 + $(now_ms) - since + 1000)) ] && [ "$(status 's["video"]["playing"]')" = true ] \
   && ok "dragging the scrubber to three quarters moves the video there and it keeps playing: engine at $at ms, remaining $(ui scrubbed rem)" \
   || fail "scrubbing: engine at $at, app $(cat "$evidence/scrubbed.json")"
 
