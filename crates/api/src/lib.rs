@@ -36,8 +36,8 @@ pub use command::{
 };
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
-    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, VideoConnection,
+    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice, DeckLinkReport,
+    DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, VideoConnection,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};

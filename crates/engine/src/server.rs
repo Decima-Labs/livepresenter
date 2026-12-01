@@ -290,10 +290,7 @@ fn router(shared: Shared) -> Router {
         )
         .route(
             routes::DECKLINK_PROFILE,
-            guarded(
-                Access::Scope(Scope::OutputsAdmin),
-                post(decklink_profile),
-            ),
+            guarded(Access::Scope(Scope::OutputsAdmin), post(decklink_profile)),
         )
         .route(
             routes::TOKENS,
