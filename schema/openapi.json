@@ -1099,7 +1099,7 @@
         "type": "object"
       },
       "SlideText": {
-        "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters and other invisible format characters are refused.",
+        "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters, other invisible format characters and runs of variation selectors are refused.",
         "maxLength": 2000,
         "type": "string"
       },

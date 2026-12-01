@@ -5,6 +5,7 @@
 //! left of the file, and refuses with one of `ProError`'s fixed messages, so nothing from a
 //! hostile file is echoed back.
 
+use std::collections::HashMap;
 use std::iter::Peekable;
 
 use schemars::{JsonSchema, SchemaGenerator};
@@ -12,9 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::library::SongId;
-use crate::routes;
 use crate::songs::{ARRANGEMENT_MAX, Song};
 use crate::songselect::{Draft, ImportError, windows_1252};
+use crate::{SLIDE_TEXT_MAX_CHARS, routes};
 
 /// A song's `.pro` is tens of kilobytes; this leaves room for embedded album art.
 pub const PRO_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -116,19 +117,21 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
             .map(|(_, words)| (String::new(), vec![words.clone()]))
             .collect()
     } else {
-        order
-            .into_iter()
-            .map(|group| {
-                let slides: Vec<String> = group
-                    .cues
-                    .iter()
-                    .filter_map(|cue| file.cues.iter().find(|(id, _)| id == cue))
-                    .map(|(_, words)| words.clone())
-                    .filter(|words| !words.is_empty())
-                    .collect();
-                (group.name.clone(), vec![slides.join("\n\n")])
-            })
-            .collect()
+        let cues: HashMap<&str, &str> = file
+            .cues
+            .iter()
+            .map(|(id, words)| (id.as_str(), words.as_str()))
+            .collect();
+        let mut words: HashMap<&str, String> = HashMap::new();
+        let mut sections = Vec::new();
+        for group in order {
+            if !words.contains_key(group.id.as_str()) {
+                words.insert(&group.id, group_words(group, &cues)?);
+            }
+            let text = words.get(group.id.as_str()).cloned().unwrap_or_default();
+            sections.push((group.name.clone(), vec![text]));
+        }
+        sections
     };
     let draft = Draft {
         title,
@@ -146,6 +149,25 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
         sections,
     };
     Ok(draft.into_song(id)?)
+}
+
+/// A group's slides, a blank line between each, refused as soon as it passes what one section
+/// may hold so a file naming one slide many times can't grow it without bound.
+fn group_words(group: &Group, cues: &HashMap<&str, &str>) -> Result<String, ProError> {
+    let mut text = String::new();
+    for words in group.cues.iter().filter_map(|cue| cues.get(cue.as_str())) {
+        if words.is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(words);
+        if text.chars().count() > SLIDE_TEXT_MAX_CHARS {
+            return Err(ProError::Song(ImportError::Words));
+        }
+    }
+    Ok(text)
 }
 
 #[derive(Default)]
@@ -285,7 +307,11 @@ fn cue_of(bytes: &[u8]) -> Result<(String, String), ProError> {
         }
         Ok(())
     })?;
-    Ok((uuid, boxes.join("\n")))
+    let words = boxes.join("\n");
+    if words.chars().count() > SLIDE_TEXT_MAX_CHARS {
+        return Err(ProError::Song(ImportError::Words));
+    }
+    Ok((uuid, words))
 }
 
 fn ccli_of(bytes: &[u8]) -> Result<Ccli, ProError> {
@@ -395,20 +421,47 @@ fn varint(bytes: &mut &[u8]) -> Result<u64, ProError> {
 }
 
 /// RTF destinations that hold no words shown on the slide.
-const HIDDEN: [&str; 8] = [
+const HIDDEN: [&str; 33] = [
     "fonttbl",
     "colortbl",
     "stylesheet",
     "info",
     "pict",
     "listtable",
+    "listoverridetable",
     "generator",
     "fldinst",
+    "header",
+    "headerl",
+    "headerr",
+    "headerf",
+    "footer",
+    "footerl",
+    "footerr",
+    "footerf",
+    "footnote",
+    "annotation",
+    "atnid",
+    "atnauthor",
+    "revtbl",
+    "object",
+    "objdata",
+    "xe",
+    "tc",
+    "txe",
+    "rxe",
+    "bkmkstart",
+    "bkmkend",
+    "themedata",
+    "datastore",
+    "rsidtbl",
 ];
 
 #[derive(Clone, Copy)]
 struct Scope {
     hidden: bool,
+    /// Inside `\v` hidden text, which runs until `\v0`.
+    concealed: bool,
     /// How many characters stand in for each `\u` character, for readers without Unicode.
     fallback: usize,
 }
@@ -425,6 +478,7 @@ enum Control {
 fn plain(rtf: &[u8]) -> Result<String, ProError> {
     let mut stack = vec![Scope {
         hidden: false,
+        concealed: false,
         fallback: 1,
     }];
     let mut out = String::new();
@@ -462,6 +516,15 @@ fn plain(rtf: &[u8]) -> Result<String, ProError> {
                 Control::Word(word, number) => match word.as_str() {
                     "par" | "line" => '\n',
                     "tab" => ' ',
+                    "v" => {
+                        scope.concealed = number != Some(0);
+                        continue;
+                    }
+                    "bin" => {
+                        let length = number.and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+                        bytes.by_ref().take(length).for_each(drop);
+                        continue;
+                    }
                     "uc" => {
                         scope.fallback = number
                             .and_then(|n| usize::try_from(n).ok())
@@ -471,21 +534,9 @@ fn plain(rtf: &[u8]) -> Result<String, ProError> {
                     }
                     "u" => {
                         skip = scope.fallback;
-                        let unit = number
-                            .and_then(|n| u16::try_from(n.rem_euclid(0x1_0000)).ok())
-                            .unwrap_or(0xFFFD);
-                        let c = match (high.take(), unit) {
-                            (_, 0xD800..=0xDBFF) => {
-                                high = Some(unit);
-                                None
-                            }
-                            (Some(first), 0xDC00..=0xDFFF) => char::decode_utf16([first, unit])
-                                .next()
-                                .and_then(Result::ok),
-                            (_, unit) => char::from_u32(u32::from(unit)),
-                        };
-                        if let Some(c) = c
+                        if let Some(c) = unicode(number, &mut high)
                             && !scope.hidden
+                            && !scope.concealed
                         {
                             push(&mut out, c);
                         }
@@ -502,8 +553,11 @@ fn plain(rtf: &[u8]) -> Result<String, ProError> {
         };
         if skip > 0 {
             skip -= 1;
-        } else if !scope.hidden {
+        } else if !scope.hidden && !scope.concealed {
             push(&mut out, shown);
+        }
+        if out.len() > SLIDE_TEXT_MAX_CHARS * 4 {
+            return Err(ProError::Song(ImportError::Words));
         }
     }
     Ok(out
@@ -513,6 +567,21 @@ fn plain(rtf: &[u8]) -> Result<String, ProError> {
         .join("\n")
         .trim_matches('\n')
         .to_owned())
+}
+
+/// The character a `\u` escape stands for, holding a high surrogate until its low half comes.
+fn unicode(number: Option<i64>, high: &mut Option<u16>) -> Option<char> {
+    let unit = number
+        .and_then(|n| u16::try_from(n.rem_euclid(0x1_0000)).ok())
+        .unwrap_or(0xFFFD);
+    match (high.take(), unit) {
+        (_, 0xD800..=0xDBFF) => {
+            *high = Some(unit);
+            None
+        }
+        (Some(first), 0xDC00..=0xDFFF) => char::decode_utf16([first, unit]).next()?.ok(),
+        (_, unit) => char::from_u32(u32::from(unit)),
+    }
 }
 
 /// Reads what follows a backslash: a symbol, or a control word and its number.

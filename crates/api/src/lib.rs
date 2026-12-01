@@ -124,12 +124,24 @@ impl TryFrom<String> for SlideText {
         if let Some(c) = text.chars().find(|&c| hides_or_reorders(c)) {
             return Err(SlideTextError::InvisibleFormatting(u32::from(c)));
         }
+        // One selector picks a glyph's form; a run of them spells out hidden bytes.
+        if let Some((_, c)) = text
+            .chars()
+            .zip(text.chars().skip(1))
+            .find(|&(a, b)| selects_variation(a) && selects_variation(b))
+        {
+            return Err(SlideTextError::InvisibleFormatting(u32::from(c)));
+        }
         Ok(Self(text))
     }
 }
 
+fn selects_variation(c: char) -> bool {
+    matches!(c, '\u{180B}'..='\u{180F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
 /// The format and filler characters that draw nothing yet hide, smuggle or reorder words.
-/// Joiners U+200C and U+200D and the variation selectors stay, because emoji and many
+/// Joiners U+200C and U+200D and a single variation selector stay, because emoji and many
 /// scripts need them.
 #[must_use]
 pub fn hides_or_reorders(c: char) -> bool {
@@ -137,7 +149,12 @@ pub fn hides_or_reorders(c: char) -> bool {
         c,
         '\u{00AD}'
             | '\u{034F}'
+            | '\u{0600}'..='\u{0605}'
             | '\u{061C}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
             | '\u{115F}'
             | '\u{1160}'
             | '\u{17B4}'
@@ -151,7 +168,11 @@ pub fn hides_or_reorders(c: char) -> bool {
             | '\u{3164}'
             | '\u{FEFF}'
             | '\u{FFA0}'
-            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{FFF9}'..='\u{FFFC}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
             | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E007F}'
     )
@@ -172,7 +193,7 @@ impl JsonSchema for SlideText {
         json_schema!({
             "type": "string",
             "maxLength": SLIDE_TEXT_MAX_CHARS,
-            "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters and other invisible format characters are refused."
+            "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters, other invisible format characters and runs of variation selectors are refused."
         })
     }
 }
