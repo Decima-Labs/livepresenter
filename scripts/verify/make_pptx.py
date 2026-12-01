@@ -282,6 +282,9 @@ def main():
         many = " ".join(f'a{i}="0"' for i in range(300))
         parts["ppt/slides/slide2.xml"] = parts["ppt/slides/slide2.xml"].replace("<p:nvGrpSpPr/>", f"<p:nvGrpSpPr {many}/>")
         write(parts, out)
+    elif kind == "deep-xml":
+        parts["_rels/.rels"] = parts["_rels/.rels"].replace("</Relationships>", "<a>" * 1000 + "</a>" * 1000 + "</Relationships>")
+        write(parts, out)
     elif kind == "padded":
         write(parts, out, padding="ppt/slides/slide2.xml")
     elif kind == "placeholders":

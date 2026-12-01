@@ -32,6 +32,9 @@ const COVER_MAX: u64 = 64;
 /// More attributes than this on one element is refused before parsing, since the parser checks
 /// each for a repeat of the others.
 const ATTRIBUTES_MAX: usize = 256;
+/// The parser recurses once per level of nesting, so a few hundred bytes nested deeper than this
+/// would overflow its thread's stack and take the engine down; real decks stay under 40.
+const XML_DEPTH_MAX: usize = 100;
 const IMPORT_WITHIN: Duration = Duration::from_secs(300);
 const EMU_PER_POINT: f32 = 12_700.0;
 /// The smallest and largest slide sides the .pptx format allows, in EMU.
@@ -650,9 +653,14 @@ fn resolve(dir: &str, target: &str) -> Result<String> {
 }
 
 fn parse(text: &str) -> Result<Document<'_>> {
+    let (attributes, depth) = shape(text);
     ensure!(
-        most_attributes(text) <= ATTRIBUTES_MAX,
+        attributes <= ATTRIBUTES_MAX,
         "a part of it has an element with more than {ATTRIBUTES_MAX} attributes"
+    );
+    ensure!(
+        depth <= XML_DEPTH_MAX,
+        "a part of it nests elements more than {XML_DEPTH_MAX} deep"
     );
     Document::parse_with_options(
         text,
@@ -664,20 +672,42 @@ fn parse(text: &str) -> Result<Document<'_>> {
     .map_err(|_| anyhow!("a part of it isn't XML LivePresenter reads"))
 }
 
-/// The most `=` signs outside quotes in any one tag, an upper bound on its attributes.
-fn most_attributes(text: &str) -> usize {
-    let (mut most, mut count, mut in_tag, mut quote) = (0, 0, false, None);
-    for byte in text.bytes() {
-        match (in_tag, quote, byte) {
+/// Upper bounds, found without parsing, on the attributes of any one tag (its `=` signs outside
+/// quotes) and on how deep elements nest (comments and CDATA are counted as markup, so only ever
+/// over).
+fn shape(text: &str) -> (usize, usize) {
+    let (mut most, mut count, mut quote) = (0, 0, None);
+    let (mut depth, mut deepest) = (0_usize, 0);
+    let mut tag: Option<bool> = None;
+    let mut last = 0;
+    let mut bytes = text.bytes().peekable();
+    while let Some(byte) = bytes.next() {
+        match (tag, quote, byte) {
             (_, Some(open), _) if byte == open => quote = None,
-            (false, None, b'<') => (in_tag, count) = (true, 0),
-            (true, None, b'"' | b'\'') => quote = Some(byte),
-            (true, None, b'=') => count += 1,
-            (true, None, b'>') => (in_tag, most) = (false, most.max(count)),
+            (None, None, b'<') => {
+                count = 0;
+                let opens = !matches!(bytes.peek(), Some(b'/' | b'?' | b'!'));
+                if opens {
+                    depth += 1;
+                    deepest = deepest.max(depth);
+                } else if bytes.peek() == Some(&b'/') {
+                    depth = depth.saturating_sub(1);
+                }
+                tag = Some(opens);
+            }
+            (Some(_), None, b'"' | b'\'') => quote = Some(byte),
+            (Some(_), None, b'=') => count += 1,
+            (Some(opens), None, b'>') => {
+                if opens && last == b'/' {
+                    depth = depth.saturating_sub(1);
+                }
+                (tag, most) = (None, most.max(count));
+            }
             _ => {}
         }
+        last = byte;
     }
-    most.max(count)
+    (most.max(count), deepest)
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
