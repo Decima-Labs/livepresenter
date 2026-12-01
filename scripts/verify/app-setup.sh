@@ -1,7 +1,7 @@
 #!/bin/bash
 loop=app-setup
-usage="usage: scripts/verify/app-setup.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Setup: Screens & outputs shows the audience, words overlay and stage screens with what each one shows and its picture, a layer switched off there and a new stage choice go to the engine, the engine's look shows back in the cards, Appearance switches the operator screen light and back to following the Mac, and Run comes back"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const cards=[...document.querySelectorAll("#screenCards .scard")];return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),run:v("#run"),setup:v("#setup"),screens:v("#pane-screens"),look:v("#pane-look"),cards:cards.map(c=>c.dataset.screen+":"+[...c.querySelectorAll(".check")].map(b=>b.dataset.layer+(b.getAttribute("aria-pressed")==="true"?"+":"-")).join("")+(c.querySelector("select")||{value:""}).value).join(" "),pictures:cards.filter(c=>c.querySelector("img.frame")).length,theme:document.documentElement.dataset.theme||"",stored:localStorage.getItem("appearance")||"",pressed:([...document.querySelectorAll("#lookSeg [aria-pressed=true]")].map(b=>b.dataset.appearance||"mac")).join(","),ccliPane:v("#pane-ccli"),ccli:($("#ccliCount")||{textContent:""}).textContent,usage:[...document.querySelectorAll("#usageList > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),usageEmpty:v("#usageEmpty")?$("#usageEmptyHead").textContent:"",cloud:[...document.querySelectorAll("#cloudFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; ")}'
+usage="usage: scripts/verify/app-setup.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Setup: Screens & outputs shows the audience, words overlay and stage screens with what each one shows and its picture, a layer switched off there and a new stage choice go to the engine, the engine's look shows back in the cards, Appearance switches the operator screen light and back to following the Mac, SongSelect & CCLI lists the songs shown live this quarter, Cloud sync starts a shared library, syncs, leaves, refuses a wrong code and joins with the right one, and Run comes back"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const cards=[...document.querySelectorAll("#screenCards .scard")];return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),run:v("#run"),setup:v("#setup"),screens:v("#pane-screens"),look:v("#pane-look"),cards:cards.map(c=>c.dataset.screen+":"+[...c.querySelectorAll(".check")].map(b=>b.dataset.layer+(b.getAttribute("aria-pressed")==="true"?"+":"-")).join("")+(c.querySelector("select")||{value:""}).value).join(" "),pictures:cards.filter(c=>c.querySelector("img.frame")).length,theme:document.documentElement.dataset.theme||"",stored:localStorage.getItem("appearance")||"",pressed:([...document.querySelectorAll("#lookSeg [aria-pressed=true]")].map(b=>b.dataset.appearance||"mac")).join(","),ccliPane:v("#pane-ccli"),ccli:($("#ccliCount")||{textContent:""}).textContent,usage:[...document.querySelectorAll("#usageList > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),usageEmpty:v("#usageEmpty")?$("#usageEmptyHead").textContent:"",cloud:[...document.querySelectorAll("#cloudFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),forms:v("#startForm")&&v("#joinForm"),code:v("#cloudCode")?$("#syncCode").textContent:"",pass:v("#cloudOn")?$("#syncPass").textContent:"",leaveAsk:v("#leaveAsk"),cloudErr:v("#cloudErr")?$("#cloudErr").textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -41,12 +41,27 @@ ask ccli 'd.$(".snav [data-pane=ccli]").click();await d.until(s=>s.ccliPane&&s.u
   && ok "SongSelect & CCLI lists the song shown live this quarter, with its CCLI number and the days it was shown" || fail "the CCLI pane: engine $("$cli" usage list), app $(cat "$evidence/ccli.json")"
 
 ask cloudoff 'd.$(".snav [data-pane=cloud]").click();await d.until(s=>s.cloud!=="",5000)'
-[[ "$(ui cloudoff cloud)" == "Status=Off."* ]] && ok "Cloud sync says this Mac keeps its library to itself while sync is off" || fail "the Cloud pane, off: $(cat "$evidence/cloudoff.json")"
+[[ "$(ui cloudoff cloud)" == "Status=Off."* ]] && [ "$(ui cloudoff forms)" = True ] && ok "Cloud sync says this Mac keeps its library to itself while sync is off" || fail "the Cloud pane, off: $(cat "$evidence/cloudoff.json")"
 
 mkdir -p "$scratch/shared"
-"$cli" sync create --folder "$scratch/shared" > /dev/null 2>> "$log" < /dev/null
-ask cloudon 'd.$(".snav [data-pane=ccli]").click();d.$(".snav [data-pane=cloud]").click();await d.until(s=>s.cloud.startsWith("Status=On"),5000)'
-[[ "$(ui cloudon cloud)" == *"Folder="*"/shared"* ]] && ok "once sync is on, Cloud sync names the folder it syncs through" || fail "the Cloud pane, on: engine $("$cli" sync status), app $(cat "$evidence/cloudon.json")"
+ask cloudon 'd.$("#startFolder").value="'"$scratch/shared"'";d.$("#startForm").requestSubmit();await d.until(s=>s.code!=="",10000)'
+code=$(ui cloudon code)
+synced=$("$cli" sync status 2>> "$log" < /dev/null)
+[[ "$(ui cloudon cloud)" == "Status=On"*"Folder="*"/shared"* ]] && [ -n "$code" ] && [[ "$synced" == *'"on"'* ]] && [ "$(ui cloudon forms)" = False ] \
+  && ok "Start turns sync on in the picked folder, names the folder and shows the pairing code once" || fail "starting a shared library: engine $synced, app $(cat "$evidence/cloudon.json")"
+folder=$(printf '%s' "$synced" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("folder", ""))')
+
+ask syncnow 'd.$("#codeDone").click();d.$("#syncNow").click();await d.until(s=>s.pass.startsWith("Sent "),10000)'
+[[ "$(ui syncnow pass)" == "Sent "*", took in "* ]] && [ -z "$(ui syncnow code)" ] && ok "Sync now runs a pass and says what it sent and took in" || fail "Sync now: $(cat "$evidence/syncnow.json")"
+
+ask leave 'd.$("#syncLeave").click();await d.until(s=>s.leaveAsk,3000);d.$("#leaveYes").click();await d.until(s=>s.cloud.startsWith("Status=Off"),10000)'
+[[ "$("$cli" sync status 2>> "$log" < /dev/null)" == *off* ]] && [ "$(ui leave forms)" = True ] && ok "Leave asks first, then turns sync off on this Mac" || fail "leaving: engine $("$cli" sync status), app $(cat "$evidence/leave.json")"
+
+ask badjoin 'd.$("#joinFolder").value="'"$folder"'";d.$("#joinCode").value="not-the-code";d.$("#joinForm").requestSubmit();await d.until(s=>s.cloudErr!=="",10000)'
+[[ "$(ui badjoin cloud)" == "Status=Off"* ]] && [ -n "$(ui badjoin cloudErr)" ] && ok "a wrong pairing code says why and leaves sync off" || fail "joining with a wrong code: $(cat "$evidence/badjoin.json")"
+
+ask join 'd.$("#joinFolder").value="'"$folder"'";d.$("#joinCode").value="'"$code"'";d.$("#joinForm").requestSubmit();await d.until(s=>s.cloud.startsWith("Status=On"),10000)'
+[[ "$("$cli" sync status 2>> "$log" < /dev/null)" == *'"on"'* ]] && [ -z "$(ui join cloudErr)" ] && ok "Join with the folder and pairing code turns sync on again" || fail "joining: engine $("$cli" sync status), app $(cat "$evidence/join.json")"
 
 ask back 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&!s.setup,3000)'
 [ -z "$(ui back error)" ] && ok "Run brings the live view back" || fail "back to Run: $(cat "$evidence/back.json")"

@@ -20,7 +20,7 @@ use livepresenter_api::messages::MessageList;
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
-use livepresenter_api::sync::SyncStatus;
+use livepresenter_api::sync::{SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::usage::UsageList;
 use livepresenter_api::{Command, State, ThemeList, home};
@@ -206,6 +206,29 @@ pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
 #[tauri::command(async)]
 pub fn sync_status(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
     Ok(engine.client()?.sync_status()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_create(
+    engine: tauri::State<'_, Engine>,
+    create: SyncCreate,
+) -> Result<SyncCreated, Fault> {
+    Ok(engine.client()?.sync_create(&create)?)
+}
+
+#[tauri::command(async)]
+pub fn sync_join(engine: tauri::State<'_, Engine>, join: SyncJoin) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_join(&join)?)
+}
+
+#[tauri::command(async)]
+pub fn sync_now(engine: tauri::State<'_, Engine>) -> Result<SyncPass, Fault> {
+    Ok(engine.client()?.sync_now()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_leave(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_leave()?)
 }
 
 #[tauri::command(async)]
