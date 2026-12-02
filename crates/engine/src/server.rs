@@ -49,6 +49,7 @@ mod layout_routes;
 mod macro_routes;
 mod media_routes;
 mod message_routes;
+mod pattern_routes;
 mod playlist_routes;
 mod settings_routes;
 mod song_routes;
@@ -328,6 +329,7 @@ fn router(shared: Shared) -> Router {
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = router.merge(media_routes::routes());
+    router = router.merge(pattern_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = router.merge(settings_routes::routes());

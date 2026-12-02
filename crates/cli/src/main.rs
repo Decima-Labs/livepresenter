@@ -82,6 +82,9 @@ enum Action {
     /// The stage screen: the live words, the next slide's, a timer and the clock
     #[command(subcommand)]
     Stage(stage::StageAction),
+    /// The audience, stream and stage screens' test patterns, for lining up a projector
+    #[command(subcommand)]
+    Screens(screens::ScreensAction),
     /// Macros: one command that runs a stored list of commands in order
     #[command(subcommand)]
     Macro(macros::MacroAction),
@@ -631,6 +634,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Macro(action) => macros::run(action, client)?,
         Action::Layout(action) => layouts::run(action, client)?,
         Action::Stage(action) => stage::run(action, client)?,
+        Action::Screens(action) => screens::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,

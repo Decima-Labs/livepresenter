@@ -193,6 +193,24 @@ impl Client {
         self.png(routes::STREAM_FRAME)
     }
 
+    /// Puts `pattern` on `screen` in place of what it draws, or takes it off with None.
+    pub fn screen_pattern(
+        &self,
+        screen: crate::screens::ScreenName,
+        pattern: Option<crate::screens::Pattern>,
+    ) -> Result<State, ClientError> {
+        let named = match screen {
+            crate::screens::ScreenName::Audience => "audience",
+            crate::screens::ScreenName::Stream => "stream",
+            crate::screens::ScreenName::Stage => "stage",
+        };
+        let path = routes::SCREEN_PATTERN.replace("{screen}", named);
+        match pattern {
+            Some(pattern) => self.post_json(&path, &crate::screens::ShowPattern { pattern }),
+            None => self.delete_json(&path),
+        }
+    }
+
     /// What the stage screen shows, with `timer` on it rather than the first started one.
     pub fn stage(&self, timer: Option<&TimerId>) -> Result<StageView, ClientError> {
         self.get_json(&stage_path(routes::STAGE, timer))

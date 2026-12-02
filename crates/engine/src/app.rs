@@ -7,7 +7,9 @@ use anyhow::Result;
 use livepresenter_api::NdiFeed;
 use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
-use livepresenter_api::screens::{Layers, Look, NoteText, SetLook, StageShows};
+use livepresenter_api::screens::{
+    Layers, Look, NoteText, Pattern, Patterns, ScreenName, SetLook, StageShows,
+};
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use livepresenter_api::timers::Timer;
@@ -21,7 +23,7 @@ use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
 use crate::ndi::Ndi;
-use crate::render::{Capture, Draw, Picture, Renderer, Scene};
+use crate::render::{Capture, Draw, Picture, Renderer, Scene, pattern_bgra};
 use crate::timers::{Clocks, Outcome};
 
 #[derive(Debug)]
@@ -63,6 +65,7 @@ pub enum ScreenOp {
     Unfreeze,
     Look(SetLook),
     Note(Option<NoteText>),
+    Pattern(ScreenName, Option<Pattern>),
 }
 
 /// The screen to capture; the stage's comes with what it would show on its slides or notes.
@@ -203,7 +206,7 @@ impl App {
         }
         if let Some(screen) = &mut self.screen {
             screen.renderer.set_live(&self.state.live, &scene);
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look, self.state.screens.patterns);
         }
     }
 
@@ -245,10 +248,11 @@ impl App {
             }
             ScreenOp::Look(change) => screens.look = screens.look.with(change),
             ScreenOp::Note(note) => screens.note = note,
+            ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
         }
         self.state.screens.frozen = self.held.is_some();
         if let Some(screen) = &mut self.screen {
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look, self.state.screens.patterns);
         }
     }
 
@@ -257,6 +261,14 @@ impl App {
         let Some(screen) = &mut self.screen else {
             return Err("the audience screen isn't open".to_owned());
         };
+        let named = match shot {
+            Shot::Audience => ScreenName::Audience,
+            Shot::Stream => ScreenName::Stream,
+            Shot::Stage(_) => ScreenName::Stage,
+        };
+        if let Some(pattern) = self.state.screens.patterns.on(named) {
+            return Ok(Capture::pattern(pattern));
+        }
         let draw = match shot {
             Shot::Audience => Draw::Feed(look.audience),
             Shot::Stream => Draw::Feed(look.stream),
@@ -278,7 +290,7 @@ impl App {
         if let Some(screen) = &mut self.screen {
             let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
             screen.renderer.set_message(text);
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look, self.state.screens.patterns);
         }
     }
 
@@ -289,7 +301,7 @@ impl App {
         }
         if let Some(screen) = &mut self.screen {
             screen.renderer.show_picture(&picture);
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look, self.state.screens.patterns);
         }
     }
 
@@ -315,7 +327,7 @@ impl App {
 impl Screen {
     /// Draws the change in the window, if there is one, and on each DeckLink output that runs:
     /// the audience screen, and the Words Overlay keyed from the stream screen's words.
-    fn redraw(&mut self, decklink: &Feed, ndi: &Ndi, look: Look) {
+    fn redraw(&mut self, decklink: &Feed, ndi: &Ndi, look: Look, patterns: Patterns) {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -323,9 +335,16 @@ impl Screen {
             let Some((width, height)) = decklink.size(role) else {
                 continue;
             };
-            let drawn = match role {
-                Role::Audience => self.renderer.capture_bgra(width, height, look.audience),
-                Role::Overlay => self.renderer.capture_overlay(width, height, look.stream),
+            let drawn = match (role, patterns.audience, patterns.stream) {
+                (Role::Audience, Some(pattern), _) | (Role::Overlay, _, Some(pattern)) => {
+                    Ok(pattern_bgra(pattern, width, height))
+                }
+                (Role::Audience, None, _) => {
+                    self.renderer.capture_bgra(width, height, look.audience)
+                }
+                (Role::Overlay, _, None) => {
+                    self.renderer.capture_overlay(width, height, look.stream)
+                }
             };
             match drawn {
                 Ok(bgra) => decklink.send(
@@ -341,10 +360,17 @@ impl Screen {
         }
         for feed in ndi.wanted() {
             let (width, height) = (CANVAS_WIDTH, CANVAS_HEIGHT);
-            let drawn = match feed {
-                NdiFeed::Audience => self.renderer.capture_bgra(width, height, look.audience),
-                NdiFeed::Stream => self.renderer.capture_bgra(width, height, look.stream),
-                NdiFeed::Overlay => self.renderer.capture_overlay(width, height, look.stream),
+            let pattern = match feed {
+                NdiFeed::Audience => patterns.audience,
+                NdiFeed::Stream | NdiFeed::Overlay => patterns.stream,
+            };
+            let drawn = match (feed, pattern) {
+                (_, Some(pattern)) => Ok(pattern_bgra(pattern, width, height)),
+                (NdiFeed::Audience, None) => self.renderer.capture_bgra(width, height, look.audience),
+                (NdiFeed::Stream, None) => self.renderer.capture_bgra(width, height, look.stream),
+                (NdiFeed::Overlay, None) => {
+                    self.renderer.capture_overlay(width, height, look.stream)
+                }
             };
             match drawn {
                 Ok(bgra) => ndi.send(
@@ -374,7 +400,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         tracing::info!(window = self.audience_window, "audience screen ready");
         if let Some(screen) = &mut self.screen {
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look, self.state.screens.patterns);
         }
         if let Some(ready) = self.ready.take() {
             let _ = ready.send(());
@@ -394,7 +420,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = screen.renderer.present(self.state.screens.look.audience) {
+                if let Err(error) = screen
+                    .renderer
+                    .present(self.state.screens.look.audience, self.state.screens.patterns.audience) {
                     tracing::warn!(%error, "couldn't present a frame");
                 }
             }
@@ -484,7 +512,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::DeckLinkStarted | UserEvent::NdiChosen => {
                 if let Some(screen) = &mut self.screen {
-                    screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+                    screen.redraw(&self.decklink, &self.ndi, self.state.screens.look, self.state.screens.patterns);
                 }
             }
             UserEvent::Shutdown => event_loop.exit(),
