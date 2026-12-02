@@ -887,14 +887,19 @@ fn decklink_answer<T: serde::Serialize>(answer: Result<T, Refusal>) -> Response 
 fn permit(shared: &Shared, caller: &Caller) -> Permit {
     let (shared, caller) = (shared.clone(), caller.clone());
     Permit(Box::new(move || {
-        if !shared.tokens.holds(&caller.id) {
-            return Err(Withdrawn::Revoked);
-        }
-        if unarmed_agent(&shared, &caller, Scope::OutputsAdmin).is_some() {
-            return Err(Withdrawn::Disarmed);
-        }
-        Ok(())
+        withdrawn(&shared, &caller, Scope::OutputsAdmin)
     }))
+}
+
+/// Whether the caller lost the right to `scope` while its request waited its turn.
+fn withdrawn(shared: &Shared, caller: &Caller, scope: Scope) -> Result<(), Withdrawn> {
+    if !shared.tokens.holds(&caller.id) {
+        return Err(Withdrawn::Revoked);
+    }
+    if unarmed_agent(shared, caller, scope).is_some() {
+        return Err(Withdrawn::Disarmed);
+    }
+    Ok(())
 }
 
 fn scope_missing(caller: &Caller, scope: Scope) -> Response {
@@ -1060,6 +1065,15 @@ async fn run(
         "command received"
     );
     let turn = Arc::clone(&shared.live).lock_owned().await;
+    match withdrawn(&shared, &caller, command.required_scope()) {
+        Ok(()) => {}
+        Err(why @ Withdrawn::Disarmed) => {
+            return problem(ProblemCode::AiNotArmed, &why.to_string());
+        }
+        Err(why @ Withdrawn::Revoked) => {
+            return problem(ProblemCode::Unauthorized, &why.to_string());
+        }
+    }
     match command {
         Command::Live(LiveCmd::Play(_)) => play(shared, turn).await,
         Command::Live(LiveCmd::Seek(to)) => seek(shared, turn, to.position_ms).await,

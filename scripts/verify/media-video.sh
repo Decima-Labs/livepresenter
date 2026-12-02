@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that the media list gives its length, that seek moves it to a point held or playing, that with loop on it starts again at its end, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that a jump in a video's timestamps doesn't balloon its decoder, that a pipe swapped in for a video's original is refused at once, that stop still works on a video deleted while it played, and that play, pause and stop refuse a body that isn't a JSON object"
+usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that the media list gives its length, that seek moves it to a point held or playing, that with loop on it starts again at its end, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that a jump in a video's timestamps doesn't balloon its decoder, that a pipe swapped in for a video's original is refused at once, that stop still works on a video deleted while it played, that an assistant's command waiting behind a person's slow play is refused if its AI window closes or its token is revoked first, and that play, pause and stop refuse a body that isn't a JSON object"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -68,7 +68,13 @@ make -f lavfi -i "color=c=black:s=640x360:r=30:d=8,format=gbrp,geq=r='min(N\,255
 make -f lavfi -i "testsrc2=s=1920x1080:r=60:d=8" -c:v h264_videotoolbox -b:v 8M -pix_fmt yuv420p "$files/big.mp4"
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -vf "setpts='if(gte(N,30),PTS+80000/TB,PTS)'" -fps_mode passthrough -c:v mpeg4 "$files/gap.mkv"
 
-LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+# FFmpeg through a wrapper that can be made slow to start, so a person's play can hold the turn.
+mkdir -p "$scratch/ffmpeg"
+for tool in ffmpeg ffprobe; do
+  printf '#!/bin/bash\n[ -f %q ] && sleep 4\nexec %q "$@"\n' "$scratch/slow" "$ffmpeg_cache/bin/$tool" > "$scratch/ffmpeg/$tool"
+  chmod +x "$scratch/ffmpeg/$tool"
+done
+LIVEPRESENTER_FFMPEG_DIR="$scratch/ffmpeg" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 for _ in $(seq 1 300); do
   [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
@@ -251,6 +257,35 @@ for kind in play pause stop; do
   codes="$codes $(field "$evidence/api-$kind-array.json" code 2>/dev/null)"
 done
 [ "$codes" = " invalid_request invalid_request invalid_request" ] && ok "play, pause and stop refuse a body that isn't a JSON object" || fail "a [] body to play, pause and stop answered$codes"
+
+"$cli" media import "$files/gap.mkv" --id held > /dev/null 2>> "$log" || fail "importing gap.mkv as held"
+"$cli" tokens new "Queued assistant" --kind agent --scope live:control > "$evidence/queued-mint.json" 2>> "$log"
+queued="$(field "$evidence/queued-mint.json" token 2>/dev/null)"
+# queued <name> <withdraw...>: an assistant's words wait behind a person's slow play, then the withdraw command runs
+queued() {
+  local name="$1"; shift
+  "$cli" mcp arm --seconds 120 > /dev/null 2>> "$log" < /dev/null
+  cue held
+  touch "$scratch/slow"
+  "$cli" live play > /dev/null 2>> "$log" &
+  local person=$!
+  sleep 1
+  LIVEPRESENTER_TOKEN="$queued" "$cli" live show "Queued words" > "$evidence/$name.out" 2>&1 &
+  local assistant=$!
+  sleep 1
+  "$@" > /dev/null 2>> "$log" < /dev/null
+  wait "$assistant"
+  wait "$person"
+  rm -f "${scratch:?}/slow"
+  status "$name"
+}
+queued queued-disarmed "$cli" mcp disarm
+grep -q 'AI window closed' "$evidence/queued-disarmed.out" && ! grep -q 'Queued words' "$evidence/status-queued-disarmed.json" \
+  && ok "an assistant's command waiting behind a slow play is refused if the AI window closes first" || fail "a queued command after disarm: $(head -c 300 "$evidence/queued-disarmed.out") live $(head -c 200 "$evidence/status-queued-disarmed.json")"
+queued queued-revoked "$cli" tokens revoke "$(field "$evidence/queued-mint.json" info id 2>/dev/null)"
+grep -q 'token was revoked' "$evidence/queued-revoked.out" && ! grep -q 'Queued words' "$evidence/status-queued-revoked.json" \
+  && ok "and one whose token is revoked first is refused too" || fail "a queued command after revoke: $(head -c 300 "$evidence/queued-revoked.out") live $(head -c 200 "$evidence/status-queued-revoked.json")"
+"$cli" mcp disarm > /dev/null 2>&1 < /dev/null
 
 kill -0 "$engine_pid" 2>/dev/null && ok "the engine is still running" || fail "the engine died; $(tail -c 300 "$evidence/engine.log")"
 
