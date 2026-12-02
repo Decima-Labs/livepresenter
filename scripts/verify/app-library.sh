@@ -1,6 +1,6 @@
 #!/bin/bash
 loop=app-library
-usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, the slide marked NEXT, stepping with Back, Next and Space, and the engine's own picture of the screen"
+usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, the slide marked NEXT, searching a shelf, stepping with Back, Next and Space, and the engine's own picture of the screen"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>c.querySelector(".cap").textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -95,6 +95,19 @@ ask services "$(shelf playlists)"
   && [ "$(ui services rows)" = '["Harbour Lights / Song", "John 3:16 LOOP / Scripture", "Red card / Media"]' ] \
   && ok "the Services shelf lists each service's running order by name, and says when one is empty" \
   || fail "Services shelf: $(ui services groups) $(ui services rows)"
+
+search() { printf 'd.type("#find",%s);await new Promise(z=>setTimeout(z,300));' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
+ask find-service "$(search RED)"
+[ "$(ui find-service groups)" = '["Sunday Morning"]' ] && [ "$(ui find-service rows)" = '["Red card / Media"]' ] \
+  && ok "searching the Services shelf keeps only the matching items, under their service" || fail "searching services: $(cat "$evidence/find-service.json")"
+ask find-ccli "$(shelf songs)$(search 1234567)"
+ask find-none "$(search "Amazing")"
+ask find-esc 'd.$("#find").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));await new Promise(z=>setTimeout(z,300))'
+[ "$(ui find-ccli rows)" = '["Harbour Lights / Song · CCLI 1234567"]' ] && [ "$(ui find-none empty)" = "Nothing matches" ] && [ "$(ui find-none rows)" = '[]' ] \
+  && [ "$(ui find-esc rows)" = '["Harbour Lights / Song · CCLI 1234567"]' ] && [ "$(ui find-esc onair)" = LIVE ] \
+  && ok "a song is found by its CCLI number, a search with no match says so, and Escape in the box empties it without clearing the screens" \
+  || fail "searching songs: $(cat "$evidence/find-ccli.json") $(cat "$evidence/find-none.json") $(cat "$evidence/find-esc.json")"
+ask find-back "$(shelf playlists)"
 
 ask media "$(pick "Red card")"'d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0,5000)'
 "$cli" live status > "$evidence/after-media.json" 2>> "$log"
