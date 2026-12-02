@@ -449,7 +449,15 @@ fn pull(
         for (mark, record) in opened {
             // A conflict a later record in this pass already settled is history, not news.
             let settled = record.lamport < top;
-            match take(memory, &folder, record, here.as_deref(), settled, songs, themes) {
+            match take(
+                memory,
+                &folder,
+                record,
+                here.as_deref(),
+                settled,
+                songs,
+                themes,
+            ) {
                 Taken::Applied => {
                     done.applied += 1;
                     here = memory
