@@ -70,6 +70,8 @@ expect() {
 expect lookup-range 0 "r['reference'] == 'John 3:16-18' and r['passage'] == {'book': 'John', 'chapter': 3, 'verses': {'first': 16, 'last': 18}} and [v['verse'] for v in r['verses']] == [16, 17, 18] and r['verses'][0]['text'] == 'Made-up verse 16 of the third chapter, written for the loop and nothing else.'" \
   "bible lookup reads John 3:16-18 as three verses with the passage that cues them" bible lookup loop John 3:16-18
 expect lookup-forms 0 "r['reference'] == 'John 3:16-18'" "an abbreviation, a full stop, spaces and an en dash read the same: jn 3.16 – 18" bible lookup loop "jn 3.16 – 18"
+expect lookup-spaced 0 "r['reference'] == 'John 3:16'" "a space between chapter and verse reads as the colon, as ProPresenter takes it: jn 3 16" bible lookup loop "jn 3 16"
+expect lookup-spaced-range 0 "r['reference'] == 'John 3:16-18'" "a spaced chapter and verse take a range: John 3 16-18" bible lookup loop "John 3 16-18"
 expect lookup-same-chapter 0 "r['reference'] == 'John 3:16-18'" "a range written chapter to chapter within one chapter reads the same" bible lookup loop "JOHN 3:16-3:18"
 expect lookup-psalm 0 "r['reference'] == 'Psalm 23' and r['passage'] == {'book': 'Ps', 'chapter': 23} and len(r['verses']) == 6" "Psalms 23 reads as the whole chapter, written Psalm 23" bible lookup loop Psalms 23
 expect lookup-chapter 0 "len(r['verses']) == 35 and 12 not in [v['verse'] for v in r['verses']]" "a whole chapter leaves out the verse the translation lacks" bible lookup loop John 3
