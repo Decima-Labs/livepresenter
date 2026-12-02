@@ -161,6 +161,32 @@ else
   fail "DeckLink from the bundle: exit $code, $(head -c 300 "$evidence/decklink.json") $(head -c 300 "$evidence/decklink.err"), engine $flags"
 fi
 
+# The engine loads only a shim signed the way it is, so a swapped library never runs in it.
+swapped="$scratch/swapped"
+setup mkdir -m 755 "$swapped"
+setup ditto "$macos/livepresenterd" "$swapped/livepresenterd"
+team="$(codesign -dv "$macos/livepresenterd" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+shim_said() {
+  local name="$1" own="$scratch/$1-home" pid
+  mkdir -p "$own"
+  HOME="$user" "$swapped/livepresenterd" --home "$own" > "$evidence/engine-$name.log" 2>&1 &
+  pid=$!
+  wait_engine "$pid" "$own"
+  HOME="$user" LIVEPRESENTER_HOME="$own" "$cli" output decklink list > "$evidence/decklink-$name.json" 2>> "$log"
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  field "$evidence/decklink-$name.json" unavailable 2>/dev/null
+}
+setup cp "$macos/liblivepresenter_decklink.dylib" "$swapped/"
+setup_append "$swapped/liblivepresenter_decklink.dylib" printf 'x'
+tampered="$(shim_said tampered)"
+[[ "$tampered" == *"was changed after it was signed"* ]] && ok "the bundled engine refuses its shim once it is changed after signing" || fail "a changed shim: $tampered"
+if [ -n "$team" ] && [ "$team" != "not set" ]; then
+  rm -f "${swapped:?}/liblivepresenter_decklink.dylib"
+  cp "$macos/liblivepresenter_decklink.dylib" "$swapped/" && codesign -f -s - "$swapped/liblivepresenter_decklink.dylib" 2>> "$log"
+  adhoc="$(shim_said adhoc)"
+  [[ "$adhoc" == *"isn't signed by the team that signed this engine"* ]] && ok "the engine signed by team $team refuses its shim re-signed ad hoc" || fail "a shim re-signed ad hoc beside the $team engine: $adhoc"
+fi
+
 kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
 hold 1
 as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running after the app quits, so the screens never blank" || fail "the engine stopped with the app"

@@ -76,9 +76,7 @@ wait_for() {
   [ -z "${log:-}" ] || printf '%s\n' "$_line" >> "$log" 2> /dev/null
   return 1
 }
-
 hold() { sleep "$1"; }
-
 #   engine_up <pid> <home>    whether the engine <pid> has written itself into <home>/engine.json
 #   wait_engine <pid> <home>  waits up to 60 s for engine_up, and fails at once if the engine exits
 #   wait_gone <pid>           waits for <pid> to exit, and fails if it is still running
