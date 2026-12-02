@@ -1,131 +1,88 @@
-# path regex	loop to run when a changed file matches
-^crates/(engine|api|cli)/	text-slide.sh
-^Cargo\.(toml|lock)$	text-slide.sh
-^rust-toolchain\.toml$	text-slide.sh
-^scripts/verify/(text-slide\.sh|png_stats\.py|windows\.swift)$	text-slide.sh
-^crates/(engine|api|cli)/	scopes.sh
-^Cargo\.(toml|lock)$	scopes.sh
-^scripts/verify/scopes\.sh$	scopes.sh
-^scripts/(check/|pre-pr\.sh|verify/repo-rules\.sh|verify/map\.tsv)	repo-rules.sh
+# Which loops a changed path needs. A row is a path regex, one tab, then loop names, `*` for every loop, or `-` for
+# none. A path takes the first row it matches, so narrow rows come before the broad ones under them. A path no row
+# matches runs every loop, and scripts/check/repo_rules.py refuses a tracked file with no row.
+# Shared code and what decides the selection run every loop.
+^scripts/pre-pr\.sh$	*
+^scripts/check/loops\.py$	*
+^scripts/verify/map\.tsv$	*
+^Cargo\.(toml|lock)$	*
+^(rust-toolchain\.toml|\.tool-versions)$	*
+^crates/(api|decklink-sys)/	*
+# Layouts: the engine's store and routes, which the app lists as it starts, and the CLI's layouts commands.
+^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$	layouts.sh layout-draw.sh mcp.sh app-window.sh bundle.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh
+^crates/cli/src/layouts\.rs$	layouts.sh layout-draw.sh app-layouts.sh
+# The rest of each crate.
+^crates/engine/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh
+^crates/cli/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh bundle.sh ndi.sh
+^crates/mcp/	mcp.sh decklink.sh themes.sh library.sh songs.sh playlists.sh bible-search.sh songselect.sh messages.sh timers.sh stage.sh macros.sh sync-records.sh screens.sh layouts.sh ndi.sh
+^crates/app/	app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh bundle.sh
+# Scripts and repo settings.
+^scripts/check/repo_rules\.py$	repo-rules.sh
 ^\.githooks/	repo-rules.sh
 ^\.gitleaks\.toml$	repo-rules.sh
 ^\.github/	repo-rules.sh
-^crates/(app|api)/	app-window.sh
-^Cargo\.(toml|lock)$	app-window.sh
-^scripts/verify/(app-window\.sh|windows\.swift)$	app-window.sh
-^crates/(engine|api|cli|mcp)/	mcp.sh
-^Cargo\.(toml|lock)$	mcp.sh
-^scripts/verify/(mcp\.sh|png_stats\.py)$	mcp.sh
-^crates/(engine|api|cli|mcp|decklink-sys)/	decklink.sh
-^Cargo\.(toml|lock)$	decklink.sh
-^scripts/verify/decklink\.sh$	decklink.sh
-^crates/(engine|api|cli|mcp)/	themes.sh
-^Cargo\.(toml|lock)$	themes.sh
-^scripts/verify/(themes\.sh|png_stats\.py)$	themes.sh
-^crates/(engine|api|cli)/	theme-files.sh
-^Cargo\.(toml|lock)$	theme-files.sh
-^scripts/verify/(theme-files\.sh|png_stats\.py)$	theme-files.sh
-^crates/(engine|api|cli)/	theme-edit.sh
-^Cargo\.(toml|lock)$	theme-edit.sh
-^scripts/verify/(theme-edit\.sh|png_stats\.py)$	theme-edit.sh
-^crates/(engine|api|cli|mcp)/	library.sh
-^Cargo\.(toml|lock)$	library.sh
-^scripts/(verify/library\.sh|bundled-bibles\.sh)$	library.sh
-^crates/(engine|api|cli|mcp)/	songs.sh
-^Cargo\.(toml|lock)$	songs.sh
-^scripts/verify/(songs\.sh|png_stats\.py)$	songs.sh
-^crates/(app|api|engine|cli)/	app-live.sh
-^Cargo\.(toml|lock)$	app-live.sh
-^scripts/verify/(app-live\.sh|app_drive\.sh|slow_engine\.py|windows\.swift)$	app-live.sh
-^crates/(app|api|engine|cli)/	app-library.sh
-^Cargo\.(toml|lock)$	app-library.sh
-^scripts/(verify/(app-library\.sh|app_drive\.sh|make_bible\.py|windows\.swift)|lgpl-ffmpeg\.sh)$	app-library.sh
-^crates/(app|api|engine|cli)/	app-controls.sh
-^Cargo\.(toml|lock)$	app-controls.sh
-^scripts/verify/(app-controls\.sh|app_drive\.sh|windows\.swift)$	app-controls.sh
-^crates/(app|api|engine|cli)/	app-screens.sh
-^Cargo\.(toml|lock)$	app-screens.sh
-^scripts/verify/(app-screens\.sh|app_drive\.sh|windows\.swift)$	app-screens.sh
-^crates/(app|api|engine|cli)/	app-macros.sh
-^Cargo\.(toml|lock)$	app-macros.sh
-^scripts/verify/(app-macros\.sh|app_drive\.sh|windows\.swift)$	app-macros.sh
-^crates/(app|api|engine|cli)/	app-layouts.sh
-^Cargo\.(toml|lock)$	app-layouts.sh
-^scripts/(verify/(app-layouts\.sh|app_drive\.sh|windows\.swift|png_stats\.py)|lgpl-ffmpeg\.sh)$	app-layouts.sh
-^crates/(app|api|engine|cli)/	app-import.sh
-^Cargo\.(toml|lock)$	app-import.sh
-^scripts/verify/(app-import\.sh|app_drive\.sh|make_pptx\.py|windows\.swift)$	app-import.sh
-^crates/(app|api|engine|cli)/	app-setup.sh
-^Cargo\.(toml|lock)$	app-setup.sh
-^scripts/verify/(app-setup\.sh|app_drive\.sh|windows\.swift)$	app-setup.sh
-^crates/(app|api|engine|cli)/	app-video.sh
-^Cargo\.(toml|lock)$	app-video.sh
-^scripts/(verify/(app-video\.sh|app_drive\.sh|windows\.swift)|lgpl-ffmpeg\.sh)$	app-video.sh
-^crates/(engine|api|cli|mcp)/	playlists.sh
-^Cargo\.(toml|lock)$	playlists.sh
-^scripts/verify/playlists\.sh$	playlists.sh
-^crates/(engine|api|cli)/	bibles.sh
-^Cargo\.(toml|lock)$	bibles.sh
-^scripts/(verify/(bibles\.sh|make_bible\.py|png_stats\.py)|bundled-bibles\.sh)$	bibles.sh
-^crates/(engine|api|cli)/	media.sh
-^Cargo\.(toml|lock)$	media.sh
-^scripts/(verify/media\.sh|lgpl-ffmpeg\.sh)$	media.sh
-^crates/(engine|api|cli)/	media-pages.sh
-^Cargo\.(toml|lock)$	media-pages.sh
-^scripts/(verify/media-pages\.sh|lgpl-ffmpeg\.sh)$	media-pages.sh
-^crates/(engine|api|cli)/	media-video.sh
-^Cargo\.(toml|lock)$	media-video.sh
-^scripts/(verify/media-video\.sh|verify/mcp_video\.py|lgpl-ffmpeg\.sh)$	media-video.sh
-^crates/(engine|api|cli)/	bible-import.sh
-^Cargo\.(toml|lock)$	bible-import.sh
-^scripts/verify/(bible-import\.sh|make_usfm\.py|make_xml\.py)$	bible-import.sh
-^crates/(engine|api|cli|mcp)/	bible-search.sh
-^Cargo\.(toml|lock)$	bible-search.sh
-^scripts/verify/(bible-search\.sh|make_bible\.py)$	bible-search.sh
-^crates/(engine|api|cli|mcp)/	songselect.sh
-^Cargo\.(toml|lock)$	songselect.sh
-^scripts/verify/songselect\.sh$	songselect.sh
-^crates/(engine|api|cli)/	usage.sh
-^Cargo\.(toml|lock)$	usage.sh
-^scripts/verify/usage\.sh$	usage.sh
-^crates/(engine|api|cli)/	propresenter.sh
-^Cargo\.(toml|lock)$	propresenter.sh
-^scripts/verify/propresenter\.sh$	propresenter.sh
-^crates/(engine|api|cli|mcp)/	messages.sh
-^Cargo\.(toml|lock)$	messages.sh
-^scripts/verify/(messages|png_stats)\.(sh|py)$	messages.sh
-^crates/(engine|api|cli)/	media-pptx.sh
-^Cargo\.(toml|lock)$	media-pptx.sh
-^scripts/(verify/(media-pptx\.sh|make_pptx\.py)|lgpl-ffmpeg\.sh)$	media-pptx.sh
-^crates/(engine|api|cli|mcp)/	timers.sh
-^Cargo\.(toml|lock)$	timers.sh
-^scripts/verify/timers\.sh$	timers.sh
-^crates/(engine|api|cli|mcp)/	stage.sh
-^Cargo\.(toml|lock)$	stage.sh
-^scripts/verify/stage\.sh$	stage.sh
-^crates/(engine|api|cli|mcp)/	macros.sh
-^Cargo\.(toml|lock)$	macros.sh
-^scripts/verify/macros\.sh$	macros.sh
-^crates/(engine|api|cli)/	sync.sh
-^Cargo\.(toml|lock)$	sync.sh
-^scripts/verify/sync\.sh$	sync.sh
-^crates/(engine|api|cli|mcp)/	sync-records.sh
-^Cargo\.(toml|lock)$	sync-records.sh
-^scripts/verify/sync-records\.sh$	sync-records.sh
-^crates/(app|api|engine|cli)/	app-sync.sh
-^Cargo\.(toml|lock)$	app-sync.sh
-^scripts/verify/(app-sync\.sh|app_drive\.sh|windows\.swift)$	app-sync.sh
-^crates/(engine|api|cli|mcp)/	screens.sh
-^Cargo\.(toml|lock)$	screens.sh
-^scripts/(verify/(screens\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	screens.sh
-^crates/(engine|api|cli|mcp)/	layouts.sh
-^Cargo\.(toml|lock)$	layouts.sh
-^scripts/(verify/layouts\.sh|lgpl-ffmpeg\.sh)$	layouts.sh
-^crates/(engine|api|cli)/	layout-draw.sh
-^Cargo\.(toml|lock)$	layout-draw.sh
-^scripts/(verify/(layout-draw\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	layout-draw.sh
-^scripts/(release|notarized|verify/signing)\.sh$	signing.sh
+^scripts/bundled-bibles\.sh$	library.sh bibles.sh
+^scripts/lgpl-ffmpeg\.sh$	app-library.sh app-layouts.sh app-video.sh media.sh media-pages.sh media-video.sh media-pptx.sh screens.sh layouts.sh layout-draw.sh
+^scripts/(release|notarized)\.sh$	signing.sh
 ^scripts/(decklink-shim\.sh|engine\.entitlements)$	decklink.sh
-^crates/(app|cli)/	bundle.sh
-^crates/api/src/client\.rs$	bundle.sh
-^scripts/verify/(bundle\.sh|windows\.swift)$	bundle.sh
+^scripts/(apply-repo-settings|main-run|setup)\.sh$	-
+# Helpers the loops share; scripts/check/repo_rules.py checks each names every loop that reads it.
+^scripts/verify/app_drive\.sh$	app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh
+^scripts/verify/make_bible\.py$	app-library.sh bibles.sh bible-search.sh
+^scripts/verify/make_pptx\.py$	app-import.sh media-pptx.sh
+^scripts/verify/make_usfm\.py$	bible-import.sh
+^scripts/verify/make_xml\.py$	bible-import.sh
+^scripts/verify/mcp_video\.py$	media-video.sh
+^scripts/verify/png_stats\.py$	text-slide.sh mcp.sh themes.sh theme-files.sh theme-edit.sh songs.sh app-layouts.sh bibles.sh messages.sh screens.sh layout-draw.sh
+^scripts/verify/slow_engine\.py$	app-live.sh
+^scripts/verify/windows\.swift$	text-slide.sh app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh bundle.sh
+# Each loop runs when its own script changes.
+^scripts/verify/app-controls\.sh$	app-controls.sh
+^scripts/verify/app-import\.sh$	app-import.sh
+^scripts/verify/app-layouts\.sh$	app-layouts.sh
+^scripts/verify/app-library\.sh$	app-library.sh
+^scripts/verify/app-live\.sh$	app-live.sh
+^scripts/verify/app-macros\.sh$	app-macros.sh
+^scripts/verify/app-screens\.sh$	app-screens.sh
+^scripts/verify/app-setup\.sh$	app-setup.sh
+^scripts/verify/app-sync\.sh$	app-sync.sh
+^scripts/verify/app-video\.sh$	app-video.sh
+^scripts/verify/app-window\.sh$	app-window.sh
+^scripts/verify/bible-import\.sh$	bible-import.sh
+^scripts/verify/bible-search\.sh$	bible-search.sh
+^scripts/verify/bibles\.sh$	bibles.sh
+^scripts/verify/bundle\.sh$	bundle.sh
+^scripts/verify/decklink\.sh$	decklink.sh
+^scripts/verify/ndi\.sh$	ndi.sh
+^scripts/verify/layout-draw\.sh$	layout-draw.sh
+^scripts/verify/layouts\.sh$	layouts.sh
+^scripts/verify/library\.sh$	library.sh
+^scripts/verify/macros\.sh$	macros.sh
+^scripts/verify/mcp\.sh$	mcp.sh
+^scripts/verify/media-pages\.sh$	media-pages.sh
+^scripts/verify/media-pptx\.sh$	media-pptx.sh
+^scripts/verify/media-video\.sh$	media-video.sh
+^scripts/verify/media\.sh$	media.sh
+^scripts/verify/messages\.sh$	messages.sh
+^scripts/verify/playlists\.sh$	playlists.sh
+^scripts/verify/propresenter\.sh$	propresenter.sh
+^scripts/verify/repo-rules\.sh$	repo-rules.sh
+^scripts/verify/scopes\.sh$	scopes.sh
+^scripts/verify/screens\.sh$	screens.sh
+^scripts/verify/signing\.sh$	signing.sh
+^scripts/verify/songs\.sh$	songs.sh
+^scripts/verify/songselect\.sh$	songselect.sh
+^scripts/verify/stage\.sh$	stage.sh
+^scripts/verify/sync-records\.sh$	sync-records.sh
+^scripts/verify/sync\.sh$	sync.sh
+^scripts/verify/text-slide\.sh$	text-slide.sh
+^scripts/verify/theme-edit\.sh$	theme-edit.sh
+^scripts/verify/theme-files\.sh$	theme-files.sh
+^scripts/verify/themes\.sh$	themes.sh
+^scripts/verify/timers\.sh$	timers.sh
+^scripts/verify/usage\.sh$	usage.sh
+# Docs and lint settings, which no loop drives; the lint and build steps still run in full.
+^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$	-
+^docs/	-
+^(LICENSE|NOTICE|\.gitignore|clippy\.toml|rustfmt\.toml|deny\.toml|\.cargo/audit\.toml)$	-
+^schema/	-
