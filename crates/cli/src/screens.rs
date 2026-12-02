@@ -1,7 +1,9 @@
 use anyhow::{Result, bail};
 use clap::{Args, ValueEnum};
 use livepresenter_api::client::Client;
-use livepresenter_api::screens::{Layers, SetLook, StageShows};
+use livepresenter_api::screens::{
+    Layers, MovingScreen, SetLook, SetTransition, StageShows, TransitionKind, TransitionMs,
+};
 use livepresenter_api::{Command, LiveCmd};
 
 #[derive(Debug, Args)]
@@ -15,6 +17,26 @@ pub struct LookArgs {
     /// What the stage screen shows
     #[arg(long)]
     stage: Option<Stage>,
+}
+
+#[derive(Debug, Args)]
+pub struct TransitionArgs {
+    /// The screen whose transition changes
+    #[arg(value_enum)]
+    screen: Screen,
+    /// cut goes straight to the next slide, dissolve fades it in, push slides it in from the right
+    #[arg(value_enum)]
+    kind: Kind,
+    /// How long it takes, in milliseconds, up to 5000; 500 when left out
+    #[arg(long, value_parser = clap::value_parser!(u16).range(..=5000))]
+    ms: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Kind {
+    Cut,
+    Dissolve,
+    Push,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -48,6 +70,24 @@ pub fn look(args: &LookArgs, client: &Client) -> Result<String> {
     }
     Ok(serde_json::to_string(
         &client.send(&Command::Live(LiveCmd::SetLook(change)))?,
+    )?)
+}
+
+pub fn transition(args: &TransitionArgs, client: &Client) -> Result<String> {
+    let change = SetTransition {
+        screen: match args.screen {
+            Screen::Audience => MovingScreen::Audience,
+            Screen::Stream => MovingScreen::Stream,
+        },
+        kind: match args.kind {
+            Kind::Cut => TransitionKind::Cut,
+            Kind::Dissolve => TransitionKind::Dissolve,
+            Kind::Push => TransitionKind::Push,
+        },
+        ms: args.ms.map(TransitionMs::try_from).transpose()?,
+    };
+    Ok(serde_json::to_string(
+        &client.send(&Command::Live(LiveCmd::SetTransition(change)))?,
     )?)
 }
 

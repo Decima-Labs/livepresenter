@@ -206,6 +206,8 @@ enum LiveAction {
     Unfreeze,
     /// Choose what the audience, stream and stage screens show
     Look(screens::LookArgs),
+    /// Choose how the audience or stream screen goes from one slide to the next
+    Transition(screens::TransitionArgs),
     /// Move the video on the audience screens to a point in it
     Seek {
         /// How far into the video, in milliseconds
@@ -596,6 +598,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Look(args) => screens::look(&args, client)?,
+        LiveAction::Transition(args) => screens::transition(&args, client)?,
     })
 }
 

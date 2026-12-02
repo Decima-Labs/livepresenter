@@ -1238,6 +1238,9 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Command::Live(LiveCmd::SetLook(change)) => {
             return screens(&shared, ScreenOp::Look(change)).await;
         }
+        Command::Live(LiveCmd::SetTransition(change)) => {
+            return screens(&shared, ScreenOp::Transition(change)).await;
+        }
         Command::Live(LiveCmd::StageNote(note)) => {
             return screens(&shared, ScreenOp::Note(Some(note.text))).await;
         }
