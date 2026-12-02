@@ -46,6 +46,7 @@ use crate::video::Player;
 
 mod backup_routes;
 mod bible_routes;
+mod bundle_routes;
 mod identify_routes;
 mod layout_routes;
 mod macro_routes;
@@ -339,7 +340,8 @@ fn router(shared: Shared) -> Router {
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = router
         .merge(settings_routes::routes())
-        .merge(backup_routes::routes());
+        .merge(backup_routes::routes())
+        .merge(bundle_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
     for kind in Kind::all() {

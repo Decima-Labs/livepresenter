@@ -8,6 +8,7 @@ pub const BODY_MAX_BYTES: usize = 64 * 1024;
 pub mod auth;
 pub mod backups;
 pub mod bible;
+pub mod bundles;
 mod chordpro;
 #[cfg(feature = "client")]
 pub mod client;
@@ -89,6 +90,7 @@ pub mod routes {
     pub const PLAYLIST_ITEMS: &str = "/v1/library/playlists/{id}/items";
     pub const PLAYLIST_ITEM: &str = "/v1/library/playlists/{id}/items/{at}";
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
+    pub const PLAYLIST_BUNDLE: &str = "/v1/library/playlists/{id}/bundle";
     pub const USAGE: &str = "/v1/library/usage";
     pub const BIBLES: &str = "/v1/library/bibles";
     pub const BIBLE: &str = "/v1/library/bibles/{id}";
