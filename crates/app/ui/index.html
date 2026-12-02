@@ -50,6 +50,12 @@
           <label for="ref">Passage</label>
           <input class="input" id="ref" autocomplete="off" spellcheck="false" placeholder="John 3:16-18 or Ps 23">
         </div>
+        <div class="field" id="perField" hidden>
+          <span class="lab" id="perLab">Per slide</span>
+          <div class="seg-ctl" role="group" aria-labelledby="perLab" id="perSlide"><button type="button" data-per="" aria-pressed="true">As many as fit</button><button type="button" data-per="1" aria-pressed="false">1 verse</button><button type="button" data-per="2" aria-pressed="false">2 verses</button></div>
+          <span class="lab" id="lookLab">Theme</span>
+          <div class="seg-ctl" role="group" aria-labelledby="lookLab" id="bibleLook"><button type="button" data-look="" aria-pressed="true">Bible Verse</button><button type="button" data-look="bible-large" aria-pressed="false">Bible Large</button></div>
+        </div>
         <div class="vslides" id="cueSlides"></div>
         <div class="player" id="player" hidden>
           <div class="transport">
@@ -152,6 +158,8 @@
       <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
       <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
       <div><h3>Arrangement</h3><div class="arr" id="edArr"></div><p class="small">Groups repeat without copying slides.</p></div>
+      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.pro" hidden>
+        <p class="small">Adds the file's slides to this song's groups, and any group it lacks at the end.</p><span class="err" id="edImportErr" role="alert" hidden></span></div>
     </aside>
   </main>
 

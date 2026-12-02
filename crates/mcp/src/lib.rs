@@ -5,6 +5,7 @@
 
 mod bibles;
 mod decklink;
+mod looks;
 mod playlists;
 mod songs;
 
@@ -13,6 +14,7 @@ use std::io::{self, BufRead, Read, Write};
 
 use base64::Engine as _;
 use livepresenter_api::client::{Client, ClientError};
+use livepresenter_api::library::Cue;
 use livepresenter_api::{Kind, PRODUCT_NAME, Scope};
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
@@ -40,12 +42,15 @@ enum Reading {
     StageFrame,
     DeckLinkDevices,
     DeckLinkStatus,
+    NdiStatus,
     Themes,
     Messages,
     Timers,
     Macros,
     Layouts,
     SyncStatus,
+    Media,
+    Usage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +61,16 @@ enum Tool {
     Playlist(playlists::PlaylistTool),
     Bible(bibles::BibleTool),
     DeckLink(decklink::DeckLinkTool),
+    Look(looks::LookTool),
+    Slides,
+    SyncNow,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SlidesOf {
+    /// A song, a passage of a Bible translation, or an item from the media tool.
+    cue: Cue,
 }
 
 impl Tool {
@@ -69,12 +84,15 @@ impl Tool {
             Reading::StageFrame,
             Reading::DeckLinkDevices,
             Reading::DeckLinkStatus,
+            Reading::NdiStatus,
             Reading::Themes,
             Reading::Messages,
             Reading::Timers,
             Reading::Macros,
             Reading::Layouts,
             Reading::SyncStatus,
+            Reading::Media,
+            Reading::Usage,
         ]
         .into_iter()
         .map(Self::Read)
@@ -83,6 +101,8 @@ impl Tool {
         .chain(playlists::PlaylistTool::ALL.into_iter().map(Self::Playlist))
         .chain(bibles::BibleTool::ALL.into_iter().map(Self::Bible))
         .chain(decklink::DeckLinkTool::ALL.into_iter().map(Self::DeckLink))
+        .chain(looks::LookTool::ALL.into_iter().map(Self::Look))
+        .chain([Self::Slides, Self::SyncNow])
         .collect()
     }
 
@@ -96,17 +116,23 @@ impl Tool {
             Self::Read(Reading::StageFrame) => "stage_frame",
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
             Self::Read(Reading::DeckLinkStatus) => "decklink_status",
+            Self::Read(Reading::NdiStatus) => "ndi_status",
             Self::Read(Reading::Themes) => "themes",
             Self::Read(Reading::Messages) => "messages",
             Self::Read(Reading::Timers) => "timers",
             Self::Read(Reading::Macros) => "macros",
             Self::Read(Reading::Layouts) => "layouts",
             Self::Read(Reading::SyncStatus) => "sync_status",
+            Self::Read(Reading::Media) => "media",
+            Self::Read(Reading::Usage) => "usage",
             Self::Command(kind) => kind.operation().id,
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
             Self::Bible(tool) => tool.name(),
             Self::DeckLink(tool) => tool.name(),
+            Self::Look(tool) => tool.name(),
+            Self::Slides => "slides",
+            Self::SyncNow => "sync_now",
         }
     }
 
@@ -124,6 +150,25 @@ impl Tool {
             Self::Playlist(tool) => tool.describe(),
             Self::Bible(tool) => tool.describe(),
             Self::DeckLink(tool) => tool.describe(),
+            Self::Look(tool) => tool.describe(),
+            Self::Slides => json!({
+                "name": self.name(),
+                "description": "Read the slides a song, Bible passage or media item opens as, without showing anything",
+                "inputSchema": schema_generator().root_schema_for::<SlidesOf>().to_value(),
+                "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            }),
+            Self::SyncNow => json!({
+                "name": self.name(),
+                "description": "Sync the library with the church's shared folder now rather than at the next pass: send this Mac's changes and take the others'",
+                "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            }),
+            Self::Read(Reading::Media) => read(
+                "List the media library: pictures, videos and imported presentations, with the ids a media cue takes",
+            ),
+            Self::Read(Reading::Usage) => read(
+                "Read the CCLI usage log: which songs were shown on which day, with their CCLI numbers, for the church's report",
+            ),
             Self::Read(Reading::LiveStatus) => read("Read what is on the audience screens now"),
             Self::Read(Reading::AiArmStatus) => read(
                 "Say whether a person has let AI run the screens, and for how many more seconds",
@@ -146,6 +191,9 @@ impl Tool {
             Self::Read(Reading::Macros) => read(
                 "List the stored macros, each a list of commands that live_run_macro runs in order",
             ),
+            Self::Read(Reading::NdiStatus) => {
+                read("Say whether the NDI runtime is installed, and where to get it if not")
+            }
             Self::Read(Reading::DeckLinkStatus) => read(
                 "Say which DeckLink output the audience screen goes to and whether frames are going out on it",
             ),
@@ -377,12 +425,15 @@ fn call(
                 Reading::AiArmStatus => as_text(client.ai_arm()),
                 Reading::DeckLinkDevices => as_text(client.decklink()),
                 Reading::DeckLinkStatus => as_text(client.decklink_status()),
+                Reading::NdiStatus => as_text(client.ndi()),
                 Reading::Themes => as_text(client.themes()),
                 Reading::Messages => as_text(client.messages()),
                 Reading::Timers => as_text(client.timers()),
                 Reading::Macros => as_text(client.macros()),
                 Reading::Layouts => as_text(client.layouts()),
                 Reading::SyncStatus => as_text(client.sync_status()),
+                Reading::Media => as_text(client.media()),
+                Reading::Usage => as_text(client.usage()),
                 Reading::Stage => as_text(client.stage(None)),
                 Reading::AudienceFrame => as_image(client.audience_frame()),
                 Reading::StreamFrame => as_image(client.stream_frame()),
@@ -400,6 +451,20 @@ fn call(
         Tool::Playlist(tool) => tool.call(&client, &arguments),
         Tool::Bible(tool) => tool.call(&client, &arguments),
         Tool::DeckLink(tool) => tool.call(&client, arguments),
+        Tool::Look(tool) => tool.call(&client, &arguments),
+        Tool::Slides => match serde_json::from_str::<SlidesOf>(&arguments.to_string()) {
+            Ok(SlidesOf { cue }) => as_text(client.slides(&cue)),
+            Err(failure) => refused(&format!(
+                "those aren't {name}'s arguments: {}",
+                livepresenter_api::problem::json_fault(&failure)
+            )),
+        },
+        Tool::SyncNow => {
+            if arguments.as_object().is_some_and(|given| !given.is_empty()) {
+                return Ok(refused(&format!("{name} takes no arguments")));
+            }
+            as_text(client.sync_now())
+        }
     })
 }
 
