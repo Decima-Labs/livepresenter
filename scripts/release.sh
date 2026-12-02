@@ -11,7 +11,6 @@ dry_run=false
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 repo="Decima-Labs/livepresenter"
-minimum_macos="13.0"
 
 step() { echo "release: $*" >&2; }
 fail() { echo "release: $*" >&2; exit 1; }
@@ -76,6 +75,7 @@ source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
 
 step "assembling LivePresenter.app"
 app="$(scripts/assemble-app.sh --bin target/release --version "$version" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
+minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
 
 step "signing with $identity"
 for binary in "$app/Contents/MacOS/"*; do

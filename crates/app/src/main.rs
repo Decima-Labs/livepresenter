@@ -24,6 +24,7 @@ macro_rules! handler {
             engine::timers,
             engine::macros,
             engine::usage,
+            engine::decklink,
             engine::sync_status,
             engine::sync_create,
             engine::pick_folder,
