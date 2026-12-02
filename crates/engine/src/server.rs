@@ -47,6 +47,7 @@ use crate::video::Player;
 mod bible_routes;
 mod layout_routes;
 mod macro_routes;
+mod media_routes;
 mod message_routes;
 mod playlist_routes;
 mod song_routes;
@@ -322,6 +323,7 @@ fn router(shared: Shared) -> Router {
             ),
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
+    router = router.merge(media_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
@@ -374,6 +376,7 @@ fn library_routes(router: Router<Shared>) -> Router<Shared> {
                 post(media_import).delete(media_delete),
             ),
         )
+        .route(routes::MEDIA_THUMBNAIL, read(get(media_thumbnail)))
         .route(routes::SLIDES, read(post(slides)))
 }
 
@@ -527,6 +530,48 @@ fn import_refused(error: media::ImportError) -> Response {
                 "couldn't save the media library"
             );
             problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
+}
+
+async fn media_thumbnail(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    id: Result<Path<String>, PathRejection>,
+) -> Response {
+    let id = match media_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    match shared.media.slides(&id).as_deref() {
+        None => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!("{id} isn't in the media library"),
+            );
+        }
+        Some([Slide::Page { .. }, ..]) => {}
+        Some(_) => {
+            return problem(
+                ProblemCode::MediaUnreadable,
+                "a video has no thumbnail; pictures and presentations do",
+            );
+        }
+    }
+    let library = Arc::clone(&shared.media);
+    let made = tokio::task::spawn_blocking(move || {
+        let thumbnail = library.thumbnail(&id)?;
+        crate::render::encode_png(&thumbnail.rgba, thumbnail.width, thumbnail.height)
+    })
+    .await;
+    match made {
+        Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
+        Ok(Err(error)) => {
+            tracing::warn!(error = format!("{error:#}"), "couldn't make a thumbnail");
+            problem(ProblemCode::MediaUnreadable, "see the engine log")
+        }
+        Err(error) => {
+            tracing::error!(error = %error, "making a thumbnail stopped");
+            problem(ProblemCode::MediaUnreadable, "see the engine log")
         }
     }
 }

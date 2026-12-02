@@ -892,6 +892,11 @@ function renderEditor() {
   const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
   $("#edBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
+    if (item.id) {
+      const picture = el("img", { alt: "" });
+      mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
+      button.prepend(picture);
+    }
     button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
     return button;
   }));
@@ -1493,11 +1498,18 @@ async function playPause() {
   send({ area: "live", type: "play" });
 }
 
-async function pngUrl(command) {
-  const bytes = new Uint8Array(await invoke(command));
+async function pngUrl(command, args) {
+  const bytes = new Uint8Array(await invoke(command, args));
   let binary = "";
   for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return `data:image/png;base64,${btoa(binary)}`;
+}
+
+// The editor redraws on every click, so each picture is fetched once per run rather than per redraw.
+const mediaThumbs = new Map();
+function mediaThumb(id) {
+  if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch(() => null));
+  return mediaThumbs.get(id);
 }
 
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
@@ -1921,6 +1933,7 @@ function setMode(mode) {
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
+  if (mode === "setup" && app.pane === "screens") loadNeeds();
 }
 
 // The pairing code shows only while someone is looking at it.
@@ -1928,6 +1941,36 @@ function hideCode() {
   if (!app.sync?.code) return;
   app.sync.code = null;
   renderSync();
+}
+
+// Each output that needs software LivePresenter can't ship, with where to get it; an output whose
+// check fails says nothing here, since the engine's own status already shows it is down.
+const NEEDS = [
+  {
+    what: "SDI output through a DeckLink card",
+    read: async () => (await invoke("decklink")).report.unavailable,
+    missing: "Desktop Video isn't installed",
+    install: "Blackmagic Desktop Video",
+    from: "https://www.blackmagicdesign.com/support/family/capture-and-playback",
+  },
+];
+
+async function loadNeeds() {
+  app.needs = await Promise.all(NEEDS.map((need) => need.read().then((why) => ({ need, why }), () => ({ need, why: null }))));
+  renderNeeds();
+}
+
+function renderNeeds() {
+  const rows = (app.needs ?? []).filter(({ why }) => why).flatMap(({ need, why }) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, need.what), el("span", { className: "v" }, why));
+    if (!why.includes(need.missing)) return [row];
+    const link = el("code", {}, need.from);
+    const copy = el("button", { type: "button", className: "btn sm" }, "Copy");
+    copy.addEventListener("click", () => navigator.clipboard.writeText(need.from));
+    return [row, el("div", {}, el("span", { className: "v grow" }, `Install ${need.install}, free from `, link), copy)];
+  });
+  $("#outputNeeds").replaceChildren(...rows);
+  $("#outputNeeds").hidden = !rows.length;
 }
 
 // The page names a link, never a URL, so only the app's own list of pages can open.
@@ -2151,6 +2194,7 @@ function showPane(pane) {
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
   if (pane === "ccli") loadUsage();
+  if (pane === "screens") loadNeeds();
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);

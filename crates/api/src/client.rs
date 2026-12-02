@@ -624,8 +624,24 @@ impl Client {
         .read_json()?)
     }
 
+    /// A picture's or presentation's first page, fitted inside 640 by 360, as a PNG.
+    pub fn media_thumbnail(&self, id: &MediaId) -> Result<Vec<u8>, ClientError> {
+        self.png(&routes::MEDIA_THUMBNAIL.replace("{id}", &id.to_string()))
+    }
+
     pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {
         self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
+    }
+
+    pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
+        self.get_json(routes::MISSING_MEDIA)
+    }
+
+    pub fn media_relink(
+        &self,
+        relink: &crate::library::MediaRelink,
+    ) -> Result<crate::library::MediaRelinked, ClientError> {
+        self.post_json(routes::MEDIA_RELINK, relink)
     }
 
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {

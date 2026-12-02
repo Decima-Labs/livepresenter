@@ -137,8 +137,18 @@ enum MediaAction {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Save a picture's or presentation's first page, fitted inside 640 by 360, as a PNG
+    Thumbnail {
+        id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Delete an item and its files
     Delete { id: String },
+    /// List the media ids that playlists, layouts and macros name but the library doesn't hold
+    Missing,
+    /// Point everything naming a missing media id at an item the library holds
+    Relink { from: String, to: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -609,6 +619,16 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?
         }
+        Action::Media(MediaAction::Thumbnail { id, out }) => {
+            saved(&out, &client.media_thumbnail(&MediaId::try_from(id)?)?)?
+        }
+        Action::Media(MediaAction::Missing) => serde_json::to_string(&client.missing_media()?)?,
+        Action::Media(MediaAction::Relink { from, to }) => serde_json::to_string(
+            &client.media_relink(&livepresenter_api::library::MediaRelink {
+                from: MediaId::try_from(from)?,
+                to: MediaId::try_from(to)?,
+            })?,
+        )?,
         Action::Media(MediaAction::Delete { id }) => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }
