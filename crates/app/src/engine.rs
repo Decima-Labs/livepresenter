@@ -14,7 +14,9 @@ use std::sync::{Mutex, PoisonError};
 use livepresenter_api::auth::{
     Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
 };
-use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported};
+use livepresenter_api::bible::{
+    BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported, BibleLookup, BibleVerses,
+};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
@@ -664,6 +666,17 @@ pub fn playlist_move(
 #[tauri::command(async)]
 pub fn bibles(engine: tauri::State<'_, Engine>) -> Result<BibleList, Fault> {
     Ok(engine.client()?.bibles()?)
+}
+
+/// The passage a typed reference names, read by the engine so the app takes every form the CLI
+/// and MCP take, such as "jn 3 16".
+#[tauri::command(async)]
+pub fn bible_lookup(
+    engine: tauri::State<'_, Engine>,
+    bible: BibleId,
+    lookup: BibleLookup,
+) -> Result<BibleVerses, Fault> {
+    Ok(engine.client()?.bible_lookup(&bible, &lookup)?)
 }
 
 #[tauri::command(async)]
