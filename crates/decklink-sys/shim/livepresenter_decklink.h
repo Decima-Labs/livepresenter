@@ -143,13 +143,16 @@ int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id);
 #define LP_DL_REFERENCE_UNLOCKED 2u    /* a signal the output isn't locked to */
 #define LP_DL_REFERENCE_LOCKED 3u      /* locked to the signal */
 
+/* A late or dropped count the card can't give, so it never reads as a clean output. */
+#define LP_DL_FRAMES_UNKNOWN UINT64_MAX
+
 /* How a running output is doing since it started. */
 typedef struct lp_dl_health {
     uint32_t reference;      /* LP_DL_REFERENCE_* */
     uint32_t reference_mode; /* the display mode code of the reference signal when locked, else 0 */
     uint64_t completed;      /* frames shown on time, bmdOutputFrameCompleted */
-    uint64_t late;           /* frames shown late, bmdOutputFrameDisplayedLate */
-    uint64_t dropped;        /* frames never shown, bmdOutputFrameDropped */
+    uint64_t late;           /* frames shown late, bmdOutputFrameDisplayedLate, or LP_DL_FRAMES_UNKNOWN */
+    uint64_t dropped;        /* frames never shown, bmdOutputFrameDropped, or LP_DL_FRAMES_UNKNOWN */
 } lp_dl_health;
 
 /* Fills *out for a running endpoint; LP_DL_ERR_FAILED when it isn't running. */

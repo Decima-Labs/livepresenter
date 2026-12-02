@@ -1178,16 +1178,22 @@
             "type": "integer"
           },
           "frames_dropped": {
-            "description": "Frames the card never showed.",
+            "description": "Frames the card never showed; null when the card can't say, which is never the same as none.",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "frames_late": {
-            "description": "Frames shown, but late.",
+            "description": "Frames shown, but late; null when the card can't say, which is never the same as none.",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "reference": {
             "$ref": "#/components/schemas/Reference"
@@ -1202,9 +1208,7 @@
         },
         "required": [
           "reference",
-          "frames_completed",
-          "frames_late",
-          "frames_dropped"
+          "frames_completed"
         ],
         "type": "object"
       },

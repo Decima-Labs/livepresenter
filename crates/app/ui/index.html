@@ -32,7 +32,7 @@
         <input class="input" id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Search this shelf" aria-label="Search this shelf" aria-keyshortcuts="Meta+F">
       </div>
       <div class="scroll"><div class="shelf" id="shelf"></div></div>
-      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="importBtn" title="Import a SongSelect, ProPresenter or PowerPoint file">Import</button><input type="file" id="importFile" accept=".usr,.txt,.pro,.pptx" hidden></div>
+      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="importBtn" title="Bring in songs from ProPresenter or SongSelect, a PowerPoint, pictures or video">Import</button><input type="file" id="importFile" multiple hidden></div>
     </section>
 
     <section class="col center" aria-label="Item" id="cuePane" hidden>
@@ -337,6 +337,25 @@
     <footer><span class="err" id="plErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
 
+  <dialog class="sheet" id="sheetImportPick" aria-labelledby="impH">
+    <header><h2 id="impH">Import</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="kvlist" id="impKinds">
+        <div><span class="grow"><span class="k">Songs from ProPresenter</span><br><span class="v">Your .pro song files. Pick a whole folder's worth at once.</span></span><button class="btn sm" type="button" data-import="pro">Choose files…</button></div>
+        <div><span class="grow"><span class="k">Songs from SongSelect</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
+        <div><span class="grow"><span class="k">PowerPoint</span><br><span class="v">A .pptx deck. Each slide comes in as a picture.</span></span><button class="btn sm" type="button" data-import="pptx">Choose files…</button></div>
+        <div><span class="grow"><span class="k">Pictures and video</span><br><span class="v">Backgrounds, announcement slides and videos: PNG, JPEG, MP4, MOV and more.</span></span><button class="btn sm" type="button" data-import="media">Choose files…</button></div>
+      </div>
+    </div>
+    <footer><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetBatch" aria-labelledby="batchH">
+    <header><h2 id="batchH">Importing</h2></header>
+    <div class="body"><div class="kvlist" id="batchList"></div></div>
+    <footer><span class="spacer"></span><button class="btn primary" type="button" id="batchDone" disabled>Done</button></footer>
+  </dialog>
+
   <dialog class="sheet" id="sheetTimers" aria-labelledby="timH">
     <header><h2 id="timH">Timers</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="body">
@@ -426,10 +445,10 @@
   </dialog>
 
   <dialog class="sheet" id="sheetPptx" aria-labelledby="pptxH">
-    <header><h2 id="pptxH">Import PowerPoint</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <header><h2 id="pptxH">Import a PowerPoint</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="body">
       <div class="banner file"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg><span><b id="pptxFileName"></b><br><span class="small" id="pptxFileSize"></span></span></div>
-      <p class="small">Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a service.</p>
+      <p class="small" id="pptxWhy">Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist.</p>
     </div>
     <footer><span class="err" id="pptxErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pptxImport">Add to Media</button></footer>
   </dialog>
