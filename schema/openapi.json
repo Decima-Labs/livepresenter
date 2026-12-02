@@ -3219,6 +3219,46 @@
         ],
         "type": "object"
       },
+      "StagePreview": {
+        "additionalProperties": false,
+        "description": "Words to draw on the stage screen as the people on stage would see them, for any slide and\nnot only the live one. The look, the note, the timer and the clock are the live ones.",
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slide's words; left out, the stage shows no words."
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next slide's words; left out, there is no next slide."
+          },
+          "timer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimerId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timer to show; left out, the first started one."
+          }
+        },
+        "type": "object"
+      },
       "StageShows": {
         "description": "What the stage screen shows.",
         "oneOf": [
@@ -7501,6 +7541,47 @@
         },
         "summary": "Capture the stage screen as it looks now",
         "x-cli": "stage frame",
+        "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/stage/preview.png": {
+      "post": {
+        "operationId": "stage_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagePreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The drawn stage screen"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Draw the stage screen for any slide's words, without changing what is live",
+        "x-cli": "stage preview",
         "x-scope": "live:view"
       }
     },

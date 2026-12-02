@@ -42,6 +42,22 @@ pub struct StageQuery {
     pub timer: Option<TimerId>,
 }
 
+/// Words to draw on the stage screen as the people on stage would see them, for any slide and
+/// not only the live one. The look, the note, the timer and the clock are the live ones.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StagePreview {
+    /// The slide's words; left out, the stage shows no words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<SlideText>,
+    /// The next slide's words; left out, there is no next slide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<SlideText>,
+    /// The timer to show; left out, the first started one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<TimerId>,
+}
+
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,
     generator: &mut SchemaGenerator,
@@ -87,5 +103,20 @@ pub(crate) fn add_paths(
             "image/png",
             json!({ "type": "string", "contentMediaType": "image/png" }),
         ),
+    );
+    let preview = generator.subschema_for::<StagePreview>().to_value();
+    paths.insert(
+        routes::STAGE_PREVIEW.into(),
+        json!({ "post": {
+            "operationId": "stage_preview",
+            "summary": "Draw the stage screen for any slide's words, without changing what is live",
+            "x-scope": "live:view",
+            "x-cli": "stage preview",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": preview } } },
+            "responses": {
+                "200": { "description": "The drawn stage screen", "content": { "image/png": { "schema": { "type": "string", "contentMediaType": "image/png" } } } },
+                "default": problems,
+            },
+        }}),
     );
 }

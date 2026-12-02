@@ -5,7 +5,8 @@ use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::TimerId;
 use livepresenter_api::screens::{ClearStageNote, NoteText, StageNote};
-use livepresenter_api::{Command, LiveCmd};
+use livepresenter_api::stage::StagePreview;
+use livepresenter_api::{Command, LiveCmd, SlideText};
 
 #[derive(Debug, Subcommand)]
 pub enum StageAction {
@@ -23,6 +24,19 @@ pub enum StageAction {
         #[arg(long)]
         timer: Option<String>,
     },
+    /// Save the stage screen as a PNG as it would look with these words live, without changing what is live
+    Preview {
+        #[arg(long)]
+        out: PathBuf,
+        /// The slide's words; left out, the stage shows no words
+        words: Option<String>,
+        /// The next slide's words
+        #[arg(long)]
+        next: Option<String>,
+        /// Show this timer rather than the first started one
+        #[arg(long)]
+        timer: Option<String>,
+    },
     /// Put a note on the stage screen; it shows while the stage's look is notes
     Note { text: String },
     /// Take the note off the stage screen
@@ -36,6 +50,19 @@ pub fn run(action: StageAction, client: &Client) -> Result<String> {
         }
         StageAction::Frame { out, timer } => {
             crate::saved(&out, &client.stage_frame(timer_id(timer)?.as_ref())?)?
+        }
+        StageAction::Preview {
+            out,
+            words,
+            next,
+            timer,
+        } => {
+            let preview = StagePreview {
+                current: words.map(SlideText::try_from).transpose()?,
+                next: next.map(SlideText::try_from).transpose()?,
+                timer: timer_id(timer)?,
+            };
+            crate::saved(&out, &client.stage_preview(&preview)?)?
         }
         StageAction::Note { text } => {
             let text = NoteText::try_from(text)?;
