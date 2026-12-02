@@ -10,6 +10,10 @@
 #   setup_into <var> <command...>    runs a command that is quiet on stderr, such as mktemp, and
 #                                    keeps its output in <var>
 
+# A frame read just after a change shows the change, not a dissolve part way there; transitions.sh
+# turns this off to watch one.
+export LIVEPRESENTER_CUT=1
+
 # setup_failed <exit code> <what it printed> <command>
 setup_failed() {
   local error="${2##*$'\n'}" command="$3" line

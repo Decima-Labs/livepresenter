@@ -56,7 +56,13 @@ impl Tools {
     /// never from `PATH`, where a GPL build usually sits. The reason it can't be used otherwise.
     pub fn find() -> Result<Self, String> {
         let dir = match std::env::var_os(DIR_ENV) {
-            Some(dir) => PathBuf::from(dir),
+            Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
+            Some(dir) => {
+                return Err(format!(
+                    "{DIR_ENV} is {}, not a full path; set it to the folder's full path",
+                    Path::new(&dir).display()
+                ));
+            }
             None => std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_path_buf))

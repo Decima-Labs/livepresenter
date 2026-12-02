@@ -1,4 +1,19 @@
 #!/bin/bash
+# Proves: Builds a fake NDI runtime (`crates/decklink-sys/shim/fake_ndi.c`), launches the engine with it and reads
+# `output ndi show` and the `ndi_status` MCP tool: the runtime's own version, NDI's trademark notice and links to
+# ndi.video and the runtime download. Finds the runtime in the folder `NDI_RUNTIME_DIR_V6` names, shows a version
+# string with escape, bell and bidi characters as its printable text alone, and keeps the status from a token without
+# `live:view`. A missing runtime, one other users can change, a folder, a file that isn't a library, one missing the
+# video send call and one that won't start each leave the engine up and say why, and the unsafe or incomplete ones are
+# never started. Then `output ndi set` sends the audience and stream screens as opaque 1920x1080 BGRX and the Words
+# Overlay as straight-alpha BGRA under the names chosen (checked from the frames the fake runtime logs), resends a
+# still screen each second, reports receivers, drops and renames sources, keeps the choice across a restart and takes
+# every source down on stop. It refuses duplicate names and names that only read alike (case, a joiner), bidi,
+# control-character, overlong, over 253 bytes, space-edged and blank names without quoting them, tokens without
+# `outputs:admin`, an unarmed assistant, a hand-edited `ndi.json`, a malformed one at start and a choice made without
+# the runtime, and checks a runtime that takes 3 s a frame holds up neither the screens nor shutdown, that a source it
+# hasn't started yet says so, and that 640 PUTs changing nothing don't delay the words. The fake runtime writes its
+# log readable only by its owner.
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/ndi.sh [--bin <dir>]: builds a fake NDI runtime, launches the built engine with it on a scratch home and proves the runtime's version, the trademark notice and the links through the CLI and MCP, sends the audience and stream screens as opaque BGRX and the Words Overlay as straight-alpha BGRA under the names chosen, resent while still, with receiver counts, renames, drops and a choice kept across restarts, refuses duplicate, hostile and overlong names, tokens without outputs:admin, a hand-edited or malformed ndi.json and a choice made without the runtime, and keeps the screens and shutdown quick with a slow runtime, finds it in NDI's own runtime folder, and checks that a missing, writable, non-file, non-library, incomplete or failing runtime leaves the engine up, says why and points at the download, that a hostile version string is shown as printable text, and that a token without live:view can't read it"

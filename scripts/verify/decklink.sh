@@ -1,4 +1,51 @@
 #!/bin/bash
+# Proves: Builds the real DeckLink shim with `scripts/decklink-shim.sh` and checks that an engine signed as the
+# release signs it, hardened with `scripts/engine.entitlements`, loads it and reports no Desktop Video on a Mac
+# without it. Builds the fake DeckLink shim (`crates/decklink-sys/shim/fake.c`) with `cc`, starts the engine with it
+# and lists the cards through the CLI and the MCP tool. It sends the audience screen to a chosen output, connection,
+# mode and format and reads the frames the fake card writes: their size, mode, connection and pixel format, that words
+# put live reach them, that a change the card is slow to make answers that it hasn't finished, that 64 readers can't
+# block a change, that an output refusing frames is stopped, reported and restarted on its own, that a card that won't
+# stop and a hand-edited decklink.json refuse a change without interrupting the output, that a switch to 4K and to a
+# YUV-only card (which gets its 10-bit YUV) follows, that the choice survives a restart and waits, saying why, while
+# its card is gone, and that off stops it. It sends the Words Overlay to a second output with external keying and
+# checks its frames are marked keyed, clear with nothing live and opaque lit words in the lower half with words live,
+# beside an unkeyed audience screen; that it follows the stream look and freezing; that it can't share the audience
+# screen's output (nor the audience its), that a card that can't key or can't key that way is refused, that it
+# survives a restart and that overlay off leaves the audience running, and that a `decklink.json` keying the audience,
+# keying in YUV or sharing an output stops the engine. It switches the Duo to one full duplex output and back, keeping
+# its output ids and the choice across a restart, and checks a profile change is refused while the audience screen or
+# the Words Overlay goes out on that card, for an unknown or non-hex card, for a profile the card doesn't offer, with
+# an unknown field, and from a `live:view` token. Through MCP, an agent token from `mcp install --allow-outputs`
+# switches the Duo back with `decklink_profile`, then sends the audience screen and the Words Overlay to its two
+# outputs with `decklink_audience` and `decklink_overlay` and stops them with the two off tools, which refuse
+# arguments; like that token's API calls, each is refused until a person lets AI run the screens, and the profile
+# change is still refused while the audience screen goes out on the card. It reads each running output's health: no
+# reference on an SDI card, locked with the reference's mode, unlocked, unsupported on an HDMI-only card, the frames
+# the card dropped, late and dropped counts the card can't give as unknown and never 0, and no health, with the output
+# carrying on, for a reference value outside the ABI; the MCP tool shows the same. Against a card or engine that
+# misbehaves, it checks that an overlay that couldn't be saved or stopped is shown as running and keeps its output
+# from the audience screen; that a flood of reads past the queue is told the engine is busy, never to restart it; that
+# an upper-case id in decklink.json is the same choice; that a slow health reading can't fail a change, that 200 reads
+# read health at most once a second, and that a failing reading warns once; that impossible or backwards frame counts
+# show no health; that a profile change is refused while a role is kept for an output the card hides; that a card
+# whose active profile disagrees with its outputs is malformed; and that a card saying yes to a profile it didn't make
+# is a failure. Unknown ids, modes, connections and formats, a mode that isn't 16:9 and unknown fields are refused
+# with the output left running; a `live:view` token and the MCP read tools can only read the choice, and a
+# `decklink.json` naming a bad id stops the engine. It checks that cards group their outputs by device group, that
+# each output lists how it can key and the 16:9 display modes it can send with their rates, connections and pixel
+# formats, that the list needs `live:view`, and that a missing, wrong-version, partial, non-library, writable or badly
+# placed shim, a machine without Desktop Video, and a shim returning a huge count, an unterminated name, an unknown
+# value or keying bit, too many modes, or a mode with no width, an impossible rate, a code that isn't four letters, a
+# connection its output lacks or a repeated code, or a profile outside the ABI each leave the engine up with the
+# reason in the list. The card follows the audience screen's look, going dark when it shows none, and holds its frame
+# while the screens are frozen. An assistant's change queued behind a slow card is refused if the AI window closes or
+# its token is revoked before its turn, and `mcp install` and `tokens new` mint nothing when stdout is closed. The
+# fake shim writes its frames readable only by their owner. The shim runs in a child DeckLink host: a shim that
+# crashes leaves the engine answering and rendering, the status counts the crash, a shim that always crashes is
+# restarted after a doubling wait, the host quits when the engine is killed, and it refuses any socket but its
+# parent's. An engine signed ad hoc loads a self-built shim signed ad hoc, refuses one changed after signing, unsigned
+# or signed by another team, and refuses to start a host program swapped in beside it.
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"
