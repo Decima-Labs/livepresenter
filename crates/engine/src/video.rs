@@ -49,6 +49,7 @@ pub struct Player {
     sessions: AtomicU64,
     on_screen: Arc<AtomicU64>,
     looping: Arc<Looping>,
+    backdrop: Arc<Looping>,
 }
 
 #[derive(Debug)]
@@ -56,6 +57,8 @@ struct Playing {
     session: u64,
     media: MediaId,
     paused: bool,
+    /// Plays behind a slide's words rather than as the live video.
+    behind: bool,
     control: Sender<Control>,
     child: Arc<Mutex<Child>>,
     thread: JoinHandle<()>,
@@ -75,6 +78,10 @@ impl Player {
             sessions: AtomicU64::new(0),
             on_screen: Arc::default(),
             looping: Arc::default(),
+            backdrop: Arc::new(Looping {
+                on: AtomicBool::new(true),
+                soft: AtomicBool::new(false),
+            }),
         }
     }
 
@@ -101,7 +108,21 @@ impl Player {
                 return Ok(playing.session);
             }
         }
-        self.begin(media, Duration::ZERO, false, start)
+        self.begin(media, Duration::ZERO, false, start, Arc::clone(&self.looping))
+    }
+
+    /// Plays `media` behind a slide's words, always on a loop.
+    pub fn play_backdrop(&self, media: &MediaId, start: Starter) -> Result<u64, ImportError> {
+        self.begin(media, Duration::ZERO, false, start, Arc::clone(&self.backdrop))
+    }
+
+    /// Whether `media` is playing behind a slide's words now, so the next slide with the same
+    /// background can carry it on rather than start it again.
+    pub fn behind(&self, media: &MediaId) -> bool {
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        now.as_ref().is_some_and(|playing| {
+            playing.behind && playing.media == *media && !playing.thread.is_finished()
+        })
     }
 
     /// Starts `media` again `at` a point in it, playing on if it was playing, else holding that
@@ -113,7 +134,7 @@ impl Player {
                 playing.media == *media && !playing.paused && !playing.thread.is_finished()
             })
         };
-        self.begin(media, at, !playing, start)?;
+        self.begin(media, at, !playing, start, Arc::clone(&self.looping))?;
         Ok(playing)
     }
 
@@ -126,6 +147,7 @@ impl Player {
         at: Duration,
         hold: bool,
         start: Starter,
+        looping: Arc<Looping>,
     ) -> Result<u64, ImportError> {
         let session = {
             let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
@@ -153,15 +175,14 @@ impl Player {
             offset: at,
             hold,
         };
-        let restart = Restart {
-            start,
-            looping: Arc::clone(&self.looping),
-        };
-        let playing =
+        let behind = Arc::ptr_eq(&looping, &self.backdrop);
+        let restart = Restart { start, looping };
+        let mut playing =
             Self::spawn(stream, media, shown, restart, self.proxy.clone()).map_err(|error| {
                 self.on_screen.store(0, Ordering::Release);
                 ImportError::Save(error)
             })?;
+        playing.behind = behind;
         *now = Some(playing);
         Ok(session)
     }
@@ -200,6 +221,7 @@ impl Player {
                 session,
                 media: media.clone(),
                 paused: false,
+                behind: false,
                 control,
                 child,
                 thread,

@@ -2,7 +2,8 @@
 # Proves: Adds a made-up song through `song add`, lists and shows it, checks `library slides` opens it as one slide
 # per blank-line-split chunk of each section in its arrangement and the lyrics theme, cues it live and reads the
 # frame, gives it a background picture and sees it behind the words, deletes the picture and sees the song still go
-# live on the theme's colour, updates its theme and arrangement, then checks that an unknown arrangement section,
+# live on the theme's colour, gives it a background video and sees it play and loop behind the words, carry on to the
+# next slide and stop when other words go live, updates its theme and arrangement, then checks that an unknown arrangement section,
 # repeated or badly formed section ids, an empty section, CCLI 0, too many sections, bidi characters in a title or
 # words, unknown or repeated keys, an id differing from the path and a body over 64 KiB are refused without quoting
 # the input, that `library:read` alone can't add or delete, that an assistant reads, adds and deletes songs over MCP
@@ -11,7 +12,7 @@
 # song and a second delete exits 3
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, with and without a background picture, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"
+usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, with and without a background picture and over a looping background video, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -137,6 +138,39 @@ expect delete-backdrop 0 "" "the background picture is deleted from the media li
 backdrop_frame no-backdrop
 [ "$(field "$evidence/frame-no-backdrop.json" background 2>/dev/null)" = "#0b1d3a" ] && [ "$(field "$evidence/frame-no-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
   && ok "with its background picture deleted, the song still goes live, on the theme's colour" || fail "the song without its background: $(head -c 300 "$evidence/cue-no-backdrop.json") $(cat "$evidence/frame-no-backdrop.json")"
+# moving <name>: the audience frame now, as the red of its top-left corner, under the motion video's green 128; or
+# "words" with a colour no frame of it has.
+moving() {
+  "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-$1.png" > "$evidence/frame-$1.json" 2>> "$log"
+  python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r,g,b=bytes.fromhex(s["background"][1:]); print(r if abs(g-128)<=6 and b<=6 and s["ink_pixels"]>4000 else "words "+s["background"])' "$evidence/frame-$1.json"
+}
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=black:s=640x360:r=30:d=4,format=gbrp,geq=r='min(N*2\,255)':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/motion.mp4"
+setup_to "$files/song-motion.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["background"]="motion"; print(json.dumps(s))' "$files/song.json"
+expect import-motion 0 '"kind":"video"' "a video for a song's background imports into the media library" media import "$files/motion.mp4" --id motion
+expect update-motion 0 '"background":"motion"' "song update gives the song a moving background" song update "$files/song-motion.json"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2 > "$evidence/cue-motion.json" 2>> "$log"
+grep -qF '"video"' "$evidence/cue-motion.json" && fail "a moving background shows the video player: $(head -c 300 "$evidence/cue-motion.json")" || ok "a slide over a moving background is the song's slide, not a video the operator plays"
+first="$(moving motion-first)"
+wait_for "the background video to move on under the words" '[[ "$(moving motion-on)" =~ ^[0-9]+$ ]] && [ "$(moving motion-on)" -gt $((${first//[^0-9]/0} + 40)) ]' 'moving motion-on' \
+  && ok "the song's background video plays behind its words, red going from $first to $(moving motion-on)" || fail "the moving background: first $first, then $(moving motion-on)"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 3 > "$evidence/cue-motion-next.json" 2>> "$log"
+carried="$(moving motion-next)"
+[[ "$carried" =~ ^[0-9]+$ ]] && [ "$carried" -gt 30 ] && ok "the next slide with the same background carries the video on rather than starting it again (red $carried)" || fail "the next slide's background: $carried, $(head -c 300 "$evidence/cue-motion-next.json")"
+# looped: whether the red has fallen well below the highest seen so far, kept in a file since wait_for runs this in a
+# subshell.
+setup_to "$files/peak" echo 0
+looped() {
+  local r peak; r="$(moving motion-loop)"; peak="$(cat "$files/peak")"
+  [[ "$r" =~ ^[0-9]+$ ]] || return 1
+  [ "$r" -ge "$peak" ] && { echo "$r" > "$files/peak" || fail "the peak was not kept"; return 1; }
+  [ "$peak" -gt 150 ] && [ "$r" -lt $((peak - 100)) ]
+}
+wait_for "the background video to loop from its end to its start" 'looped' 'echo "peak $(cat "$files/peak"), now $(moving motion-loop)"' \
+  && ok "and loops at its end, red falling from $(cat "$files/peak") back to $(moving motion-loop)" || fail "the background never looped: peak $(cat "$files/peak")"
+"$cli" live show "Plain words now" > /dev/null 2>> "$log" < /dev/null
+hold 0.5
+[[ "$(moving motion-gone)" == words* ]] && ok "any other cue stops the background video: $(moving motion-gone)" || fail "the background video after other words went live: $(moving motion-gone)"
 expect update-plain 0 "" "song update takes the background off again" song update "$files/song.json"
 expect cue-past 3 "(slide_not_found)" "cueing past the last slide exits 3, slide_not_found" live cue '{"kind":"song","song":"harbour-lights"}' --slide 5
 

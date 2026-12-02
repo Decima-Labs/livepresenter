@@ -5,8 +5,8 @@
 # title or CCLI number, keeps a service's matching items under its name, says when nothing matches, and empties on
 # Escape without clearing the screens; that picking one opens its slides in order, a song with its arrangement as
 # coloured chips and each slide labelled with its group; that Edit slides opens the song in the editor, where typing
-# on the canvas, + Slide, moving a slide to a new group, picking a theme, a background picture from Media (shown as
-# its thumbnail) or none, and importing a song file into it each save the song to the engine, typing on the slide
+# on the canvas, + Slide, moving a slide to a new group, picking a theme, a background picture or video from Media
+# (shown as its thumbnail) or none, and importing a song file into it each save the song to the engine, typing on the slide
 # that's live says so and reaches the screen, Words overlay shows the words in the stream's lower-third look, a
 # PowerPoint is turned away there, and Done reopens it with the edits; that clicking a slide sends live cue and the
 # engine shows it, marked LIVE in the app with the slide after it marked NEXT; that Space steps to the next slide even
@@ -265,12 +265,17 @@ ask edit-theme 'd.$$("#edThemes .theme").find(b=>b.getAttribute("aria-pressed")!
 [ -n "$(ui edit-theme edTheme)" ] && [[ "$(song_parts)" == *" $(ui edit-theme edTheme)" ]] \
   && ok "picking a theme saves it for the whole song: $(ui edit-theme edTheme)" || fail "after picking a theme the engine has $(song_parts), the app $(ui edit-theme edTheme)"
 song_background() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("background", "none"))'; }
-ask edit-bg 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Red card").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Red card*")&&s.edBgThumbs[0]>0)'
-[ "$(ui edit-bg edBgs)" = '["None", "Red card*"]' ] && [ "$(ui edit-bg edBgThumbs)" = "[640]" ] && [ "$(song_background)" = red ] \
-  && ok "Background shows each picture in Media as a thumbnail, and picking one saves it for the whole song" || fail "after picking a background the app has $(ui edit-bg edBgs) with thumbnails $(ui edit-bg edBgThumbs) wide, the engine $(song_background)"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=1" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/waves.mp4"
+"$cli" media import "$files/waves.mp4" --id waves --name "Waves" > /dev/null 2>> "$log"
+ask edit-bg 'await d.until(s=>s.edBgs.includes("Waves"));d.$$("#edBgs .gbtn").find(b=>b.textContent==="Red card").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Red card*")&&s.edBgThumbs.length===2&&s.edBgThumbs.every(w=>w>0))'
+[ "$(ui edit-bg edBgs)" = '["None", "Red card*", "Waves"]' ] && [ "$(ui edit-bg edBgThumbs)" = "[640, 640]" ] && [ "$(song_background)" = red ] \
+  && ok "Background shows each picture and video in Media as a thumbnail, and picking one saves it for the whole song" || fail "after picking a background the app has $(ui edit-bg edBgs) with thumbnails $(ui edit-bg edBgThumbs) wide, the engine $(song_background)"
+ask edit-bg-video 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Waves").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Waves*"))'
+[ "$(song_background)" = waves ] && ok "picking a video saves it as the song's moving background" || fail "after picking Waves the engine has background $(song_background)"
 ask edit-bg-none 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="None").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("None*"))'
 [ "$(song_background)" = none ] \
   && ok "Background None takes the picture off the song" || fail "after picking None the engine still has background $(song_background)"
+"$cli" media delete waves > /dev/null 2>> "$log"
 # edfile <bytes> <name>: hands a file to the editor's import as the file picker would, without opening it.
 edfile() { printf '{const t=new DataTransfer();t.items.add(new File([new TextEncoder().encode(%s)],%s));const i=d.$("#edFile");i.files=t.files;i.dispatchEvent(new Event("change"))}' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")" "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$2")"; }
 usr=$'[File]\r\nType=SongSelect Import File\r\nVersion=3.0\r\n[S A7000003]\r\nTitle=Harbour Lights\r\nFields=Chorus/tVerse 3\r\nWords=Bring us in, bring us in/nTo the light upon the shore/tGulls are crying over the bay/nLanterns lead the way/t\r\n'
