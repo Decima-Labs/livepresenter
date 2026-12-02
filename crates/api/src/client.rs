@@ -202,6 +202,23 @@ impl Client {
         self.png(&stage_path(routes::STAGE_FRAME, timer))
     }
 
+    pub fn stage_preview(
+        &self,
+        preview: &crate::stage::StagePreview,
+    ) -> Result<Vec<u8>, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .post(format!("{}{}", self.base, routes::STAGE_PREVIEW)),
+            )
+            .send_json(preview)?,
+        )?
+        .body_mut()
+        .with_config()
+        .limit(FRAME_LIMIT_BYTES)
+        .read_to_vec()?)
+    }
+
     fn png(&self, path: &str) -> Result<Vec<u8>, ClientError> {
         Ok(accept(
             self.authorized(self.agent.get(format!("{}{path}", self.base)))

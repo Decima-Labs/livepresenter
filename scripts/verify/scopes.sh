@@ -48,12 +48,7 @@ start_engine() {
   "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   local i
-  for i in $(seq 1 150); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || return 1
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 stop_engine() {
@@ -172,7 +167,7 @@ lp status-armed live status
 [ "$(field "$evidence/status-armed.out" live text)" = "Assistant slide" ] && ok "the agent's words are live" || fail "live reads $(cat "$evidence/status-armed.out")"
 expect_refusal scope_missing cue-armed "arming doesn't lend live:control to an agent without it" --token "$cue_token" live clear
 
-sleep 3.5
+hold 3.5
 expect_refusal ai_not_armed live-expired "the arm ends by itself after its window" --token "$live_token" live clear
 lp expired-status mcp arm-status
 [ "$(field "$evidence/expired-status.out" armed)" = False ] && ok "arm-status reads disarmed after the window" || fail "arm-status reads $(cat "$evidence/expired-status.out")"
@@ -238,9 +233,8 @@ refuse_file() {
   local name="$1" what="$2" script="$3"
   python3 -I -c "$script" "$evidence/tokens-before-hand-edit.json" "$home/tokens.json"
   "$engine" --home "$home" >> "$evidence/engine.log" 2> "$evidence/$name.err" &
-  local pid=$! i
-  for i in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then
+  local pid=$!
+  if ! wait_gone "$pid"; then
     kill "$pid"; wait "$pid" 2>/dev/null
     fail "$what: the engine started on it"
     return

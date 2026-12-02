@@ -55,12 +55,7 @@ start_engine() {
   rm -f "$home/engine.json"
   "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || return 1
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 start_engine && ok "engine ready on an empty home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
@@ -252,7 +247,8 @@ rm -f "${files:?}/big.usfm"
 
 python3 -I "$make" "$files/slow.usfm" headings-line
 curl -s -o "$evidence/raw-slow.json" --max-time 60 --limit-rate 20k -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/octet-stream" --data-binary "@$files/slow.usfm" "http://127.0.0.1:$port/v1/library/bibles?id=slow&name=Slow&license=x" & slow=$!
-sleep 1
+wait_for "the slow upload to connect" 'lsof -a -p "$slow" -iTCP -sTCP:ESTABLISHED > /dev/null 2>&1'
+hold 1
 start="$(python3 -I -c 'import time; print(time.time())')"
 code="$(raw busy "id=busy&name=Busy&license=x" "$files/good.usfm")"
 took="$(python3 -I -c 'import sys, time; print(round(time.time() - float(sys.argv[1]), 1))' "$start")"

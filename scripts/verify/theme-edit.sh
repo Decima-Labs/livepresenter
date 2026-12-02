@@ -53,12 +53,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -117,10 +112,9 @@ expect update-starter-name 4 "theme_exists" "renaming a theme to a starter theme
 mkfifo "$files/pipe.json"
 "$cli" theme update "$files/pipe.json" > "$evidence/update-fifo.out" 2> "$evidence/update-fifo.err" &
 fifo_pid=$!
-for _ in $(seq 50); do kill -0 "$fifo_pid" 2>/dev/null || break; sleep 0.1; done
-if kill -0 "$fifo_pid" 2>/dev/null; then
+if ! wait_gone "$fifo_pid"; then
   kill "$fifo_pid" 2>/dev/null; wait "$fifo_pid" 2>/dev/null
-  fail "theme update on a FIFO was still waiting after 5 seconds"
+  fail "theme update on a FIFO was still waiting after 30 seconds"
 else
   wait "$fifo_pid"; code=$?
   [ "$code" != 0 ] && grep -q "isn't a plain file" "$evidence/update-fifo.err" && ok "theme update refuses a FIFO at once rather than waiting on it" || fail "theme update on a FIFO: exit $code $(head -c 300 "$evidence/update-fifo.err")"

@@ -18,16 +18,16 @@ song_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))
 # library refresh, and sets shown to the line once <wait> holds.
 footer() {
   start_app "$1" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
-  ask "$1" "await d.until(s=>$2,12000)"
+  ask "$1" "await d.until(s=>$2)"
   shown="$(ui "$1" sync)"
 }
 # popover <tag>: opens the header's sync popover in the running app.
-popover() { ask "$1" 'd.$("#syncChip").click();await d.until(s=>s.pop,3000)'; }
+popover() { ask "$1" 'd.$("#syncChip").click();await d.until(s=>s.pop)'; }
 
 start_engine
 "$engine" --home "$home_b" > "$evidence/engine-b.log" 2>&1 &
 pid_b=$!
-for _ in $(seq 1 300); do [ "$(field "$home_b/engine.json" pid 2>/dev/null)" = "$pid_b" ] && break; sleep 0.1; done
+wait_engine "$pid_b" "$home_b"
 
 footer off 's.state==="off"'
 off="$shown"
@@ -35,7 +35,7 @@ off="$shown"
 [ -z "$(ui off chip)" ] && ok "with sync off the header shows no sync chip" || fail "with sync off the header chip says '$(ui off chip)'"
 
 setup mkdir -p "$scratch/race"
-ask race "showPane(\"cloud\"); d.type(\"#startFolder\",\"$scratch/race\"); d.\$(\"#startForm\").requestSubmit(); loadSync(); await d.until(s=>!s.busy&&s.coded,12000)"
+ask race "showPane(\"cloud\"); d.type(\"#startFolder\",\"$scratch/race\"); d.\$(\"#startForm\").requestSubmit(); loadSync(); await d.until(s=>!s.busy&&s.coded)"
 [ "$(ui race busy) $(ui race coded)" = "False True" ] && ok "a status refresh landing while a library is made leaves the pane free and its pairing code shown" \
   || fail "after a refresh raced the new library the pane is busy: $(ui race busy), code shown: $(ui race coded)"
 a sync leave
@@ -56,8 +56,8 @@ python3 -I -c 'import re,sys; sys.exit(0 if re.fullmatch(r"Library synced at \d{
 popover chipsynced
 [ "$(ui chipsynced chip)" = Synced ] && [[ "$(ui chipsynced popTitle)" == "Synced at "* ]] && [[ "$(ui chipsynced popBody)" == *"Last pass sent "*" and took in "* ]] \
   && ok "the header chip says Synced and its popover says when and what the last pass did" || fail "the synced chip: $(cat "$evidence/chipsynced.json")"
-ask chipesc 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>!s.pop,3000)'
-ask chipsettings 'd.$("#syncChip").click();await d.until(s=>s.pop,3000);d.$("#popSettings").click();await d.until(s=>s.setup&&s.cloudPane,3000)'
+ask chipesc 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>!s.pop)'
+ask chipsettings 'd.$("#syncChip").click();await d.until(s=>s.pop);d.$("#popSettings").click();await d.until(s=>s.setup&&s.cloudPane)'
 [ "$(ui chipesc pop)" = False ] && [ "$(ui chipsettings pop)" = False ] && [ "$(ui chipsettings cloudPane)" = True ] \
   && ok "Escape closes the sync popover, and Sync settings opens Setup at Cloud sync" || fail "closing the popover: $(cat "$evidence/chipesc.json") $(cat "$evidence/chipsettings.json")"
 
@@ -93,11 +93,11 @@ a sync leave
 footer rejoined 's.state==="on"'
 rejoined="$shown"
 [ "$rejoined" = "Library syncs through a shared folder; first pass soon" ] && ok "after leaving and joining again the footer waits for a first pass, with nothing from before" || fail "after rejoining the footer says '$rejoined'"
-ask now 'showPane("cloud"); d.$("#syncNow").click(); await d.until(s=>s.sync.startsWith("Library synced"),5000)'
+ask now 'showPane("cloud"); d.$("#syncNow").click(); await d.until(s=>s.sync.startsWith("Library synced"))'
 [[ "$(ui now sync)" == "Library synced at "* ]] && ok "sync now in the app brings the footer up to date at once" || fail "after sync now in the app the footer says '$(ui now sync)'"
 
 stop "$engine_pid"
-ask gone 'await d.until(s=>s.state==="unknown",20000)'
+ask gone 'await d.until(s=>s.state==="unknown")'
 gone="$(ui gone sync)"
 [ "$gone" = "Library sync: unknown" ] && ok "once the engine is gone the footer says sync is unknown" || fail "with the engine gone the footer says '$gone'"
 

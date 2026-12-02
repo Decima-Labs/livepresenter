@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/stage.sh [--bin <dir>]: launches the built engine on a scratch home, cues a made-up song and starts timers through the CLI, reads the stage screen's live and next words, timer and clock as JSON and as a frame, and proves the last slide, an overrun timer, a chosen timer, bad timer ids, unscoped tokens and an assistant over MCP are handled"
+usage="usage: scripts/verify/stage.sh [--bin <dir>]: launches the built engine on a scratch home, cues a made-up song and starts timers through the CLI, reads the stage screen's live and next words, timer and clock as JSON and as a frame, draws a preview of any slide's words without changing what is live, and proves the last slide, an overrun timer, a chosen timer, bad timer ids, unscoped tokens and an assistant over MCP are handled"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -52,12 +52,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -77,7 +72,15 @@ expect() {
 # the clock and timer row, the live words and the next words, each 1 or 0.
 bands() {
   "$cli" stage frame --out "$evidence/frame-$1.png" "${@:2}" > /dev/null 2>> "$log"
-  python3 -I -B - "$root/scripts/verify" "$evidence/frame-$1.png" 2>> "$log" <<'PY' || echo none
+  ink "$evidence/frame-$1.png"
+}
+# The same for a stage preview, saved as step $1, of the words and options after it.
+preview_bands() {
+  "$cli" stage preview --out "$evidence/frame-$1.png" "${@:2}" > /dev/null 2>> "$log"
+  ink "$evidence/frame-$1.png"
+}
+ink() {
+  python3 -I -B - "$root/scripts/verify" "$1" 2>> "$log" <<'PY' || echo none
 import sys
 sys.path.insert(0, sys.argv[1])
 from png_stats import decode
@@ -129,7 +132,7 @@ grep -qF '"timer"' "$evidence/chosen-unstarted.out" && fail "shows another timer
 "$cli" timer start segment > /dev/null 2>> "$log"
 expect chosen 0 '"timer":"segment"' "stage show --timer picks the count-up" stage show --timer segment
 "$cli" timer start tiny > /dev/null 2>> "$log"
-sleep 2.2
+hold 2.2
 expect overrun 0 '"text":"-0:0' "an overrun countdown shows with a minus sign" stage show --timer tiny
 [ "$(bands overrun --timer tiny)" = "1920x1080 1 1 1 0" ] && ok "the overrun frame has its timer" || fail "the overrun frame: $(bands overrun --timer tiny)"
 python3 -I -B - "$root/scripts/verify" "$evidence/frame-timed.png" "$evidence/frame-overrun.png" > "$evidence/colours.txt" 2>> "$log" <<'PY'
@@ -144,6 +147,20 @@ PY
 read -r -d '' timed_red overrun_red < "$evidence/colours.txt"
 [ "${overrun_red:-0}" -gt 150 ] && [ "${timed_red:-0}" -lt 150 ] && ok "an overrun timer turns red ($overrun_red against $timed_red)" || fail "the overrun colour: $overrun_red against $timed_red"
 
+preview_words="$(printf 'Out past the breakers\nThe lanterns are low')"
+preview_next="$(printf 'Bring us in, bring us in\nTo the light upon the shore')"
+[ "$(preview_bands preview "$preview_words" --next "$preview_next")" = "1920x1080 1 1 1 1" ] && ok "stage preview draws any slide's words and the next ones beside the live clock and timer" || fail "the preview frame: $(preview_bands preview "$preview_words" --next "$preview_next")"
+python3 -I -B - "$root/scripts/verify" "$evidence/frame-first.png" "$evidence/frame-preview.png" > "$evidence/preview-match.txt" 2>> "$log" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+words = [b"".join(decode(open(path, "rb").read())[2][180:]) for path in sys.argv[2:]]
+print("same" if words[0] == words[1] else "differs")
+PY
+[ "$(cat "$evidence/preview-match.txt")" = same ] && ok "its words are drawn exactly as the stage drew them when that slide was live" || fail "the preview's words differ from the live stage's"
+expect after-preview 0 '"current":"Welcome home"' "and what is live is unchanged" stage show
+[ "$(preview_bands preview-empty)" = "1920x1080 1 1 0 0" ] && ok "a preview without words shows only the clock and timer" || fail "the empty preview: $(preview_bands preview-empty)"
+expect preview-missing 3 "(timer_not_found)" "a preview asking for a timer that isn't stored exits 3" stage preview --out "$files/no.png" --timer pre "Words"
 expect missing 3 "(timer_not_found)" "asking for a timer that isn't stored exits 3" stage show --timer pre
 marker="QUOTEME$$"
 port="$(field "$home/engine.json" port)"
@@ -158,9 +175,11 @@ done
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
 expect reader 5 "(scope_missing)" "a library:read token can't read the stage (exit 5)" --token "$reader" stage show
 expect reader-frame 5 "(scope_missing)" "nor capture it (exit 5)" --token "$reader" stage frame --out "$files/no.png"
+expect reader-preview 5 "(scope_missing)" "nor preview it (exit 5)" --token "$reader" stage preview --out "$files/no.png" "Words"
 "$cli" tokens new "Stage display" --kind device --scope live:view > "$evidence/mint-viewer.out" 2>&1
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 expect viewer 0 '"clock":' "a live:view token reads the stage" --token "$viewer" stage show
+expect viewer-preview 0 "" "and previews it" --token "$viewer" stage preview --out "$files/viewer.png" "Words"
 
 "$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log"
 agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
