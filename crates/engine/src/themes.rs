@@ -213,6 +213,32 @@ impl Themes {
     }
 }
 
+impl crate::backups::Kept for Themes {
+    fn file_name(&self) -> &str {
+        livepresenter_api::home::THEMES_FILE
+    }
+
+    fn snapshot(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(&ThemeList {
+            themes: self.lock().imported.values().cloned().collect(),
+        })?)
+    }
+
+    fn check(&self, bytes: &[u8]) -> Result<()> {
+        load(bytes, &self.starter).map(drop)
+    }
+
+    fn restore(&self, bytes: &[u8]) -> Result<()> {
+        let imported = load(bytes, &self.starter)?;
+        let mut store = self.lock();
+        let mut next = store.clone();
+        next.imported = imported;
+        self.save(&mut next)?;
+        *store = next;
+        Ok(())
+    }
+}
+
 fn load(bytes: &[u8], starter: &[Theme]) -> Result<BTreeMap<ThemeId, Theme>> {
     let file: ThemeList = parse_own_file(bytes)?;
     if file.themes.len() > USER_THEMES_MAX {

@@ -16,6 +16,7 @@ pub const SECTIONS_MAX: usize = 40;
 pub const ARRANGEMENT_MAX: usize = 100;
 pub const SECTION_ID_MAX_CHARS: usize = 24;
 pub const CCLI_MAX: u32 = 99_999_999;
+pub const CHORD_MAX_CHARS: usize = 16;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SongError {
@@ -35,6 +36,10 @@ pub enum SongError {
     UnknownSection,
     #[error("a CCLI song number is 1 to {CCLI_MAX}")]
     Ccli,
+    #[error(
+        "a section's chords hold its words line for line, each chord in square brackets of at most {CHORD_MAX_CHARS} characters"
+    )]
+    Chords,
 }
 
 impl SongError {
@@ -48,6 +53,7 @@ impl SongError {
             Self::Arrangement,
             Self::UnknownSection,
             Self::Ccli,
+            Self::Chords,
         ]
         .iter()
         .map(ToString::to_string)
@@ -109,6 +115,10 @@ impl JsonSchema for SectionId {
 pub struct Section {
     pub id: SectionId,
     pub text: SlideText,
+    /// The same words with each chord in square brackets before the syllable it falls on, as in
+    /// `[G]Amazing [C]grace`, for the stage screen. Left out when the song has no chords.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chords: Option<SlideText>,
 }
 
 impl Section {
@@ -120,6 +130,45 @@ impl Section {
             .map(|chunk| chunk.trim_matches(['\n', ' ', '\t']))
             .filter(|chunk| !chunk.is_empty())
     }
+
+    /// True when the chords, taken out, leave the section's words line for line.
+    #[must_use]
+    pub fn chords_fit(&self) -> bool {
+        let Some(chords) = &self.chords else {
+            return true;
+        };
+        let words: Vec<&str> = self.text.as_str().split('\n').collect();
+        let chorded: Vec<&str> = chords.as_str().split('\n').collect();
+        words.len() == chorded.len()
+            && words
+                .iter()
+                .zip(chorded)
+                .all(|(words, line)| chord_words(line).is_some_and(|left| left == spaced(words)))
+    }
+}
+
+/// A line's words with its `[chord]`s taken out, or `None` when a chord is empty, too long or
+/// never closed.
+fn chord_words(line: &str) -> Option<String> {
+    let mut words = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        words.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let close = after.find(']')?;
+        let chord = &after[..close];
+        if chord.trim().is_empty() || chord.chars().count() > CHORD_MAX_CHARS || chord.contains('[')
+        {
+            return None;
+        }
+        rest = &after[close + 1..];
+    }
+    words.push_str(rest);
+    Some(spaced(&words))
+}
+
+fn spaced(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -185,6 +234,9 @@ impl TryFrom<SongFields> for Song {
             }
             if section.slides().next().is_none() {
                 return Err(SongError::EmptySection);
+            }
+            if !section.chords_fit() {
+                return Err(SongError::Chords);
             }
         }
         if fields.arrangement.len() > ARRANGEMENT_MAX {
