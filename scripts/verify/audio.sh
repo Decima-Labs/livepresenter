@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: Imports a 440 Hz tone as AAC and a 1000 Hz tone as FLAC, which the library keeps as sound with their length,
-# while a video with a soundtrack is never taken for sound, and plays them as walk-in music into a file in place of the speakers:
+# while an mp4 with an AAC soundtrack imports as a video, never as sound, and plays them as walk-in music into a file in place of the speakers:
 # the first plays alone, then dissolves into the second over the crossfade asked for with both at equal power half
 # way, with no gap from first sound to last, and `--once` ends after the second; a stop fades the music out over the
 # time asked for and the decoders go; a one-track list starts again after its end; a stop with no fade ends it at
@@ -92,10 +92,10 @@ start_engine
 for item in low.m4a high.flac pic.png; do
   "$cli" media import "$files/$item" --id "${item%.*}" > "$evidence/import-${item%.*}.json" 2>> "$log" || fail "importing $item: $(tail -n 2 "$log")"
 done
-"$cli" media import "$files/both.mp4" --id both > "$evidence/import-both.json" 2> "$evidence/import-both.err"
+"$cli" media import "$files/both.mp4" --id both > "$evidence/import-both.json" 2> "$evidence/import-both.err" || fail "importing an mp4 with an AAC soundtrack: $(head -c 300 "$evidence/import-both.err")"
 "$cli" media list > "$evidence/media.json" 2>> "$log"
-library_holds() { holds "$evidence/$1" "{i['id']: (i['kind'], 3900 <= (i.get('duration_ms') or 0) <= 4100) for i in r['media'] if i['id'] != 'both'} == {'low': ('audio', True), 'high': ('audio', True), 'pic': ('image', False)} and all(i['kind'] != 'audio' for i in r['media'] if i['id'] == 'both')"; }
-library_holds media.json && ok "the tones import as sound four seconds long; a picture stays an image and a video with a soundtrack is never taken for sound" \
+library_holds() { holds "$evidence/$1" "{i['id']: (i['kind'], 3900 <= (i.get('duration_ms') or 0) <= 4100) for i in r['media'] if i['id'] != 'both'} == {'low': ('audio', True), 'high': ('audio', True), 'pic': ('image', False)} and [i['kind'] for i in r['media'] if i['id'] == 'both'] == ['video']"; }
+library_holds media.json && ok "the tones import as sound four seconds long; a picture stays an image and an mp4 with an AAC soundtrack imports as video, never as sound" \
   || fail "media list: $(head -c 600 "$evidence/media.json")"; [ "$failures" = 0 ] || exit 1
 
 "$cli" media thumbnail low --out "$evidence/thumb.png" > /dev/null 2> "$evidence/thumb.err"
