@@ -1,5 +1,5 @@
 //! Walk-in music: a list of sound items from the media library played through the Mac's sound
-//! output, one dissolving into the next, until it's stopped.
+//! output, one dissolving into the next, until it's stopped with a fade.
 
 use std::borrow::Cow;
 
@@ -12,15 +12,16 @@ use crate::routes;
 
 pub const FADE_MAX_MS: u32 = 10_000;
 pub const CROSSFADE_DEFAULT_MS: u32 = 3000;
+pub const FADE_DEFAULT_MS: u32 = 2000;
 pub const TRACKS_MAX: usize = 200;
 
-/// A crossfade, in milliseconds, up to 10000.
+/// A crossfade or fade-out, in milliseconds, up to 10000.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
 pub struct FadeMs(u32);
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("a crossfade takes at most 10000 ms")]
+#[error("a fade takes at most 10000 ms")]
 pub struct FadeMsError;
 
 impl TryFrom<u32> for FadeMs {
@@ -54,6 +55,10 @@ fn crossfade_default() -> FadeMs {
     FadeMs(CROSSFADE_DEFAULT_MS)
 }
 
+fn fade_default() -> FadeMs {
+    FadeMs(FADE_DEFAULT_MS)
+}
+
 fn yes() -> bool {
     true
 }
@@ -73,10 +78,14 @@ pub struct AudioPlay {
     pub repeat: bool,
 }
 
-/// Stops the music; no fields yet.
+/// How long the music takes to fade out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AudioStop {}
+pub struct AudioStop {
+    /// 2000 if left out; 0 stops at once.
+    #[serde(default = "fade_default")]
+    pub fade_ms: FadeMs,
+}
 
 /// The track playing now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -99,6 +108,8 @@ pub struct AudioStatus {
     pub media: Vec<MediaId>,
     pub crossfade_ms: u32,
     pub repeat: bool,
+    /// Whether the music is fading out after a stop.
+    pub fading_out: bool,
 }
 
 pub(crate) fn add_paths(
@@ -139,11 +150,11 @@ pub(crate) fn add_paths(
         routes::AUDIO_STOP.into(),
         json!({ "post": {
             "operationId": "audio_stop",
-            "summary": "Stop the walk-in music",
+            "summary": "Fade the walk-in music out and stop it",
             "x-scope": "live:control",
             "x-cli": "audio stop",
             "requestBody": body(generator.subschema_for::<AudioStop>().to_value()),
-            "responses": ok("200", "The music has stopped"),
+            "responses": ok("200", "The music is fading out, or stopped"),
         }}),
     );
 }
