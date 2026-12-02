@@ -22,7 +22,7 @@
 ^crates/engine/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh app-looks.sh transitions.sh identify.sh text-effects.sh chordpro.sh backups.sh audio.sh playlist-bundle.sh
 ^crates/cli/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh bundle.sh ndi.sh app-looks.sh transitions.sh identify.sh text-effects.sh chordpro.sh backups.sh audio.sh playlist-bundle.sh
 ^crates/mcp/	mcp.sh decklink.sh themes.sh library.sh songs.sh playlists.sh bible-search.sh songselect.sh messages.sh timers.sh stage.sh macros.sh sync-records.sh screens.sh layouts.sh ndi.sh media.sh usage.sh layout-draw.sh
-^crates/app/	app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh bundle.sh app-looks.sh app-welcome.sh
+^crates/app/	app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh bundle.sh app-looks.sh app-welcome.sh app-keys.sh
 # Scripts and repo settings.
 ^scripts/check/repo_rules\.py$	repo-rules.sh
 ^\.githooks/	repo-rules.sh
@@ -37,7 +37,7 @@
 ^scripts/(decklink-shim\.sh|engine\.entitlements)$	decklink.sh bundle.sh
 ^scripts/(apply-repo-settings|main-run|setup)\.sh$	-
 # Helpers the loops share; scripts/check/repo_rules.py checks each names every loop that reads it.
-^scripts/verify/app_drive\.sh$	app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh app-looks.sh app-welcome.sh
+^scripts/verify/app_drive\.sh$	app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh app-looks.sh app-welcome.sh app-keys.sh
 ^scripts/verify/make_bible\.py$	app-library.sh bibles.sh bible-search.sh app-welcome.sh
 ^scripts/verify/make_pptx\.py$	app-import.sh media-pptx.sh
 ^scripts/verify/make_usfm\.py$	bible-import.sh
@@ -45,10 +45,11 @@
 ^scripts/verify/mcp_video\.py$	media-video.sh
 ^scripts/verify/png_stats\.py$	transitions.sh text-slide.sh mcp.sh themes.sh theme-files.sh theme-edit.sh songs.sh app-layouts.sh bibles.sh messages.sh screens.sh layout-draw.sh text-effects.sh
 ^scripts/verify/slow_engine\.py$	app-live.sh
-^scripts/verify/windows\.swift$	text-slide.sh app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh bundle.sh app-looks.sh app-welcome.sh
+^scripts/verify/windows\.swift$	text-slide.sh app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh bundle.sh app-looks.sh app-welcome.sh app-keys.sh
 # Each loop runs when its own script changes.
 ^scripts/verify/app-controls\.sh$	app-controls.sh
 ^scripts/verify/app-import\.sh$	app-import.sh
+^scripts/verify/app-keys\.sh$	app-keys.sh
 ^scripts/verify/app-looks\.sh$	app-looks.sh
 ^scripts/verify/app-layouts\.sh$	app-layouts.sh
 ^scripts/verify/app-library\.sh$	app-library.sh
