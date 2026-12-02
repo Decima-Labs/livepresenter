@@ -173,6 +173,41 @@ impl Media {
         })
     }
 
+    /// The item as a bundle lists it, with each of its files' names and where it is, or None
+    /// when the library has no such item.
+    pub fn bundled(
+        &self,
+        id: &MediaId,
+    ) -> Option<(
+        livepresenter_api::bundles::BundledMedia,
+        Vec<(String, PathBuf)>,
+    )> {
+        let item = self.lock().items.get(id)?.clone();
+        let folder = self.folder(id);
+        let mut files: Vec<(String, PathBuf)> = (0..item.pages)
+            .map(|page| {
+                let name = page_file(page);
+                let path = folder.join(&name);
+                (name, path)
+            })
+            .collect();
+        if item.kind == MediaKind::Video {
+            files.push((SOURCE.to_owned(), folder.join(SOURCE)));
+        }
+        Some((
+            livepresenter_api::bundles::BundledMedia {
+                id: item.id,
+                name: item.name,
+                kind: item.kind,
+                pages: item.pages,
+                width: item.width,
+                height: item.height,
+                duration_ms: item.duration_ms,
+            },
+            files,
+        ))
+    }
+
     /// Reads and decodes one page the engine wrote, refusing one whose size or format isn't
     /// what the media file says, so a changed file can't make the engine allocate more.
     pub fn page(&self, id: &MediaId, page: u32) -> Result<Picture> {

@@ -85,6 +85,8 @@ pub enum ProblemCode {
     NdiUnavailable,
     NdiStoreFailed,
     MediaNotMissing,
+    BundleIncomplete,
+    BundleTooLarge,
 }
 
 impl ProblemCode {
@@ -134,7 +136,8 @@ impl ProblemCode {
             | Self::LayoutLibraryFull
             | Self::SyncOn
             | Self::SyncOff
-            | Self::MediaNotMissing => 409,
+            | Self::MediaNotMissing
+            | Self::BundleIncomplete => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -143,7 +146,8 @@ impl ProblemCode {
             | Self::DecklinkChoiceRefused
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
-            | Self::NdiChoiceRefused => 422,
+            | Self::NdiChoiceRefused
+            | Self::BundleTooLarge => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -270,6 +274,10 @@ impl ProblemCode {
             Self::MediaNotMissing => {
                 "That media item is in the library; only a missing one is relinked"
             }
+            Self::BundleIncomplete => {
+                "The playlist names a song or media item the library doesn't hold; relink or remove it first"
+            }
+            Self::BundleTooLarge => "The playlist's media is more than a bundle holds, 4 GB",
             Self::SyncOff => "This engine doesn't share a library",
             Self::SyncFolderRefused => {
                 "That folder can't hold a shared library, or doesn't hold one; nothing was changed"

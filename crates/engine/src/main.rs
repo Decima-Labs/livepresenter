@@ -2,6 +2,7 @@
 
 mod app;
 mod bibles;
+mod bundles;
 mod decklink;
 mod ffmpeg;
 mod home;
