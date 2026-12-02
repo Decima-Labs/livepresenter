@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "text-slide: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -20,12 +21,12 @@ for binary in "$engine" "$cli" "$lp"; do
 done
 
 evidence="$root/evidence/text-slide/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/text-slide-home.XXXXXX")"
-outside="$(mktemp "${TMPDIR:-/tmp}/text-slide-outside.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/text-slide-home.XXXXXX"
+setup_into outside mktemp "${TMPDIR:-/tmp}/text-slide-outside.XXXXXX"
 chmod 777 "$home"
 chmod 666 "$outside"
-ln -s "$outside" "$home/api-token.partial"
+setup ln -s "$outside" "$home/api-token.partial"
 unset LIVEPRESENTER_HOME
 log="$evidence/steps.log"
 failures=0

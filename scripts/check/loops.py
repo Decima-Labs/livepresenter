@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 MAP = "scripts/verify/map.tsv"
 VERIFY = "scripts/verify/"
-HELPERS = {"app_drive.sh"}
+HELPERS = {"app_drive.sh", "setup_step.sh"}
 # The planter names helpers as data to plant, not as files it reads.
 PLANTER = "repo-rules.sh"
 # The selector, the map and the runner decide what runs, so a change to any of them can't narrow its own check.

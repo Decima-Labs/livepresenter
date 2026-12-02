@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "timers: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/timers/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/timers-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/timers-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/timers-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/timers-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -215,14 +216,14 @@ grep -qF '"main"' "$evidence/after-restart.out" && fail "the deleted timer came 
 "$cli" live status > "$evidence/status-restart.out" 2>> "$log"
 grep -qF '"timers"' "$evidence/status-restart.out" && fail "a timer is running after a restart" || ok "no timer is running after a restart"
 
-printf '\n' >> "$home/timers.json"
+setup_append "$home/timers.json" printf '\n'
 before="$(shasum -a 256 < "$home/timers.json")"
 expect hand-edited 1 "(timer_store_failed)" "a hand edit to the timers file makes a change fail rather than lose it" timer add pre PreShow --count-up
 [ "$(shasum -a 256 < "$home/timers.json")" = "$before" ] && ok "the hand-edited timers file is untouched" || fail "the hand-edited timers file was overwritten"
 
 stop_engine
 rm -f "$home/timers.json"
-printf '{"timers":[{"id":"x","name":"X","kind":{"type":"countdown","seconds":0}}]}' > "$home/timers.json"
+setup_to "$home/timers.json" printf '{"timers":[{"id":"x","name":"X","kind":{"type":"countdown","seconds":0}}]}'
 start_engine zero && fail "the engine started with a zero-second countdown in its file" || true
 stop_engine
 grep -qF "move it aside" "$evidence/engine-zero.log" && ok "a timers file holding a bad setting stops the engine with the fix" || fail "bad setting in the file: $(tail -c 300 "$evidence/engine-zero.log")"

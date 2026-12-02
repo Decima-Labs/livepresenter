@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "playlists: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/playlists/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/playlists-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/playlists-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/playlists-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/playlists-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -85,7 +86,7 @@ song='{"kind":"song","song":"harbour-lights"}'
 other='{"kind":"song","song":"quiet-sails"}'
 media='{"kind":"media","media":"welcome-loop"}'
 scripture='{"kind":"scripture","bible":"kjv","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":17}}}'
-printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"chorus","text":"Bring us in, bring us in\nTo the light upon the shore"}]}' > "$files/song.json"
+setup_to "$files/song.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"chorus","text":"Bring us in, bring us in\nTo the light upon the shore"}]}'
 
 start_engine first && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
 expect song-add 0 "" "a made-up song is in the library" song add "$files/song.json"
@@ -222,30 +223,30 @@ start_engine second && ok "the engine restarts" || { fail "the engine didn't res
 expect after-restart 0 "" "the playlist survives a restart" playlist show sunday-0900
 [ "$(order "$evidence/after-restart.out")" = "song:harbour-lights scripture:kjv media:welcome-loop" ] && ok "in the same order" || fail "order after restart: $(order "$evidence/after-restart.out")"
 
-printf '\n' >> "$home/playlists.json"
+setup_append "$home/playlists.json" printf '\n'
 before="$(shasum -a 256 < "$home/playlists.json")"
 expect hand-edited 1 "(playlist_store_failed)" "a hand edit to the playlists file makes a change fail rather than lose it" playlist move sunday-0900 0 1
 [ "$(shasum -a 256 < "$home/playlists.json")" = "$before" ] && ok "the hand-edited playlists file is untouched" || fail "the hand-edited playlists file was overwritten"
 
 stop_engine
 marker="QUOTEME$$"
-cp "$home/playlists.json" "$files/real.json"
+setup cp "$home/playlists.json" "$files/real.json"
 rm -f "$home/playlists.json"
-printf '{"playlists":[{"id":"x","name":"%s"' "$marker" > "$files/broken.json"
-ln -s "$files/broken.json" "$home/playlists.json"
+setup_to "$files/broken.json" printf '{"playlists":[{"id":"x","name":"%s"' "$marker"
+setup ln -s "$files/broken.json" "$home/playlists.json"
 start_engine symlink && fail "the engine started with a symlinked playlists file" || true
 stop_engine
 grep -qF "is a symlink" "$evidence/engine-symlink.log" && ! grep -qF "$marker" "$evidence/engine-symlink.log" && ok "a symlinked playlists file stops the engine, quoting nothing from it" || fail "symlinked playlists file: $(tail -c 300 "$evidence/engine-symlink.log")"
 rm -f "$home/playlists.json"
-cp "$files/broken.json" "$home/playlists.json"
+setup cp "$files/broken.json" "$home/playlists.json"
 start_engine broken && fail "the engine started with a broken playlists file" || true
 stop_engine
 grep -qF "move it aside" "$evidence/engine-broken.log" && ! grep -qF "$marker" "$evidence/engine-broken.log" && ok "a broken playlists file stops the engine with the fix, quoting nothing from it" || fail "broken playlists file: $(tail -c 300 "$evidence/engine-broken.log")"
-python3 -I -c 'import json; print(json.dumps({"playlists": [{"id": "x", "name": "X", "items": [{"kind": "song", "song": "a"}] * 301}]}))' > "$home/playlists.json"
+setup_to "$home/playlists.json" python3 -I -c 'import json; print(json.dumps({"playlists": [{"id": "x", "name": "X", "items": [{"kind": "song", "song": "a"}] * 301}]}))'
 start_engine oversized && fail "the engine started with a 301-item playlist in its file" || true
 stop_engine
 grep -qF "move it aside" "$evidence/engine-oversized.log" && ok "a playlists file holding a 301-item playlist stops the engine" || fail "oversized playlist in the file: $(tail -c 300 "$evidence/engine-oversized.log")"
-cp "$files/real.json" "$home/playlists.json"
+setup cp "$files/real.json" "$home/playlists.json"
 start_engine third || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-third.log")"; exit 1; }
 
 expect delete 0 '"id":"sunday-0900"' "playlist delete returns the deleted playlist" playlist delete sunday-0900
