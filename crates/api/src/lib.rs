@@ -91,6 +91,9 @@ pub mod routes {
     pub const BIBLE_SEARCH: &str = "/v1/library/bibles/{id}/search";
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
+    pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
+    pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
+    pub const MEDIA_RELINK: &str = "/v1/library/media-relink";
     pub const SLIDES: &str = "/v1/library/slides";
     pub const MESSAGES: &str = "/v1/library/messages";
     pub const MESSAGE: &str = "/v1/library/messages/{id}";

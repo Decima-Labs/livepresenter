@@ -6,8 +6,8 @@ use crate::auth::{AiArm, ArmRequest, Me, MintedToken, NewToken, TokenList};
 use crate::command::Kind;
 use crate::library::SongId;
 use crate::library::{
-    BibleList, Cue, MEDIA_FILE_MAX_BYTES, MediaList, MediaSummary, PlaylistList, SlideList,
-    SongList,
+    BibleList, Cue, MEDIA_FILE_MAX_BYTES, MediaList, MediaRelink, MediaRelinked, MediaSummary,
+    MissingMediaList, PlaylistList, SlideList, SongList,
 };
 use crate::problem::Problem;
 use crate::songs::Song;
@@ -364,6 +364,21 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             },
         }),
     );
+    add_missing_media(paths, generator, problems);
+    paths.insert(
+        routes::MEDIA_THUMBNAIL.into(),
+        json!({ "get": {
+            "operationId": "media_thumbnail",
+            "summary": "A picture's or presentation's first page, fitted inside 640 by 360 with its shape kept; a video has none",
+            "x-scope": "library:read",
+            "x-cli": "media thumbnail",
+            "parameters": [id],
+            "responses": {
+                "200": { "description": "The thumbnail", "content": { "image/png": { "schema": { "type": "string", "contentMediaType": "image/png" } } } },
+                "default": problems,
+            },
+        }}),
+    );
     paths.insert(
         routes::SLIDES.into(),
         json!({ "post": {
@@ -373,6 +388,40 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             "x-cli": "library slides",
             "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<Cue>().to_value() } } },
             "responses": ok("The slides", generator.subschema_for::<SlideList>().to_value()),
+        }}),
+    );
+}
+
+fn add_missing_media(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    let ok = |description: &str, schema: Value| {
+        json!({
+            "200": { "description": description, "content": { "application/json": { "schema": schema } } },
+            "default": problems,
+        })
+    };
+    paths.insert(
+        routes::MISSING_MEDIA.into(),
+        json!({ "get": {
+            "operationId": "missing_media",
+            "summary": "List the media ids that playlists, layouts and macros name but the library doesn't hold, with each place that names them",
+            "x-scope": "library:read",
+            "x-cli": "media missing",
+            "responses": ok("The missing media", generator.subschema_for::<MissingMediaList>().to_value()),
+        }}),
+    );
+    paths.insert(
+        routes::MEDIA_RELINK.into(),
+        json!({ "post": {
+            "operationId": "media_relink",
+            "summary": "Point every playlist cue, layout picture and macro step naming a missing media id at an item the library holds",
+            "x-scope": "library:write",
+            "x-cli": "media relink",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<MediaRelink>().to_value() } } },
+            "responses": ok("What now names the item", generator.subschema_for::<MediaRelinked>().to_value()),
         }}),
     );
 }
