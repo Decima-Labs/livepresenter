@@ -2735,6 +2735,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "background": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A picture from the media library behind the words, over the theme's colour."
+              },
               "kind": {
                 "const": "text",
                 "type": "string"
@@ -2830,6 +2841,17 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "background": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
               },
               {
                 "type": "null"
