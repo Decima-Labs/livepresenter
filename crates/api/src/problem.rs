@@ -71,6 +71,7 @@ pub enum ProblemCode {
     LayoutExists,
     LayoutLibraryFull,
     LayoutStoreFailed,
+    SettingsStoreFailed,
     DecklinkChoiceRefused,
     DecklinkFailed,
     DecklinkStoreFailed,
@@ -155,6 +156,7 @@ impl ProblemCode {
             | Self::MacroStoreFailed
             | Self::MacroStopped
             | Self::LayoutStoreFailed
+            | Self::SettingsStoreFailed
             | Self::DecklinkStoreFailed
             | Self::SyncStoreFailed
             | Self::NdiStoreFailed => 500,
@@ -259,6 +261,7 @@ impl ProblemCode {
             Self::LayoutExists => "A layout already has that id; nothing was changed",
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
+            Self::SettingsStoreFailed => "The settings couldn't be saved; nothing was changed",
             Self::DecklinkChoiceRefused
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished

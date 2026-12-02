@@ -396,6 +396,12 @@ async function loadLibrary() {
   app.libraryLoading = true;
   const answers = await Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf] }), (fault) => ({ fault }))));
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
+  const settings = await invoke("settings").catch(() => null);
+  if (settings) {
+    app.settings = settings;
+    const per = $(`#perSlide [data-per="${settings.verses_per_slide ?? ""}"]`) ?? $('#perSlide [data-per=""]');
+    $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === per)));
+  }
   app.loaded += 1;
   app.libraryLoading = false;
   renderShelf();
@@ -2646,6 +2652,10 @@ $("#ref").addEventListener("keydown", (event) => {
 for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
+  if (group !== "#perSlide") return;
+  const { verses_per_slide: _, ...rest } = app.settings ?? {};
+  const settings = { ...rest, ...(button.dataset.per ? { verses_per_slide: Number(button.dataset.per) } : {}) };
+  invoke("settings_set", { settings }).then((kept) => { app.settings = kept; }, (fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", clearAll);
 $("#startForm").addEventListener("submit", syncStart);
