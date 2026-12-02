@@ -892,6 +892,11 @@ function renderEditor() {
   const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
   $("#edBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
+    if (item.id) {
+      const picture = el("img", { alt: "" });
+      mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
+      button.prepend(picture);
+    }
     button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
     return button;
   }));
@@ -1493,11 +1498,18 @@ async function playPause() {
   send({ area: "live", type: "play" });
 }
 
-async function pngUrl(command) {
-  const bytes = new Uint8Array(await invoke(command));
+async function pngUrl(command, args) {
+  const bytes = new Uint8Array(await invoke(command, args));
   let binary = "";
   for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return `data:image/png;base64,${btoa(binary)}`;
+}
+
+// The editor redraws on every click, so each picture is fetched once per run rather than per redraw.
+const mediaThumbs = new Map();
+function mediaThumb(id) {
+  if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch(() => null));
+  return mediaThumbs.get(id);
 }
 
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
