@@ -1304,6 +1304,7 @@ function renderUsage() {
     songs.set(use.song, song);
   }
   $("#ccliFrom").textContent = from;
+  $("#ccliExport").disabled = !songs.size;
   $("#ccliCount").textContent = !app.usage ? "Reading the log" : app.usage.fault ? "Unknown"
     : `${songs.size} song${songs.size === 1 ? "" : "s"} shown since ${from}`;
   emptyInto("usage", !app.usage ? null : app.usage.fault ? ["Can't read the usage log", faultText(app.usage.fault)]
@@ -1312,6 +1313,19 @@ function renderUsage() {
   $("#usageList").replaceChildren(...[...songs.values()].sort((a, b) => b.days - a.days || a.title.localeCompare(b.title)).map((song) =>
     el("div", {}, el("span", { className: "k grow" }, song.title),
       el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
+}
+
+async function exportUsage() {
+  const from = quarterStart();
+  $("#exportNote").textContent = "";
+  try {
+    const csv = await invoke("usage_csv", { from });
+    // A loop drives the app headless, so the debug-only drive harness may stand in for the save dialog.
+    const save = window.__drive?.saveCsv ?? ((name, text) => invoke("save_csv", { name, csv: text }));
+    if (await save(`ccli-report-${from}.csv`, csv)) $("#exportNote").textContent = "Saved";
+  } catch (fault) {
+    $("#exportNote").textContent = faultText(fault);
+  }
 }
 
 // A request in flight answers for itself, so a refresh landing meanwhile is dropped rather than
@@ -1668,6 +1682,7 @@ for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) bu
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
 for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
 $("#ccliImport").addEventListener("click", () => $("#importFile").click());
+$("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 renderLink();

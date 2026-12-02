@@ -24,6 +24,8 @@ macro_rules! handler {
             engine::timers,
             engine::macros,
             engine::usage,
+            engine::usage_csv,
+            engine::save_csv,
             engine::sync_status,
             engine::sync_create,
             engine::pick_folder,
