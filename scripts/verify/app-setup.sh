@@ -6,7 +6,7 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
 "$cli" live show "Grace upon grace" > /dev/null 2>> "$log" < /dev/null
-printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"sections":[{"id":"verse-1","text":"Lanterns on the water"}]}' > "$scratch/harbour.json"
+setup_to "$scratch/harbour.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"sections":[{"id":"verse-1","text":"Lanterns on the water"}]}'
 "$cli" song add "$scratch/harbour.json" > /dev/null 2>> "$log" < /dev/null
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -64,7 +64,7 @@ ask inhome 'd.$("#startFolder").value="'"$home"'";d.$("#startForm").requestSubmi
   && ok "Start in the engine's own home is refused, since no other Mac syncs it" || fail "Start in the engine home: engine $("$cli" sync status), app $(cat "$evidence/inhome.json")"
 
 shared="$scratch/shared$(printf '\xe2\x80\xae')x"
-mkdir -p "$shared"
+setup mkdir -p "$shared"
 ask cloudon 'd.$("#startFolder").value="'"$shared"'";d.$("#startForm").requestSubmit();await d.until(s=>s.code!=="",10000)'
 code=$(ui cloudon code)
 synced=$("$cli" sync status 2>> "$log" < /dev/null)
@@ -84,8 +84,8 @@ ask away 'd.$(".snav [data-pane=ccli]").click();d.$(".snav [data-pane=cloud]").c
 ask leave 'd.$("#syncLeave").click();await d.until(s=>s.leaveAsk,3000);d.$("#leaveYes").click();await d.until(s=>s.cloud.startsWith("Status=Off"),10000)'
 [[ "$("$cli" sync status 2>> "$log" < /dev/null)" == *off* ]] && [ "$(ui leave forms)" = True ] && ok "Leave asks first, then turns sync off on this Mac" || fail "leaving: engine $("$cli" sync status), app $(cat "$evidence/leave.json")"
 
-mkdir -p "$scratch/old/LivePresenter Library"
-printf '{"format":0,"library":"%s","check":"%s"}' 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeeff > "$scratch/old/LivePresenter Library/library.json"
+setup mkdir -p "$scratch/old/LivePresenter Library"
+setup_to "$scratch/old/LivePresenter Library/library.json" printf '{"format":0,"library":"%s","check":"%s"}' 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeeff
 old=$(printf '%s' "$code" | "$cli" sync join --folder "$scratch/old" 2>&1)
 [[ "$old" == *"isn't one LivePresenter wrote"* && "$old" != *newer* ]] && ok "a library of an older or unknown format isn't called newer" || fail "joining a format 0 library: $old"
 

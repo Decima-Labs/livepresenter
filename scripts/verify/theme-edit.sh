@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "theme-edit: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/theme-edit/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/theme-edit-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/theme-edit.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/theme-edit-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/theme-edit.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -105,7 +106,7 @@ expect show-updated 0 "#5c1a1a" "theme show gives the new background" theme show
 shown_in after youth-night "#5c1a1a" && ok "words shown in it now use the new background" || fail "frame after: $(cat "$evidence/frame-after.json")"
 [ "$("$cli" theme list 2>> "$log" | python3 -I -c 'import json,sys; print(sum(t["id"] == "youth-night" for t in json.load(sys.stdin)["themes"]))')" = 1 ] && ok "the library still holds the theme once" || fail "theme list after update: $("$cli" theme list 2>&1 | head -c 300)"
 
-cp "$home/themes.json" "$evidence/themes-after-update.json"
+setup cp "$home/themes.json" "$evidence/themes-after-update.json"
 theme_file "$files/lyrics.json" lyrics "#000000" "Mine"
 expect update-starter 4 "theme_read_only" "updating a starter theme exits 4 with theme_read_only" theme update "$files/lyrics.json"
 theme_file "$files/never.json" never-was "#000000" "Never was"
@@ -145,7 +146,7 @@ code="$(put array youth-night '[]' -H "Authorization: Bearer $token")"
 [ "$code" = 422 ] && ok "a body that isn't a JSON object is refused with 422" || fail "PUT []: $code $(head -c 300 "$evidence/api-array.json")"
 code="$(put bad-id 'UPPER%20case' "$(theme_json youth-night Youth '#000000')" -H "Authorization: Bearer $token")"
 [ "$code" = 422 ] && ok "an id in the path that isn't a theme id is refused with 422" || fail "PUT a bad path id: $code $(head -c 300 "$evidence/api-bad-id.json")"
-python3 -I -c 'import json,sys; print(json.dumps({"id":"youth-night","name":"Youth night","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":100},"pad":"x"*1200000}))' > "$files/big.json"
+setup_to "$files/big.json" python3 -I -c 'import json,sys; print(json.dumps({"id":"youth-night","name":"Youth night","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":100},"pad":"x"*1200000}))'
 code="$(curl -s -o "$evidence/api-big.json" -w '%{http_code}' --max-time 10 -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$files/big.json" "$base/v1/library/themes/youth-night")"
 [ "$code" = 413 ] && ok "a body over the cap is refused with 413" || fail "PUT 1.2 MB: $code $(head -c 300 "$evidence/api-big.json")"
 cmp -s "$home/themes.json" "$evidence/themes-after-update.json" && ok "every refused update left the library file as it was" || fail "a refused update changed themes.json"
@@ -160,7 +161,7 @@ stop_engine
 start_engine second && ok "the engine restarts on the same home" || fail "the engine didn't restart: $(tail -c 300 "$evidence/engine-second.log")"
 shown_in restarted youth-night "#1a3a5c" && ok "the change survives a restart" || fail "frame after restart: $(cat "$evidence/frame-restarted.json")"
 
-printf '%s\n' '{"themes":[]}' > "$home/themes.json"
+setup_to "$home/themes.json" printf '%s\n' '{"themes":[]}'
 expect update-after-edit 1 "theme_store_failed" "an update after someone hand-edits the library file is refused rather than overwriting their edit" theme update "$files/youth-red.json"
 [ "$(cat "$home/themes.json")" = '{"themes":[]}' ] && ok "the hand edit is kept" || fail "the hand edit was overwritten: $(head -c 300 "$home/themes.json")"
 

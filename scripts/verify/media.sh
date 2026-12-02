@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "media: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -22,11 +23,11 @@ ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 ffprobe="$ffmpeg_cache/bin/ffprobe"
 
 evidence="$root/evidence/media/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/media.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/media.XXXXXX"
 home="$scratch/home"
 files="$scratch/files"
-mkdir -p "$files"
+setup mkdir -p "$files"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -76,26 +77,26 @@ centre() {
 size() { "$ffprobe" -hide_banner -loglevel error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "file:$1"; }
 near() { python3 -I -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(0 if len(a) == len(b) == 3 and all(abs(p - q) <= 24 for p, q in zip(a, b)) else 1)' "$1" "$2"; }
 
-make() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@" || { note "couldn't generate test media: $*"; exit 2; }; }
+make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
 make -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 make -f lavfi -i color=c=0x0000FF:s=5000x3000 -frames:v 1 -c:v mjpeg -q:v 3 "$files/wide.jpg"
 make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
 make -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.avi"
-printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n' > "$files/list.m3u8"
-printf 'not a picture\n' > "$files/notes.txt"
-cp "$files/green.mp4" "$files/green-no-extension"
+setup_to "$files/list.m3u8" printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'
+setup_to "$files/notes.txt" printf 'not a picture\n'
+setup cp "$files/green.mp4" "$files/green-no-extension"
 make -f lavfi -i color=c=0xFF0000:s=64x64:d=1:r=1 -f lavfi -i color=c=0x0000FF:s=16384x4096:d=1:r=1 -map 0 -map 1 -c:v:0 mpeg4 -c:v:1 png "$files/two.mkv"
 make -f lavfi -i "color=c=0xFF0000:s=1280x720:d=1:r=10[a];color=c=0x0000FF:s=640x720:d=1:r=10[b];[a][b]overlay=0:0" -c:v mpeg4 "$files/landscape.mp4"
 make -display_rotation 90 -i "$files/landscape.mp4" -c copy "$files/turned.mp4"
 make -f lavfi -i "color=c=0xFF0000:s=1280x720[a];color=c=0x0000FF:s=640x720[b];[a][b]overlay=0:0" -frames:v 1 "$files/landscape.jpg"
-python3 -I - "$files/landscape.jpg" "$files/turned.jpg" <<'PY' || { note "couldn't add EXIF orientation"; exit 2; }
+setup python3 -I - "$files/landscape.jpg" "$files/turned.jpg" <<'PY'
 import struct, sys
 jpeg = open(sys.argv[1], 'rb').read()
 ifd = b'MM\x00\x2a\x00\x00\x00\x08' + struct.pack('>H', 1) + struct.pack('>HHIHH', 0x0112, 3, 1, 6, 0) + b'\x00\x00\x00\x00'
 app1 = b'\xff\xe1' + struct.pack('>H', len(ifd) + 8) + b'Exif\x00\x00' + ifd
 open(sys.argv[2], 'wb').write(jpeg[:2] + app1 + jpeg[2:])
 PY
-head -c 100000 /dev/urandom > "$files/noise"
+setup_to "$files/noise" head -c 100000 /dev/urandom
 make -f lavfi -i testsrc=s=640x360:r=30:d=5 -c:v mpeg4 -b:v 4M "$files/big.mp4"
 
 start_engine "$home" "$ffmpeg_cache/bin" engine
@@ -222,7 +223,7 @@ kill "${slow[@]:1}" 2>/dev/null; wait "${slow[@]:1}" 2>/dev/null
 stop_engine
 
 gpl="$scratch/gpl-ffmpeg"
-mkdir -p "$gpl"
+setup mkdir -p "$gpl"
 for tool in ffmpeg ffprobe; do
   printf '#!/bin/sh\ncase "$2" in -L) echo "GNU Lesser General Public License";; -buildconf) echo "  --enable-gpl";; esac\n' > "$gpl/$tool"
   chmod +x "$gpl/$tool"
@@ -234,9 +235,9 @@ grep -qF "(media_tools_missing)" "$evidence/gpl.err" && grep -qF -- "--enable-gp
   && ok "an FFmpeg built with --enable-gpl is refused: media_tools_missing, naming the part" || fail "a GPL FFmpeg: exit $code $(head -c 300 "$evidence/gpl.err")"
 stop_engine
 mixed="$scratch/mixed-ffmpeg"
-mkdir -p "$mixed"
-ln -s "$ffmpeg" "$mixed/ffmpeg"
-printf '#!/bin/sh\ncase "$2" in -L) echo "GNU General Public License";; esac\n' > "$mixed/ffprobe"
+setup mkdir -p "$mixed"
+setup ln -s "$ffmpeg" "$mixed/ffmpeg"
+setup_to "$mixed/ffprobe" printf '#!/bin/sh\ncase "$2" in -L) echo "GNU General Public License";; esac\n'
 chmod +x "$mixed/ffprobe"
 start_engine "$scratch/mixed-home" "$mixed" engine-mixed
 "$cli" --home "$scratch/mixed-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/mixed.err"
@@ -296,7 +297,7 @@ item() { printf '{"id":"%s","name":"%s","kind":"%s","pages":%s,"width":1920,"hei
 
 deck="$scratch/deck-home"
 library "$deck" "{\"media\":[$(item sermon "Sermon slides" presentation 3)]}"
-mkdir -p "$deck/media/.import-0123456789abcdef0123456789abcdef"
+setup mkdir -p "$deck/media/.import-0123456789abcdef0123456789abcdef"
 start_engine "$deck" "$ffmpeg_cache/bin" engine-deck
 "$cli" --home "$deck" library slides '{"kind":"media","media":"sermon"}' > "$evidence/slides-sermon.json" 2>> "$log"
 [ "$(field "$evidence/slides-sermon.json" slides)" = '[{"kind": "page", "media": "sermon", "page": 0}, {"kind": "page", "media": "sermon", "page": 1}, {"kind": "page", "media": "sermon", "page": 2}]' ] \

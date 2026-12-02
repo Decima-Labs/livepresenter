@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "sync: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,11 +20,11 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/sync/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home_a="$(mktemp -d "${TMPDIR:-/tmp}/sync-home-a.XXXXXX")"
-home_b="$(mktemp -d "${TMPDIR:-/tmp}/sync-home-b.XXXXXX")"
-shared="$(mktemp -d "${TMPDIR:-/tmp}/sync-folder.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/sync-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home_a mktemp -d "${TMPDIR:-/tmp}/sync-home-a.XXXXXX"
+setup_into home_b mktemp -d "${TMPDIR:-/tmp}/sync-home-b.XXXXXX"
+setup_into shared mktemp -d "${TMPDIR:-/tmp}/sync-folder.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/sync-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 log="$evidence/steps.log"
 failures=0
@@ -103,28 +104,28 @@ if [ -n "$key" ] && ! grep -rqiF -e "$key" -e "$bare" -e "$code" "$shared"; then
 expect "$home_a" status-on 0 "\"library\":\"$library\"" "engine A reports the library it started" sync status
 expect "$home_a" create-twice 4 "(sync_on)" "an engine that shares a library can't start another (exit 4)" sync create --folder "$files"
 
-printf '%s\n' "$code" | tr 'A-Z' 'a-z' > "$files/code-lower"
+setup_to "$files/code-lower" tr 'A-Z' 'a-z' <<< "$code"
 wrong="$(python3 -I -c 'import sys; c=sys.argv[1]; print(("B" if c[0] != "B" else "C") + c[1:])' "$code")"
-printf '%s\n' "$wrong" > "$files/code-wrong"
-printf 'hello\n' > "$files/code-short"
+setup_to "$files/code-wrong" printf '%s\n' "$wrong"
+setup_to "$files/code-short" printf 'hello\n'
 
 stdin="$files/code-wrong" expect "$home_b" join-wrong 1 "(sync_wrong_code)" "a wrong code is refused" sync join --folder "$shared"
 stdin="$files/code-short" expect "$home_b" join-short 1 "(sync_wrong_code)" "a code too short is refused" sync join --folder "$shared"
 grep -qF -- "$wrong" "$evidence/join-wrong.out" "$evidence/join-wrong.err" && fail "the refusal quoted the code it was sent" || ok "the refusal quotes nothing it was sent"
 [ -e "$home_b/sync.json" ] && fail "a refused join wrote sync.json" || ok "a refused join wrote nothing"
 stdin="$files/code-lower" expect "$home_b" join-empty-folder 1 "(sync_folder_refused)" "a folder with no library in it is refused" sync join --folder "$files"
-mkdir -p "$files/linked"
-ln -s "$shared/LivePresenter Library" "$files/linked/LivePresenter Library"
+setup mkdir -p "$files/linked"
+setup ln -s "$shared/LivePresenter Library" "$files/linked/LivePresenter Library"
 stdin="$files/code-lower" expect "$home_b" join-linked 1 "(sync_folder_refused)" "a library folder that is a link is refused" sync join --folder "$files/linked"
-mkdir -p "$files/cloud/LivePresenter Library"
+setup mkdir -p "$files/cloud/LivePresenter Library"
 : > "$files/cloud/LivePresenter Library/.library.json.icloud"
 stdin="$files/code-lower" expect "$home_b" join-placeholder 1 "hasn't downloaded" "a library iCloud hasn't downloaded yet says to wait" sync join --folder "$files/cloud"
 ls -A "$shared/LivePresenter Library" > "$evidence/library-files.txt"
 [ "$(cat "$evidence/library-files.txt")" = library.json ] && ok "create left only library.json in the folder, no unfinished file" || fail "the library folder holds $(tr '\n' ' ' < "$evidence/library-files.txt")"
-printf 'not json' > "$shared/LivePresenter Library/library (Booth's conflicted copy).json"
-mkdir -p "$files/undo"
-printf 'kept' > "$files/elsewhere"
-ln -s "$files/elsewhere" "$home_b/sync.json"
+setup_to "$shared/LivePresenter Library/library (Booth's conflicted copy).json" printf 'not json'
+setup mkdir -p "$files/undo"
+setup_to "$files/elsewhere" printf 'kept'
+setup ln -s "$files/elsewhere" "$home_b/sync.json"
 expect "$home_b" create-unsaved 1 "(sync_store_failed)" "a create whose key can't be saved is refused" sync create --folder "$files/undo"
 [ -z "$(ls -A "$files/undo")" ] && ok "the refused create took back the library folder it made" || fail "a refused create left $(ls -A "$files/undo")"
 [ "$(cat "$files/elsewhere")" = kept ] && ok "the refused create didn't write through a linked key file" || fail "the key file's link target changed"
@@ -168,7 +169,7 @@ expect "$home_b" leave 0 '{"state":"off"}' "sync leave stops sharing" sync leave
 expect "$home_b" leave-twice 4 "(sync_off)" "leaving when not sharing says so (exit 4)" sync leave
 
 stop "$pid_b"
-printf '{"library":"x"}' > "$home_b/sync.json"
+setup_to "$home_b/sync.json" printf '{"library":"x"}'
 if pid_b="$(start_engine b-bad "$home_b")"; then fail "the engine started with a sync file it didn't write"; else grep -qF "move it aside" "$evidence/engine-b-bad.log" && ok "a sync file the engine can't read stops it, saying to move it aside" || fail "the engine stopped without saying why; $(tail -c 300 "$evidence/engine-b-bad.log")"; fi
 
 if grep -rqiF -e "$key" -e "$bare" -e "$code" "$evidence"; then fail "the key or the code reached the evidence or an engine log"; else ok "no log or evidence holds the key or the code"; fi

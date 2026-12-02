@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "macros: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/macros/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/macros-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/macros-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/macros-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/macros-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -157,10 +158,10 @@ code="$(api POST /v1/commands "{\"area\":\"live\",\"type\":\"run_macro\",\"macro
 [ "$code" = 200 ] && ok "POST /v1/commands runs a macro too" || fail "run_macro through /v1/commands: $code $(head -c 300 "$evidence/api-16.json")"
 expect after-refusals 0 '"speaking"' "no refused change reached the macros" macro list
 grep -qF '"x"' "$evidence/after-refusals.out" && fail "a refused macro was stored" || ok "no refused macro was stored"
-printf '[%s,{"area":"live","type":"run_macro","macro":"worship"}]' "$clear" > "$files/stdin"
+setup_to "$files/stdin" printf '[%s,{"area":"live","type":"run_macro","macro":"worship"}]' "$clear"
 expect cli-nested 1 "can't run a macro" "macro add refuses a nested macro before sending it" macro add nested "Nested"
 : > "$files/stdin"
-printf '%s' "$marker" > "$files/stdin"
+setup_to "$files/stdin" printf '%s' "$marker"
 expect cli-garbage 1 "" "macro add refuses commands that aren't JSON" macro add garbage "Garbage"
 grep -qF "$marker" "$evidence/cli-garbage.err" && fail "macro add quoted what it was sent" || ok "macro add quotes nothing it was sent"
 : > "$files/stdin"
@@ -168,7 +169,7 @@ grep -qF "$marker" "$evidence/cli-garbage.err" && fail "macro add quoted what it
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1 < /dev/null
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
 expect reader-list 0 '"worship"' "a library:read token lists the macros" --token "$reader" macro list
-printf '[%s]' "$clear" > "$files/stdin"
+setup_to "$files/stdin" printf '[%s]' "$clear"
 expect reader-add 5 "(scope_missing)" "a library:read token can't add a macro (exit 5)" --token "$reader" macro add pre "PreShow"
 : > "$files/stdin"
 "$cli" tokens new "Stage display" --kind device --scope live:view --scope live:cue > "$evidence/mint-viewer.out" 2>&1 < /dev/null
@@ -224,15 +225,15 @@ start_engine second && ok "the engine restarts" || { fail "the engine didn't res
 expect after-restart 0 '"speaking"' "macros survive a restart" macro list
 grep -qF '"plays"' "$evidence/after-restart.out" && fail "the deleted macro came back" || ok "the deleted macro stays deleted"
 expect run-restarted 0 '"timer":"speaking"' "a stored macro runs after a restart" macro run speaking
-printf '\n' >> "$home/macros.json"
+setup_append "$home/macros.json" printf '\n'
 before="$(shasum -a 256 < "$home/macros.json")"
-printf '[%s]' "$clear" > "$files/stdin"
+setup_to "$files/stdin" printf '[%s]' "$clear"
 expect hand-edited 1 "(macro_store_failed)" "a hand edit to the macros file makes a change fail rather than lose it" macro add pre "PreShow"
 : > "$files/stdin"
 [ "$(shasum -a 256 < "$home/macros.json")" = "$before" ] && ok "the hand-edited macros file is untouched" || fail "the hand-edited macros file was overwritten"
 
 stop_engine
-printf '{"macros":[{"id":"loop","name":"%s","commands":[{"area":"live","type":"run_macro","macro":"loop"}]}]}' "$marker" > "$home/macros.json"
+setup_to "$home/macros.json" printf '{"macros":[{"id":"loop","name":"%s","commands":[{"area":"live","type":"run_macro","macro":"loop"}]}]}' "$marker"
 start_engine nested && fail "the engine started on a macros file holding a macro that runs a macro" || ok "a hand-written macro that runs a macro keeps the engine from starting"
 grep -qF "move it aside" "$evidence/engine-nested.log" && ! grep -qF "$marker" "$evidence/engine-nested.log" && ok "the engine says to move the macros file aside, quoting nothing in it" || fail "the engine's refusal: $(tail -c 300 "$evidence/engine-nested.log")"
 

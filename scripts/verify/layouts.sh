@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "layouts: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -20,9 +21,9 @@ done
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "layouts: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 
 evidence="$root/evidence/layouts/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/layouts-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/layouts-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/layouts-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/layouts-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -73,8 +74,8 @@ expect() {
   fi
 }
 
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png" || { note "couldn't make the red picture"; exit 2; }
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0x00FF00:s=320x180:r=30:d=1 -c:v h264_videotoolbox -b:v 1M "$files/green.mp4" || { note "couldn't make the video"; exit 2; }
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0x00FF00:s=320x180:r=30:d=1 -c:v h264_videotoolbox -b:v 1M "$files/green.mp4"
 
 : > "$files/stdin"
 start_engine first || { fail "the engine didn't start; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
@@ -141,12 +142,12 @@ code="$(api PUT /v1/library/layouts/welcome "$(layout fresh X "$words")" 19)"
 code="$(api GET "/v1/library/layouts/${marker}%E2%80%AE" "" 20)"
 [ "$code" = 422 ] && ! grep -qF "${marker}" "$evidence/api-20.json" && ok "a bad layout id in the path is refused, unquoted: 422" || fail "bad id: $code $(head -c 300 "$evidence/api-20.json")"
 big="$(python3 -I -c 'import sys; print(sys.argv[1] + "," + ",".join(["{\"frame\":{\"x\":0,\"y\":0,\"width\":1,\"height\":1},\"content\":{\"kind\":\"text\",\"text\":\"" + "a" * 2000 + "\"}}"] * 600))' "$words")"
-printf '{"id":"x","name":"X","items":[%s]}' "$big" > "$files/big.json"
+setup_to "$files/big.json" printf '{"id":"x","name":"X","items":[%s]}' "$big"
 code="$(api POST /v1/library/layouts "@$files/big.json" 21)"
 [ "$code" = 413 ] && ok "a layout body over the size cap is refused: 413" || fail "a 1.2 MB layout: $code $(head -c 300 "$evidence/api-21.json")"
 expect after-refusals 0 '"welcome"' "no refused change reached the layouts" layout list
 grep -qF '"id":"x"' "$evidence/after-refusals.out" && fail "a refused layout was stored" || ok "no refused layout was stored"
-printf '%s' "${marker}" > "$files/stdin"
+setup_to "$files/stdin" printf '%s' "${marker}"
 expect cli-garbage 1 "" "layout add refuses a layout that isn't JSON" layout add
 grep -qF "${marker}" "$evidence/cli-garbage.err" && fail "layout add quoted what it was sent" || ok "layout add quotes nothing it was sent"
 : > "$files/stdin"
@@ -205,7 +206,7 @@ stop_engine
 start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }
 expect after-restart 0 '"welcome"' "layouts survive a restart" layout list
 grep -qF '"spare"' "$evidence/after-restart.out" && fail "the deleted layout came back" || ok "the deleted layout stays deleted"
-printf '\n' >> "$home/layouts.json"
+setup_append "$home/layouts.json" printf '\n'
 before="$(shasum -a 256 < "$home/layouts.json")"
 layout pre "Pre" "$words" > "$files/stdin"
 expect hand-edited 1 "(layout_store_failed)" "a hand edit to the layouts file makes a change fail rather than lose it" layout add
@@ -213,13 +214,13 @@ expect hand-edited 1 "(layout_store_failed)" "a hand edit to the layouts file ma
 [ "$(shasum -a 256 < "$home/layouts.json")" = "$before" ] && ok "the hand-edited layouts file is untouched" || fail "the hand-edited layouts file was overwritten"
 
 stop_engine
-printf '{"layouts":[{"id":"two","name":"%s","items":[%s,%s]}]}' "${marker}" "$words" "$words" > "$home/layouts.json"
+setup_to "$home/layouts.json" printf '{"layouts":[{"id":"two","name":"%s","items":[%s,%s]}]}' "${marker}" "$words" "$words"
 start_engine twice && fail "the engine started on a layouts file with two words boxes in one layout" || ok "a hand-written layout with two words boxes keeps the engine from starting"
 grep -qF "move it aside" "$evidence/engine-twice.log" && ! grep -qF "${marker}" "$evidence/engine-twice.log" && ok "the engine says to move the layouts file aside, quoting nothing in it" || fail "the engine's refusal: $(tail -c 300 "$evidence/engine-twice.log")"
 stop_engine
-printf '{"layouts":[]}' > "$files/elsewhere.json"
+setup_to "$files/elsewhere.json" printf '{"layouts":[]}'
 rm -f "${home:?}/layouts.json"
-ln -s "$files/elsewhere.json" "$home/layouts.json"
+setup ln -s "$files/elsewhere.json" "$home/layouts.json"
 start_engine linked && fail "the engine started on a layouts file that is a symlink" || ok "a layouts file that is a symlink keeps the engine from starting"
 
 if [ "$failures" -eq 0 ]; then

@@ -4,7 +4,7 @@ usage="usage: scripts/verify/app-layouts.sh [--bin <dir>]: starts the engine on 
 snap='const i=$("#layPreview");let px="";if(i&&i.naturalWidth&&window.__probe){const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const k=i.naturalWidth/1920;px=[...g.getImageData(Math.round(window.__probe[0]*k),Math.round(window.__probe[1]*k),1,1).data.slice(0,3)].map(v=>v.toString(16).padStart(2,"0")).join("")}const err=$("#layErr"),perr=$("#layPrevErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,open:!!($("#sheetLayouts")||{}).open,ids:$$("#layList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#layCanvas .lbox").length,draft:typeof lay!=="undefined"&&lay.draft?JSON.stringify(lay.draft):"",drawn:(i&&i.dataset.drawn)||"",px,err:err&&!err.hidden?err.textContent:"",prevErr:perr&&!perr.hidden?perr.textContent:"",pick:$("#layoutPick")?[...$("#layoutPick").options].map(o=>o.value).join(","):"missing"}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
-python3 -I - "$scratch/red.png" <<'PY'
+setup python3 -I - "$scratch/red.png" <<'PY'
 import struct, sys, zlib
 width, height = 640, 360
 raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))

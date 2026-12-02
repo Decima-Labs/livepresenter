@@ -5,8 +5,8 @@ snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{con
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 files="$scratch/files"
-mkdir -p "$files"
-python3 -I - "$files" <<'PY'
+setup mkdir -p "$files"
+setup python3 -I - "$files" <<'PY'
 import os, sys
 d = sys.argv[1]
 def put(name, data):
@@ -44,7 +44,7 @@ def group(gid, name, cid):
 put("plain.pro", ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + group("G-2", "Chorus", "C-2")
     + cue("C-1", "First made-up line") + cue("C-2", "A made-up refrain"))
 PY
-python3 -I "$root/scripts/verify/make_pptx.py" good "$files/deck.pptx" || { note "couldn't make the deck"; exit 2; }
+setup python3 -I "$root/scripts/verify/make_pptx.py" good "$files/deck.pptx"
 
 start_engine
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }

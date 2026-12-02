@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "propresenter: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/propresenter/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/propresenter-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/propresenter-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/propresenter-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/propresenter-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -78,7 +79,7 @@ marker_free() {
 
 # Every file below is made up for this loop, written field by field to ProPresenter 7's protobuf
 # layout; none holds a real song's words.
-python3 -I - "$files" <<'PY'
+setup python3 -I - "$files" <<'PY'
 import os, sys
 d = sys.argv[1]
 
