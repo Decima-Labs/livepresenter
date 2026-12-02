@@ -1445,6 +1445,17 @@ function chooseAppearance(mode) {
   setAppearance(mode || null);
 }
 
+function setThumbs(size) {
+  if (size) {
+    document.documentElement.dataset.thumbs = size;
+    localStorage.setItem("thumbs", size);
+  } else {
+    delete document.documentElement.dataset.thumbs;
+    localStorage.removeItem("thumbs");
+  }
+  for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.setAttribute("aria-pressed", String(button.dataset.thumbs === (size ?? "")));
+}
+
 function setMode(mode) {
   app.mode = mode;
   if (mode !== "setup") {
@@ -1963,6 +1974,8 @@ $("#ccliImport").addEventListener("click", () => $("#importFile").click());
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
+for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
+setThumbs(localStorage.getItem("thumbs"));
 renderLink();
 renderLive();
 renderThemes();
