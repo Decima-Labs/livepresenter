@@ -158,6 +158,19 @@ code="$(post huge -H 'Content-Length: 4294967297' --data-binary 'x' "http://127.
 "$cli" library slides '{"kind":"media","media":"green"}' > "$evidence/slides-green.json" 2>> "$log"
 [ "$(field "$evidence/slides-red.json" slides)" = '[{"kind": "page", "media": "red", "page": 0}]' ] && [ "$(field "$evidence/slides-green.json" slides)" = '[{"kind": "video", "media": "green"}]' ] \
   && ok "an image opens as one page and a video as one video slide" || fail "slides: $(cat "$evidence/slides-red.json" "$evidence/slides-green.json" | head -c 300)"
+"$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log" < /dev/null
+agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"media","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slides","arguments":{"cue":{"kind":"media","media":"green"}}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slides","arguments":{"cue":{"kind":"media","media":"absent"}}}}' \
+  | "$cli" mcp serve --token "$agent" > "$evidence/mcp.out" 2> "$evidence/mcp.err"
+mcp="$(python3 -I -c '
+import json, sys
+r = {m["id"]: m["result"] for m in map(json.loads, open(sys.argv[1]))}
+listed = json.loads(r[1]["content"][0]["text"]) == json.load(open(sys.argv[2]))
+slides = json.loads(r[2]["content"][0]["text"]) == json.load(open(sys.argv[3]))
+print(listed, slides, r[3].get("isError") is True and "(media_not_found)" in r[3]["content"][0]["text"])' "$evidence/mcp.out" "$evidence/list.json" "$evidence/slides-green.json" 2>> "$log")"
+[ "$mcp" = "True True True" ] && ok "an assistant lists the media and reads a video's slides through MCP, as the CLI does, and a missing item is a tool error" || fail "MCP media and slides: $mcp $(head -c 300 "$evidence/mcp.out") $(head -c 300 "$evidence/mcp.err")"
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"

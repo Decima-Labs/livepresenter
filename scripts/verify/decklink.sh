@@ -378,6 +378,8 @@ if start_engine audience "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards
   audience hd set --output "$eight" --connection sdi --mode Hp59
   [ "$(status_is hd "$running_hd")" = same ] && ok "choosing 1080p59.94 on SDI with no format picks the card's 8-bit BGRA and says it's running" || fail "set Hp59: $(head -c 300 "$evidence/hd.out") $(head -c 300 "$evidence/hd.err")"
   got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * dark whole")" && ok "the card gets whole 1920x1080 BGRA frames on SDI, black with nothing live ($got)" || fail "the first frame: $got"
+  open_files="$(find "$frames" -type f ! -perm 600 | head -3)"
+  [ -n "$(find "$frames" -type f | head -1)" ] && [ -z "$open_files" ] && ok "the fake writes its frames readable only by their owner" || fail "the fake's files others can read: ${open_files:-none written}"
 
   "$cli" live show "Welcome home" > /dev/null 2>> "$log"
   got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 * lit whole")" && ok "words put live reach the card ($got)" || fail "words on the card: $got"

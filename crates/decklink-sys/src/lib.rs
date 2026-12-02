@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use libloading::Library;
 
 mod host;
+pub mod ndi;
 mod signer;
 
 use host::Op;
@@ -848,7 +849,7 @@ const fn outcome(code: i32) -> Result<(), OutputError> {
 /// Resolves the path and refuses the shim unless only this user, root or an administrator could
 /// have changed the file or any folder above it. The resolved path is what gets loaded, so a
 /// symlink can't be repointed between this check and the load.
-fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
+pub(crate) fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
     let refuse = |why| {
         Err(LoadError::Unsafe {
             path: path.to_path_buf(),

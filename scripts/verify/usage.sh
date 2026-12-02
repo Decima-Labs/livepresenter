@@ -107,6 +107,12 @@ import json, sys
 u = json.load(open(sys.argv[1]))["uses"][0]
 sys.exit(0 if (u["title"], u["author"], u["copyright"]) == ("Harbour Lights", "Ada Wren", "2024 Made Up Music") else 1)' "$evidence/after-cues.out" \
   && ok "the log keeps its title, author and copyright" || fail "the logged details: $(head -c 300 "$evidence/after-cues.out")"
+"$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log" < /dev/null
+agent="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mcpServers"]["livepresenter"]["env"]["LIVEPRESENTER_TOKEN"])' "$files/install.json" 2>> "$log")"
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"usage","arguments":{}}}' \
+  | "$cli" mcp serve --token "$agent" > "$evidence/mcp-usage.out" 2> "$evidence/mcp-usage.err"
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline())["result"]; print(json.dumps(json.loads(r["content"][0]["text"])) if not r.get("isError") else r)' "$evidence/mcp-usage.out" > "$evidence/mcp-usage.json" 2>> "$log"
+[ "$(logged "$evidence/mcp-usage.json")" = "$got" ] && ok "an assistant reads the same log through the MCP usage tool" || fail "MCP usage: $(head -c 300 "$evidence/mcp-usage.json") $(head -c 300 "$evidence/mcp-usage.err")"
 
 expect cue-trap 0 "Nothing to run here" "the second song goes live" live cue '{"kind":"song","song":"spreadsheet-trap"}'
 expect export 0 "" "usage export prints CSV" usage export
