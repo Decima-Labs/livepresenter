@@ -902,6 +902,16 @@
               },
               "passage": {
                 "$ref": "#/components/schemas/Passage"
+              },
+              "verses_per_slide": {
+                "description": "At most this many verses on a slide; without it, as many as fit.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [
