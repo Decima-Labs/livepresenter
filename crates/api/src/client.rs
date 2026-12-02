@@ -633,6 +633,17 @@ impl Client {
         self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
     }
 
+    pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
+        self.get_json(routes::MISSING_MEDIA)
+    }
+
+    pub fn media_relink(
+        &self,
+        relink: &crate::library::MediaRelink,
+    ) -> Result<crate::library::MediaRelinked, ClientError> {
+        self.post_json(routes::MEDIA_RELINK, relink)
+    }
+
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {
         self.post_json(routes::SLIDES, cue)
     }

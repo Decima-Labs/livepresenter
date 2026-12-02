@@ -83,6 +83,7 @@ pub enum ProblemCode {
     NdiChoiceRefused,
     NdiUnavailable,
     NdiStoreFailed,
+    MediaNotMissing,
 }
 
 impl ProblemCode {
@@ -131,7 +132,8 @@ impl ProblemCode {
             | Self::LayoutExists
             | Self::LayoutLibraryFull
             | Self::SyncOn
-            | Self::SyncOff => 409,
+            | Self::SyncOff
+            | Self::MediaNotMissing => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -262,6 +264,9 @@ impl ProblemCode {
             | Self::DecklinkUnfinished
             | Self::DecklinkStoreFailed => self.output_title(),
             Self::SyncOn => "This engine already shares a library; leave it first",
+            Self::MediaNotMissing => {
+                "That media item is in the library; only a missing one is relinked"
+            }
             Self::SyncOff => "This engine doesn't share a library",
             Self::SyncFolderRefused => {
                 "That folder can't hold a shared library, or doesn't hold one; nothing was changed"

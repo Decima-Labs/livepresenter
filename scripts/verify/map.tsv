@@ -10,6 +10,7 @@
 ^(rust-toolchain\.toml|\.tool-versions)$	*
 ^crates/(api|decklink-sys)/	*
 # Layouts: the engine's store and routes, which the app lists as it starts, and the CLI's layouts commands.
+^crates/engine/src/server/media_routes\.rs$	media.sh
 ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$	layouts.sh layout-draw.sh mcp.sh app-window.sh bundle.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh app-looks.sh
 ^crates/cli/src/layouts\.rs$	layouts.sh layout-draw.sh app-layouts.sh
 # The rest of each crate.
