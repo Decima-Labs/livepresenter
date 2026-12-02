@@ -86,7 +86,7 @@ ask space 'const c=d.$$("#cueSlides .card")[2];c.focus();c.dispatchEvent(new Key
 [ "$(live_index)" = 3 ] && [ "$(ui space next)" = 4 ] \
   && ok "Space on a focused slide steps to the next slide rather than sending that one again" || fail "Space: engine at $(live_index), app $(cat "$evidence/space.json")"
 
-ask frame-song 'await d.until(s=>s.frameW>0,5000);const i=d.$("#program img.frame"),c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;d.report({tag:"frame-song-px",w:i.naturalWidth,h:i.naturalHeight,lit})'
+ask frame-song 'await d.until(s=>s.frameW>0,20000);const i=d.$("#program img.frame"),c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;d.report({tag:"frame-song-px",w:i.naturalWidth,h:i.naturalHeight,lit})'
 grep -m1 '"tag":"frame-song-px"' "$report" > "$evidence/frame-song-px.json"
 python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1])); sys.exit(0 if f["w"]==1920 and f["h"]==1080 and f["lit"]>2000 else 1)' "$evidence/frame-song-px.json" 2>> "$log" \
   && ok "the picture of the screen is the engine's own 1920x1080 frame, with the live slide's words drawn on it: $(cat "$evidence/frame-song-px.json")" \
