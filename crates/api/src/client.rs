@@ -729,6 +729,29 @@ impl Client {
         self.post_json(routes::MEDIA_RELINK, relink)
     }
 
+    /// Writes the playlist's bundle into `out` as the engine sends it, answering with its size.
+    ///
+    /// # Errors
+    /// The engine refused, or the bundle stopped before its end or couldn't be written.
+    pub fn playlist_export(
+        &self,
+        id: &PlaylistId,
+        out: &mut impl std::io::Write,
+    ) -> Result<u64, ClientError> {
+        let url = format!(
+            "{}{}",
+            self.base,
+            routes::PLAYLIST_BUNDLE.replace("{id}", &id.to_string())
+        );
+        let mut response = accept(self.authorized(importer().get(url)).call()?)?;
+        let mut body = response
+            .body_mut()
+            .with_config()
+            .limit(crate::bundles::BUNDLE_MAX_BYTES)
+            .reader();
+        std::io::copy(&mut body, out).map_err(|error| ClientError::from(ureq::Error::Io(error)))
+    }
+
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {
         self.post_json(routes::SLIDES, cue)
     }

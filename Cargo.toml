@@ -24,7 +24,7 @@ dirs = "7"
 getrandom = "0.4"
 hmac = "0.13"
 glyphon = "0.12"
-http-body-util = "0.1"
+http-body-util = { version = "0.1", features = ["channel"] }
 jiff = "1"
 libloading = "0.9"
 miniz_oxide = "0.9"

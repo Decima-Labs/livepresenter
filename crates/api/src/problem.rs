@@ -88,6 +88,8 @@ pub enum ProblemCode {
     NdiUnavailable,
     NdiStoreFailed,
     MediaNotMissing,
+    BundleIncomplete,
+    BundleTooLarge,
     PlaceholderCue,
     PlanningCenterOff,
     PlanningCenterRefused,
@@ -144,6 +146,7 @@ impl ProblemCode {
             | Self::SyncOn
             | Self::SyncOff
             | Self::MediaNotMissing
+            | Self::BundleIncomplete
             | Self::PlaceholderCue
             | Self::PlanningCenterOff => 409,
             Self::BodyTooLarge => 413,
@@ -155,6 +158,7 @@ impl ProblemCode {
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
             | Self::NdiChoiceRefused
+            | Self::BundleTooLarge
             | Self::BackupInvalid
             | Self::PlanningCenterRefused => 422,
             Self::FrameFailed
@@ -262,12 +266,6 @@ impl ProblemCode {
             Self::TimerExists => "A timer already has that id; nothing was changed",
             Self::TimerLibraryFull => "There are as many timers as there can be; delete one first",
             Self::TimerStoreFailed => "The timers couldn't be saved; nothing was changed",
-            Self::TimerCantHold => {
-                "A time-of-day timer counts to its time and can't be held; reset it to take it away"
-            }
-            Self::BibleBundled => {
-                "That translation comes with LivePresenter and can't be replaced or deleted"
-            }
             Self::MacroNotFound => "No macro has that id",
             Self::MacroExists => "A macro already has that id; nothing was changed",
             Self::MacroLibraryFull => "There are as many macros as there can be; delete one first",
@@ -278,22 +276,26 @@ impl ProblemCode {
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
             Self::SettingsStoreFailed => "The settings couldn't be saved; nothing was changed",
-            Self::BackupNotFound => "No backup has that id",
-            Self::BackupInvalid => "The backup can't be restored; nothing was changed",
-            Self::BackupFailed => "The backup couldn't be taken or restored",
+            Self::BackupNotFound
+            | Self::BackupInvalid
+            | Self::BackupFailed
+            | Self::BundleIncomplete
+            | Self::BundleTooLarge => self.copy_title(),
             Self::DecklinkChoiceRefused
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
-            | Self::DecklinkStoreFailed => self.output_title(),
-            Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
-                self.output_title()
-            }
-            Self::MediaNotMissing
-            | Self::SyncOn
+            | Self::DecklinkStoreFailed
+            | Self::NdiChoiceRefused
+            | Self::NdiUnavailable
+            | Self::NdiStoreFailed => self.output_title(),
+            Self::SyncOn
             | Self::SyncOff
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
-            | Self::SyncStoreFailed
+            | Self::SyncStoreFailed => self.sync_title(),
+            Self::TimerCantHold
+            | Self::BibleBundled
+            | Self::MediaNotMissing
             | Self::PlaceholderCue
             | Self::PlanningCenterOff
             | Self::PlanningCenterRefused
@@ -304,16 +306,15 @@ impl ProblemCode {
 
     const fn library_title(self) -> &'static str {
         match self {
+            Self::TimerCantHold => {
+                "A time-of-day timer counts to its time and can't be held; reset it to take it away"
+            }
+            Self::BibleBundled => {
+                "That translation comes with LivePresenter and can't be replaced or deleted"
+            }
             Self::MediaNotMissing => {
                 "That media item is in the library; only a missing one is relinked"
             }
-            Self::SyncOn => "This engine already shares a library; leave it first",
-            Self::SyncOff => "This engine doesn't share a library",
-            Self::SyncFolderRefused => {
-                "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
-            }
-            Self::SyncWrongCode => "That isn't the library's code; nothing was changed",
-            Self::SyncStoreFailed => "The sync settings couldn't be saved; nothing was changed",
             Self::PlaceholderCue => {
                 "That item came from Planning Center without a song in the library; add the song, then pull the plan again"
             }
@@ -327,6 +328,30 @@ impl ProblemCode {
                 "Planning Center couldn't be reached or gave an answer the engine can't read; try again shortly"
             }
             _ => "The Planning Center token couldn't be saved; nothing was changed",
+        }
+    }
+
+    const fn sync_title(self) -> &'static str {
+        match self {
+            Self::SyncOn => "This engine already shares a library; leave it first",
+            Self::SyncOff => "This engine doesn't share a library",
+            Self::SyncFolderRefused => {
+                "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
+            }
+            Self::SyncWrongCode => "That isn't the library's code; nothing was changed",
+            _ => "The sync settings couldn't be saved; nothing was changed",
+        }
+    }
+
+    const fn copy_title(self) -> &'static str {
+        match self {
+            Self::BackupNotFound => "No backup has that id",
+            Self::BackupInvalid => "The backup can't be restored; nothing was changed",
+            Self::BackupFailed => "The backup couldn't be taken or restored",
+            Self::BundleIncomplete => {
+                "The playlist names a song or media item the library doesn't hold; relink or remove it first"
+            }
+            _ => "The playlist's media is more than a bundle holds, 4 GB",
         }
     }
 
