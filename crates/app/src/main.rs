@@ -15,6 +15,8 @@ macro_rules! handler {
         tauri::generate_handler![
             $($extra,)*
             engine::live,
+            engine::open_link,
+            engine::app_version,
             engine::remotes,
             engine::remote_add,
             engine::remote_revoke,

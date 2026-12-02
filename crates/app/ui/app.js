@@ -1431,6 +1431,17 @@ function hideCode() {
   renderSync();
 }
 
+// The page names a link, never a URL, so only the app's own list of pages can open.
+async function openLink(link) {
+  $("#linkErr").hidden = true;
+  try {
+    await invoke("open_link", { link });
+  } catch (fault) {
+    $("#linkErr").textContent = faultText(fault);
+    $("#linkErr").hidden = false;
+  }
+}
+
 function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
@@ -1849,6 +1860,11 @@ $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle
 for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
 for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("[data-link]");
+  if (link) openLink(link.dataset.link);
+});
+invoke("app_version").then((version) => { $("#aboutVersion").textContent = version; }, () => {});
 $("#ccliImport").addEventListener("click", () => $("#importFile").click());
 $("#ccliExport").addEventListener("click", exportUsage);
 
