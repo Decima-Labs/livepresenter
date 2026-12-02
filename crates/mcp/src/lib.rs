@@ -4,6 +4,7 @@
 //! plus the reads an assistant needs to see what is live.
 
 mod bibles;
+mod looks;
 mod playlists;
 mod songs;
 
@@ -57,6 +58,7 @@ enum Tool {
     Song(songs::SongTool),
     Playlist(playlists::PlaylistTool),
     Bible(bibles::BibleTool),
+    Look(looks::LookTool),
     DeckLinkProfile,
     Slides,
     SyncNow,
@@ -95,6 +97,7 @@ impl Tool {
         .chain(songs::SongTool::ALL.into_iter().map(Self::Song))
         .chain(playlists::PlaylistTool::ALL.into_iter().map(Self::Playlist))
         .chain(bibles::BibleTool::ALL.into_iter().map(Self::Bible))
+        .chain(looks::LookTool::ALL.into_iter().map(Self::Look))
         .chain([Self::DeckLinkProfile, Self::Slides, Self::SyncNow])
         .collect()
     }
@@ -121,6 +124,7 @@ impl Tool {
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
             Self::Bible(tool) => tool.name(),
+            Self::Look(tool) => tool.name(),
             Self::DeckLinkProfile => "decklink_profile",
             Self::Slides => "slides",
             Self::SyncNow => "sync_now",
@@ -140,6 +144,7 @@ impl Tool {
             Self::Song(tool) => tool.describe(),
             Self::Playlist(tool) => tool.describe(),
             Self::Bible(tool) => tool.describe(),
+            Self::Look(tool) => tool.describe(),
             Self::DeckLinkProfile => json!({
                 "name": self.name(),
                 "description": "Switch a DeckLink card to another of the profiles decklink_devices lists for it. The card refuses while the audience screen or the Words Overlay goes out on it, and the change works only while a person in the booth has let AI run the screens",
@@ -441,6 +446,7 @@ fn call(
         Tool::Song(tool) => tool.call(&client, &arguments),
         Tool::Playlist(tool) => tool.call(&client, &arguments),
         Tool::Bible(tool) => tool.call(&client, &arguments),
+        Tool::Look(tool) => tool.call(&client, &arguments),
         Tool::Slides => match serde_json::from_str::<SlidesOf>(&arguments.to_string()) {
             Ok(SlidesOf { cue }) => as_text(client.slides(&cue)),
             Err(failure) => refused(&format!(
