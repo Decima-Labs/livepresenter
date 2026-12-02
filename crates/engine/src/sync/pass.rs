@@ -1,7 +1,7 @@
 //! One sync pass between this engine's library and the shared folder. Each engine writes only new
-//! files it names itself, `items/<item>/<device>-<lamport>.lpsync`, so a folder service never has
-//! two writers for one file, and an item's record with the highest (lamport, device) wins on
-//! every engine.
+//! files it names itself, `items/<item>/<device>-<lamport>-<salt>.lpsync`, so a folder service
+//! never has two writers for one file, and an item's record with the highest (lamport, device)
+//! wins on every engine.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -41,8 +41,11 @@ const RECORD_MAX_BYTES: u64 = 1024 * 1024;
 /// Caps on what one pass reads, so a folder stuffed with files can't stall the engine.
 const ENTRIES_MAX: usize = 20_000;
 const RECORDS_PER_PASS: usize = 10_000;
-/// Far below `u64::MAX`, so no record can take the last lamport and freeze an item.
+/// Far below `u64::MAX`, so counting on from any record never overflows.
 const LAMPORT_MAX: u64 = 1 << 48;
+/// Record files remembered as read, so a stuffed folder costs one read per file and the state
+/// stays well under the size an engine's own file may be.
+const READ_MAX: usize = 100_000;
 const CONFLICTS_MAX: usize = 20;
 const NAME_LABEL: &[u8] = b"livepresenter sync v1 name";
 const DATA_LABEL: &[u8] = b"livepresenter sync v1 data";
@@ -55,6 +58,9 @@ pub(super) struct Memory {
     items: BTreeMap<String, Known>,
     #[serde(default)]
     pub(super) conflicts: VecDeque<SyncConflict>,
+    /// Keyed hashes of the record files already read, whatever they held, so none is read again.
+    #[serde(default)]
+    read: BTreeSet<String>,
     #[serde(skip)]
     on_disk: Option<String>,
 }
@@ -71,7 +77,6 @@ struct Known {
     digest: Option<String>,
     #[serde(default)]
     title: Option<String>,
-    seen: BTreeSet<String>,
     /// The engine whose concurrent edit this engine's next record replaces.
     #[serde(default)]
     dropping: Option<String>,
@@ -112,7 +117,6 @@ impl Known {
             device: String::new(),
             digest: None,
             title: None,
-            seen: BTreeSet::new(),
             dropping: None,
         }
     }
@@ -139,6 +143,19 @@ impl Memory {
         Ok(memory)
     }
 
+    /// The state, or a fresh one when the file is damaged: it only caches what the folder holds,
+    /// and a pass from nothing takes each item back without writing over anything newer.
+    pub(super) fn load_or_rebuild(path: &Path) -> Self {
+        Self::load(path).unwrap_or_else(|error| {
+            let aside = path.with_extension("json.damaged");
+            match fs::rename(path, &aside) {
+                Ok(()) => tracing::warn!(error = format!("{error:#}"), aside = %aside.display(), "moved a damaged sync state aside; the next pass rebuilds it"),
+                Err(moved) => tracing::warn!(error = format!("{error:#}"), %moved, "couldn't move a damaged sync state aside"),
+            }
+            Self::default()
+        })
+    }
+
     pub(super) fn library(&self) -> &str {
         &self.library
     }
@@ -148,8 +165,17 @@ impl Memory {
         self.conflicts.truncate(CONFLICTS_MAX);
     }
 
+    fn remember(&mut self, mark: String) {
+        if self.read.len() < READ_MAX {
+            self.read.insert(mark);
+        }
+    }
+
     fn save(&mut self, path: &Path) -> Result<()> {
         let bytes = serde_json::to_vec(self)?;
+        if self.on_disk.as_deref() == Some(digest_bytes(&bytes).as_str()) {
+            return Ok(());
+        }
         self.on_disk = Some(replace_own_file(path, self.on_disk.as_deref(), &bytes)?);
         Ok(())
     }
@@ -276,6 +302,16 @@ impl Keys {
         hex(mac.finalize().into_bytes().get(..16).unwrap_or_default())
     }
 
+    /// A record file's mark in `Memory::read`.
+    fn mark(&self, folder: &str, name: &str) -> String {
+        let mut mac = keyed(&self.name);
+        mac.update(b"read\0");
+        mac.update(folder.as_bytes());
+        mac.update(b"/");
+        mac.update(name.as_bytes());
+        hex(mac.finalize().into_bytes().get(..8).unwrap_or_default())
+    }
+
     fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {
         let nonce = random::<NONCE_BYTES>()?;
         let sealed = self
@@ -308,20 +344,21 @@ fn title_of(value: Option<&Value>) -> Option<String> {
     title.as_str().map(str::to_owned)
 }
 
-/// The value would leave the item as `digest` says it is, so taking it changes nothing.
-fn same_as(kind: Kind, value: Option<&Value>, digest: Option<&str>) -> bool {
-    fn typed<T: Serialize + DeserializeOwned>(value: Option<&Value>, digest: Option<&str>) -> bool {
+/// The digest the value would leave the item with, None for a deletion; nothing when the value
+/// isn't an item of its kind.
+fn digest_as(kind: Kind, value: Option<&Value>) -> serde_json::Result<Option<String>> {
+    fn typed<T: Serialize + DeserializeOwned>(
+        value: Option<&Value>,
+    ) -> serde_json::Result<Option<String>> {
         match value {
-            None => digest.is_none(),
-            Some(value) => {
-                T::deserialize(value).is_ok_and(|item| digest == Some(digest_of(&item).as_str()))
-            }
+            None => Ok(None),
+            Some(value) => T::deserialize(value).map(|item| Some(digest_of(&item))),
         }
     }
     match kind {
-        Kind::Song => typed::<Song>(value, digest),
-        Kind::Playlist => typed::<Playlist>(value, digest),
-        Kind::Theme => typed::<Theme>(value, digest),
+        Kind::Song => typed::<Song>(value),
+        Kind::Playlist => typed::<Playlist>(value),
+        Kind::Theme => typed::<Theme>(value),
     }
 }
 
@@ -361,6 +398,8 @@ fn pull(
     done: &mut SyncPass,
 ) -> Result<(), Refusal> {
     let mut budget = RECORDS_PER_PASS;
+    let mut listed = BTreeSet::new();
+    let mut whole = true;
     for folder in names(items)? {
         if folder.len() != 32 || unhex::<16>(&folder).is_none() {
             continue;
@@ -369,43 +408,50 @@ fn pull(
             done.refused += 1;
             continue;
         };
-        let seen = memory.items.get(&folder).map(|known| &known.seen);
-        let mut here = local.get(&folder).map(|item| item.digest.clone());
-        let fresh: Vec<String> = names(&records)?
-            .into_iter()
-            .filter(|name| !name.starts_with('.') && name.ends_with(SUFFIX))
-            .filter(|name| seen.is_none_or(|seen| !seen.contains(name)))
-            .collect();
-        for name in fresh {
-            let Some(left) = budget.checked_sub(1) else {
-                return Ok(());
-            };
-            budget = left;
-            let Some(record) = read_record(keys, &records, &folder, &name) else {
-                done.refused += 1;
+        let mut opened = Vec::new();
+        for name in names(&records)? {
+            if name.starts_with('.') || !name.ends_with(SUFFIX) {
                 continue;
-            };
-            match take(
-                memory,
-                &folder,
-                name,
-                record,
-                here.as_deref(),
-                songs,
-                themes,
-            ) {
+            }
+            let mark = keys.mark(&folder, &name);
+            if !memory.read.contains(&mark) {
+                let Some(left) = budget.checked_sub(1) else {
+                    whole = false;
+                    break;
+                };
+                budget = left;
+                if let Some(record) = read_record(keys, &records, &folder, &name) {
+                    opened.push((mark.clone(), record));
+                } else {
+                    done.refused += 1;
+                    memory.remember(mark.clone());
+                }
+            }
+            listed.insert(mark);
+        }
+        // Oldest first, so an engine without state meets the record its copy came from before any
+        // later one, and catching up applies each item once.
+        opened.sort_by(|(_, a), (_, b)| (a.lamport, &a.device).cmp(&(b.lamport, &b.device)));
+        let mut here = local.get(&folder).map(|item| item.digest.clone());
+        for (mark, record) in opened {
+            match take(memory, &folder, record, here.as_deref(), songs, themes) {
                 Taken::Applied => {
                     done.applied += 1;
                     here = memory
                         .items
                         .get(&folder)
                         .and_then(|known| known.digest.clone());
+                    memory.remember(mark);
                 }
                 Taken::Refused => done.refused += 1,
-                Taken::Seen => {}
+                Taken::Seen => memory.remember(mark),
             }
         }
+        if !whole {
+            return Ok(());
+        }
     }
+    memory.read.retain(|mark| listed.contains(mark));
     Ok(())
 }
 
@@ -442,7 +488,6 @@ enum Taken {
 fn take(
     memory: &mut Memory,
     folder: &str,
-    name: String,
     record: Record,
     here: Option<&str>,
     songs: &Songs,
@@ -452,21 +497,30 @@ fn take(
         .items
         .entry(folder.to_owned())
         .or_insert_with(|| Known::new(record.kind, &record.id));
-    let tie = record.lamport == known.lamport && record.device != known.device;
-    if (record.lamport, &record.device) <= (known.lamport, &known.device) {
-        known.seen.insert(name);
-        if tie && !same_as(record.kind, record.value.as_ref(), known.digest.as_deref()) {
+    let theirs = digest_as(record.kind, record.value.as_ref());
+    let same = theirs
+        .as_ref()
+        .is_ok_and(|theirs| theirs.as_deref() == known.digest.as_deref());
+    let at = (record.lamport, record.device.as_str());
+    let have = (known.lamport, known.device.as_str());
+    // Two engines started from one copied home share a device id, so their records can match in
+    // both; the larger digest settles them alike on every engine.
+    let twin = at == have && known.dropping.is_none() && !same;
+    let tie = record.lamport == known.lamport && !same && (at != have || twin);
+    let newer = at > have || twin && theirs.as_ref().ok().and_then(Clone::clone) > known.digest;
+    if !newer {
+        if tie {
             let conflict = known.conflict(&known.device, record.device);
             memory.note(conflict);
         }
         return Taken::Seen;
     }
     if here != known.digest.as_deref() {
-        known.seen.insert(name);
         known.lamport = record.lamport;
-        if same_as(record.kind, record.value.as_ref(), here) {
+        if theirs.is_ok_and(|theirs| theirs.as_deref() == here) {
             known.digest = here.map(str::to_owned);
             known.title = title_of(record.value.as_ref());
+            known.dropping = None;
         } else {
             // Changed here since the last pass: this engine's edit goes out next, above this one.
             known.dropping = Some(record.device.clone());
@@ -489,7 +543,6 @@ fn take(
             known.digest = digest;
             known.title = title;
             known.dropping = None;
-            known.seen.insert(name);
             if let Some(dropped) = dropped {
                 let conflict = known.conflict(&known.device, dropped);
                 memory.note(conflict);
@@ -602,23 +655,26 @@ fn write_record(
         value,
         dropped: known.dropping.clone(),
     };
-    let name = format!("{device}-{lamport}{SUFFIX}");
+    // A random tail, so no file planted at a name this engine would pick can block its record.
     let written = serde_json::to_vec(&record)
         .context("writing a record")
         .and_then(|plain| keys.seal(&plain))
         .and_then(|sealed| {
+            let name = format!("{device}-{lamport}-{}{SUFFIX}", hex(&random::<4>()?));
             let records = subfolder(items, folder).map_err(|refusal| anyhow!("{refusal}"))?;
-            write_new(&records, &name, &sealed)
+            write_new(&records, &name, &sealed)?;
+            Ok(name)
         });
-    written.map_err(|error| Refusal::Folder(format!("{error:#}")))?;
+    let name = written.map_err(|error| Refusal::Folder(format!("{error:#}")))?;
+    let mark = keys.mark(folder, &name);
     known.lamport = lamport;
     device.clone_into(&mut known.device);
     known.digest = digest;
     known.title = title;
-    known.seen.insert(name);
     if let Some(dropped) = known.dropping.take() {
         let conflict = known.conflict(device, dropped);
         memory.note(conflict);
     }
+    memory.remember(mark);
     Ok(())
 }
