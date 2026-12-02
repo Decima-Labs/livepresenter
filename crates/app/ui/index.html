@@ -15,6 +15,7 @@
     <div class="modes" role="group" aria-label="Mode"><button type="button" data-mode="run" aria-pressed="true">Run</button><button type="button" data-mode="setup" aria-pressed="false">Setup</button></div>
     <div class="spacer"></div>
     <button class="chip" type="button" id="timerChip" hidden title="Timers"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><span id="timerName"></span><span class="clock" id="timerClock"></span></button>
+    <button class="chip" type="button" id="syncChip" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="syncPop"><span class="dot" id="syncDot"></span><span id="syncChipText"></span></button>
     <span class="chip" id="link" role="status"><span class="dot off" id="linkDot"></span><span id="linkText">Looking for the engine</span></span>
     <button class="iconbtn" id="themeBtn" aria-label="Switch light or dark"><svg class="i" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
   </header>
@@ -102,12 +103,12 @@
       <div class="program clear" id="program"></div>
       <div class="whatson" id="whatson"></div>
       <div class="minis">
-        <div class="mini" title="What the stream screen shows: the words overlay"><div id="miniWords"></div><span class="lbl"><span class="dot"></span>Words overlay · stream</span></div>
-        <div class="mini" title="What the stage screen shows"><div id="miniStage"></div><span class="lbl"><span class="dot"></span>Stage</span></div>
+        <button class="mini" type="button" data-goto-screens title="What the stream screen shows: the words overlay. Opens Setup › Screens"><div id="miniWords"></div><span class="lbl"><span class="dot"></span>Words overlay · stream</span></button>
+        <button class="mini" type="button" data-goto-screens title="What the stage screen shows. Opens Setup › Screens"><div id="miniStage"></div><span class="lbl"><span class="dot"></span>Stage</span></button>
       </div>
       <div class="nav">
         <button class="btn" type="button" id="backBtn" disabled aria-label="Back one slide">Back <kbd>←</kbd></button>
-        <button class="btn primary" type="button" id="nextBtn" disabled aria-label="Next slide">Next <kbd>→</kbd></button>
+        <button class="btn primary" type="button" id="nextBtn" disabled aria-label="Next slide">Next <kbd>→</kbd> <kbd>Space</kbd></button>
       </div>
       <div class="small" id="nextUp"></div>
       <div class="clears">
@@ -134,6 +135,7 @@
       <div class="sep"></div>
       <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
       <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
+      <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
     </nav>
@@ -177,6 +179,27 @@
           <div><input class="input grow" id="joinCode" autocomplete="off" spellcheck="false" placeholder="Pairing code" aria-label="Pairing code"><button class="btn sm primary" type="submit" id="syncJoin">Join</button></div>
         </form>
         <span class="err" id="cloudErr" role="alert" hidden></span>
+      </section>
+      <section class="spane" id="pane-remote" hidden>
+        <h1>Remote &amp; Companion</h1>
+        <p class="lead">Let Bitfocus Companion, a Stream Deck or a script run Next, Back and Clear. Each one gets its own key, and you can take a key back at any time.</p>
+        <div class="empty-state" id="remoteEmpty" hidden><b id="remoteEmptyHead"></b><span id="remoteEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="remoteFacts" hidden>
+          <div><span class="k grow">Address</span><code id="remoteAddress"></code><button class="btn sm" type="button" data-copy="remoteAddress">Copy</button></div>
+          <div><span class="k grow">Reaches</span><span class="v">This Mac only. Run Companion on this Mac; phones and other computers can't connect yet.</span></div>
+        </div>
+        <div class="kvlist boxed" id="remoteNew" hidden>
+          <div><span class="k grow" id="remoteNewName"></span><code class="code-big" id="remoteKey"></code><button class="btn sm" type="button" data-copy="remoteKey">Copy</button></div>
+          <div><span class="v grow">In Companion's Generic HTTP connection, set the base URL to the address above and send this key as the header <code>Authorization: Bearer</code> and the key. It isn't shown again.</span><button class="btn sm" type="button" id="remoteKeyDone">I've saved it</button></div>
+        </div>
+        <div class="kvlist boxed" id="remoteList"></div>
+        <form class="kvlist boxed" id="remoteForm">
+          <div><span class="k grow">Add a remote</span></div>
+          <div><input class="input grow" id="remoteName" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Who it's for, such as Companion on the booth Mac" aria-label="Who the remote is for">
+            <select class="input" id="remoteControl" aria-label="What it may do"><option value="control">Runs the screens</option><option value="view">Only watches</option></select>
+            <button class="btn sm primary" type="submit" id="remoteAdd">Add</button></div>
+        </form>
+        <span class="err" id="remoteErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-look" hidden>
         <h1>Appearance</h1>
@@ -261,9 +284,15 @@
     <footer><span class="err" id="pptxErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pptxImport">Add to Media</button></footer>
   </dialog>
 
+  <div class="pop" id="syncPop" role="dialog" aria-label="Library sync" hidden>
+    <div class="poptitle"><span class="dot" id="popDot"></span><span id="popTitle"></span></div>
+    <p id="popBody"></p>
+    <ul id="popConflicts"></ul>
+    <div><button class="btn sm" type="button" id="popSettings">Sync settings</button></div>
+  </div>
   <footer class="status" aria-label="Engine">
     <span><span class="dot off" id="footDot"></span> <span id="footText">Engine: not found yet</span></span>
-    <span class="right" id="syncText">Everything runs on this Mac</span>
+    <span class="right" id="syncText">Library sync: unknown</span>
   </footer>
 </div>
 </body>

@@ -9,6 +9,50 @@ mod drive;
 mod engine;
 mod layouts;
 
+// One list of commands; a debug build adds the loops' drive report to it.
+macro_rules! handler {
+    ($($extra:path),*) => {
+        tauri::generate_handler![
+            $($extra,)*
+            engine::live,
+            engine::remotes,
+            engine::remote_add,
+            engine::remote_revoke,
+            engine::send,
+            engine::themes,
+            engine::messages,
+            engine::timers,
+            engine::macros,
+            engine::usage,
+            engine::sync_status,
+            engine::sync_create,
+            engine::pick_folder,
+            engine::sync_join,
+            engine::sync_now,
+            engine::sync_code,
+            engine::sync_leave,
+            engine::songs,
+            engine::playlists,
+            engine::bibles,
+            engine::media,
+            engine::slides,
+            engine::frame,
+            engine::stage_frame,
+            engine::stream_frame,
+            engine::song_file,
+            engine::song_file_import,
+            engine::media_file_import,
+            engine::media_file_chunk,
+            engine::song_replace,
+            engine::import_limits,
+            layouts::layouts,
+            layouts::layout_save,
+            layouts::layout_delete,
+            layouts::layout_preview,
+        ]
+    };
+}
+
 fn main() -> Result<(), tauri::Error> {
     #[expect(
         clippy::disallowed_methods,
@@ -20,76 +64,9 @@ fn main() -> Result<(), tauri::Error> {
     bundled::start_engine(engine.home());
     let builder = tauri::Builder::default().manage(engine);
     #[cfg(debug_assertions)]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        engine::live,
-        engine::send,
-        engine::themes,
-        engine::messages,
-        engine::timers,
-        engine::macros,
-        engine::usage,
-        engine::sync_status,
-        engine::sync_create,
-        engine::pick_folder,
-        engine::sync_join,
-        engine::sync_now,
-        engine::sync_code,
-        engine::sync_leave,
-        engine::songs,
-        engine::playlists,
-        engine::bibles,
-        engine::media,
-        engine::slides,
-        engine::frame,
-        engine::stage_frame,
-        engine::stream_frame,
-        engine::song_file,
-        engine::song_file_import,
-        engine::media_file_import,
-        engine::media_file_chunk,
-        engine::song_replace,
-        engine::import_limits,
-        drive::drive_report,
-        layouts::layouts,
-        layouts::layout_save,
-        layouts::layout_delete,
-        layouts::layout_preview
-    ]);
+    let builder = builder.invoke_handler(handler!(drive::drive_report));
     #[cfg(not(debug_assertions))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        engine::live,
-        engine::send,
-        engine::themes,
-        engine::messages,
-        engine::timers,
-        engine::macros,
-        engine::usage,
-        engine::sync_status,
-        engine::sync_create,
-        engine::pick_folder,
-        engine::sync_join,
-        engine::sync_now,
-        engine::sync_code,
-        engine::sync_leave,
-        engine::songs,
-        engine::playlists,
-        engine::bibles,
-        engine::media,
-        engine::slides,
-        engine::frame,
-        engine::stage_frame,
-        engine::stream_frame,
-        engine::song_file,
-        engine::song_file_import,
-        engine::media_file_import,
-        engine::media_file_chunk,
-        engine::song_replace,
-        engine::import_limits,
-        layouts::layouts,
-        layouts::layout_save,
-        layouts::layout_delete,
-        layouts::layout_preview
-    ]);
+    let builder = builder.invoke_handler(handler!());
     builder.setup(setup).run(context)
 }
 

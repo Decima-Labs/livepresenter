@@ -5,11 +5,13 @@
     reason = "tauri hands commands their arguments by value"
 )]
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use livepresenter_api::auth::{Grant, MintedToken, NewToken, TokenInfo, TokenList, TokenName};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleList, Cue, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList, MediaSummary, PlaylistList,
@@ -23,7 +25,7 @@ use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::usage::UsageList;
-use livepresenter_api::{Command, State, ThemeList, home};
+use livepresenter_api::{Command, Scope, State, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 
@@ -110,6 +112,10 @@ pub enum Fault {
     NoPicker {
         detail: &'static str,
     },
+    /// A name the operator typed that the engine wouldn't take.
+    BadName {
+        detail: String,
+    },
 }
 
 fn unreadable(detail: impl ToString) -> Fault {
@@ -174,6 +180,48 @@ impl Engine {
         };
         Ok(Client::from_home(home, token)?)
     }
+}
+
+/// Where a remote such as Companion points, and the keys remotes hold now.
+#[derive(Debug, Serialize)]
+pub struct Remotes {
+    address: String,
+    tokens: Vec<TokenInfo>,
+}
+
+#[tauri::command(async)]
+pub fn remotes(engine: tauri::State<'_, Engine>) -> Result<Remotes, Fault> {
+    let client = engine.client()?;
+    Ok(Remotes {
+        tokens: client.tokens()?.tokens,
+        address: client.base().to_owned(),
+    })
+}
+
+/// A key for a remote: one that runs the screens, or one that only watches them.
+#[tauri::command(async)]
+pub fn remote_add(
+    engine: tauri::State<'_, Engine>,
+    name: String,
+    control: bool,
+) -> Result<MintedToken, Fault> {
+    let name = TokenName::try_from(name.trim().to_owned()).map_err(|error| Fault::BadName {
+        detail: error.to_string(),
+    })?;
+    let scopes = if control {
+        BTreeSet::from([Scope::LiveView, Scope::LiveControl])
+    } else {
+        BTreeSet::from([Scope::LiveView])
+    };
+    Ok(engine.client()?.mint(&NewToken {
+        name,
+        grant: Grant::Device { scopes },
+    })?)
+}
+
+#[tauri::command(async)]
+pub fn remote_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<TokenList, Fault> {
+    Ok(engine.client()?.revoke(&id)?)
 }
 
 #[tauri::command(async)]

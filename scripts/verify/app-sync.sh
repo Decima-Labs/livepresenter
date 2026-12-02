@@ -1,8 +1,8 @@
 #!/bin/bash
 export LIVEPRESENTER_HEADLESS=1
 loop=app-sync
-usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, and says why a pass stopped"
-snap='return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||""}'
+usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, says why a pass stopped, keeps the pairing code when a refresh lands while a library is being made, starts afresh after leaving and joining again, updates at once after sync now in the app, and says sync is unknown once the engine is gone; and that the header's sync chip is hidden while sync is off, says Synced with a popover naming the last pass, closes on Escape, opens Setup's Cloud sync from Sync settings, lists the conflict, and warns when a pass stopped while saying the show is safe"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const x=(s)=>($(s)||{}).textContent||"";return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||"",busy:!!app.sync?.busy,coded:!!app.sync?.code,chip:v("#syncChip")?x("#syncChipText"):"",chipState:($("#syncChip")||{dataset:{}}).dataset.state||"",pop:v("#syncPop"),popTitle:x("#popTitle"),popBody:x("#popBody"),popConflicts:[...document.querySelectorAll("#popConflicts li")].map(l=>l.textContent).join("|"),setup:v("#setup"),cloudPane:v("#pane-cloud")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 shared="$scratch/shared"
@@ -21,6 +21,8 @@ footer() {
   ask "$1" "await d.until(s=>$2,12000)"
   shown="$(ui "$1" sync)"
 }
+# popover <tag>: opens the header's sync popover in the running app.
+popover() { ask "$1" 'd.$("#syncChip").click();await d.until(s=>s.pop,3000)'; }
 
 start_engine
 "$engine" --home "$home_b" > "$evidence/engine-b.log" 2>&1 &
@@ -30,6 +32,13 @@ for _ in $(seq 1 300); do [ "$(field "$home_b/engine.json" pid 2>/dev/null)" = "
 footer off 's.state==="off"'
 off="$shown"
 [ "$off" = "Everything runs on this Mac" ] && ok "with sync off the footer says everything runs on this Mac" || fail "with sync off the footer says '$off'"
+[ -z "$(ui off chip)" ] && ok "with sync off the header shows no sync chip" || fail "with sync off the header chip says '$(ui off chip)'"
+
+mkdir -p "$scratch/race"
+ask race "showPane(\"cloud\"); d.type(\"#startFolder\",\"$scratch/race\"); d.\$(\"#startForm\").requestSubmit(); loadSync(); await d.until(s=>!s.busy&&s.coded,12000)"
+[ "$(ui race busy) $(ui race coded)" = "False True" ] && ok "a status refresh landing while a library is made leaves the pane free and its pairing code shown" \
+  || fail "after a refresh raced the new library the pane is busy: $(ui race busy), code shown: $(ui race coded)"
+a sync leave
 
 "$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log" < /dev/null
 field "$files/created.json" code > "$files/code" 2>> "$log"
@@ -44,6 +53,13 @@ footer synced 's.sync.startsWith("Library synced")'
 synced="$shown"
 python3 -I -c 'import re,sys; sys.exit(0 if re.fullmatch(r"Library synced at \d{1,2}:\d{2}(\W*[AP]M)?", sys.argv[1]) else 1)' "$synced" \
   && ok "once it shares a library the footer says when it last synced: $synced" || fail "after a pass the footer says '$synced'"
+popover chipsynced
+[ "$(ui chipsynced chip)" = Synced ] && [[ "$(ui chipsynced popTitle)" == "Synced at "* ]] && [[ "$(ui chipsynced popBody)" == *"Last pass sent "*" and took in "* ]] \
+  && ok "the header chip says Synced and its popover says when and what the last pass did" || fail "the synced chip: $(cat "$evidence/chipsynced.json")"
+ask chipesc 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>!s.pop,3000)'
+ask chipsettings 'd.$("#syncChip").click();await d.until(s=>s.pop,3000);d.$("#popSettings").click();await d.until(s=>s.setup&&s.cloudPane,3000)'
+[ "$(ui chipesc pop)" = False ] && [ "$(ui chipsettings pop)" = False ] && [ "$(ui chipsettings cloudPane)" = True ] \
+  && ok "Escape closes the sync popover, and Sync settings opens Setup at Cloud sync" || fail "closing the popover: $(cat "$evidence/chipesc.json") $(cat "$evidence/chipsettings.json")"
 
 song_as a "Harbour Lights (a)"
 song_as b "Harbour Lights (b)"
@@ -54,14 +70,35 @@ b sync now
 a sync now
 footer conflict 's.sync.includes("two Macs")'
 conflict="$shown"
-[[ "$conflict" == *" · Harbour Lights (b) was changed on two Macs at once; another Mac's edit was kept" ]] \
+[[ "$conflict" == *" · Kept another Mac's edit of Harbour Lights (b), changed on two Macs at once" ]] \
   && ok "after both engines change the song at once, the footer names it and says the other Mac's edit was kept" || fail "after the conflict the footer says '$conflict'"
+popover chipconflict
+[[ "$(ui chipconflict popConflicts)" == "Harbour Lights (b) was changed on two Macs at once; another Mac's edit was kept"* ]] \
+  && ok "the sync popover lists the song changed on two Macs at once" || fail "the popover after the conflict: $(cat "$evidence/chipconflict.json")"
 
 mv "$shared" "$scratch/moved"
 a sync now
 footer stopped 's.sync.startsWith("Library sync stopped")'
 stopped="$shown"
-[[ "$stopped" == "Library sync stopped at "*"isn't on this Mac now; check the service that syncs it · Harbour Lights (b)"* ]] \
+[[ "$stopped" == "Library sync stopped at "*"isn't on this Mac now; check the service that syncs it · Kept another Mac's edit of Harbour Lights (b)"* ]] \
   && ok "when the folder is gone the footer says the pass stopped and why" || fail "with the folder gone the footer says '$stopped'"
+popover chipstopped
+[ "$(ui chipstopped chip)" = "Sync stopped · show is safe" ] && [[ "$(ui chipstopped popTitle)" == "Sync stopped at "* ]] \
+  && [[ "$(ui chipstopped popBody)" == *"isn't on this Mac now"*"Nothing on screen depends on it"* ]] \
+  && ok "when a pass stops the chip warns that the show is safe and the popover says why" || fail "the stopped chip: $(cat "$evidence/chipstopped.json")"
+
+mv "$scratch/moved" "$shared"
+a sync leave
+"$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
+footer rejoined 's.state==="on"'
+rejoined="$shown"
+[ "$rejoined" = "Library syncs through a shared folder; first pass soon" ] && ok "after leaving and joining again the footer waits for a first pass, with nothing from before" || fail "after rejoining the footer says '$rejoined'"
+ask now 'showPane("cloud"); d.$("#syncNow").click(); await d.until(s=>s.sync.startsWith("Library synced"),5000)'
+[[ "$(ui now sync)" == "Library synced at "* ]] && ok "sync now in the app brings the footer up to date at once" || fail "after sync now in the app the footer says '$(ui now sync)'"
+
+stop "$engine_pid"
+ask gone 'await d.until(s=>s.state==="unknown",20000)'
+gone="$(ui gone sync)"
+[ "$gone" = "Library sync: unknown" ] && ok "once the engine is gone the footer says sync is unknown" || fail "with the engine gone the footer says '$gone'"
 
 finish

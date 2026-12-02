@@ -137,6 +137,12 @@ impl Client {
         }
     }
 
+    /// Where the engine answers, such as `http://127.0.0.1:1025`, for a remote to be pointed at.
+    #[must_use]
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     pub fn health(&self) -> Result<Health, ClientError> {
         Ok(accept(
             self.agent

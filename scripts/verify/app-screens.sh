@@ -1,7 +1,7 @@
 #!/bin/bash
 loop=app-screens
-usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the live column's screen controls: the Words overlay picture is the engine's stream screen, Clear words takes the words off the audience and stream screens and Words back returns them, Freeze holds the screens, and All screens puts the audience picture on the stage"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords img")||{src:""}).src).slice(-48),clearWords:text("#clearWords"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog")}'
+usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the live column's screen controls: the Words overlay picture is the engine's stream screen, Clear words takes the words off the audience and stream screens and Words back returns them, Freeze holds the screens, All screens puts the audience picture on the stage, and clicking a screen's picture opens Setup › Screens"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords img")||{src:""}).src).slice(-48),clearWords:text("#clearWords"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -50,5 +50,9 @@ ask all 'd.$("#allTog").click();await d.until(s=>s.all==="true",5000)'
 ask single 'd.$("#allTog").click();await d.until(s=>s.all==="false",5000)'
 [ -z "$(ui single error)" ] && [ "$(status 's.get("screens")')" = null ] \
   && ok "turning All screens off gives the stage its own slides view again" || fail "All screens off: engine $(status 's.get("screens")'), app $(cat "$evidence/single.json")"
+
+ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d.$$("[data-goto-screens]")[1].click();await d.until(s=>s.setup&&s.pane==="screens",3000)'
+[ "$(ui mini setup)" = True ] && [ "$(ui mini pane)" = screens ] \
+  && ok "clicking a screen's picture opens Setup › Screens" || fail "clicking the Stage picture: $(cat "$evidence/mini.json")"
 
 finish
