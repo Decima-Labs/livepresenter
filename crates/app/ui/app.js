@@ -1132,9 +1132,17 @@ function chooseAppearance(mode) {
 
 function setMode(mode) {
   app.mode = mode;
+  if (mode !== "setup") hideCode();
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
+}
+
+// The pairing code shows only while someone is looking at it.
+function hideCode() {
+  if (!app.sync?.code) return;
+  app.sync.code = null;
+  renderSync();
 }
 
 function showPane(pane) {
@@ -1142,6 +1150,7 @@ function showPane(pane) {
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
   if (pane === "ccli") loadUsage();
+  hideCode();
   if (pane === "cloud") loadSync();
 }
 
@@ -1183,7 +1192,7 @@ function renderUsage() {
 
 async function loadSync() {
   try {
-    app.sync = { ...app.sync, status: await invoke("sync_status"), fault: null };
+    app.sync = { ...app.sync, status: await invoke("sync_status"), fault: null, error: null };
   } catch (fault) {
     app.sync = { ...app.sync, fault };
   }
@@ -1239,12 +1248,21 @@ async function pickFolder(field) {
   }
 }
 
+function syncShowCode() {
+  syncDo(async () => ({ code: (await invoke("sync_code")).code }));
+}
+
 function syncNow() {
   syncDo(async () => ({ pass: await invoke("sync_now") }));
 }
 
 function syncLeave() {
   syncDo(async () => ({ status: await invoke("sync_leave"), code: null, pass: null }));
+}
+
+// Direction and invisible marks in a name could make it read as another, so they show as escapes.
+function marksShown(text) {
+  return text.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, (mark) => `\\u{${mark.codePointAt(0).toString(16).toUpperCase()}}`);
 }
 
 function renderSync() {
@@ -1259,14 +1277,14 @@ function renderSync() {
   $("#syncPass").textContent = !sync?.pass ? "Syncs on its own while the engine runs."
     : `Sent ${sync.pass.pushed}, took in ${sync.pass.applied}` + (sync.pass.refused ? `, skipped ${sync.pass.refused} it couldn't use` : "") + ".";
   $("#startForm").hidden = $("#joinForm").hidden = !status || on;
-  for (const button of ["#syncStart", "#syncJoin", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
+  for (const button of ["#syncStart", "#syncJoin", "#syncShowCode", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
   sheetError($("#cloudErr"), sync?.error ?? null);
   renderSyncFoot();
   const fact = (k, v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, v));
   $("#cloudFacts").hidden = !status;
   $("#cloudFacts").replaceChildren(...(!status ? [] : status.state === "on" ? [
     fact("Status", "On. Edits sync through the folder."),
-    fact("Folder", el("code", {}, status.folder)),
+    fact("Folder", el("code", {}, marksShown(status.folder))),
     fact("This Mac", status.device),
     fact("Library", status.library),
   ] : [
@@ -1333,11 +1351,12 @@ $("#clearAll").addEventListener("click", clearAll);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
+$("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
 $("#leaveYes").addEventListener("click", syncLeave);
-$("#codeDone").addEventListener("click", () => { app.sync.code = null; renderSync(); });
+$("#codeDone").addEventListener("click", hideCode);
 $("#clearWords").addEventListener("click", toggleWords);
 $("#freezeTog").addEventListener("click", () => {
   if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });

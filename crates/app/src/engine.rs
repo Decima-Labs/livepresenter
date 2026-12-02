@@ -20,7 +20,7 @@ use livepresenter_api::messages::MessageList;
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
-use livepresenter_api::sync::{SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
+use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::usage::UsageList;
 use livepresenter_api::{Command, State, ThemeList, home};
@@ -249,6 +249,11 @@ pub async fn pick_folder() -> Result<Option<String>, Fault> {
 #[tauri::command(async)]
 pub fn sync_join(engine: tauri::State<'_, Engine>, join: SyncJoin) -> Result<SyncStatus, Fault> {
     Ok(engine.client()?.sync_join(&join)?)
+}
+
+#[tauri::command(async)]
+pub fn sync_code(engine: tauri::State<'_, Engine>) -> Result<SyncCode, Fault> {
+    Ok(engine.client()?.sync_code()?)
 }
 
 #[tauri::command(async)]
