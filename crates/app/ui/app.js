@@ -754,6 +754,7 @@ function openEditor() {
     saved: "",
     saving: null,
   };
+  app.edit.sung = editSung();
   setMode("edit");
   renderEditor();
 }
@@ -783,10 +784,57 @@ function saveEdit(delay = 0) {
   e.timer = setTimeout(async () => {
     if (e.saving) { e.again = true; return; }
     e.again = false;
+    const sung = editSung();
     e.saving = invoke("song_replace", { song: editedSong() })
-      .then(() => "Saved", (fault) => faultText(fault))
+      .then(() => { savedLive(e, sung); return "Saved"; }, (fault) => faultText(fault))
       .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
   }, delay);
+}
+
+// Where each slide the engine shows for the song comes from, in sung order, as "section,slide".
+function editSung() {
+  const e = app.edit;
+  const order = e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id);
+  return order.flatMap((id) => {
+    const si = e.sections.findIndex((s) => s.id === id);
+    return si < 0 ? [] : e.sections[si].slides.flatMap((text, i) => (text.trim() ? [`${si},${i}`] : []));
+  });
+}
+
+// The edited slide that is on screen, found once each time what's live changes, from the song as
+// the engine last had it.
+function editLiveAt() {
+  const e = app.edit;
+  const live = liveCue();
+  if (!e || live?.cue.kind !== "song" || live.cue.song !== e.song.id) return null;
+  const key = `${cueKey(live.cue)}#${live.index}`;
+  if (e.liveKey !== key) {
+    e.liveKey = key;
+    e.liveAt = e.sung[live.index] ?? null;
+  }
+  return e.liveAt;
+}
+
+// The engine keeps showing a slide as it was put live, so a save that only changed words shows
+// the live slide again. A save that moved slides leaves the screen alone.
+function savedLive(e, sung) {
+  const at = app.edit === e ? editLiveAt() : null;
+  const same = sung.join("|") === e.sung.join("|");
+  e.sung = sung;
+  if (!at) return;
+  if (!same) {
+    e.liveAt = null;
+    renderEditLive();
+    return;
+  }
+  const live = liveCue();
+  send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index });
+}
+
+function renderEditLive() {
+  const e = app.edit;
+  const at = e ? editLiveAt() : null;
+  $("#edLiveNote").hidden = !e || at !== `${e.at[0]},${e.at[1]}`;
 }
 
 function renderEditor() {
@@ -832,6 +880,7 @@ function renderEditor() {
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
+  renderEditLive();
 }
 
 // A file's slides join the group of the same name, skipping words that group already has, so
@@ -1428,6 +1477,7 @@ function took(state) {
     app.cleared = null;
     hideToast();
   }
+  renderEditLive();
 }
 
 async function poll() {
