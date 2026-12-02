@@ -23,10 +23,10 @@ static PREVIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 type Id = Result<Path<String>, PathRejection>;
 
-pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
+pub(super) fn routes() -> Router<Shared> {
     let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
-    router
+    Router::new()
         .route(routes::LAYOUTS, read(get(list)).merge(write(post(add))))
         .route(
             routes::LAYOUT,
