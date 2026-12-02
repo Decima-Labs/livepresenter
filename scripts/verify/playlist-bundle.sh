@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Builds a playlist of a song set in an imported theme over a picture, a passage in a starter theme and a
+# video, exports it with `playlist export`, and checks the bundle is whole at the size the CLI printed with nothing
+# left beside it, its parts are stored with matching CRCs and are exactly the manifest and the picture's and video's
+# files, byte for byte, and the manifest holds the playlist, its song, the imported theme it uses but neither an
+# unused nor a starter one, and both media items; then that an unknown playlist exits 3, an unreadable id exits 1, and
+# a playlist naming a song the library lacks exits 4 naming it and leaves no file. It then starts a second home that
+# already holds the theme and checks `playlist import` refuses a bundle with a damaged video part, taking back the
+# picture it added first, and one with a part its manifest doesn't list, both as `bundle_invalid` naming the part;
+# imports the bundle, reporting the song and media added and the theme kept, with the playlist and song reading the
+# same as at home and the media byte for byte; and refuses a second import as `playlist_exists` changing nothing
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage and a video, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks; then imports it into a second home that holds the theme: refusing a damaged bundle and one with a stray part with nothing left behind, adding the playlist, song and media byte for byte while keeping the theme, and refusing it a second time"

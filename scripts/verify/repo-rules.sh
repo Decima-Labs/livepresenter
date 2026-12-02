@@ -1,4 +1,13 @@
 #!/bin/bash
+# Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret, a workflow
+# and the old brand's name in a file and in a path. Each must be refused by the commit hook. It also commits, then
+# edits a file, while `pre-pr.sh` runs there; each time `pre-pr.sh` must refuse, pushing and marking nothing. It runs
+# failing writes through `setup_step.sh` (into a missing folder, past a file size limit, from a helper function, an
+# append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
+# outlasts a step that takes 6 s, longer than the fixed 5 s waits it replaced, and that one which runs out fails
+# naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the layouts loops for a layouts change, none
+# for docs, and every loop for an unmapped path, a shared crate, a narrowed map, a rename off a broad row and a
+# symlink
 set -uo pipefail
 usage="usage: scripts/verify/repo-rules.sh: copies the repo to a scratch folder, plants one broken rule at a time and proves the commit hook refuses each, and that a loop's setup write that fails stops it with \"setup failed: <error>\", and that wait_for outlasts a slow step"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
@@ -79,6 +88,8 @@ plant "helper read by a loop its row misses" "layouts.sh uses it" "scripts/verif
 plant "unchecked setup write in a loop" "a setup write that fails" "scripts/verify/text-slide.sh" 'printf x > "$files/planted.json"'
 plant "unchecked setup write in a loop's helper" "a setup write that fails" "scripts/verify/sync-records.sh" $'planted_as() { python3 -I -c \'import sys; open(sys.argv[1], "w")\' "$files/x"; }'
 plant "unchecked mktemp in a loop" "a mktemp that fails" "scripts/verify/text-slide.sh" 'planted="$(mktemp -d)"'
+plant "loop that doesn't say what it proves" "comment under its #! line saying what it drives" "scripts/verify/planted-proves.sh" $'#!/bin/bash\nexit 0'
+plant "loop listed in CONTRIBUTING" "edits its own file, not a list" "CONTRIBUTING.md" '| `songs.sh` | Adds a made-up song |'
 plant "setup step with no helper sourced" "source scripts/verify/setup_step.sh" "scripts/verify/planted-setup.sh" $'#!/bin/bash\nsetup mkdir -p planted'
 plant "fixed sleep in a loop" "a fixed sleep is too short" "scripts/verify/text-slide.sh" 'for _ in $(seq 1 50); do [ -f "$home/engine.json" ] && break; sleep 0.1; done'
 plant "until with its own deadline" "d.until takes no deadline" "scripts/verify/app-live.sh" "ask planted 'await d.until(s=>s.rows.map(r=>r.t).includes(\"x\"),5000)'"
@@ -236,6 +247,8 @@ picks "a docs-only change" "" 'echo planted >> README.md'
 picks "a path no row matches" every 'mkdir -p planted && echo planted > planted/notes.txt'
 picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
 picks "the map narrowed beside a change" every 'grep -v "^\^crates/engine/	" scripts/verify/map.tsv > map.new && mv map.new scripts/verify/map.tsv && echo "// planted" >> crates/engine/src/render.rs'
+picks "one map row changed" "app-layouts.sh layout-draw.sh layouts.sh repo-rules.sh themes.sh " 'sed -i "" "/^\^crates\/cli\/src\/layouts/s/\$/ themes.sh/" scripts/verify/map.tsv'
+picks "a map row made shared" every 'sed -i "" "/^\^crates\/cli\/src\/layouts/s/	.*/	*/" scripts/verify/map.tsv'
 picks "an engine file renamed onto the layouts row" "$(grep '^\^crates/engine/	' "$scratch/scripts/verify/map.tsv" | cut -f2 | tr ' ' '\n' | cat - <(tr ' ' '\n' <<<"$layouts_only") | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 picks "a symlink on the layouts row" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"

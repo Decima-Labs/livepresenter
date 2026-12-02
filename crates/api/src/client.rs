@@ -193,6 +193,11 @@ impl Client {
         self.png(routes::STREAM_FRAME)
     }
 
+    /// Puts each output's name on it for a few seconds.
+    pub fn screens_identify(&self) -> Result<crate::screens::Identified, ClientError> {
+        self.post_json(routes::SCREENS_IDENTIFY, &serde_json::json!({}))
+    }
+
     /// What the stage screen shows, with `timer` on it rather than the first started one.
     pub fn stage(&self, timer: Option<&TimerId>) -> Result<StageView, ClientError> {
         self.get_json(&stage_path(routes::STAGE, timer))

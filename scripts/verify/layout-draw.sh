@@ -1,4 +1,12 @@
 #!/bin/bash
+# Proves: Shows words live with `live show --layout` in a layout of an opaque and a half-opaque rectangle, an ellipse,
+# a filled and a fitted picture, fixed text and a styled words box, and reads the colour where each sits in the
+# audience frame and in a `layout preview`; the preview leaves the screen and what is live alone. With no layout the
+# words fill the theme's margins, a layout with no words box shows none, a layout that isn't stored exits 3 and leaves
+# what is live, a frozen screen keeps the old layout until it's let go, and a deleted picture leaves its box empty.
+# The preview refuses a video (422), a missing picture or theme (404), bidi words and unknown fields without quoting
+# them (422), a body over the cap (413) and a live:view token (403), and takes a library:read one, which can fit a
+# long thin picture into a one-pixel frame without the engine exiting.
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/layout-draw.sh [--bin <dir>]: launches the built engine on a scratch home, shows words live in a stored layout of shapes, pictures, fixed text and a words box, reads the colours where each sits in the audience frame and in a preview, and proves freezing, missing layouts, deleted pictures and preview scopes are handled"

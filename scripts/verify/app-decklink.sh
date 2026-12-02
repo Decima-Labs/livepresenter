@@ -1,4 +1,11 @@
 #!/bin/bash
+# Proves: Builds the fake DeckLink shim, then launches the engine on a scratch home with three fake cards and the
+# operator app headless against it, through `app_drive.sh`, and opens Setup › DeckLink. It checks that the pane names
+# the cards, offers every output for the audience screen and only the outputs that key for the words overlay, that
+# Save sends both with the connector, format and keying picked and each says it is sending, that the footer and the
+# Screens cards name the output each screen goes out on, that Not sent stops only that screen, that the engine's
+# refusal shows and the other screen carries on, that a stop made elsewhere shows, and that without Desktop Video the
+# pane says so.
 loop=app-decklink
 usage="usage: scripts/verify/app-decklink.sh [--bin <dir>]: builds the fake DeckLink shim, starts the engine with three fake cards and the operator app headless against it, then opens Setup › DeckLink: it names the cards, offers every output for the audience screen and only keying outputs for the words overlay, sends both through the engine with the connector, format and keying picked, shows each one sending, stops the overlay, shows the engine's refusal of one output for both, follows a change made elsewhere, and says why when Desktop Video isn't installed"
 snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const row=(f)=>{const r=$(`#dlForm [data-feed=${f}]`);const p=(n)=>r.querySelector(`[data-field=${n}]`);return [p("output").value,p("connection").hidden?"":p("connection").value,p("mode").hidden?"":p("mode").value,p("keying")&&!p("keying").hidden?p("keying").value:""].join("/")+"|"+r.querySelector("[data-state]").textContent};const count=(f)=>$(`#dlForm [data-feed=${f}] [data-field=output]`).options.length;return {tag,foot:[...document.querySelectorAll(".status [data-out]")].map(b=>b.textContent).join(" | "),sends:[...document.querySelectorAll("#screenCards .scard")].map(c=>c.dataset.screen+"="+((c.querySelector(".sends p")||{textContent:""}).textContent)).join(" | "),link:$("#link").dataset.state||"",pane:v("#pane-decklink"),card:$("#dlCard").textContent,audience:row("audience"),overlay:row("overlay"),audienceOutputs:count("audience"),overlayOutputs:count("overlay"),err:v("#dlErr")?$("#dlErr").textContent:""}'

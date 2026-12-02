@@ -1,4 +1,10 @@
 #!/bin/bash
+# Proves: Installs an assistant through the CLI, then drives `livepresenter mcp serve` the way an MCP client does. It
+# checks that the server refuses any token that isn't an agent's, that there is a tool for every live command, and
+# that live tools are refused until a person arms AI and work once they have. It also checks that bad, batched,
+# oversized and repeated-key messages get JSON-RPC errors and a 1 MiB message ending in CRLF doesn't. It checks that a
+# proxy in the environment never sees a token, that a hung engine is reported as an unknown outcome, that a session
+# finds a restarted engine, that install revokes a token it couldn't print, and that no token reaches the evidence
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/mcp.sh [--bin <dir>]: launches the built engine on a scratch home, installs an assistant through the CLI and drives livepresenter mcp serve as an MCP client would, proving the tools, the agent-only rule and the AI arm"

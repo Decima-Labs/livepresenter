@@ -1,4 +1,13 @@
 #!/bin/bash
+# Proves: Reads the stage screen through `stage show` and `stage frame` while a made-up song is cued: the live slide's
+# words, the next slide's, a started timer and the clock, checking each band of the captured frame holds ink. At the
+# last slide there is no next slide, plain live words show with none, a stored timer not started shows no timer rather
+# than another, `--timer` picks one, and an overrun countdown reads with a minus sign and turns red. `stage preview`
+# draws any slide's words and the next ones beside the live clock and timer, exactly as the stage drew them when that
+# slide was live, without changing what is live, and with no words shows only the clock and timer. A timer that isn't
+# stored exits 3, and a bad, repeated or unknown query is refused with 422, quoting nothing it was sent.
+# `library:read` can't read or capture the stage and `live:view` can; an assistant reads it and sees its frame over
+# MCP
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/stage.sh [--bin <dir>]: launches the built engine on a scratch home, cues a made-up song and starts timers through the CLI, reads the stage screen's live and next words, timer and clock as JSON and as a frame, draws a preview of any slide's words without changing what is live, and proves the last slide, an overrun timer, a chosen timer, bad timer ids, unscoped tokens and an assistant over MCP are handled"

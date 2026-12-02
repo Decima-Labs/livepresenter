@@ -1,4 +1,23 @@
 #!/bin/bash
+# Proves: Builds the LGPL FFmpeg once (`scripts/lgpl-ffmpeg.sh`, cached), generates a PNG, a 5000x3000 JPEG and an
+# H.264 MP4 with it, and imports them through the CLI. It checks each picture is kept as a private page PNG of the
+# right colour, scaled into 4K UHD, that a video keeps its bytes, and that an AVI, an HLS playlist naming
+# `/etc/passwd`, a text file, a repeated or climbing id, a missing name, an empty body and one declared over 4 GiB are
+# refused with nothing left behind. It checks that a picture's thumbnail is its page shrunk inside 640x360 with its
+# shape and colour kept, that a video's is its picture a second in past a black opening, that a missing item has none,
+# list, slides, delete, `library:read` reading thumbnails but refused import and delete, a restart, that `media
+# missing` names a deleted item with the playlist cue, layout picture and macro step still naming it, and that `media
+# relink` points them all at another item while refusing an id the library holds, an item it lacks, a video for a
+# layout's picture and a `library:read` token, and that a GPL-configured or missing FFmpeg leaves the engine up and
+# refuses imports as `media_tools_missing`. It also checks that a three-page presentation opens as three pages, that a
+# half-done import is swept at start, and that a media file with an unknown key, a repeated id, the wrong page count,
+# a missing folder, a climbing id or no JSON stops the engine with a fix that quotes nothing from it. After the
+# security pass it also checks that a page comes from the stream that was checked, that a phone video or photo turned
+# a quarter is kept upright, that a blank name is refused, that four crawling uploads neither block an import nor let
+# a fifth in (`media_busy`), that a GPL ffprobe beside an LGPL ffmpeg is refused, a relative
+# `LIVEPRESENTER_FFMPEG_DIR` is refused before anything in the working folder runs, that an HFS+ home saves, and that
+# a media file claiming four billion pages or sizeless pages stops the engine. It also checks that on a disk full to
+# the last block, deleting a video frees its space and saves the library
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, thumbnails, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
@@ -300,6 +319,21 @@ start_engine "$scratch/mixed-home" "$mixed" engine-mixed
 code=$?
 grep -qF "(media_tools_missing)" "$evidence/mixed.err" && grep -qF "ffprobe isn't licensed under the LGPL" "$evidence/mixed.err" && [ ! -e "$scratch/mixed-home/media/red" ] \
   && ok "the LGPL ffmpeg beside a GPL ffprobe is refused: media_tools_missing, naming ffprobe" || fail "a GPL ffprobe: exit $code $(head -c 300 "$evidence/mixed.err")"
+stop_engine
+relative="$scratch/relative-run"
+setup mkdir -p "$relative"
+for tool in ffmpeg ffprobe; do
+  setup_to "$relative/$tool" printf '#!/bin/sh\ntouch "%s/ran"\ncase "$2" in -L) echo "GNU Lesser General Public License";; esac\n' "$relative"
+  setup chmod +x "$relative/$tool"
+done
+here="$PWD"
+cd "$relative" || exit 1
+start_engine "$scratch/relative-home" "." engine-relative
+cd "$here" || exit 1
+"$cli" --home "$scratch/relative-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/relative.err"
+code=$?
+grep -qF "(media_tools_missing)" "$evidence/relative.err" && grep -qF "not a full path" "$evidence/relative.err" && [ ! -e "$relative/ran" ] \
+  && ok "a relative LIVEPRESENTER_FFMPEG_DIR is refused and nothing in the engine's working folder runs" || fail "a relative FFmpeg folder: exit $code, ran: $([ -e "$relative/ran" ] && echo yes || echo no) $(head -c 300 "$evidence/relative.err")"
 stop_engine
 start_engine "$scratch/bare-home" "$scratch/nowhere" engine-bare
 "$cli" --home "$scratch/bare-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/bare.err"

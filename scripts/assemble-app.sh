@@ -17,6 +17,8 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$bin" ] && [ -n "$version" ] && [ -n "$out" ] || { echo "$usage" >&2; exit 2; }
 fail() { echo "assemble-app: $*" >&2; exit 1; }
+case "$bin" in /*) ;; *) bin="$PWD/$bin" ;; esac
+case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 bundle_id="org.decimalabs.livepresenter"

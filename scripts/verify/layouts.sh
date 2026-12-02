@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Stores a layout of a shape, a picture, fixed text and the slide's words through `layout add`, reads it back
+# in order with each box's own style, replaces it with `layout update` and deletes another with `layout delete`.
+# Refuses with 422, quoting nothing sent: no items or 33, two words boxes, a box off the canvas or with no width, an
+# opacity over 100, an unknown kind, a bidi or zero-width character in text or a name, a bad colour or font size, a
+# repeated key, an unknown field, a video placed as a picture, and an update naming another layout; a picture the
+# library doesn't hold gets 404 and a body over the cap 413. A library:read token reads but can't add or delete, and a
+# flood of its previews gets one drawn at a time and the rest refused with 503 while the audience screen keeps
+# answering; a live:view token can't read, and an assistant reads layouts through MCP. Layouts survive a restart, a
+# hand-edited file makes a change fail rather than lose it, and a hand-written file with two words boxes or a
+# symlinked file keeps the engine from starting.
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/layouts.sh [--bin <dir>]: launches the built engine on a scratch home, stores a layout of a shape, a picture, fixed text and the words through the CLI, reads, updates and deletes it, and proves bad layouts, videos and missing pictures, unscoped tokens, a preview flood, MCP, a restart and hand-written layouts files are handled"
