@@ -23,6 +23,13 @@ pub enum SongAction {
     Update { file: PathBuf },
     /// Delete a song
     Delete { id: String },
+    /// Move the song's chords on the stage screen by -11 to 11 semitones from how they're written;
+    /// 0 shows them as written
+    Transpose {
+        id: String,
+        #[arg(allow_negative_numbers = true)]
+        steps: i8,
+    },
     /// Add a song from a CCLI lyrics .txt or .usr file, as CCLI gives them to download, a `ChordPro`
     /// song or an `OpenLyrics` .xml song
     Import {
@@ -53,6 +60,11 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
         }
         SongAction::Delete { id } => {
             serde_json::to_string(&client.song_delete(&SongId::try_from(id)?)?)?
+        }
+        SongAction::Transpose { id, steps } => {
+            let mut song = client.song(&SongId::try_from(id)?)?;
+            song.transpose = steps;
+            serde_json::to_string(&client.song_update(&song)?)?
         }
         SongAction::Import { file, id, preview } => {
             let import = SongImport {

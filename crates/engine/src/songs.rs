@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::Result;
 use livepresenter_api::library::{Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList};
 use livepresenter_api::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistMove};
-use livepresenter_api::songs::{SONGS_MAX, Song};
+use livepresenter_api::songs::{SONGS_MAX, Song, transposed};
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
 
@@ -120,8 +120,9 @@ impl Songs {
                         text: SlideText::try_from(words.to_owned()).ok()?,
                         theme: theme.clone(),
                         background: song.background.clone(),
-                        chords: chords
-                            .and_then(|chords| SlideText::try_from(chords.to_owned()).ok()),
+                        chords: chords.and_then(|chords| {
+                            SlideText::try_from(transposed(chords, song.transpose)).ok()
+                        }),
                     })
                 })
                 .collect(),
