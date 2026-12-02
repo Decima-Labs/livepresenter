@@ -166,18 +166,35 @@
   <main class="view setup" id="setup" aria-label="Setup" hidden>
     <nav class="col snav" aria-label="Setup sections">
       <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
+      <button type="button" data-pane="ndi" aria-current="false">NDI</button>
       <div class="sep"></div>
       <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
       <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
+      <button type="button" data-pane="about" aria-current="false">About</button>
     </nav>
     <div class="scroll">
       <section class="spane" id="pane-screens">
         <h1>Screens &amp; outputs</h1>
         <p class="lead">Choose what each screen shows. Changes go out live, and nothing goes black while you change them.</p>
         <div class="screens" id="screenCards"></div>
+      </section>
+      <section class="spane" id="pane-ndi" hidden>
+        <h1>NDI</h1>
+        <p class="lead">Send screens over the network to a vision mixer or streaming software. The words overlay goes with a clear background, ready to key over the stream.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">NDI runtime</span><span class="v" id="ndiRuntime"></span><button class="btn sm" type="button" data-link="ndi-runtime" id="ndiGet" hidden>Get the NDI runtime</button></div>
+        </div>
+        <form class="kvlist boxed" id="ndiForm">
+          <div data-feed="audience"><span class="k grow">Audience</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The audience screen's NDI name"></div>
+          <div data-feed="stream"><span class="k grow">Stream</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The stream screen's NDI name"></div>
+          <div data-feed="overlay"><span class="k grow">Words overlay</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The words overlay's NDI name"></div>
+          <div><span class="v grow small">Name a screen to send it; clear the name to stop.</span><button class="btn sm primary" type="submit" id="ndiSave">Save</button></div>
+        </form>
+        <span class="err" id="ndiErr" role="alert" hidden></span>
+        <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">ndi.video</button></p>
       </section>
       <section class="spane" id="pane-ccli" hidden>
         <h1>SongSelect &amp; CCLI</h1>
@@ -240,6 +257,17 @@
         <div class="kvlist boxed">
           <div><span class="k grow">Operator screen</span><span class="v"><span class="seg-ctl" role="group" aria-label="Appearance" id="lookSeg"><button type="button" data-appearance="">Match the Mac</button><button type="button" data-appearance="dark">Dark</button><button type="button" data-appearance="light">Light</button></span></span></div>
         </div>
+      </section>
+      <section class="spane" id="pane-about" hidden>
+        <h1>About</h1>
+        <p class="lead">Free presentation software for churches, from Up2Live.</p>
+        <div class="kvlist boxed" id="aboutFacts">
+          <div><span class="k grow">Version</span><span class="v" id="aboutVersion"></span></div>
+          <div><span class="k grow">Licence</span><span class="v">Apache License 2.0</span></div>
+          <div><span class="k grow">Source</span><span class="v"><button class="btn sm" type="button" data-link="source">github.com/Decima-Labs/livepresenter</button></span></div>
+          <div><span class="k grow">NDI</span><span class="v">NDI® is a registered trademark of Vizrt NDI AB <button class="btn sm" type="button" data-link="ndi">ndi.video</button></span></div>
+        </div>
+        <span class="err" id="linkErr" role="alert" hidden></span>
       </section>
     </div>
   </main>
