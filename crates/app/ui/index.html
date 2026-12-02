@@ -179,6 +179,7 @@
       <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
       <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
       <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
+      <button type="button" data-pane="backups" aria-current="false">Backups</button>
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
@@ -277,6 +278,16 @@
         </form>
         <span class="err" id="cloudErr" role="alert" hidden></span>
       </section>
+      <section class="spane" id="pane-backups" hidden>
+        <h1>Backups</h1>
+        <p class="lead">Songs, playlists, themes, messages and settings are backed up each time LivePresenter starts and once a day, and the newest 20 are kept. Media files and imported Bibles aren't in a backup.</p>
+        <div class="kvlist boxed" id="backupDone" role="status" hidden>
+          <div><span class="v grow" id="backupDoneText"></span><button class="btn sm" type="button" id="backupUndo">Undo restore</button></div>
+        </div>
+        <div class="empty-state" id="backupEmpty" hidden><b id="backupEmptyHead"></b><span id="backupEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="backupList"></div>
+        <span class="err" id="backupErr" role="alert" hidden></span>
+      </section>
       <section class="spane" id="pane-remote" hidden>
         <h1>Remote &amp; Companion</h1>
         <p class="lead">Let Bitfocus Companion, a Stream Deck or a script run Next, Back and Clear. Each one gets its own key, and you can take a key back at any time.</p>
@@ -362,7 +373,7 @@
     <div class="body">
       <div class="kvlist" id="impKinds">
         <div><span class="grow"><span class="k">Songs from ProPresenter</span><br><span class="v">Your .pro song files. Pick a whole folder's worth at once.</span></span><button class="btn sm" type="button" data-import="pro">Choose files…</button></div>
-        <div><span class="grow"><span class="k">Songs from SongSelect or ChordPro</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect, or ChordPro songs (.cho); chords are left out.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
+        <div><span class="grow"><span class="k">Songs from SongSelect or ChordPro</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect, or ChordPro songs (.cho), whose chords are kept with the song off the slides.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
         <div><span class="grow"><span class="k">PowerPoint</span><br><span class="v">A .pptx deck. Each slide comes in as a picture.</span></span><button class="btn sm" type="button" data-import="pptx">Choose files…</button></div>
         <div><span class="grow"><span class="k">Pictures and video</span><br><span class="v">Backgrounds, announcement slides and videos: PNG, JPEG, MP4, MOV and more.</span></span><button class="btn sm" type="button" data-import="media">Choose files…</button></div>
       </div>

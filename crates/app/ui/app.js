@@ -947,7 +947,12 @@ function editedSong() {
   // A blank line would split a slide in two, so one slide's words never hold one.
   const sections = e.sections
     .map((s) => ({ id: s.id, text: s.slides.map((t) => t.trim().replace(/\n\s*\n/g, "\n")).filter(Boolean).join("\n\n") }))
-    .filter((s) => s.text);
+    .filter((s) => s.text)
+    .map((s) => {
+      // Chords stay only on words left as they were; changed words would no longer match them.
+      const was = e.song.sections.find((o) => o.id === s.id);
+      return was?.chords && was.text === s.text ? { ...s, chords: was.chords } : s;
+    });
   const kept = new Set(sections.map((s) => s.id));
   const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
@@ -1265,7 +1270,7 @@ function renderImport() {
   const song = imp.preview?.song;
   $("#songH").textContent = pro ? "Import a ProPresenter file" : chordpro ? "Import a ChordPro song" : "Import a SongSelect file";
   $("#songFileName").textContent = imp.name;
-  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords left out" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
+  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords kept off the slides" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
   emptyInto("song", imp.fault ? ["Can't import it", faultText(imp.fault)] : !song ? ["Reading the file", ""] : null);
   const fact = (k, ...v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, ...v));
   const order = song ? (song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id)) : [];
@@ -2563,6 +2568,65 @@ function showPane(pane) {
   if (pane === "cloud") loadSync();
   if (pane === "remote") loadRemotes();
   else hideKey();
+  if (pane === "backups") loadBackups();
+}
+
+const BACKUP_REASONS = { start: "When LivePresenter started", daily: "Daily", asked: "Asked for", before_restore: "Just before a restore" };
+
+function backupTime(backup) {
+  return new Date(backup.taken).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+async function loadBackups() {
+  try {
+    app.backups = { ...app.backups, list: (await invoke("backups")).backups, fault: null };
+  } catch (fault) {
+    app.backups = { ...app.backups, fault };
+  }
+  renderBackups();
+}
+
+// Restoring asks first, and what it answers holds the backup that undoes it.
+async function backupRestore(id, undoing) {
+  app.backups = { ...app.backups, busy: true, error: null };
+  renderBackups();
+  try {
+    const restored = await invoke("backup_restore", { restore: { backup: id } });
+    const from = app.backups.list?.find((backup) => backup.id === id);
+    app.backups.done = undoing ? null : { undo: restored.undo, text: `Restored the backup from ${from ? backupTime(from) : id}.` };
+    app.backups.asking = null;
+    if (undoing) toast("Undid the restore");
+  } catch (fault) {
+    app.backups.error = fault;
+  }
+  app.backups.busy = false;
+  await Promise.all([loadBackups(), loadLibrary()]);
+}
+
+function renderBackups() {
+  const backups = app.backups;
+  const list = backups?.list;
+  emptyInto("backup", backups?.fault ? ["Can't read the backups", faultText(backups.fault)] : !list ? ["Reading the backups", ""]
+    : !list.length ? ["No backups yet", "One is taken each time LivePresenter starts."] : null);
+  $("#backupDone").hidden = !backups?.done;
+  $("#backupDoneText").textContent = backups?.done?.text ?? "";
+  $("#backupUndo").disabled = !!backups?.busy;
+  const error = backups?.error;
+  $("#backupErr").hidden = !error;
+  $("#backupErr").textContent = !error ? "" : error.code === "sync_on"
+    ? "This library is shared through Cloud sync, so a restore would reach every Mac sharing it. Leave Cloud sync first." : faultText(error);
+  $("#backupList").hidden = !list?.length;
+  $("#backupList").replaceChildren(...(list ?? []).map((backup) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, backupTime(backup)), el("span", { className: "v" }, BACKUP_REASONS[backup.reason] ?? backup.reason));
+    row.dataset.backup = backup.id;
+    if (backups.asking === backup.id) {
+      row.append(el("button", { className: "btn sm danger", type: "button", disabled: !!backups.busy, textContent: "Replace the library with this", onclick: () => backupRestore(backup.id, false) }),
+        el("button", { className: "btn sm", type: "button", textContent: "Keep", onclick: () => { backups.asking = null; renderBackups(); } }));
+    } else {
+      row.append(el("button", { className: "btn sm", type: "button", disabled: !!backups.busy, textContent: "Restore", onclick: () => { backups.asking = backup.id; renderBackups(); } }));
+    }
+    return row;
+  }));
 }
 
 // The first day of this quarter on this Mac's clock, as the engine writes days.
@@ -2927,6 +2991,7 @@ $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#remoteKeyDone").addEventListener("click", hideKey);
+$("#backupUndo").addEventListener("click", () => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
 $$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });

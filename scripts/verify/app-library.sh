@@ -35,8 +35,9 @@ json.dump({
     "id": "harbour-lights", "title": "Harbour Lights", "ccli": 1234567,
     "author": "A. Example", "copyright": "Public domain (made up for testing)",
     "sections": [
-        {"id": "verse-1", "text": "Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear the call\nNo one sails alone"},
-        {"id": "chorus", "text": "Bring us in, bring us in\nTo the light upon the shore"},
+        {"id": "verse-1", "text": "Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear the call\nNo one sails alone",
+         "chords": "[G]Lanterns on the [C]harbour wall\nCalling every [D]boat home\n\n[G]Tide is turning, [C]hear the call\nNo one [D]sails a[G]lone"},
+        {"id": "chorus", "text": "Bring us in, bring us in\nTo the light upon the shore", "chords": "[C]Bring us in, [G]bring us in\nTo the [D]light upon the [G]shore"},
         {"id": "verse-2", "text": "Morning breaks on quiet sails\nRopes are coiled and stowed"},
     ],
     "arrangement": ["verse-1", "chorus", "verse-2", "chorus"],
@@ -251,6 +252,9 @@ ask edit-open "$(shelf songs)$(pick "Harbour Lights")"'d.$$("#cueSlides .card")[
 ask edit-type 'd.$$("#elist .erow")[1].click();const t=d.$("#canvas .txt");t.focus();t.textContent="Tide is turning, hear us call\nNo one sails alone";t.dispatchEvent(new Event("input",{bubbles:true}));await d.until(s=>s.saved==="Saved")'
 [[ "$(song_parts)" == "verse-1='Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear us call\nNo one sails alone'; "* ]] \
   && ok "typing on the canvas saves the slide's words into its section" || fail "after typing the engine has $(song_parts), the app $(cat "$evidence/edit-type.json")"
+song_chords() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; print([x.get("chords") for x in json.load(sys.stdin)["sections"]])'; }
+[ "$(song_chords)" = "[None, '[C]Bring us in, [G]bring us in\\nTo the [D]light upon the [G]shore', None]" ] \
+  && ok "the edit drops the changed section's chords and keeps the chorus's" || fail "after typing the sections' chords are $(song_chords)"
 live_words() { "$cli" live status | python3 -I -c 'import json,sys; print(repr(json.load(sys.stdin)["live"].get("slide",{}).get("text")))'; }
 typed="'Tide is turning, hear us call\\nNo one sails alone'"
 wait_for "the typing to reach the screen" '[ "$(live_words)" = "$typed" ]' live_words

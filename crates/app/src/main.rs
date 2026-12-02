@@ -42,6 +42,8 @@ macro_rules! handler {
             engine::settings,
             engine::settings_set,
             engine::usage,
+            engine::backups,
+            engine::backup_restore,
             engine::usage_csv,
             engine::save_csv,
             engine::sync_status,

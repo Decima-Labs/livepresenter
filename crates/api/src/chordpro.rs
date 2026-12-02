@@ -1,6 +1,6 @@
 //! Reads a `ChordPro` song: `{title: …}` and the other directives, words with chords in square
 //! brackets, and parts marked by `{start_of_verse}` and the like or named by a `{comment: …}`.
-//! Only the words are kept; every chord is left out.
+//! The words become the song's slides, and the chords are kept beside them for the stage screen.
 
 use crate::songselect::{Draft, ImportError};
 
@@ -24,7 +24,10 @@ fn directive(line: &str) -> Option<(String, &str)> {
 }
 
 pub(crate) fn chordpro(text: &str) -> Result<Draft, ImportError> {
-    let mut draft = Draft::default();
+    let mut draft = Draft {
+        chorded: true,
+        ..Draft::default()
+    };
     let mut authors: Vec<&str> = Vec::new();
     let mut parts = Parts::default();
     for line in text.lines() {
@@ -105,8 +108,7 @@ impl Parts {
             }
             return;
         }
-        let words = without_chords(line);
-        if words.is_empty() {
+        if without_chords(line).is_empty() {
             return;
         }
         if self.current.is_none() {
@@ -114,7 +116,7 @@ impl Parts {
             self.current = Some((name, Vec::new()));
         }
         if let Some((_, lines)) = &mut self.current {
-            lines.push(words);
+            lines.push(line.trim().to_owned());
         }
     }
 
@@ -182,7 +184,7 @@ impl Parts {
 }
 
 /// A line's words with each `[chord]` taken out and the spaces left behind closed up.
-fn without_chords(line: &str) -> String {
+pub(crate) fn without_chords(line: &str) -> String {
     let mut words = String::new();
     let mut rest = line;
     while let Some(open) = rest.find('[') {

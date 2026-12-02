@@ -433,6 +433,21 @@ pub fn settings_set(
 }
 
 #[tauri::command(async)]
+pub fn backups(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::backups::BackupList, Fault> {
+    Ok(engine.client()?.backups()?)
+}
+
+#[tauri::command(async)]
+pub fn backup_restore(
+    engine: tauri::State<'_, Engine>,
+    restore: livepresenter_api::backups::BackupRestore,
+) -> Result<livepresenter_api::backups::BackupRestored, Fault> {
+    Ok(engine.client()?.backup_restore(&restore)?)
+}
+
+#[tauri::command(async)]
 pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
     Ok(engine.client()?.usage()?)
 }

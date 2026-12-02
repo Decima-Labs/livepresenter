@@ -147,6 +147,7 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
             file.ccli.publisher.unwrap_or_default()
         )),
         sections,
+        chorded: false,
     };
     Ok(draft.into_song(id)?)
 }
