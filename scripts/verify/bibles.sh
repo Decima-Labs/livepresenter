@@ -111,7 +111,7 @@ for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" 
 [ "$code" = 0 ] && [ "$(cat "$evidence/out.out")" = "$home/out" ] && [ "$same" = yes ] && [ "$(ls "$home/out")" = "$(ls "$bundled_dir")" ] \
   && ok "--out builds the six translations and their notes from the checked zips, byte for byte what the loops use" \
   || fail "--out: exit $code same=$same $(head -c 200 "$evidence/out.out") $(tail -c 300 "$evidence/out.err")"
-grep -qF 'bundled-bibles.sh --bin target/release --out "$work/bibles")' "$root/scripts/release.sh" \
+grep -qF 'bundled-bibles.sh --bin "$bin" --out "$out/bibles")' "$root/scripts/assemble-app.sh" && grep -qE 'assemble-app\.sh .*--fresh\)' "$root/scripts/release.sh" \
   && ok "release.sh builds the bundled translations into its own folder" || fail "release.sh ships cached bundled translations"
 
 mkdir -p "$home/bibles"

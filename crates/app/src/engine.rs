@@ -28,7 +28,7 @@ use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::usage::{UsageList, csv};
-use livepresenter_api::{Command, Scope, State, ThemeList, home};
+use livepresenter_api::{Command, DeckLinkReport, Scope, State, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 
@@ -286,6 +286,11 @@ pub fn timers(engine: tauri::State<'_, Engine>) -> Result<TimerList, Fault> {
 #[tauri::command(async)]
 pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
     Ok(engine.client()?.macros()?)
+}
+
+#[tauri::command(async)]
+pub fn decklink(engine: tauri::State<'_, Engine>) -> Result<DeckLinkReport, Fault> {
+    Ok(engine.client()?.decklink()?)
 }
 
 #[tauri::command(async)]

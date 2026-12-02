@@ -1422,6 +1422,7 @@ function setMode(mode) {
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
+  if (mode === "setup" && app.pane === "screens") loadNeeds();
 }
 
 // The pairing code shows only while someone is looking at it.
@@ -1431,11 +1432,42 @@ function hideCode() {
   renderSync();
 }
 
+// Each output that needs software LivePresenter can't ship, with where to get it; an output whose
+// check fails says nothing here, since the engine's own status already shows it is down.
+const NEEDS = [
+  {
+    what: "SDI output through a DeckLink card",
+    read: async () => (await invoke("decklink")).unavailable,
+    missing: "Desktop Video isn't installed",
+    install: "Blackmagic Desktop Video",
+    from: "https://www.blackmagicdesign.com/support/family/capture-and-playback",
+  },
+];
+
+async function loadNeeds() {
+  app.needs = await Promise.all(NEEDS.map((need) => need.read().then((why) => ({ need, why }), () => ({ need, why: null }))));
+  renderNeeds();
+}
+
+function renderNeeds() {
+  const rows = (app.needs ?? []).filter(({ why }) => why).flatMap(({ need, why }) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, need.what), el("span", { className: "v" }, why));
+    if (!why.includes(need.missing)) return [row];
+    const link = el("code", {}, need.from);
+    const copy = el("button", { type: "button", className: "btn sm" }, "Copy");
+    copy.addEventListener("click", () => navigator.clipboard.writeText(need.from));
+    return [row, el("div", {}, el("span", { className: "v grow" }, `Install ${need.install}, free from `, link), copy)];
+  });
+  $("#outputNeeds").replaceChildren(...rows);
+  $("#outputNeeds").hidden = !rows.length;
+}
+
 function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
   if (pane === "ccli") loadUsage();
+  if (pane === "screens") loadNeeds();
   hideCode();
   if (pane === "cloud") loadSync();
   if (pane === "remote") loadRemotes();
