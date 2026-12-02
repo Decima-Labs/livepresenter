@@ -50,6 +50,12 @@
           <label for="ref">Passage</label>
           <input class="input" id="ref" autocomplete="off" spellcheck="false" placeholder="John 3:16-18 or Ps 23">
         </div>
+        <div class="field" id="perField" hidden>
+          <span class="lab" id="perLab">Per slide</span>
+          <div class="seg-ctl" role="group" aria-labelledby="perLab" id="perSlide"><button type="button" data-per="" aria-pressed="true">As many as fit</button><button type="button" data-per="1" aria-pressed="false">1 verse</button><button type="button" data-per="2" aria-pressed="false">2 verses</button></div>
+          <span class="lab" id="lookLab">Theme</span>
+          <div class="seg-ctl" role="group" aria-labelledby="lookLab" id="bibleLook"><button type="button" data-look="" aria-pressed="true">Bible Verse</button><button type="button" data-look="bible-large" aria-pressed="false">Bible Large</button></div>
+        </div>
         <div class="vslides" id="cueSlides"></div>
         <div class="player" id="player" hidden>
           <div class="transport">
@@ -152,12 +158,15 @@
       <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
       <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
       <div><h3>Arrangement</h3><div class="arr" id="edArr"></div><p class="small">Groups repeat without copying slides.</p></div>
+      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.pro" hidden>
+        <p class="small">Adds the file's slides to this song's groups, and any group it lacks at the end.</p><span class="err" id="edImportErr" role="alert" hidden></span></div>
     </aside>
   </main>
 
   <main class="view setup" id="setup" aria-label="Setup" hidden>
     <nav class="col snav" aria-label="Setup sections">
       <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
+      <button type="button" data-pane="ndi" aria-current="false">NDI</button>
       <div class="sep"></div>
       <button type="button" data-pane="themes" aria-current="false">Themes</button>
       <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
@@ -166,6 +175,7 @@
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
+      <button type="button" data-pane="about" aria-current="false">About</button>
     </nav>
     <div class="scroll">
       <section class="spane" id="pane-screens">
@@ -192,6 +202,21 @@
         <input type="file" id="bibleFile" accept=".usfm,.sfm,.xml,.osis" multiple hidden>
         <div class="empty-state" id="biblePaneEmpty" hidden><b id="biblePaneEmptyHead"></b><span id="biblePaneEmptyWhy"></span></div>
         <div class="kvlist boxed" id="bibleList"></div>
+      </section>
+      <section class="spane" id="pane-ndi" hidden>
+        <h1>NDI</h1>
+        <p class="lead">Send screens over the network to a vision mixer or streaming software. The words overlay goes with a clear background, ready to key over the stream.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">NDI runtime</span><span class="v" id="ndiRuntime"></span><button class="btn sm" type="button" data-link="ndi-runtime" id="ndiGet" hidden>Get the NDI runtime</button></div>
+        </div>
+        <form class="kvlist boxed" id="ndiForm">
+          <div data-feed="audience"><span class="k grow">Audience</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The audience screen's NDI name"></div>
+          <div data-feed="stream"><span class="k grow">Stream</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The stream screen's NDI name"></div>
+          <div data-feed="overlay"><span class="k grow">Words overlay</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The words overlay's NDI name"></div>
+          <div><span class="v grow small">Name a screen to send it; clear the name to stop.</span><button class="btn sm primary" type="submit" id="ndiSave">Save</button></div>
+        </form>
+        <span class="err" id="ndiErr" role="alert" hidden></span>
+        <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">ndi.video</button></p>
       </section>
       <section class="spane" id="pane-ccli" hidden>
         <h1>SongSelect &amp; CCLI</h1>
@@ -254,6 +279,17 @@
         <div class="kvlist boxed">
           <div><span class="k grow">Operator screen</span><span class="v"><span class="seg-ctl" role="group" aria-label="Appearance" id="lookSeg"><button type="button" data-appearance="">Match the Mac</button><button type="button" data-appearance="dark">Dark</button><button type="button" data-appearance="light">Light</button></span></span></div>
         </div>
+      </section>
+      <section class="spane" id="pane-about" hidden>
+        <h1>About</h1>
+        <p class="lead">Free presentation software for churches, from Up2Live.</p>
+        <div class="kvlist boxed" id="aboutFacts">
+          <div><span class="k grow">Version</span><span class="v" id="aboutVersion"></span></div>
+          <div><span class="k grow">Licence</span><span class="v">Apache License 2.0</span></div>
+          <div><span class="k grow">Source</span><span class="v"><button class="btn sm" type="button" data-link="source">github.com/Decima-Labs/livepresenter</button></span></div>
+          <div><span class="k grow">NDI</span><span class="v">NDI® is a registered trademark of Vizrt NDI AB <button class="btn sm" type="button" data-link="ndi">ndi.video</button></span></div>
+        </div>
+        <span class="err" id="linkErr" role="alert" hidden></span>
       </section>
     </div>
   </main>

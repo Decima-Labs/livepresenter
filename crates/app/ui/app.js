@@ -196,7 +196,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
 }
 
 function liveCue() {
@@ -308,7 +308,7 @@ function renderPick() {
   if (words) return;
   const bible = app.pick.kind === "bible";
   const cue = app.pick.cue;
-  $("#refField").hidden = !bible;
+  $("#refField").hidden = $("#perField").hidden = !bible;
   $("#cueTitle").textContent = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
   $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
@@ -725,6 +725,38 @@ function renderEditor() {
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
+}
+
+// A file's slides join the group of the same name, skipping words that group already has, so
+// importing the same lyrics twice adds nothing.
+async function importIntoSong(file) {
+  const e = app.edit;
+  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
+  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  $("#edImportErr").hidden = true;
+  try {
+    if (kind === "pptx") throw { detail: "A PowerPoint goes into Media; this takes a SongSelect or ProPresenter song file" };
+    app.importLimits ??= await invoke("import_limits");
+    if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
+    const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
+    if (app.edit !== e) return;
+    for (const from of song.sections) {
+      let into = e.sections.find((s) => s.id === from.id);
+      if (!into) {
+        into = { id: from.id, slides: [] };
+        e.sections.push(into);
+        if (e.arrangement?.length) e.arrangement = [...e.arrangement, from.id];
+      }
+      for (const text of from.text.split("\n\n").filter((chunk) => chunk.trim())) {
+        if (!into.slides.includes(text)) into.slides.push(text);
+      }
+    }
+    renderEditor();
+    saveEdit();
+  } catch (fault) {
+    $("#edImportErr").textContent = faultText(fault);
+    $("#edImportErr").hidden = false;
+  }
 }
 
 function addSlide(copy) {
@@ -1650,6 +1682,65 @@ function hideCode() {
   renderSync();
 }
 
+// The page names a link, never a URL, so only the app's own list of pages can open.
+async function openLink(link) {
+  $("#linkErr").hidden = true;
+  try {
+    await invoke("open_link", { link });
+  } catch (fault) {
+    $("#linkErr").textContent = faultText(fault);
+    $("#linkErr").hidden = false;
+  }
+}
+
+const NDI_FEEDS = ["audience", "stream", "overlay"];
+
+// fill puts the engine's names in the fields; a refresh leaves what the operator is typing alone.
+async function loadNdi(fill) {
+  try {
+    app.ndi = await invoke("ndi");
+  } catch (fault) {
+    app.ndi = { fault };
+  }
+  renderNdi(fill);
+}
+
+function renderNdi(fill) {
+  const ndi = app.ndi;
+  if (!ndi) return;
+  if (ndi.fault) {
+    $("#ndiRuntime").textContent = faultText(ndi.fault);
+    $("#ndiGet").hidden = true;
+    return;
+  }
+  $("#ndiRuntime").textContent = ndi.runtime.available ? ndi.runtime.version ?? "Installed" : ndi.runtime.problem ?? "Not installed";
+  $("#ndiGet").hidden = ndi.runtime.available;
+  $("#ndiNotice").textContent = ndi.notice;
+  for (const feed of NDI_FEEDS) {
+    const row = $(`#ndiForm [data-feed=${feed}]`);
+    const sender = ndi.senders.find((s) => s.feed === feed);
+    if (fill) row.querySelector("input").value = sender?.name ?? "";
+    row.querySelector("[data-state]").textContent = !sender ? "" : sender.problem ?? (sender.receivers === 1 ? "1 receiver" : `${sender.receivers} receivers`);
+  }
+}
+
+async function ndiSave(event) {
+  event.preventDefault();
+  const choice = {};
+  for (const feed of NDI_FEEDS) {
+    const name = $(`#ndiForm [data-feed=${feed}] input`).value.trim();
+    if (name) choice[feed] = name;
+  }
+  $("#ndiErr").hidden = true;
+  try {
+    app.ndi = await invoke("ndi_choose", { choice });
+    renderNdi(true);
+  } catch (fault) {
+    $("#ndiErr").textContent = faultText(fault);
+    $("#ndiErr").hidden = false;
+  }
+}
+
 function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
@@ -1657,6 +1748,7 @@ function showPane(pane) {
   if (pane === "ccli") loadUsage();
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
+  if (pane === "ndi") loadNdi(true);
   hideCode();
   if (pane === "cloud") loadSync();
   if (pane === "remote") loadRemotes();
@@ -1966,11 +2058,18 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   $("#find").select();
 });
-$("#ref").addEventListener("input", () => {
+function pickPassage() {
   const passage = parsePassage($("#ref").value);
-  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage } : null;
+  const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
+  const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
+  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
   loadSlides(app.pick.cue);
-});
+}
+$("#ref").addEventListener("input", pickPassage);
+for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
+  $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+  pickPassage();
+}));
 $("#clearAll").addEventListener("click", clearAll);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
@@ -2034,6 +2133,12 @@ document.addEventListener("keydown", (event) => {
 });
 $("#toastUndo").addEventListener("click", undoClear);
 $("#editBtn").addEventListener("click", openEditor);
+$("#edImport").addEventListener("click", () => $("#edFile").click());
+$("#edFile").addEventListener("change", () => {
+  const [file] = $("#edFile").files;
+  $("#edFile").value = "";
+  if (file) importIntoSong(file);
+});
 $("#edDone").addEventListener("click", closeEditor);
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
@@ -2085,6 +2190,11 @@ $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle
 for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
 for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("[data-link]");
+  if (link) openLink(link.dataset.link);
+});
+invoke("app_version").then((version) => { $("#aboutVersion").textContent = version; }, () => {});
 $("#ccliImport").addEventListener("click", () => $("#importFile").click());
 $("#ccliExport").addEventListener("click", exportUsage);
 
@@ -2095,3 +2205,5 @@ renderThemes();
 renderShelf();
 poll();
 setInterval(poll, POLL_MS);
+setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
+$("#ndiForm").addEventListener("submit", ndiSave);
