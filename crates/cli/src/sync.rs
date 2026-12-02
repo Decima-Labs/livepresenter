@@ -19,6 +19,8 @@ pub enum SyncAction {
         #[arg(long)]
         folder: PathBuf,
     },
+    /// Print the code to join this engine's shared library with, for whoever lost it
+    Code,
     /// Stop sharing the library; this engine keeps what it has
     Leave,
     /// Sync songs, playlists and imported themes with the folder now, rather than within 30 seconds
@@ -40,6 +42,7 @@ pub fn run(action: SyncAction, client: &Client) -> Result<String> {
                 code: code.trim().to_owned(),
             })?)?
         }
+        SyncAction::Code => serde_json::to_string(&client.sync_code()?)?,
         SyncAction::Leave => serde_json::to_string(&client.sync_leave()?)?,
         SyncAction::Now => serde_json::to_string(&client.sync_now()?)?,
     })
