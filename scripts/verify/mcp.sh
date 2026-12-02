@@ -5,6 +5,10 @@
 # oversized and repeated-key messages get JSON-RPC errors and a 1 MiB message ending in CRLF doesn't. It checks that a
 # proxy in the environment never sees a token, that a hung engine is reported as an unknown outcome, that a session
 # finds a restarted engine, that install revokes a token it couldn't print, and that no token reaches the evidence
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/mcp.sh [--bin <dir>]: launches the built engine on a scratch home, installs an assistant through the CLI and drives livepresenter mcp serve as an MCP client would, proving the tools, the agent-only rule and the AI arm"

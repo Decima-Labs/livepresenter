@@ -18,6 +18,8 @@
 # exits 5. Two imports of one id at once leave one file. The import survives a restart, and the 51st translation exits
 # 4, `bible_library_full`. `bible delete` removes a translation and its file, a second delete exits 3,
 # `bible_not_found`, a malformed or path-climbing id answers 422, and the freed place takes a new import
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports made-up USFM, OSIS and Zefania translations through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them, and deletes one"

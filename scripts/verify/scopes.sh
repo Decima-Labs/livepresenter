@@ -2,6 +2,9 @@
 # Proves: Mints human, device and agent tokens through the CLI. It checks each scope is enforced, that only a person
 # can arm AI, that an agent needs the arm to run the screens, and that the arm expires and ends on disarm. It also
 # checks that tokens are stored hashed, survive a restart, and stop working the moment they are revoked
+# Owns: ^crates/engine/src/server/identify_routes\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/scopes.sh [--bin <dir>]: launches the built engine on a scratch home, mints human, device and agent tokens through the CLI, and proves every scope, the people-only routes, the AI arm and the token file hold"

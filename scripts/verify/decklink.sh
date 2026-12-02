@@ -46,6 +46,10 @@
 # restarted after a doubling wait, the host quits when the engine is killed, and it refuses any socket but its
 # parent's. An engine signed ad hoc loads a self-built shim signed ad hoc, refuses one changed after signing, unsigned
 # or signed by another team, and refuses to start a host program swapped in beside it.
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/(decklink-shim\.sh|engine\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"

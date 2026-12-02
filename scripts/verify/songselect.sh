@@ -9,6 +9,9 @@
 # imports a Post-Chorus, a "Chorus (x2)", bare CR line ends and a Windows-1252 file that grows past 32 KiB as UTF-8.
 # It shows a file's name with escape codes escaped, and 150 imports of a file swapped for a FIFO never block. Last, it
 # shows that a `library:read` token can't import and that an assistant can import through MCP
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/songselect.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up SongSelect .txt and .usr files through the CLI, HTTP and MCP, cues one, and proves oversized, malformed and hostile files are refused without their words echoed back"

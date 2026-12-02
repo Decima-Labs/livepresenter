@@ -5,6 +5,10 @@
 # cues (a passage ending before it starts, a book outside the canon, chapter 0, a bad id, an unknown or repeated key,
 # a negative slide) are refused with 422, the lists need `library:read`, cueing needs more, and an assistant sees
 # `live_show_cue`
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/bundled-bibles\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/library.sh [--bin <dir>]: launches the built engine on a scratch home and drives the shared library contract: the song, playlist, Bible and media lists, the slides a cue opens as, live cue, their scopes, and the cue rules a request must meet"
