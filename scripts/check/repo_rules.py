@@ -334,9 +334,8 @@ def loops_wait_for_conditions(files: list[pathlib.Path], problems: list[str]) ->
                             "waits 30 s, long enough for a loaded Mac, and fails the step with what it last saw")
         if name != DRIVER:
             for found in JS_TIMER.finditer(text):
-                problems.append(f"{name}:{text.count(chr(10), 0, found.start()) + 1}: in the app, wait for what the "
-                                "step needs with `await d.until(s => ...)`, or let time pass on purpose with "
-                                "`await d.hold(ms)`, not a timer of its own")
+                problems.append(f"{name}:{text.count(chr(10), 0, found.start()) + 1}: in the app, wait with "
+                                "`await d.until(s => ...)` or `await d.hold(ms)`, not a timer of its own")
 
 
 OLD_BRAND = re.compile("up" + "2" + "live", re.IGNORECASE)
