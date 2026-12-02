@@ -94,6 +94,7 @@ pub mod routes {
     pub const MACRO: &str = "/v1/library/macros/{id}";
     pub const LAYOUTS: &str = "/v1/library/layouts";
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
+    pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
     pub const SYNC: &str = "/v1/sync";
     pub const SYNC_CREATE: &str = "/v1/sync/create";
     pub const SYNC_JOIN: &str = "/v1/sync/join";
@@ -264,6 +265,9 @@ pub enum Live {
     Text {
         text: SlideText,
         theme: ThemeId,
+        /// The layout the words are placed in; absent when they fill the theme's margins.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layout: Option<library::LayoutId>,
     },
     /// One slide of a song, passage or media item.
     Cue {

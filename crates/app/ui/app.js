@@ -70,6 +70,10 @@ const app = {
   macroList: null,
   // The file the operator picked to import: { name, size, kind, bytes, preview, fault, busy }.
   importing: null,
+  mode: "run",
+  usage: null,
+  sync: null,
+  pane: "screens",
   msgPick: null,
   msgValues: {},
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
@@ -583,6 +587,40 @@ function megabytes(size) {
 }
 
 // A media id from the file's name that no media item has yet, like "advent-week-2".
+// A file name as a library name: one line of visible text the engine takes, never empty.
+function labelFor(stem) {
+  const clean = stem.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/gu, "").replace(/\s+/g, " ").trim();
+  return Array.from(clean).slice(0, 200).join("").trim() || "Presentation";
+}
+
+const UPLOAD_CHUNK = 8 << 20;
+
+// Sends a picked file to the app in pieces, so a large deck is never read whole into memory.
+async function sendPicked(file) {
+  let offset = 0;
+  do {
+    const piece = new Uint8Array(await file.slice(offset, offset + UPLOAD_CHUNK).arrayBuffer());
+    await invoke("media_file_chunk", piece, { headers: { "x-offset": String(offset) } });
+    offset += UPLOAD_CHUNK;
+  } while (offset < file.size);
+}
+
+// Adds the picked deck under a free id, reloading the library and trying the next id when
+// something else took it meanwhile.
+async function importDeck(imp) {
+  await sendPicked(imp.file);
+  const stem = imp.name.replace(/\.[^.]*$/, "");
+  const name = labelFor(stem);
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
+    } catch (fault) {
+      if (fault?.code !== "media_exists" || tries >= 5) throw fault;
+      await loadLibrary();
+    }
+  }
+}
+
 function mediaIdFor(stem) {
   const base = stem.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56) || "presentation";
   const taken = new Set((app.library.media?.list ?? []).map((item) => item.id));
@@ -594,9 +632,15 @@ function mediaIdFor(stem) {
 async function importPicked(file) {
   const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
   const kind = IMPORT_KINDS[ext] ?? "songselect";
-  app.importing = { name: file.name, size: file.size, kind, bytes: new Uint8Array(await file.arrayBuffer()), preview: null, fault: null, busy: false };
+  app.importLimits ??= await invoke("import_limits");
+  const limit = app.importLimits[kind];
+  const tooBig = file.size > limit
+    ? { kind: "unreadable", detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(limit)}` }
+    : null;
+  const read = !tooBig && kind !== "pptx";
+  app.importing = { name: file.name, size: file.size, kind, file: tooBig ? null : file, bytes: read ? new Uint8Array(await file.arrayBuffer()) : null, preview: null, fault: tooBig, busy: false };
   if (kind === "pptx") {
-    sheetError($("#pptxErr"), null);
+    sheetError($("#pptxErr"), tooBig);
     $("#sheetPptx").showModal();
     renderImport();
     return;
@@ -605,6 +649,7 @@ async function importPicked(file) {
   $("#sheetSong").showModal();
   renderImport();
   const picked = app.importing;
+  if (tooBig) return;
   try {
     picked.preview = await invoke("song_file", picked.bytes, { headers: { "x-format": kind } });
   } catch (fault) {
@@ -620,7 +665,7 @@ function renderImport() {
   if ($("#sheetPptx").open) {
     $("#pptxFileName").textContent = imp.name;
     $("#pptxFileSize").textContent = `PowerPoint presentation · ${megabytes(imp.size)}`;
-    $("#pptxImport").disabled = !ready;
+    $("#pptxImport").disabled = !ready || !imp.file;
     $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
   }
   if (!$("#sheetSong").open) return;
@@ -643,13 +688,13 @@ function renderImport() {
 }
 
 // Imports the picked file, then shows what it became in the library.
-async function importNow(command, headers, sheet, err, shelf, cueFor) {
+async function importNow(store, sheet, err, shelf, cueFor) {
   const imp = app.importing;
   imp.busy = true;
   sheetError($(err), null);
   renderImport();
   try {
-    const stored = await invoke(command, imp.bytes, { headers });
+    const stored = await store(imp);
     $(sheet).close();
     app.shelf = shelf;
     await loadLibrary();
@@ -878,6 +923,7 @@ async function loadWords(key) {
 }
 
 function renderWordsMini() {
+  renderSetup();
   const url = app.link === "up" ? app.words : null;
   if (unchanged("words", url)) return;
   const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
@@ -887,6 +933,7 @@ function renderWordsMini() {
 }
 
 function renderStage() {
+  renderSetup();
   const url = app.link === "up" ? app.stage : null;
   if (unchanged("stage", url)) return;
   const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
@@ -1043,7 +1090,8 @@ async function send(command) {
 function showWords() {
   const text = $("#words").value.trim();
   if (!text || $("#showBtn").disabled) return;
-  send({ area: "live", type: "show_text", text, ...(app.themeId ? { theme: app.themeId } : {}) });
+  const layout = $("#layoutPick").value;
+  send({ area: "live", type: "show_text", text, ...(app.themeId ? { theme: app.themeId } : {}), ...(layout ? { layout } : {}) });
 }
 
 function clearAll() {
@@ -1054,6 +1102,182 @@ function clearAll() {
 function setAppearance(mode) {
   if (mode) document.documentElement.dataset.theme = mode;
   else delete document.documentElement.dataset.theme;
+  for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.setAttribute("aria-pressed", String(button.dataset.appearance === (mode ?? "")));
+}
+
+function chooseAppearance(mode) {
+  if (mode) localStorage.setItem("appearance", mode);
+  else localStorage.removeItem("appearance");
+  setAppearance(mode || null);
+}
+
+function setMode(mode) {
+  app.mode = mode;
+  for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
+  for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  renderSetup();
+}
+
+function showPane(pane) {
+  app.pane = pane;
+  for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
+  for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
+  if (pane === "ccli") loadUsage();
+  if (pane === "cloud") loadSync();
+}
+
+// The first day of this quarter on this Mac's clock, as the engine writes days.
+function quarterStart(now = new Date()) {
+  const month = Math.floor(now.getMonth() / 3) * 3 + 1;
+  return `${now.getFullYear()}-${String(month).padStart(2, "0")}-01`;
+}
+
+async function loadUsage() {
+  try {
+    app.usage = { uses: (await invoke("usage")).uses };
+  } catch (fault) {
+    app.usage = { fault };
+  }
+  renderUsage();
+}
+
+// Each song shown live this quarter, with its CCLI number and the days it was shown.
+function renderUsage() {
+  const from = quarterStart();
+  const uses = (app.usage?.uses ?? []).filter((use) => use.day >= from);
+  const songs = new Map();
+  for (const use of uses) {
+    const song = songs.get(use.song) ?? { title: use.title, ccli: use.ccli, days: 0 };
+    song.days += 1;
+    songs.set(use.song, song);
+  }
+  $("#ccliFrom").textContent = from;
+  $("#ccliCount").textContent = !app.usage ? "Reading the log" : app.usage.fault ? "Unknown"
+    : `${songs.size} song${songs.size === 1 ? "" : "s"} shown since ${from}`;
+  emptyInto("usage", !app.usage ? null : app.usage.fault ? ["Can't read the usage log", faultText(app.usage.fault)]
+    : !songs.size ? ["No songs shown this quarter", "A song is logged here the first time each day it goes live."] : null);
+  $("#usageList").hidden = !songs.size;
+  $("#usageList").replaceChildren(...[...songs.values()].sort((a, b) => b.days - a.days || a.title.localeCompare(b.title)).map((song) =>
+    el("div", {}, el("span", { className: "k grow" }, song.title),
+      el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
+}
+
+async function loadSync() {
+  try {
+    app.sync = { ...app.sync, status: await invoke("sync_status"), fault: null };
+  } catch (fault) {
+    app.sync = { ...app.sync, fault };
+  }
+  renderSync();
+}
+
+// One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
+async function syncDo(work) {
+  if (app.sync?.busy) return;
+  app.sync = { ...app.sync, busy: true, error: null, leaving: false };
+  renderSync();
+  try {
+    Object.assign(app.sync, await work());
+  } catch (fault) {
+    app.sync.error = fault;
+  }
+  app.sync.busy = false;
+  renderSync();
+}
+
+function syncStart(event) {
+  event.preventDefault();
+  const folder = $("#startFolder").value.trim();
+  if (!folder) return;
+  syncDo(async () => {
+    const created = await invoke("sync_create", { create: { folder } });
+    $("#startFolder").value = "";
+    return { status: created.status, code: created.code, pass: null };
+  });
+}
+
+function syncJoin(event) {
+  event.preventDefault();
+  const folder = $("#joinFolder").value.trim();
+  const code = $("#joinCode").value.trim();
+  if (!folder || !code) return;
+  syncDo(async () => {
+    const status = await invoke("sync_join", { join: { folder, code } });
+    $("#joinFolder").value = "";
+    $("#joinCode").value = "";
+    return { status, pass: null };
+  });
+}
+
+function syncNow() {
+  syncDo(async () => ({ pass: await invoke("sync_now") }));
+}
+
+function syncLeave() {
+  syncDo(async () => ({ status: await invoke("sync_leave"), code: null, pass: null }));
+}
+
+function renderSync() {
+  const sync = app.sync;
+  const status = sync?.status;
+  emptyInto("cloud", sync?.fault ? ["Can't read sync", faultText(sync.fault)] : !status ? ["Reading sync", ""] : null);
+  const on = status?.state === "on";
+  $("#cloudCode").hidden = !sync?.code;
+  $("#syncCode").textContent = sync?.code ?? "";
+  $("#cloudOn").hidden = !on;
+  $("#leaveAsk").hidden = !sync?.leaving;
+  $("#syncPass").textContent = !sync?.pass ? "Syncs on its own while the engine runs."
+    : `Sent ${sync.pass.pushed}, took in ${sync.pass.applied}` + (sync.pass.refused ? `, skipped ${sync.pass.refused} it couldn't use` : "") + ".";
+  $("#startForm").hidden = $("#joinForm").hidden = !status || on;
+  for (const button of ["#syncStart", "#syncJoin", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
+  sheetError($("#cloudErr"), sync?.error ?? null);
+  const fact = (k, v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, v));
+  $("#cloudFacts").hidden = !status;
+  $("#cloudFacts").replaceChildren(...(!status ? [] : status.state === "on" ? [
+    fact("Status", "On. Edits sync through the folder."),
+    fact("Folder", el("code", {}, status.folder)),
+    fact("This Mac", status.device),
+    fact("Library", status.library),
+  ] : [
+    fact("Status", "Off. This Mac keeps its library to itself."),
+    fact("Turn it on", "Start a shared library in a folder this Mac syncs, such as Dropbox or iCloud Drive, or join one another Mac started."),
+  ]));
+}
+
+const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
+const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
+
+// What each of the engine's three screens shows, with the picture it sends now.
+function renderSetup() {
+  if (app.mode !== "setup") return;
+  const up = app.link === "up";
+  const { look } = app.screens;
+  const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
+  if (unchanged("setup", JSON.stringify([up, look, pictures]))) return;
+  const card = (screen, name, what, controls) => {
+    const picture = slide(null, null, up ? "" : "Not connected");
+    if (up && pictures[screen]) picture.append(el("img", { className: "frame", src: pictures[screen], alt: "" }));
+    const article = el("article", { className: "scard" }, picture,
+      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), controls));
+    article.dataset.screen = screen;
+    return article;
+  };
+  const layers = (screen) => el("div", { className: "checks", role: "group", ariaLabel: `${screen} shows` },
+    ...Object.entries(LAYER_NAMES).map(([layer, label]) => {
+      const button = el("button", { type: "button", className: "check", disabled: !up }, label);
+      button.dataset.layer = layer;
+      button.setAttribute("aria-pressed", String(look[screen][layer]));
+      button.addEventListener("click", () => send({ area: "live", type: "set_look", [screen]: { ...look[screen], [layer]: !look[screen][layer] } }));
+      return button;
+    }));
+  const stage = el("select", { className: "input", disabled: !up, ariaLabel: "The stage screen shows" },
+    ...Object.entries(STAGE_SHOWS).map(([value, label]) => el("option", { value, selected: look.stage === value }, label)));
+  stage.addEventListener("change", () => send({ area: "live", type: "set_look", stage: stage.value }));
+  $("#screenCards").replaceChildren(
+    card("audience", "Audience", "The screens in the room", layers("audience")),
+    card("stream", "Words overlay", "The stream's words, over a clear background for keying", layers("stream")),
+    card("stage", "Stage", "What the people on stage see", stage),
+  );
 }
 
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
@@ -1075,6 +1299,13 @@ $("#ref").addEventListener("input", () => {
   loadSlides(app.pick.cue);
 });
 $("#clearAll").addEventListener("click", clearAll);
+$("#startForm").addEventListener("submit", syncStart);
+$("#joinForm").addEventListener("submit", syncJoin);
+$("#syncNow").addEventListener("click", syncNow);
+$("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
+$("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
+$("#leaveYes").addEventListener("click", syncLeave);
+$("#codeDone").addEventListener("click", () => { app.sync.code = null; renderSync(); });
 $("#clearWords").addEventListener("click", toggleWords);
 $("#freezeTog").addEventListener("click", () => {
   if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
@@ -1127,20 +1358,18 @@ $("#timerChip").addEventListener("click", openTimers);
 $("#macrosBtn").addEventListener("click", openMacros);
 $("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
 $("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });
-$("#songImport").addEventListener("click", () => importNow("song_file_import", { "x-format": app.importing.kind }, "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
-$("#pptxImport").addEventListener("click", () => {
-  const stem = app.importing.name.replace(/\.[^.]*$/, "");
-  importNow("media_file_import", { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(stem) }, "#sheetPptx", "#pptxErr", "media", (item) => ({ kind: "media", media: item.id }));
-});
+$("#songImport").addEventListener("click", () => importNow(
+  (imp) => imp.preview?.exists ? invoke("song_replace", { song: imp.preview.song }) : invoke("song_file_import", imp.bytes, { headers: { "x-format": imp.kind } }),
+  "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
+$("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPptx", "#pptxErr", "media", (item) => ({ kind: "media", media: item.id })));
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
-$("#themeBtn").addEventListener("click", () => {
-  const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
-  const mode = dark ? "light" : "dark";
-  localStorage.setItem("appearance", mode);
-  setAppearance(mode);
-});
+$("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle(document.documentElement).colorScheme === "dark" ? "light" : "dark"));
+for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
+for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
+for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
+$("#ccliImport").addEventListener("click", () => $("#importFile").click());
 
 setAppearance(localStorage.getItem("appearance"));
 renderLink();

@@ -5,6 +5,7 @@
 #[cfg(debug_assertions)]
 mod drive;
 mod engine;
+mod layouts;
 
 fn main() -> Result<(), tauri::Error> {
     #[expect(
@@ -21,6 +22,12 @@ fn main() -> Result<(), tauri::Error> {
         engine::messages,
         engine::timers,
         engine::macros,
+        engine::usage,
+        engine::sync_status,
+        engine::sync_create,
+        engine::sync_join,
+        engine::sync_now,
+        engine::sync_leave,
         engine::songs,
         engine::playlists,
         engine::bibles,
@@ -32,7 +39,14 @@ fn main() -> Result<(), tauri::Error> {
         engine::song_file,
         engine::song_file_import,
         engine::media_file_import,
-        drive::drive_report
+        engine::media_file_chunk,
+        engine::song_replace,
+        engine::import_limits,
+        drive::drive_report,
+        layouts::layouts,
+        layouts::layout_save,
+        layouts::layout_delete,
+        layouts::layout_preview
     ]);
     #[cfg(not(debug_assertions))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -42,6 +56,12 @@ fn main() -> Result<(), tauri::Error> {
         engine::messages,
         engine::timers,
         engine::macros,
+        engine::usage,
+        engine::sync_status,
+        engine::sync_create,
+        engine::sync_join,
+        engine::sync_now,
+        engine::sync_leave,
         engine::songs,
         engine::playlists,
         engine::bibles,
@@ -52,7 +72,14 @@ fn main() -> Result<(), tauri::Error> {
         engine::stream_frame,
         engine::song_file,
         engine::song_file_import,
-        engine::media_file_import
+        engine::media_file_import,
+        engine::media_file_chunk,
+        engine::song_replace,
+        engine::import_limits,
+        layouts::layouts,
+        layouts::layout_save,
+        layouts::layout_delete,
+        layouts::layout_preview
     ]);
     builder
         .setup(|app| {

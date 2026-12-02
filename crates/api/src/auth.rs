@@ -19,6 +19,8 @@ pub enum AgentScope {
     LiveCue,
     #[serde(rename = "live:control")]
     LiveControl,
+    #[serde(rename = "outputs:admin")]
+    OutputsAdmin,
 }
 
 impl From<AgentScope> for Scope {
@@ -29,6 +31,7 @@ impl From<AgentScope> for Scope {
             AgentScope::LiveView => Self::LiveView,
             AgentScope::LiveCue => Self::LiveCue,
             AgentScope::LiveControl => Self::LiveControl,
+            AgentScope::OutputsAdmin => Self::OutputsAdmin,
         }
     }
 }

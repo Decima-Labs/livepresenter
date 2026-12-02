@@ -12,7 +12,8 @@ use std::io::{self, BufRead, Read, Write};
 
 use base64::Engine as _;
 use livepresenter_api::client::{Client, ClientError};
-use livepresenter_api::{Kind, PRODUCT_NAME, Scope};
+use livepresenter_api::{DeckLinkProfileChoice, Kind, PRODUCT_NAME, Scope};
+use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
@@ -52,6 +53,7 @@ enum Tool {
     Song(songs::SongTool),
     Playlist(playlists::PlaylistTool),
     Bible(bibles::BibleTool),
+    DeckLinkProfile,
 }
 
 impl Tool {
@@ -77,6 +79,7 @@ impl Tool {
         .chain(songs::SongTool::ALL.into_iter().map(Self::Song))
         .chain(playlists::PlaylistTool::ALL.into_iter().map(Self::Playlist))
         .chain(bibles::BibleTool::ALL.into_iter().map(Self::Bible))
+        .chain([Self::DeckLinkProfile])
         .collect()
     }
 
@@ -99,6 +102,7 @@ impl Tool {
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
             Self::Bible(tool) => tool.name(),
+            Self::DeckLinkProfile => "decklink_profile",
         }
     }
 
@@ -115,6 +119,12 @@ impl Tool {
             Self::Song(tool) => tool.describe(),
             Self::Playlist(tool) => tool.describe(),
             Self::Bible(tool) => tool.describe(),
+            Self::DeckLinkProfile => json!({
+                "name": self.name(),
+                "description": "Switch a DeckLink card to another of the profiles decklink_devices lists for it. The card refuses while the audience screen or the Words Overlay goes out on it, and the change works only while a person in the booth has let AI run the screens",
+                "inputSchema": schema_generator().root_schema_for::<DeckLinkProfileChoice>().to_value(),
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+            }),
             Self::Read(Reading::LiveStatus) => read("Read what is on the audience screens now"),
             Self::Read(Reading::AiArmStatus) => read(
                 "Say whether a person has let AI run the screens, and for how many more seconds",
@@ -148,12 +158,7 @@ impl Tool {
             ),
             Self::Command(kind) => {
                 let operation = kind.operation();
-                let mut generator = SchemaSettings::draft2020_12()
-                    .with(|settings| {
-                        settings.inline_subschemas = true;
-                        settings.meta_schema = None;
-                    })
-                    .into_generator();
+                let mut generator = schema_generator();
                 let mut description = operation.summary.to_owned();
                 if operation.scope == Scope::LiveControl {
                     description.push_str(
@@ -173,6 +178,15 @@ impl Tool {
     fn by_name(name: &str) -> Option<Self> {
         Self::all().into_iter().find(|tool| tool.name() == name)
     }
+}
+
+fn schema_generator() -> SchemaGenerator {
+    SchemaSettings::draft2020_12()
+        .with(|settings| {
+            settings.inline_subschemas = true;
+            settings.meta_schema = None;
+        })
+        .into_generator()
 }
 
 /// Answers each message on `input` until it ends. A bad message gets a JSON-RPC error and the
@@ -382,6 +396,13 @@ fn call(
         Tool::Song(tool) => tool.call(&client, &arguments),
         Tool::Playlist(tool) => tool.call(&client, &arguments),
         Tool::Bible(tool) => tool.call(&client, &arguments),
+        Tool::DeckLinkProfile => match serde_json::from_value::<DeckLinkProfileChoice>(arguments) {
+            Ok(choice) => as_text(client.decklink_profile(&choice)),
+            Err(failure) => refused(&format!(
+                "those aren't {name}'s arguments: {}",
+                livepresenter_api::problem::json_fault(&failure)
+            )),
+        },
     })
 }
 
