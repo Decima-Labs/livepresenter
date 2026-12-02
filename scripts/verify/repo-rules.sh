@@ -69,6 +69,9 @@ plant "XML read with quick-xml" "stream XML only through" "crates/engine/src/ppt
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
 plant "log file" "scratch or generated output" "crates/engine/debug.log" "planted"
 plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000 /dev/zero | tr '\0' 'x')"
+plant "crate with no map row" "no row in scripts/verify/map.tsv matches it" "crates/planted/src/lib.rs" '#![forbid(unsafe_code)]'
+plant "loop with no map row" "must name planted-loop.sh" "scripts/verify/planted-loop.sh" $'#!/bin/bash\nexit 0'
+plant "helper read by a loop its row misses" "layouts.sh uses it" "scripts/verify/layouts.sh" '# reads scripts/verify/png_stats.py'
 
 subject() {
   local label="$1" message="$2"
@@ -158,6 +161,38 @@ git -C "$scratch" clean -qfd
 git -C "$scratch" switch -q main
 guard "a commit while pre-pr runs" race "HEAD moved"
 guard "an edit while pre-pr runs" dirty "the tree changed"
+
+# pre-pr runs only the loops a change touches, and every loop when it can't tell.
+every="$(cd "$scratch" && ls scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vx app_drive.sh | LC_ALL=C sort | tr '\n' ' ')"
+picks() {
+  local label="$1" want="$2" change="$3"
+  local out="$evidence/plan-${label// /-}.log"
+  git -C "$scratch" switch -q -C plan main
+  (cd "$scratch" && eval "$change") >> "$out" 2>&1
+  git -C "$scratch" add -A
+  git -C "$scratch" commit -q --no-verify -m "Plant $label" >> "$out" 2>&1
+  local got
+  got="$(cd "$scratch" && scripts/pre-pr.sh --plan 2>> "$out" | LC_ALL=C sort | tr '\n' ' ')"
+  [ "$want" = every ] && want="$every"
+  if [ "$got" = "$want" ]; then
+    note "ok   $label runs: ${got:-no loop}"
+  else
+    note "FAIL $label runs: ${got:-no loop}; want: ${want:-no loop}"
+    failures=$((failures + 1))
+  fi
+  git -C "$scratch" reset -q --hard HEAD
+  git -C "$scratch" clean -qfd
+  git -C "$scratch" switch -q main
+}
+layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh bundle.sh layout-draw.sh layouts.sh mcp.sh "
+picks "a layouts-only change" "$layouts_only" 'echo "// planted" >> crates/engine/src/layouts.rs; echo "// planted" >> crates/engine/src/server/layout_routes.rs'
+picks "a change to the CLI's layouts commands" "app-layouts.sh layout-draw.sh layouts.sh " 'echo "// planted" >> crates/cli/src/layouts.rs'
+picks "a docs-only change" "" 'echo planted >> README.md'
+picks "a path no row matches" every 'mkdir -p planted && echo planted > planted/notes.txt'
+picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
+picks "the map narrowed beside a change" every 'grep -v "^\^crates/engine/	" scripts/verify/map.tsv > map.new && mv map.new scripts/verify/map.tsv && echo "// planted" >> crates/engine/src/render.rs'
+picks "an engine file renamed onto the layouts row" "$(grep '^\^crates/engine/	' "$scratch/scripts/verify/map.tsv" | cut -f2 | tr ' ' '\n' | cat - <(tr ' ' '\n' <<<"$layouts_only") | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
+picks "a symlink on the layouts row" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 
 if grep -rqF "$token" "$evidence"; then note "FAIL the planted secret appears in the evidence"; failures=$((failures + 1)); fi
 if [ "$failures" -eq 0 ]; then note "repo-rules: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
