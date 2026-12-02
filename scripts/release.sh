@@ -81,6 +81,7 @@ app="$work/LivePresenter.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts" "$app/Contents/Resources/licenses" "$app/Contents/Resources/bibles"
 cp target/release/livepresenter-app target/release/livepresenterd target/release/livepresenter target/release/lp "$app/Contents/MacOS/"
 cp "$cache/bin/ffmpeg" "$cache/bin/ffprobe" "$app/Contents/MacOS/"
+scripts/decklink-shim.sh "$app/Contents/MacOS/liblivepresenter_decklink.dylib" || fail "the DeckLink shim doesn't build"
 cp crates/app/ui/fonts/*.woff2 crates/app/ui/fonts/OFL-*.txt "$app/Contents/Resources/fonts/"
 cp LICENSE NOTICE "$app/Contents/Resources/licenses/"
 cp "$bibles"/*.lpb "$bibles"/*.txt "$app/Contents/Resources/bibles/"
@@ -122,7 +123,9 @@ done
 step "signing with $identity"
 for binary in "$app/Contents/MacOS/"*; do
   [ "$(basename "$binary")" = livepresenter-app ] && continue
-  codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$binary"
+  entitlements=()
+  [ "$(basename "$binary")" = livepresenterd ] && entitlements=(--entitlements scripts/engine.entitlements)
+  codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp ${entitlements[@]+"${entitlements[@]}"} "$binary"
 done
 codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$app"
 codesign --verify --deep --strict "$app"

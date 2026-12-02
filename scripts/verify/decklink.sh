@@ -116,6 +116,30 @@ else
   expect_unavailable bundled "no DeckLink shim at $bin/liblivepresenter_decklink.dylib" "no shim beside the engine"
 fi
 expect_unavailable no-driver "Desktop Video isn't installed" "a machine without Desktop Video" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
+# The real shim beside an engine signed as the release signs it: hardened, with its entitlements.
+real="$shims/real"
+mkdir -m 755 "$real"
+cp "$engine" "$real/livepresenterd"
+if ! "$root/scripts/decklink-shim.sh" "$real/liblivepresenter_decklink.dylib" 2>> "$evidence/cc.log"; then
+  fail "the real shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"
+elif ! { codesign -f -s - "$real/liblivepresenter_decklink.dylib" && codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entitlements" "$real/livepresenterd"; } 2>> "$log"; then
+  fail "couldn't sign the engine with scripts/engine.entitlements"
+else
+  tested="$engine"
+  engine="$real/livepresenterd"
+  if [ ! -e /Library/Frameworks/DeckLinkAPI.framework ]; then
+    expect_unavailable real "Desktop Video isn't installed" "a hardened engine with the real shim on a Mac without Desktop Video"
+    expect_unavailable real-named "Desktop Video isn't installed" "a hardened engine ignores a shim named in LIVEPRESENTER_DECKLINK_SHIM" LIVEPRESENTER_DECKLINK_SHIM="$shims/none.dylib"
+  elif start_engine real; then
+    list real
+    why="$(field "$evidence/real.out" unavailable 2>/dev/null)"
+    [ -s "$evidence/real.out" ] && { [ -z "$why" ] || [ "$why" = None ]; } && ok "a hardened engine loads the real shim with Desktop Video and lists $(field "$evidence/real.out" cards | head -c 200)" || fail "the real shim with Desktop Video: $(head -c 300 "$evidence/real.out")"
+    stop_engine
+  else
+    fail "the real shim: the engine didn't start; $(tail -c 300 "$evidence/engine-real.log")"
+  fi
+  engine="$tested"
+fi
 expect_unavailable abi "speaks ABI version 1, but this engine needs 5" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
 expect_unavailable partial "has no lp_dl_endpoint_count" "a shim missing a function" LIVEPRESENTER_DECKLINK_SHIM="$shims/partial.dylib"
 expect_unavailable text "couldn't load the DeckLink shim" "a file that isn't a library" LIVEPRESENTER_DECKLINK_SHIM="$shims/text.dylib"
@@ -974,16 +998,28 @@ if start_engine withdrawn "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$card
     done
     return 1
   }
+  went_out() { grep -c "goes out on a DeckLink output role=\"the audience screen\" output=\"$eight\"" "$evidence/engine-withdrawn.log"; }
+  # The step proves a request that waited behind the card is checked again at its turn. If the
+  # assistant's request reached the engine only after the person's change had gone out, it never
+  # waited, so that trial proves nothing: undo it and try again before withdrawing anything.
   queue_behind() {
-    local id first queued mine theirs
+    local id first queued mine theirs out try
     id="$(field "$evidence/withdrawn-mint.out" info id 2>/dev/null)"
-    mine="$(choosing local)" theirs="$(choosing "$id")"
-    audience "$1-first" set --output "$eight" --connection sdi --mode Hp59 &
-    first=$!
-    entered local "$mine"
-    agent_audience "$1" "$2" &
-    queued=$!
-    entered "$id" "$theirs"
+    for try in 1 2 3 4 5; do
+      mine="$(choosing local)" theirs="$(choosing "$id")" out="$(went_out)"
+      audience "$1-first" set --output "$eight" --connection sdi --mode Hp59 &
+      first=$!
+      entered local "$mine"
+      agent_audience "$1" "$2" &
+      queued=$!
+      entered "$id" "$theirs"
+      [ "$(went_out)" = "$out" ] && break
+      wait "$first" "$queued"
+      audience "$1-undo" off
+      echo "$1: try $try reached the engine after the card was done" >> "$evidence/withdrawn-tries.log"
+      echo "never queued behind the card in 5 tries" > "$evidence/$1.code"
+      [ "$try" = 5 ] && return
+    done
     "${@:3}" > /dev/null 2>&1 < /dev/null
     wait "$first" "$queued"
     audience "$1-after" show

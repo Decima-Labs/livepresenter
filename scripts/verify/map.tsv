@@ -128,6 +128,7 @@
 ^crates/(engine|api|cli|mcp|decklink-sys)/	ndi.sh
 ^Cargo\.(toml|lock)$	ndi.sh
 ^scripts/verify/ndi\.sh$	ndi.sh
+^scripts/(decklink-shim\.sh|engine\.entitlements)$	decklink.sh
 ^crates/(app|cli)/	bundle.sh
 ^crates/api/src/client\.rs$	bundle.sh
 ^scripts/verify/(bundle\.sh|windows\.swift)$	bundle.sh

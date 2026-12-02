@@ -11,3 +11,7 @@ The engine bundles the Mona Sans (Copyright 2022 The Mona Sans Project
 Authors), Source Serif 4 (Copyright 2014 The Source Serif 4 Project Authors)
 and DM Mono fonts, under the SIL Open Font License 1.1; see
 crates/engine/fonts/.
+
+The DeckLink shim includes headers and DeckLinkAPIDispatch.cpp from the Blackmagic
+DeckLink SDK 16.6 (Copyright Blackmagic Design), under the licence at the top of
+each file; see crates/decklink-sys/shim/sdk/.
