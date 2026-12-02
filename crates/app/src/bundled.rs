@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use livepresenter_api::client::{Client, ClientError};
+use tauri::Manager;
 
 pub const INSTALL_CLI: &str = "install-cli";
+const SHORTCUTS: &str = "shortcuts";
 
 /// The app's `Contents/MacOS` folder, when it runs from an app bundle.
 fn bundle_dir() -> Option<PathBuf> {
@@ -61,7 +63,8 @@ fn spawn_engine(dir: &Path, home: &Path) {
         .spawn();
 }
 
-/// Adds Install Command-Line Tool… to the app menu, when the app runs from a bundle.
+/// Adds Install Command-Line Tool… to the app menu and Keyboard Shortcuts to the Help menu, when
+/// the app runs from a bundle.
 pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     if bundle_dir().is_none() {
         return Ok(());
@@ -77,10 +80,23 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     if let Some(tauri::menu::MenuItemKind::Submenu(first)) = menu.items()?.first() {
         first.insert(&item, 1)?;
     }
+    let shortcuts =
+        tauri::menu::MenuItem::with_id(app, SHORTCUTS, "Keyboard Shortcuts", true, None::<&str>)?;
+    for submenu in menu.items()? {
+        if let tauri::menu::MenuItemKind::Submenu(help) = submenu
+            && help.text()? == "Help"
+        {
+            help.append(&shortcuts)?;
+        }
+    }
     app.set_menu(menu)?;
-    app.on_menu_event(|_, event| {
+    app.on_menu_event(|app, event| {
         if event.id() == INSTALL_CLI {
             tauri::async_runtime::spawn(install_cli());
+        } else if event.id() == SHORTCUTS
+            && let Some(window) = app.get_webview_window("main")
+        {
+            let _ = window.eval("openShortcuts()");
         }
     });
     Ok(())

@@ -3,6 +3,7 @@
 # can arm AI, that an agent needs the arm to run the screens, and that the arm expires and ends on disarm. It also
 # checks that tokens are stored hashed, survive a restart, and stop working the moment they are revoked
 # Owns: ^crates/engine/src/server/identify_routes\.rs$
+# Owns: ^crates/engine/src/(audio\.rs|server/audio_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail

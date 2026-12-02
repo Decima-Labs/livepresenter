@@ -59,6 +59,105 @@
         ],
         "type": "object"
       },
+      "AudioPlay": {
+        "additionalProperties": false,
+        "description": "Sound items to play in turn, each dissolving into the next.",
+        "properties": {
+          "crossfade_ms": {
+            "$ref": "#/components/schemas/FadeMs",
+            "default": 3000,
+            "description": "How long each track dissolves into the next; 3000 if left out."
+          },
+          "media": {
+            "description": "The sound items, in the order they play; 1 to 200 of them.",
+            "items": {
+              "$ref": "#/components/schemas/MediaId"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "repeat": {
+            "default": true,
+            "description": "Whether the list starts again after its last track; true if left out.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "media"
+        ],
+        "type": "object"
+      },
+      "AudioStatus": {
+        "additionalProperties": false,
+        "description": "What the walk-in music is doing.",
+        "properties": {
+          "crossfade_ms": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "media": {
+            "description": "The list playing; empty when nothing is.",
+            "items": {
+              "$ref": "#/components/schemas/MediaId"
+            },
+            "type": "array"
+          },
+          "playing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioTrack"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The track playing, or null when nothing is."
+          },
+          "repeat": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "media",
+          "crossfade_ms",
+          "repeat"
+        ],
+        "type": "object"
+      },
+      "AudioStop": {
+        "additionalProperties": false,
+        "description": "Stops the music; no fields yet.",
+        "type": "object"
+      },
+      "AudioTrack": {
+        "additionalProperties": false,
+        "description": "The track playing now.",
+        "properties": {
+          "index": {
+            "description": "Its place in the list, from 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "media": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "position_ms": {
+            "description": "How far into it the music is, in milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "media",
+          "index",
+          "position_ms"
+        ],
+        "type": "object"
+      },
       "Backup": {
         "additionalProperties": false,
         "description": "A copy of the library and settings, without media, imported Bibles, tokens or the sync key.",
@@ -485,6 +584,96 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "BundleManifest": {
+        "additionalProperties": false,
+        "description": "What a bundle holds, besides the media files themselves.",
+        "properties": {
+          "format": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "media": {
+            "description": "Every media item the playlist names, or the songs set behind their words.",
+            "items": {
+              "$ref": "#/components/schemas/BundledMedia"
+            },
+            "type": "array"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/Playlist"
+          },
+          "songs": {
+            "description": "Every song the playlist names.",
+            "items": {
+              "$ref": "#/components/schemas/Song"
+            },
+            "type": "array"
+          },
+          "themes": {
+            "description": "Every imported theme those songs and the playlist's passages are set in; the starter\nthemes are in every library, so they're left out.",
+            "items": {
+              "$ref": "#/components/schemas/Theme"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "playlist",
+          "songs",
+          "themes",
+          "media"
+        ],
+        "type": "object"
+      },
+      "BundledMedia": {
+        "additionalProperties": false,
+        "description": "A media item in a bundle, with what the engine needs to check its files before keeping them.",
+        "properties": {
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "pages": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "pages",
+          "width",
+          "height"
+        ],
         "type": "object"
       },
       "Clear": {
@@ -1553,6 +1742,11 @@
         "description": "Pixels on a 1920 by 1080 canvas",
         "maximum": 40,
         "minimum": 1,
+        "type": "integer"
+      },
+      "FadeMs": {
+        "maximum": 10000,
+        "minimum": 0,
         "type": "integer"
       },
       "Fit": {
@@ -2846,7 +3040,10 @@
           "ndi_choice_refused",
           "ndi_unavailable",
           "ndi_store_failed",
-          "media_not_missing"
+          "media_not_missing",
+          "audio_failed",
+          "bundle_incomplete",
+          "bundle_too_large"
         ],
         "type": "string"
       },
@@ -3414,6 +3611,10 @@
               }
             ],
             "description": "The id to keep it under; made from its title when left out."
+          },
+          "preview": {
+            "description": "Read the file and give back the song it would add, storing nothing.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4377,6 +4578,116 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/audio": {
+      "get": {
+        "operationId": "audio_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                }
+              }
+            },
+            "description": "What is playing"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "What the walk-in music is playing",
+        "x-cli": "audio status",
+        "x-scope": "live:view"
+      }
+    },
+    "/v1/audio/play": {
+      "post": {
+        "operationId": "audio_play",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioPlay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                }
+              }
+            },
+            "description": "The music has started"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Play sound items in turn through the Mac's sound output, each dissolving into the next, in place of any playing",
+        "x-cli": "audio play",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/audio/stop": {
+      "post": {
+        "operationId": "audio_stop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioStop"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                }
+              }
+            },
+            "description": "The music has stopped"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop the walk-in music",
+        "x-cli": "audio stop",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/auth/me": {
       "get": {
         "operationId": "me",
@@ -5310,7 +5621,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
+        "summary": "Add a song from a SongSelect .txt or .usr file, a ChordPro song or an OpenLyrics song, or with preview read it and store nothing; one with the id of a song already there is refused",
         "x-cli": "song import",
         "x-scope": "library:write"
       }
@@ -6247,6 +6558,47 @@
         },
         "summary": "Read one playlist: its name and running order",
         "x-cli": "playlist show",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/playlists/{id}/bundle": {
+      "get": {
+        "operationId": "playlist_export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The bundle, a zip with a bundle.json manifest"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another Mac; refused while it names a song or media item the library doesn't hold",
+        "x-cli": "playlist export",
         "x-scope": "library:read"
       }
     },

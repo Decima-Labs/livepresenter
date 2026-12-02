@@ -83,8 +83,9 @@ async fn add(
     stored(added)
 }
 
-/// Reads a `SongSelect` file into a song and adds it. The file is the caller's, so a refusal
-/// says which rule it broke and never what it held.
+/// Reads a `SongSelect`, `ChordPro` or `OpenLyrics` file into a song and adds it, or with
+/// `preview` gives it back unstored. The file is the caller's, so a refusal says which rule it
+/// broke and never what it held.
 async fn import(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -94,7 +95,13 @@ async fn import(
         Ok(import) => import,
         Err(response) => return *response,
     };
-    let song = match songselect::parse(&import.file, import.id) {
+    let parsed = if songselect::is_openlyrics(&import.file) {
+        crate::openlyrics::parse(&import.file, import.id)
+    } else {
+        songselect::parse(&import.file, import.id)
+    };
+    let song = match parsed {
+        Ok(song) if import.preview => return Json(song).into_response(),
         Ok(song) => song,
         Err(error) => {
             return problem(

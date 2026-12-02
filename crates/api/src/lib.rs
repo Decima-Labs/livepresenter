@@ -5,9 +5,11 @@
 /// The largest request body the engine takes.
 pub const BODY_MAX_BYTES: usize = 64 * 1024;
 
+pub mod audio;
 pub mod auth;
 pub mod backups;
 pub mod bible;
+pub mod bundles;
 mod chordpro;
 #[cfg(feature = "client")]
 pub mod client;
@@ -68,6 +70,9 @@ pub mod routes {
     pub const STAGE_PREVIEW: &str = "/v1/screens/stage/preview.png";
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
     pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
+    pub const AUDIO: &str = "/v1/audio";
+    pub const AUDIO_PLAY: &str = "/v1/audio/play";
+    pub const AUDIO_STOP: &str = "/v1/audio/stop";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";
@@ -89,6 +94,7 @@ pub mod routes {
     pub const PLAYLIST_ITEMS: &str = "/v1/library/playlists/{id}/items";
     pub const PLAYLIST_ITEM: &str = "/v1/library/playlists/{id}/items/{at}";
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
+    pub const PLAYLIST_BUNDLE: &str = "/v1/library/playlists/{id}/bundle";
     pub const USAGE: &str = "/v1/library/usage";
     pub const BIBLES: &str = "/v1/library/bibles";
     pub const BIBLE: &str = "/v1/library/bibles/{id}";

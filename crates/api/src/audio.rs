@@ -1,0 +1,149 @@
+//! Walk-in music: a list of sound items from the media library played through the Mac's sound
+//! output, one dissolving into the next, until it's stopped.
+
+use std::borrow::Cow;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::library::MediaId;
+use crate::routes;
+
+pub const FADE_MAX_MS: u32 = 10_000;
+pub const CROSSFADE_DEFAULT_MS: u32 = 3000;
+pub const TRACKS_MAX: usize = 200;
+
+/// A crossfade, in milliseconds, up to 10000.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+pub struct FadeMs(u32);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("a crossfade takes at most 10000 ms")]
+pub struct FadeMsError;
+
+impl TryFrom<u32> for FadeMs {
+    type Error = FadeMsError;
+
+    fn try_from(ms: u32) -> Result<Self, FadeMsError> {
+        if ms > FADE_MAX_MS {
+            return Err(FadeMsError);
+        }
+        Ok(Self(ms))
+    }
+}
+
+impl From<FadeMs> for u32 {
+    fn from(ms: FadeMs) -> Self {
+        ms.0
+    }
+}
+
+impl JsonSchema for FadeMs {
+    fn schema_name() -> Cow<'static, str> {
+        "FadeMs".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "integer", "minimum": 0, "maximum": FADE_MAX_MS })
+    }
+}
+
+fn crossfade_default() -> FadeMs {
+    FadeMs(CROSSFADE_DEFAULT_MS)
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Sound items to play in turn, each dissolving into the next.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioPlay {
+    /// The sound items, in the order they play; 1 to 200 of them.
+    #[schemars(length(min = 1, max = 200))]
+    pub media: Vec<MediaId>,
+    /// How long each track dissolves into the next; 3000 if left out.
+    #[serde(default = "crossfade_default")]
+    pub crossfade_ms: FadeMs,
+    /// Whether the list starts again after its last track; true if left out.
+    #[serde(default = "yes")]
+    pub repeat: bool,
+}
+
+/// Stops the music; no fields yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioStop {}
+
+/// The track playing now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioTrack {
+    pub media: MediaId,
+    /// Its place in the list, from 0.
+    pub index: u32,
+    /// How far into it the music is, in milliseconds.
+    pub position_ms: u64,
+}
+
+/// What the walk-in music is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioStatus {
+    /// The track playing, or null when nothing is.
+    pub playing: Option<AudioTrack>,
+    /// The list playing; empty when nothing is.
+    pub media: Vec<MediaId>,
+    pub crossfade_ms: u32,
+    pub repeat: bool,
+}
+
+pub(crate) fn add_paths(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    let status = generator.subschema_for::<AudioStatus>().to_value();
+    let ok = |code: &str, description: &str| {
+        json!({
+            code: { "description": description, "content": { "application/json": { "schema": status } } },
+            "default": problems,
+        })
+    };
+    let body = |schema: Value| json!({ "required": true, "content": { "application/json": { "schema": schema } } });
+    paths.insert(
+        routes::AUDIO.into(),
+        json!({ "get": {
+            "operationId": "audio_status",
+            "summary": "What the walk-in music is playing",
+            "x-scope": "live:view",
+            "x-cli": "audio status",
+            "responses": ok("200", "What is playing"),
+        }}),
+    );
+    paths.insert(
+        routes::AUDIO_PLAY.into(),
+        json!({ "post": {
+            "operationId": "audio_play",
+            "summary": "Play sound items in turn through the Mac's sound output, each dissolving into the next, in place of any playing",
+            "x-scope": "live:control",
+            "x-cli": "audio play",
+            "requestBody": body(generator.subschema_for::<AudioPlay>().to_value()),
+            "responses": ok("202", "The music has started"),
+        }}),
+    );
+    paths.insert(
+        routes::AUDIO_STOP.into(),
+        json!({ "post": {
+            "operationId": "audio_stop",
+            "summary": "Stop the walk-in music",
+            "x-scope": "live:control",
+            "x-cli": "audio stop",
+            "requestBody": body(generator.subschema_for::<AudioStop>().to_value()),
+            "responses": ok("200", "The music has stopped"),
+        }}),
+    );
+}

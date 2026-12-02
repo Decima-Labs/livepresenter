@@ -149,6 +149,9 @@ quiet live play
 soft="$(watch_loop soft)"
 [[ "$soft" == *mixed* ]] && ok "a soft loop dissolves from the clip's blue end into its red start ($soft)" || fail "the soft loop never mixed blue into red: $soft"
 expect hard 0 '"looping":true' "live loop on turns the soft loop off" live loop on
+# A soft dissolve begun just before the switch still plays for 400 ms, so watch from the clip's next start.
+wait_for "the clip to reach its blue end" '[ "$(middle "$(shot to-blue audience)")" = blue ]'
+wait_for "the clip to start again" '[ "$(middle "$(shot to-red audience)")" = red ]'
 hard="$(watch_loop hard)"
 [[ "$hard" == *blue* && "$hard" == *red* && "$hard" != *mixed* ]] && ok "a plain loop cuts from blue straight to red ($hard)" || fail "the plain loop: $hard"
 quiet live stop

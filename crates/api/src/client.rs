@@ -193,6 +193,25 @@ impl Client {
         self.png(routes::STREAM_FRAME)
     }
 
+    pub fn audio_status(&self) -> Result<crate::audio::AudioStatus, ClientError> {
+        self.get_json(routes::AUDIO)
+    }
+
+    /// Plays sound items in turn, each dissolving into the next.
+    pub fn audio_play(
+        &self,
+        play: &crate::audio::AudioPlay,
+    ) -> Result<crate::audio::AudioStatus, ClientError> {
+        self.post_json(routes::AUDIO_PLAY, play)
+    }
+
+    pub fn audio_stop(
+        &self,
+        stop: &crate::audio::AudioStop,
+    ) -> Result<crate::audio::AudioStatus, ClientError> {
+        self.post_json(routes::AUDIO_STOP, stop)
+    }
+
     /// Puts each output's name on it for a few seconds.
     pub fn screens_identify(&self) -> Result<crate::screens::Identified, ClientError> {
         self.post_json(routes::SCREENS_IDENTIFY, &serde_json::json!({}))
@@ -708,6 +727,29 @@ impl Client {
         relink: &crate::library::MediaRelink,
     ) -> Result<crate::library::MediaRelinked, ClientError> {
         self.post_json(routes::MEDIA_RELINK, relink)
+    }
+
+    /// Writes the playlist's bundle into `out` as the engine sends it, answering with its size.
+    ///
+    /// # Errors
+    /// The engine refused, or the bundle stopped before its end or couldn't be written.
+    pub fn playlist_export(
+        &self,
+        id: &PlaylistId,
+        out: &mut impl std::io::Write,
+    ) -> Result<u64, ClientError> {
+        let url = format!(
+            "{}{}",
+            self.base,
+            routes::PLAYLIST_BUNDLE.replace("{id}", &id.to_string())
+        );
+        let mut response = accept(self.authorized(importer().get(url)).call()?)?;
+        let mut body = response
+            .body_mut()
+            .with_config()
+            .limit(crate::bundles::BUNDLE_MAX_BYTES)
+            .reader();
+        std::io::copy(&mut body, out).map_err(|error| ClientError::from(ureq::Error::Io(error)))
     }
 
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {

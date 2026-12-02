@@ -175,6 +175,41 @@ impl Media {
         })
     }
 
+    /// The item as a bundle lists it, with each of its files' names and where it is, or None
+    /// when the library has no such item.
+    pub fn bundled(
+        &self,
+        id: &MediaId,
+    ) -> Option<(
+        livepresenter_api::bundles::BundledMedia,
+        Vec<(String, PathBuf)>,
+    )> {
+        let item = self.lock().items.get(id)?.clone();
+        let folder = self.folder(id);
+        let mut files: Vec<(String, PathBuf)> = (0..item.pages)
+            .map(|page| {
+                let name = page_file(page);
+                let path = folder.join(&name);
+                (name, path)
+            })
+            .collect();
+        if item.kind == MediaKind::Video {
+            files.push((SOURCE.to_owned(), folder.join(SOURCE)));
+        }
+        Some((
+            livepresenter_api::bundles::BundledMedia {
+                id: item.id,
+                name: item.name,
+                kind: item.kind,
+                pages: item.pages,
+                width: item.width,
+                height: item.height,
+                duration_ms: item.duration_ms,
+            },
+            files,
+        ))
+    }
+
     /// Reads and decodes one page the engine wrote, refusing one whose size or format isn't
     /// what the media file says, so a changed file can't make the engine allocate more.
     pub fn page(&self, id: &MediaId, page: u32) -> Result<Picture> {
@@ -239,6 +274,27 @@ impl Media {
             height,
             rgba,
         })
+    }
+
+    /// A sound item's original and how long it runs, refusing anything that isn't sound.
+    pub fn sound(&self, id: &MediaId) -> Result<(PathBuf, Option<Duration>), ImportError> {
+        let item = self
+            .lock()
+            .items
+            .get(id)
+            .map(|item| (item.kind, item.duration_ms));
+        let Some((MediaKind::Audio, length)) = item else {
+            return Err(ImportError::Unreadable(format!(
+                "{id} isn't a sound item in the media library"
+            )));
+        };
+        let source = self.folder(id).join(SOURCE);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            return Err(ImportError::Unreadable(format!(
+                "{id}'s original isn't the file LivePresenter kept; import it again"
+            )));
+        }
+        Ok((source, length.map(Duration::from_millis)))
     }
 
     /// Starts decoding a video item for the screens at no more than the canvas's size, `from` a
@@ -503,7 +559,7 @@ impl Media {
         Ok(summary(&deleted))
     }
 
-    fn tools(&self) -> Result<Tools, ImportError> {
+    pub fn tools(&self) -> Result<Tools, ImportError> {
         self.tools
             .get_or_init(|| {
                 let found = Tools::find();
