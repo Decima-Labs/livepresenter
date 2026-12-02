@@ -77,11 +77,11 @@ ask pro 'd.$("#sheetSong").close();'"$(pick "$files/plain.pro" "Plain Order.pro"
 [ "$(stored song list)" = "plain-order quiet-sails" ] && [ "$(ui pro heading)" = "Import a ProPresenter file" ] && [ -z "$(ui pro error)" ] \
   && ok "a ProPresenter file previews and imports the same way" || fail "the ProPresenter import: engine $(stored song list), app $(cat "$evidence/pro.json")"
 
-ask notes "$(pick "$files/notes.txt" "notes.txt")"'await d.until(s=>s.song&&s.empty!=="",5000)'
+ask notes "$(pick "$files/notes.txt" "notes.txt")"'await d.until(s=>s.song&&s.empty.includes("import it"),5000)'
 [[ "$(ui notes empty)" == "Can't import it"?* ]] && [ "$(ui notes songBtnOff)" = True ] && [ "$(stored song list)" = "plain-order quiet-sails" ] \
   && ok "a text file that isn't a song says why and can't be imported" || fail "the non-song file: $(cat "$evidence/notes.json")"
 
-ask big 'd.$("#sheetSong").close();const f=new File([new Uint8Array(40000)],"Huge.usr");f.arrayBuffer=()=>{throw new Error("read")};const t=new DataTransfer();t.items.add(f);const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.song&&s.empty!=="",5000)'
+ask big 'd.$("#sheetSong").close();const f=new File([new Uint8Array(40000)],"Huge.usr");f.arrayBuffer=()=>{throw new Error("read")};const t=new DataTransfer();t.items.add(f);const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.song&&s.empty.includes("import it"),5000)'
 [[ "$(ui big empty)" == *"the most this kind of file can be"* ]] && [ "$(ui big songBtnOff)" = True ] \
   && ok "a file bigger than its kind allows is refused before it is read" || fail "the oversized file: $(cat "$evidence/big.json")"
 
