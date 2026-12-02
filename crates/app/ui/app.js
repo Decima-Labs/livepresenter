@@ -1,6 +1,8 @@
 "use strict";
 
-const invoke = (command, args, options) => window.__TAURI_INTERNALS__.invoke(command, args, options);
+// A loop drives the app headless, so the debug-only drive harness may stand in for the engine.
+const invoke = (command, args, options) =>
+  (window.__drive?.invoke ?? window.__TAURI_INTERNALS__.invoke)(command, args, options);
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
@@ -1513,7 +1515,12 @@ async function loadFrame(key, shows) {
   } finally {
     app.frameLoading = false;
   }
-  if (liveKey() !== shows) return;
+  // A picture that comes back after live moved on is dropped, and asked for again if live
+  // returns before the next poll, rather than leaving the monitor blank.
+  if (liveKey() !== shows) {
+    if (app.frameFor === key) app.frameFor = "";
+    return;
+  }
   app.frame = { key: shows, url };
   renderLive();
 }
@@ -1547,7 +1554,10 @@ async function loadWords(key, shows) {
   } finally {
     app.wordsLoading = false;
   }
-  if (liveKey() !== shows) return;
+  if (liveKey() !== shows) {
+    if (app.wordsFor === key) app.wordsFor = "";
+    return;
+  }
   app.words = url;
   renderWordsMini();
 }

@@ -96,6 +96,13 @@ ask frame-retry 'const U=window.Uint8Array;let failed=0;const end=Date.now()+100
 grep -m1 '"tag":"frame-retry-failed"' "$report" > "$evidence/frame-retry-failed.json"
 [ "$(ui frame-retry live)" = 1 ] && [ "$(ui frame-retry frameW)" = 1920 ] && [ "$(ui frame-retry-failed failed)" -ge 3 ] \
   && ok "when the engine doesn't answer for the screen's picture, the app asks again and shows it" || fail "the picture after a failed fetch: $(cat "$evidence/frame-retry.json") $(cat "$evidence/frame-retry-failed.json")"
+# Pictures of slide 4 held until the operator has stepped back to 3 arrive too late to show; stepping
+# to 4 again before the next poll must still fetch them, not leave the monitor blank.
+ask frame-late 'const card=i=>d.$$("#cueSlides .card")[i],words=()=>d.$("#miniWords img.frame")?.src||"";card(2).click();await d.until(s=>s.live===2&&s.frameW>0,20000);await d.until(()=>words()!=="",20000);await new Promise(z=>setTimeout(z,1500));const before=words(),T=window.__TAURI_INTERNALS__,held=[];let release;const gate=new Promise(z=>{release=z});d.invoke=(c,...a)=>{const p=T.invoke(c,...a);if(c!=="frame"&&c!=="stream_frame")return p;held.push(c);return p.then(async v=>{await gate;return v})};card(3).click();await d.until(s=>s.live===3,5000);await d.until(()=>held.length>=2,8000);delete d.invoke;card(2).click();await d.until(s=>s.live===2,5000);release();for(let k=0;k<50;k++)await null;card(3).click();await d.until(s=>s.live===3&&s.frameW>0&&words()!==before,8000);d.report({tag:"frame-late-seen",held:held.length,wordsMoved:words()!==before})'
+grep -m1 '"tag":"frame-late-seen"' "$report" > "$evidence/frame-late-seen.json"
+[ "$(ui frame-late live)" = 3 ] && [ "$(ui frame-late frameW)" = 1920 ] && [ "$(ui frame-late-seen wordsMoved)" = True ] && [ "$(ui frame-late-seen held)" -ge 2 ] \
+  && ok "stepping 4, 3, 4 while 4's pictures are slow still shows slide 4's pictures on the monitor and the stream" \
+  || fail "after 4, 3, 4 with slow pictures: $(cat "$evidence/frame-late.json") $(cat "$evidence/frame-late-seen.json" 2>/dev/null)"
 
 ask services "$(shelf playlists)"
 [ "$(ui services groups)" = '["Evening", "Nothing in it yet", "Sunday Morning"]' ] \
