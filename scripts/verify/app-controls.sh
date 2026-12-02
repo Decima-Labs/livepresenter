@@ -51,9 +51,9 @@ ask paged 'd.$("#pageShow").click();await d.until(s=>!s.pageOpen&&s.banner!=="",
   && ok "Show message puts it over the screens, closes the sheet and the live column shows it" \
   || fail "showing the message: engine $(status 's.get("message")'), app $(cat "$evidence/paged.json")"
 
-ask unpaged 'd.$("#msgClear").click();await d.until(s=>s.banner==="",5000)'
+ask unpaged 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F6",bubbles:true,cancelable:true}));await d.until(s=>s.banner==="",5000)'
 [ "$(status 's.get("message")')" = null ] && [ "$(ui unpaged banner)" = "" ] && [ "$(status 's["live"]["type"]')" = '"text"' ] \
-  && ok "Take down clears the message and leaves the words under it" || fail "taking it down: engine $(status 's')"
+  && ok "F6, the Clear Message key, clears the message and leaves the words under it" || fail "taking it down: engine $(status 's')"
 
 ask fire 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===2,5000);d.$$("#msgKinds button")[1].click();await d.until(s=>s.picked==="Fire drill",3000)'
 [ "$(ui fire fields)" = '[]' ] && [ "$(ui fire showDisabled)" = False ] \
