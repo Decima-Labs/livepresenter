@@ -114,6 +114,7 @@ if start_engine fake LP_FAKE_NDI_LOG="$evidence/runtime-fake.log" LP_FAKE_NDI_VE
   [ "$(field "$evidence/fake.out" notice 2>/dev/null)" = "NDI® is a registered trademark of Vizrt NDI AB" ] && [ "$(field "$evidence/fake.out" about_url 2>/dev/null)" = "https://ndi.video" ] \
     && ok "the status carries NDI's trademark notice and a link to ndi.video" || fail "the notice and link: $(head -c 300 "$evidence/fake.out")"
   grep -qx initialize "$evidence/runtime-fake.log" && ok "the runtime was started once it passed the checks" || fail "the fake runtime logged $(head -c 300 "$evidence/runtime-fake.log")"
+  [ "$(stat -f %Lp "$evidence/runtime-fake.log")" = 600 ] && ok "the fake runtime writes its log readable only by its owner" || fail "the fake runtime's log has mode $(stat -f %Lp "$evidence/runtime-fake.log")"
 
   "$cli" tokens new "Stage display" --kind device --scope live:view > "$evidence/mint-viewer.out" 2>&1
   viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"

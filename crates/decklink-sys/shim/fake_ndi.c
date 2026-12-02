@@ -1,6 +1,7 @@
 // A stand-in for the NDI runtime, for scripts/verify/ndi.sh. It exports the functions the engine
 // loads, with NDI's struct layouts, and writes a line per sender and frame to $LP_FAKE_NDI_LOG so
-// the loop can check what a receiver would get.
+// the loop can check what a receiver would get. Never shipped: scripts/check/repo_rules.py keeps
+// every build and release script from naming it.
 //
 // LP_FAKE_NDI_INIT_FAIL=1   NDIlib_initialize says this CPU can't run NDI
 // LP_FAKE_NDI_SLOW_MS=n     each frame takes n ms to send
@@ -8,6 +9,7 @@
 // LP_FAKE_NDI_VERSION=text  the version NDIlib_version gives
 // -DLP_FAKE_NDI_NO_SEND     builds a runtime missing NDIlib_send_send_video_v2
 
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -49,9 +51,14 @@ static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 static void say(const char *format, ...) {
     const char *path = getenv("LP_FAKE_NDI_LOG");
-    if (!path) return;
-    FILE *log = fopen(path, "a");
-    if (!log) return;
+    if (!path || path[0] != '/') return;
+    int fd = open(path, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    FILE *log = fdopen(fd, "a");
+    if (!log) {
+        close(fd);
+        return;
+    }
     va_list args;
     va_start(args, format);
     vfprintf(log, format, args);
