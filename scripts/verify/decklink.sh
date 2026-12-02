@@ -638,20 +638,22 @@ a = json.load(open(sys.argv[1]))["audience"]
 h = a.get("health")
 print("none" if h is None else " ".join(str(h[k]) for k in ("reference", "reference_mode", "frames_completed", "frames_late", "frames_dropped")), a["running"])
 ' "$evidence/$1.out" 2>/dev/null; }
-show_words() {
+# A loaded Mac sends fewer frames a second, so words go up until the card has dropped two.
+show_until_dropped() {
   local i
-  for i in 1 2 3 4 5 6 7 8 9; do
+  for i in $(seq 1 40); do
     "$cli" live show "Health check $i" > /dev/null 2>> "$log"
-    sleep 0.1
+    sleep 0.2
+    audience health-show show
+    got="$(health_is health-show)"
+    read -r reference mode completed late dropped running <<< "$got"
+    [ "${dropped:-0}" -ge 2 ] && return
   done
 }
 if start_engine health "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_DROP_EVERY=3; then
   audience health-set set --output "$eight" --connection sdi --mode Hp59
   wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
-  show_words
-  audience health-show show
-  got="$(health_is health-show)"
-  read -r reference mode completed late dropped running <<< "$got"
+  show_until_dropped
   [ "$reference" = none ] && [ "$mode" = None ] && [ "$late" = 0 ] && [ "${dropped:-0}" -ge 2 ] && [ "${completed:-0}" -ge $((dropped * 2 - 2)) ] && [ "$running" = True ] && ok "a running SDI output with nothing on its reference input says none, and counts the frames the card dropped ($got)" || fail "the health of a dropping output: $got $(head -c 300 "$evidence/health-show.out")"
   stop_engine
 else
