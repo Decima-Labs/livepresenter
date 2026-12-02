@@ -796,7 +796,7 @@ fn consistent(endpoints: &[Endpoint]) -> Result<(), EnumerateError> {
 pub fn hardened_runtime() -> bool {
     const CS_OPS_STATUS: libc::c_uint = 0;
     const CS_RUNTIME: u32 = 0x0001_0000;
-    extern "C" {
+    unsafe extern "C" {
         fn csops(
             pid: libc::pid_t,
             ops: libc::c_uint,
@@ -811,7 +811,7 @@ pub fn hardened_runtime() -> bool {
             0,
             CS_OPS_STATUS,
             std::ptr::from_mut(&mut status).cast(),
-            std::mem::size_of::<u32>(),
+            size_of::<u32>(),
         )
     };
     result != 0 || status & CS_RUNTIME != 0
