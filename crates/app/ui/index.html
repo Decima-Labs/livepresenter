@@ -24,7 +24,7 @@
     <section class="col libcol" aria-label="Library">
       <div class="colhead">
         <div class="seg-ctl" role="group" aria-label="Shelf" id="shelves">
-          <button type="button" data-shelf="playlists" aria-pressed="true">Services</button>
+          <button type="button" data-shelf="playlists" aria-pressed="true">Playlists</button>
           <button type="button" data-shelf="songs" aria-pressed="false">Songs</button>
           <button type="button" data-shelf="bibles" aria-pressed="false">Bible</button>
           <button type="button" data-shelf="media" aria-pressed="false">Media</button>
@@ -122,16 +122,16 @@
       </div>
       <div class="small" id="nextUp"></div>
       <div class="clears">
-        <button class="btn" type="button" id="clearWords" disabled title="Take the words off, keep the background">Clear words</button>
-        <button class="btn danger" type="button" id="clearAll" disabled title="Every screen to its blank look; Z puts it back">Clear all <kbd>Esc</kbd></button>
+        <button class="btn" type="button" id="clearWords" disabled title="Take the slide's words off, keep the background"><span id="clearWordsText">Clear slide</span> <kbd>F2</kbd></button>
+        <button class="btn danger" type="button" id="clearAll" disabled title="Every screen to its blank look (F1 or Esc); Z puts it back">Clear all <kbd>F1</kbd></button>
       </div>
       <div class="toggles">
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled><span class="tt">Freeze<span class="switch" aria-hidden="true"></span></span><span class="ts">Screens hold; click around safely</span></button>
         <button class="tog" type="button" id="allTog" aria-pressed="false" disabled><span class="tt">All screens<span class="switch" aria-hidden="true"></span></span><span class="ts">Stage shows the slide too</span></button>
       </div>
-      <div class="banner" id="msgBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="msgText"></span><button class="btn sm" type="button" id="msgClear">Take down</button></div>
+      <div class="banner" id="msgBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="msgText"></span><button class="btn sm" type="button" id="msgClear">Clear message <kbd>F6</kbd></button></div>
       <div class="tools">
-        <button class="btn" type="button" id="pageBtn"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16v10H8l-4 4z"/></svg>Page a parent</button>
+        <button class="btn" type="button" id="pageBtn"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16v10H8l-4 4z"/></svg>Messages</button>
         <button class="btn" type="button" id="timersBtn"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>Timers</button>
         <button class="btn" type="button" id="macrosBtn"><svg class="i" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>Macros</button>
         <button class="btn" type="button" id="layoutsBtn"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M7 9h6M7 13h10"/></svg>Layouts</button>
@@ -272,6 +272,7 @@
         <h1>Appearance</h1>
         <div class="kvlist boxed">
           <div><span class="k grow">Operator screen</span><span class="v"><span class="seg-ctl" role="group" aria-label="Appearance" id="lookSeg"><button type="button" data-appearance="">Match the Mac</button><button type="button" data-appearance="dark">Dark</button><button type="button" data-appearance="light">Light</button></span></span></div>
+          <div><span class="k grow">Slide thumbnails</span><span class="v"><span class="seg-ctl" role="group" aria-label="Slide thumbnails" id="thumbSeg"><button type="button" data-thumbs="small">Small</button><button type="button" data-thumbs="">Medium</button><button type="button" data-thumbs="large">Large</button></span></span></div>
         </div>
       </section>
       <section class="spane" id="pane-about" hidden>
@@ -289,7 +290,7 @@
   </main>
 
   <dialog class="sheet" id="sheetPage" aria-labelledby="pageH">
-    <header><h2 id="pageH">Page a parent</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <header><h2 id="pageH">Messages</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="body">
       <div class="seg-ctl" role="group" aria-label="Message" id="msgKinds"></div>
       <div class="row" id="msgFields"></div>
