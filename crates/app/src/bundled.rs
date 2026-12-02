@@ -1,0 +1,150 @@
+//! What the app does only when it runs from LivePresenter.app: start the engine that ships beside
+//! it, and link the command-line tool onto the PATH.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use livepresenter_api::client::{Client, ClientError};
+
+pub const INSTALL_CLI: &str = "install-cli";
+
+/// The app's `Contents/MacOS` folder, when it runs from an app bundle.
+fn bundle_dir() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let dir = program.parent()?;
+    dir.ends_with("Contents/MacOS").then(|| dir.to_path_buf())
+}
+
+/// Starts the bundled engine on `home`, off the main thread, unless one already answers there.
+/// It keeps running after the app quits, so closing the operator window never blanks the
+/// audience screens.
+pub fn start_engine(home: Option<PathBuf>) {
+    std::thread::spawn(move || {
+        if let (Some(dir), Some(home)) = (bundle_dir(), home) {
+            spawn_engine(&dir, &home);
+        }
+    });
+}
+
+fn spawn_engine(dir: &Path, home: &Path) {
+    let absent = matches!(
+        Client::from_home(home, None).and_then(|client| client.health()),
+        Err(ClientError::NotRunning { .. }
+            | ClientError::Stale { .. }
+            | ClientError::EngineFile { .. })
+    );
+    if !absent {
+        return;
+    }
+    let log = std::env::var_os("HOME")
+        .map(|user| PathBuf::from(user).join("Library/Logs/LivePresenter"))
+        .and_then(|logs| {
+            std::fs::create_dir_all(&logs).ok()?;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(logs.join("engine.log"))
+                .ok()
+        });
+    let (out, err) = match log.and_then(|file| Some((file.try_clone().ok()?, file))) {
+        Some((out, err)) => (Stdio::from(out), Stdio::from(err)),
+        None => (Stdio::null(), Stdio::null()),
+    };
+    // The engine still stays offscreen when LIVEPRESENTER_HEADLESS is set.
+    let _ = Command::new(dir.join("livepresenterd"))
+        .arg("--home")
+        .arg(home)
+        .arg("--audience-window")
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .spawn();
+}
+
+/// Adds Install Command-Line Tool… to the app menu, when the app runs from a bundle.
+pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
+    if bundle_dir().is_none() {
+        return Ok(());
+    }
+    let menu = tauri::menu::Menu::default(app.handle())?;
+    let item = tauri::menu::MenuItem::with_id(
+        app,
+        INSTALL_CLI,
+        "Install Command-Line Tool…",
+        true,
+        None::<&str>,
+    )?;
+    if let Some(tauri::menu::MenuItemKind::Submenu(first)) = menu.items()?.first() {
+        first.insert(&item, 1)?;
+    }
+    app.set_menu(menu)?;
+    app.on_menu_event(|_, event| {
+        if event.id() == INSTALL_CLI {
+            tauri::async_runtime::spawn(install_cli());
+        }
+    });
+    Ok(())
+}
+
+/// Runs the bundled `livepresenter install`, asking for an administrator when /usr/local/bin
+/// needs one, and says how it went.
+async fn install_cli() {
+    let Some(dir) = bundle_dir() else { return };
+    let cli = dir.join("livepresenter");
+    let said = tauri::async_runtime::spawn_blocking(move || run_install(&cli))
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()));
+    let (level, title, text) = match said {
+        Ok(()) => (
+            rfd::MessageLevel::Info,
+            "Command-line tool installed",
+            "Type livepresenter or lp in Terminal to drive LivePresenter.".to_owned(),
+        ),
+        Err(why) => (
+            rfd::MessageLevel::Warning,
+            "Couldn't install the command-line tool",
+            why,
+        ),
+    };
+    rfd::AsyncMessageDialog::new()
+        .set_level(level)
+        .set_title(title)
+        .set_description(text)
+        .show()
+        .await;
+}
+
+fn run_install(cli: &Path) -> Result<(), String> {
+    match Command::new(cli).arg("install").output() {
+        Ok(done) if done.status.success() => Ok(()),
+        Ok(done) => {
+            let why = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+            if why.contains("you can't write to") {
+                as_administrator(cli)
+            } else {
+                Err(why)
+            }
+        }
+        Err(error) => Err(format!("couldn't run {}: {error}", cli.display())),
+    }
+}
+
+fn as_administrator(cli: &Path) -> Result<(), String> {
+    let quoted = cli
+        .to_str()
+        .ok_or("the app's folder isn't valid text")?
+        .replace('\'', "'\\''");
+    let script = format!(
+        "do shell script \"'{}' install\" with administrator privileges",
+        quoted.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    match Command::new("/usr/bin/osascript")
+        .arg("-e")
+        .arg(script)
+        .output()
+    {
+        Ok(done) if done.status.success() => Ok(()),
+        Ok(done) => Err(String::from_utf8_lossy(&done.stderr).trim().to_owned()),
+        Err(error) => Err(format!("couldn't ask for an administrator: {error}")),
+    }
+}
