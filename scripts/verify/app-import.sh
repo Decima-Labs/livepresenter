@@ -3,9 +3,10 @@
 # hands made-up files to Import as the file picker would, without opening it. It checks that a SongSelect file shows
 # its title, CCLI number, groups and slides before anything is stored, then imports into Songs; that picking it again
 # offers to replace it; that a ProPresenter file imports the same way; that a text file that isn't a song says why and
-# can't be imported; and that a PowerPoint goes to Media under its own name
+# can't be imported; that a PowerPoint goes to Media under its own name; and that a playlist bundle from another Mac
+# brings back its playlist and media, keeps the song the library already holds, says so, and is refused a second time
 loop=app-import
-usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file imports the same way, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, and a PowerPoint goes to Media under its own name"
+usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file imports the same way, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, a PowerPoint goes to Media under its own name, and a playlist bundle adds its playlist and media, keeps a song already stored and is refused a second time"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,song:!!($("#sheetSong")||{}).open,pptx:!!($("#sheetPptx")||{}).open,heading:text("#songH"),file:text("#songFileName"),kind:text("#songFileKind"),facts:[...document.querySelectorAll("#songFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),empty:shown("#songEmpty"),songBtn:text("#songImport"),songBtnOff:!!($("#songImport")||{}).disabled,songErr:shown("#songErr"),pptxFile:text("#pptxFileName"),pptxSize:text("#pptxFileSize"),pptxErr:shown("#pptxErr"),pptxH:text("#pptxH"),pptxWhy:text("#pptxWhy"),chooser:!!($("#sheetImportPick")||{}).open,kinds:[...document.querySelectorAll("#impKinds .k")].map(e=>e.textContent).join(" | "),batch:!!($("#sheetBatch")||{}).open,batchH:text("#batchH"),batchDoneOff:!!($("#batchDone")||{}).disabled,batchRows:[...document.querySelectorAll("#batchList > div")].map(r=>r.querySelector(".k").textContent+"="+r.dataset.state+":"+r.querySelector(".v").textContent).join(" | "),emptyWhy:text("#shelf .empty-state span"),shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",cue:text("#cueTitle")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -76,7 +77,7 @@ ask first-media 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.s
 ask chooser 'const i=d.$("#importFile");let got=null;i.click=()=>{got={accept:i.accept,multiple:i.multiple}};d.$("#importBtn").click();await d.until(s=>s.chooser);d.report(d.snap("chooser-open"));d.$("#impKinds [data-import=pro]").click();await d.until(()=>got);delete i.click;d.report({tag:"chooser-picked",...got})'
 grep -m1 '"tag":"chooser-open"' "$report" > "$evidence/chooser-open.json"
 grep -m1 '"tag":"chooser-picked"' "$report" > "$evidence/chooser-picked.json"
-[ "$(ui chooser-open kinds)" = "Songs from ProPresenter | Songs from SongSelect | PowerPoint | Pictures and video" ] && [ "$(ui chooser-picked accept)" = .pro ] && [ "$(ui chooser-picked multiple)" = True ] && [ "$(ui chooser chooser)" = False ] \
+[ "$(ui chooser-open kinds)" = "Songs from ProPresenter | Songs from SongSelect | PowerPoint | Pictures and video | Playlist bundle" ] && [ "$(ui chooser-picked accept)" = .pro ] && [ "$(ui chooser-picked multiple)" = True ] && [ "$(ui chooser chooser)" = False ] \
   && ok "Import offers Songs from ProPresenter first, and it opens the picker for many .pro files at once" || fail "the Import chooser: $(cat "$evidence/chooser-open.json") $(cat "$evidence/chooser-picked.json")"
 
 ask usr "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.facts!=="")'
@@ -153,5 +154,24 @@ ask picture 'd.$("#batchDone").click();'"$(pick "$files/blue.png" "Welcome.png")
 grep -m1 '"tag":"picture-sheet"' "$report" > "$evidence/picture-sheet.json"
 [ "$(ui picture-sheet pptxH)" = "Import a picture" ] && [[ "$(ui picture-sheet pptxSize)" == "Picture · "*KB ]] && [ "$(ui picture shelf)" = media ] && [ "$(kind_of welcome)" = image ] \
   && ok "a picked picture shows as a picture, goes to Media under its own name and opens" || fail "the picture import: $(cat "$evidence/picture-sheet.json") engine $(media)"
+
+# A bundle made here, its playlist and picture then deleted, comes back as another Mac's would.
+"$cli" playlist create evening "Evening" > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist add evening '{"kind":"song","song":"quiet-sails"}' > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist add evening '{"kind":"media","media":"welcome"}' > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist export evening --out "$files/evening.lpbundle" > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist delete evening > /dev/null 2>> "$log" < /dev/null
+"$cli" media delete welcome > /dev/null 2>> "$log" < /dev/null
+playlists() { "$cli" playlist list | python3 -I -c 'import json,sys; print(" ".join(sorted(p["id"] for p in json.load(sys.stdin)["playlists"])))'; }
+ask bundle 'd.$("#batchDone").click();const input=d.$("#importFile");let got=null;input.click=()=>{got=input.accept};d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impKinds [data-import=bundle]").click();await d.until(()=>got);delete input.click;d.report({tag:"bundle-accept",accept:got});'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
+grep -m1 '"tag":"bundle-accept"' "$report" > "$evidence/bundle-accept.json"
+[ "$(ui bundle-accept accept)" = .lpbundle ] && [ "$(ui bundle batchRows)" = "Evening.lpbundle=done:Added playlist Evening with 1 media item. Already here, so kept as they were: 1 song." ] \
+  && [ "$(ui bundle batchH)" = "Imported 1 of 1 files" ] && [ "$(playlists)" = evening ] && [ "$(kind_of welcome)" = image ] \
+  && ok "Playlist bundle picks a .lpbundle, adds its playlist and picture, keeps the song already stored and says so" \
+  || fail "the bundle import: $(cat "$evidence/bundle-accept.json") $(ui bundle batchRows); $(ui bundle batchH); playlists $(playlists); media $(media)"
+
+ask bundle-again 'd.$("#batchDone").click();'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
+[[ "$(ui bundle-again batchRows)" == "Evening.lpbundle=failed:"?* ]] && [ "$(ui bundle-again batchH)" = "Imported 0 of 1 files" ] && [ "$(playlists)" = evening ] \
+  && ok "the same bundle picked again is refused, saying why, and changes nothing" || fail "the second bundle import: $(ui bundle-again batchRows); playlists $(playlists)"
 
 finish
