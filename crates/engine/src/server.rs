@@ -323,7 +323,7 @@ fn router(shared: Shared) -> Router {
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
-    router = layout_routes::routes(macro_routes::routes(router));
+    router = macro_routes::routes(router).merge(layout_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     for kind in Kind::all() {
         router = router.route(
