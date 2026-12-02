@@ -121,6 +121,23 @@ def headless_loops(files: list[pathlib.Path], problems: list[str]) -> None:
                             "nothing it starts shows a window or Dock icon on this Mac")
 
 
+BUILD_HINT = re.compile(r"cargo build( -p livepresenter[a-z-]*)+ first")
+DRIVER = "scripts/verify/app_drive.sh"
+RUNS_BUILD = re.compile(r"\$bin/|target/(debug|release)/livepresenter")
+
+
+def loops_name_their_build(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or name == PLANTER or not name.startswith("scripts/verify/"):
+            continue
+        text = path.read_text()
+        if RUNS_BUILD.search(text) and DRIVER not in text and not BUILD_HINT.search(text):
+            problems.append(f"{name}: say which packages it runs, as `run cargo build -p livepresenter-engine -p "
+                            "livepresenter-cli first` where it finds no build, or source app_drive.sh; pre-pr builds "
+                            "only those, so without it the loop runs a binary from before the change")
+
+
 QUOTED_FAULT = {
     "crates/engine/src/": re.compile(r"custom\(format!"),
     "crates/mcp/src/": re.compile(r"custom\(format!|\{(failure|key)(:\?)?\}"),
@@ -166,7 +183,7 @@ def one_xml_parser(files: list[pathlib.Path], problems: list[str]) -> None:
 def main() -> int:
     files = tracked()
     problems: list[str] = []
-    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops,
+    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser):
         check(files, problems)
     for problem in problems:

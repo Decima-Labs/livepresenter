@@ -34,6 +34,8 @@ if ! "$all"; then
 fi
 
 export RUSTC_WRAPPER="${RUSTC_WRAPPER:-$(command -v sccache || true)}"
+# The loops run target/debug, so a target dir set elsewhere would leave them a binary from before the change.
+export CARGO_TARGET_DIR="$root/target"
 export CARGO_TERM_COLOR=never
 timings=()
 step() {
