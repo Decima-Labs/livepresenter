@@ -21,6 +21,9 @@ tauri-build = { version = "2", default-features = false, features = ["config-jso
 livepresenter-api = { workspace = true, features = ["client"] }
 serde.workspace = true
 serde_json.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+sha2.workspace = true
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "compression"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

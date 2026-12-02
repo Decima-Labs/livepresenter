@@ -2182,12 +2182,21 @@
         "type": "string"
       },
       "MediaKind": {
-        "enum": [
-          "video",
-          "image",
-          "presentation"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "video",
+              "image",
+              "presentation"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "audio",
+            "description": "Sound alone, played as walk-in music.",
+            "type": "string"
+          }
+        ]
       },
       "MediaList": {
         "additionalProperties": false,
@@ -2249,7 +2258,7 @@
         "additionalProperties": false,
         "properties": {
           "duration_ms": {
-            "description": "How long a video runs, in milliseconds, when its file said.",
+            "description": "How long a video or sound item runs, in milliseconds, when its file said.",
             "format": "uint64",
             "minimum": 0,
             "type": [

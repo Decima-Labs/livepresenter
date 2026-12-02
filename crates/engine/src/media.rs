@@ -165,6 +165,7 @@ impl Media {
         let item = store.items.get(id)?;
         Some(match item.kind {
             MediaKind::Video => vec![Slide::Video { media: id.clone() }],
+            MediaKind::Audio => Vec::new(),
             MediaKind::Image | MediaKind::Presentation => (0..item.pages)
                 .map(|page| Slide::Page {
                     media: id.clone(),
@@ -375,6 +376,22 @@ impl Media {
             return self.import_presentation(staging, id, name, abandoned);
         }
         let tools = self.tools()?;
+        if let Some(sound) = tools.sound_only(&source).map_err(unreadable)? {
+            return self.keep(
+                staging,
+                Item {
+                    id: id.clone(),
+                    name,
+                    kind: MediaKind::Audio,
+                    pages: 0,
+                    width: 0,
+                    height: 0,
+                    duration_ms: sound
+                        .length
+                        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                },
+            );
+        }
         let probe = tools.probe(&source).map_err(unreadable)?;
         let kind = if probe.format.ends_with("_pipe") {
             if !IMAGE_CODECS.contains(&probe.codec.as_str()) {
@@ -567,13 +584,20 @@ fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
     let mut items = BTreeMap::new();
     for item in file.media {
         let id = item.id.clone();
-        if !(1..=MEDIA_PAGES_MAX).contains(&item.pages)
-            || (item.kind != MediaKind::Presentation && item.pages != 1)
-        {
+        let pages_fit = match item.kind {
+            MediaKind::Audio => item.pages == 0,
+            MediaKind::Presentation => (1..=MEDIA_PAGES_MAX).contains(&item.pages),
+            MediaKind::Video | MediaKind::Image => item.pages == 1,
+        };
+        if !pages_fit {
             bail!("{id} has the wrong number of pages");
         }
-        if !(1..=PAGE_MAX_WIDTH).contains(&item.width)
-            || !(1..=PAGE_MAX_HEIGHT).contains(&item.height)
+        if item.kind == MediaKind::Audio && (item.width, item.height) != (0, 0) {
+            bail!("{id} is sound, with no pages");
+        }
+        if item.kind != MediaKind::Audio
+            && (!(1..=PAGE_MAX_WIDTH).contains(&item.width)
+                || !(1..=PAGE_MAX_HEIGHT).contains(&item.height))
         {
             bail!("{id}'s pages aren't 1 to {PAGE_MAX_WIDTH} by 1 to {PAGE_MAX_HEIGHT} pixels");
         }

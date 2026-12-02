@@ -559,11 +559,20 @@ async fn media_thumbnail(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    if shared.media.slides(&id).is_none() {
-        return problem(
-            ProblemCode::MediaNotFound,
-            &format!("{id} isn't in the media library"),
-        );
+    match shared.media.slides(&id) {
+        None => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!("{id} isn't in the media library"),
+            );
+        }
+        Some(slides) if slides.is_empty() => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!("{id} is sound, with no picture"),
+            );
+        }
+        Some(_) => {}
     }
     let library = Arc::clone(&shared.media);
     let made = tokio::task::spawn_blocking(move || {
@@ -834,6 +843,10 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             ),
         },
         Cue::Media { media } => match shared.media.slides(media) {
+            Some(slides) if slides.is_empty() => (
+                ProblemCode::InvalidRequest,
+                format!("{media} is sound, with no picture to cue"),
+            ),
             Some(slides) => return Ok(slides),
             None => (
                 ProblemCode::MediaNotFound,

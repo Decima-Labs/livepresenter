@@ -303,6 +303,66 @@ function emptyState(head, why) {
   return el("div", { className: "empty-state" }, el("b", {}, head), el("span", {}, why));
 }
 
+// A library with no playlists, songs or media is a first run, so the empty Playlists shelf
+// offers a sample to try the app on.
+function firstRun() {
+  return ["playlists", "songs", "media"].every((shelf) => app.library[shelf]?.list?.length === 0);
+}
+
+function sampleOffer() {
+  const button = el("button", { className: "btn primary", type: "button", id: "sampleBtn", textContent: app.sampling ? "Making it…" : "Make a sample playlist", disabled: !!app.sampling });
+  button.addEventListener("click", buildSample);
+  return el("div", { className: "empty-state", id: "sampleOffer" },
+    el("span", { textContent: "New here? Try a sample playlist: a song, a Bible passage and an announcement. Click a slide and it goes live." }), button);
+}
+
+const SAMPLE_SONG = ["[File]", "Title=Amazing Grace", "Author=John Newton", "Copyright=Public domain", "Fields=Verse 1/tVerse 2/tVerse 3",
+  "Words=Amazing grace! How sweet the sound/nThat saved a wretch like me!/nI once was lost, but now am found;/nWas blind, but now I see./t"
+  + "'Twas grace that taught my heart to fear,/nAnd grace my fears relieved;/nHow precious did that grace appear/nThe hour I first believed./t"
+  + "Through many dangers, toils and snares,/nI have already come;/n'Tis grace hath brought me safe thus far,/nAnd grace will lead me home./t", ""].join("\r\n");
+
+// The sample announcement is drawn here, so the app ships no picture for it.
+function sampleAnnouncement() {
+  const canvas = el("canvas", { width: 1920, height: 1080 });
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#1d3557";
+  g.fillRect(0, 0, 1920, 1080);
+  g.fillStyle = "#ffffff";
+  g.textAlign = "center";
+  g.font = "bold 150px system-ui, sans-serif";
+  g.fillText("Welcome!", 960, 500);
+  g.font = "60px system-ui, sans-serif";
+  g.fillText("Coffee and tea in the hall after the service", 960, 640);
+  return new Promise((done, failed) => canvas.toBlob((blob) => (blob ? done(new File([blob], "Welcome.png")) : failed(new Error("couldn't draw the announcement"))), "image/png"));
+}
+
+// Makes the sample playlist, then opens its first item so a click on a slide puts it live.
+async function buildSample() {
+  app.sampling = true;
+  app.drawn.shelf = null;
+  renderShelf();
+  try {
+    const song = await invoke("song_file_import", new TextEncoder().encode(SAMPLE_SONG), { headers: { "x-format": "songselect" } });
+    await sendPicked(await sampleAnnouncement());
+    const media = await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": mediaIdFor("welcome"), "x-name": "Welcome" } });
+    const bibles = shelfList("bibles");
+    const bible = bibles.find((b) => b.id === "kjv") ?? bibles[0];
+    const items = [{ kind: "song", song: song.id },
+      ...(bible ? [{ kind: "scripture", bible: bible.id, passage: { book: "John", chapter: 3, verses: { first: 16, last: 17 } } }] : []),
+      { kind: "media", media: media.id }];
+    const playlist = await invoke("playlist_create", { name: "Sample service", items });
+    storePlaylist(playlist);
+    pickCue(items[0], { playlist: playlist.id, at: 0 });
+    toast("Made Sample service. Click a slide to put it live");
+  } catch (fault) {
+    showError(faultText(fault));
+  } finally {
+    app.sampling = false;
+    app.drawn.shelf = null;
+    renderShelf();
+  }
+}
+
 function unchanged(part, ...inputs) {
   const key = JSON.stringify([app.loaded, app.link === "up", cueKey(liveCue()?.cue), liveCue()?.index, ...inputs]);
   if (app.drawn[part] === key) return true;
@@ -330,7 +390,7 @@ function renderShelf() {
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
-  else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf])];
+  else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
   else if (app.shelf === "playlists") {
     rows = shelf.list.flatMap((playlist) => {
       const all = playlist.items.map((cue, at) => ({ cue, at }));
@@ -606,6 +666,7 @@ function storePlaylist(playlist) {
 
 // Add to playlist offers every playlist and a new one; New playlist only makes one.
 function openPlaylistSheet(cue) {
+  if (locked()) return;
   if (app.link !== "up") return;
   app.plFor = cue;
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
@@ -919,6 +980,7 @@ const GROUPS = ["verse-1", "verse-2", "verse-3", "verse-4", "chorus", "bridge", 
 
 // The editor works on each section's slides as a list, so an emptied slide keeps its place while typing.
 function openEditor() {
+  if (locked()) return;
   const song = app.slides.song;
   app.edit = {
     song,
@@ -2206,6 +2268,7 @@ function setThumbs(size) {
 }
 
 function setMode(mode) {
+  if (locked() && mode !== "run") return;
   app.mode = mode;
   if (mode !== "setup") {
     hideCode();
@@ -2215,6 +2278,77 @@ function setMode(mode) {
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
   if (mode === "setup" && app.pane === "screens") loadNeeds();
+}
+
+// The app keeps the lock in the engine home, so quitting the app doesn't unlock it.
+function locked() {
+  return app.locked === true;
+}
+
+function renderLock() {
+  const on = locked();
+  if (on) document.documentElement.dataset.locked = "";
+  else delete document.documentElement.dataset.locked;
+  $("#lockChip").hidden = !on;
+  if (on && app.mode === "edit") closeEditor();
+  else if (on && app.mode !== "run") setMode("run");
+}
+
+async function loadLock() {
+  try {
+    app.locked = await invoke("lock_state");
+  } catch {
+    app.locked = false;
+  }
+  renderLock();
+}
+
+function lockSays(selector, why) {
+  $(selector).textContent = why;
+  $(selector).hidden = !why;
+}
+
+async function lockNow(event) {
+  event.preventDefault();
+  const password = $("#lockPass").value;
+  const why = !password ? "Type a password to unlock with." : password !== $("#lockAgain").value ? "The two passwords aren't the same." : "";
+  lockSays("#lockErr", why);
+  if (why) return;
+  try {
+    await invoke("lock_set", { password });
+  } catch (fault) {
+    lockSays("#lockErr", fault.detail ?? "The lock couldn't be saved.");
+    return;
+  }
+  $("#lockPass").value = "";
+  $("#lockAgain").value = "";
+  app.locked = true;
+  renderLock();
+}
+
+function openUnlock() {
+  $("#unlockPass").value = "";
+  lockSays("#unlockErr", "");
+  $("#sheetUnlock").showModal();
+}
+
+async function unlock(event) {
+  event.preventDefault();
+  let opened = false;
+  try {
+    opened = await invoke("lock_open", { password: $("#unlockPass").value });
+  } catch (fault) {
+    lockSays("#unlockErr", fault.detail ?? "The lock couldn't be read.");
+    return;
+  }
+  if (!opened) {
+    lockSays("#unlockErr", "That isn't the password.");
+    $("#unlockPass").select();
+    return;
+  }
+  $("#sheetUnlock").close();
+  app.locked = false;
+  renderLock();
 }
 
 // The pairing code shows only while someone is looking at it.
@@ -3092,6 +3226,10 @@ $("#ccliExport").addEventListener("click", exportUsage);
 setAppearance(localStorage.getItem("appearance"));
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
+$("#lockForm").addEventListener("submit", lockNow);
+$("#lockChip").addEventListener("click", openUnlock);
+$("#unlockForm").addEventListener("submit", unlock);
+loadLock();
 renderLink();
 renderLive();
 renderThemes();
