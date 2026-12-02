@@ -178,6 +178,7 @@
       <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
       <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
       <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
+      <button type="button" data-pane="backups" aria-current="false">Backups</button>
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
@@ -274,6 +275,16 @@
           <div><input class="input grow" id="joinCode" autocomplete="off" spellcheck="false" placeholder="Pairing code" aria-label="Pairing code"><button class="btn sm primary" type="submit" id="syncJoin">Join</button></div>
         </form>
         <span class="err" id="cloudErr" role="alert" hidden></span>
+      </section>
+      <section class="spane" id="pane-backups" hidden>
+        <h1>Backups</h1>
+        <p class="lead">Songs, playlists, themes, messages and settings are backed up each time LivePresenter starts and once a day, and the newest 20 are kept. Media files and imported Bibles aren't in a backup.</p>
+        <div class="kvlist boxed" id="backupDone" role="status" hidden>
+          <div><span class="v grow" id="backupDoneText"></span><button class="btn sm" type="button" id="backupUndo">Undo restore</button></div>
+        </div>
+        <div class="empty-state" id="backupEmpty" hidden><b id="backupEmptyHead"></b><span id="backupEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="backupList"></div>
+        <span class="err" id="backupErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-remote" hidden>
         <h1>Remote &amp; Companion</h1>

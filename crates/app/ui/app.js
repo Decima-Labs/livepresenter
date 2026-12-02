@@ -303,6 +303,66 @@ function emptyState(head, why) {
   return el("div", { className: "empty-state" }, el("b", {}, head), el("span", {}, why));
 }
 
+// A library with no playlists, songs or media is a first run, so the empty Playlists shelf
+// offers a sample to try the app on.
+function firstRun() {
+  return ["playlists", "songs", "media"].every((shelf) => app.library[shelf]?.list?.length === 0);
+}
+
+function sampleOffer() {
+  const button = el("button", { className: "btn primary", type: "button", id: "sampleBtn", textContent: app.sampling ? "Making it…" : "Make a sample playlist", disabled: !!app.sampling });
+  button.addEventListener("click", buildSample);
+  return el("div", { className: "empty-state", id: "sampleOffer" },
+    el("span", { textContent: "New here? Try a sample playlist: a song, a Bible passage and an announcement. Click a slide and it goes live." }), button);
+}
+
+const SAMPLE_SONG = ["[File]", "Title=Amazing Grace", "Author=John Newton", "Copyright=Public domain", "Fields=Verse 1/tVerse 2/tVerse 3",
+  "Words=Amazing grace! How sweet the sound/nThat saved a wretch like me!/nI once was lost, but now am found;/nWas blind, but now I see./t"
+  + "'Twas grace that taught my heart to fear,/nAnd grace my fears relieved;/nHow precious did that grace appear/nThe hour I first believed./t"
+  + "Through many dangers, toils and snares,/nI have already come;/n'Tis grace hath brought me safe thus far,/nAnd grace will lead me home./t", ""].join("\r\n");
+
+// The sample announcement is drawn here, so the app ships no picture for it.
+function sampleAnnouncement() {
+  const canvas = el("canvas", { width: 1920, height: 1080 });
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#1d3557";
+  g.fillRect(0, 0, 1920, 1080);
+  g.fillStyle = "#ffffff";
+  g.textAlign = "center";
+  g.font = "bold 150px system-ui, sans-serif";
+  g.fillText("Welcome!", 960, 500);
+  g.font = "60px system-ui, sans-serif";
+  g.fillText("Coffee and tea in the hall after the service", 960, 640);
+  return new Promise((done, failed) => canvas.toBlob((blob) => (blob ? done(new File([blob], "Welcome.png")) : failed(new Error("couldn't draw the announcement"))), "image/png"));
+}
+
+// Makes the sample playlist, then opens its first item so a click on a slide puts it live.
+async function buildSample() {
+  app.sampling = true;
+  app.drawn.shelf = null;
+  renderShelf();
+  try {
+    const song = await invoke("song_file_import", new TextEncoder().encode(SAMPLE_SONG), { headers: { "x-format": "songselect" } });
+    await sendPicked(await sampleAnnouncement());
+    const media = await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": mediaIdFor("welcome"), "x-name": "Welcome" } });
+    const bibles = shelfList("bibles");
+    const bible = bibles.find((b) => b.id === "kjv") ?? bibles[0];
+    const items = [{ kind: "song", song: song.id },
+      ...(bible ? [{ kind: "scripture", bible: bible.id, passage: { book: "John", chapter: 3, verses: { first: 16, last: 17 } } }] : []),
+      { kind: "media", media: media.id }];
+    const playlist = await invoke("playlist_create", { name: "Sample service", items });
+    storePlaylist(playlist);
+    pickCue(items[0], { playlist: playlist.id, at: 0 });
+    toast("Made Sample service. Click a slide to put it live");
+  } catch (fault) {
+    showError(faultText(fault));
+  } finally {
+    app.sampling = false;
+    app.drawn.shelf = null;
+    renderShelf();
+  }
+}
+
 function unchanged(part, ...inputs) {
   const key = JSON.stringify([app.loaded, app.link === "up", cueKey(liveCue()?.cue), liveCue()?.index, ...inputs]);
   if (app.drawn[part] === key) return true;
@@ -330,7 +390,7 @@ function renderShelf() {
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
-  else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf])];
+  else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
   else if (app.shelf === "playlists") {
     rows = shelf.list.flatMap((playlist) => {
       const all = playlist.items.map((cue, at) => ({ cue, at }));
@@ -2494,6 +2554,65 @@ function showPane(pane) {
   if (pane === "cloud") loadSync();
   if (pane === "remote") loadRemotes();
   else hideKey();
+  if (pane === "backups") loadBackups();
+}
+
+const BACKUP_REASONS = { start: "When LivePresenter started", daily: "Daily", asked: "Asked for", before_restore: "Just before a restore" };
+
+function backupTime(backup) {
+  return new Date(backup.taken).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+async function loadBackups() {
+  try {
+    app.backups = { ...app.backups, list: (await invoke("backups")).backups, fault: null };
+  } catch (fault) {
+    app.backups = { ...app.backups, fault };
+  }
+  renderBackups();
+}
+
+// Restoring asks first, and what it answers holds the backup that undoes it.
+async function backupRestore(id, undoing) {
+  app.backups = { ...app.backups, busy: true, error: null };
+  renderBackups();
+  try {
+    const restored = await invoke("backup_restore", { restore: { backup: id } });
+    const from = app.backups.list?.find((backup) => backup.id === id);
+    app.backups.done = undoing ? null : { undo: restored.undo, text: `Restored the backup from ${from ? backupTime(from) : id}.` };
+    app.backups.asking = null;
+    if (undoing) toast("Undid the restore");
+  } catch (fault) {
+    app.backups.error = fault;
+  }
+  app.backups.busy = false;
+  await Promise.all([loadBackups(), loadLibrary()]);
+}
+
+function renderBackups() {
+  const backups = app.backups;
+  const list = backups?.list;
+  emptyInto("backup", backups?.fault ? ["Can't read the backups", faultText(backups.fault)] : !list ? ["Reading the backups", ""]
+    : !list.length ? ["No backups yet", "One is taken each time LivePresenter starts."] : null);
+  $("#backupDone").hidden = !backups?.done;
+  $("#backupDoneText").textContent = backups?.done?.text ?? "";
+  $("#backupUndo").disabled = !!backups?.busy;
+  const error = backups?.error;
+  $("#backupErr").hidden = !error;
+  $("#backupErr").textContent = !error ? "" : error.code === "sync_on"
+    ? "This library is shared through Cloud sync, so a restore would reach every Mac sharing it. Leave Cloud sync first." : faultText(error);
+  $("#backupList").hidden = !list?.length;
+  $("#backupList").replaceChildren(...(list ?? []).map((backup) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, backupTime(backup)), el("span", { className: "v" }, BACKUP_REASONS[backup.reason] ?? backup.reason));
+    row.dataset.backup = backup.id;
+    if (backups.asking === backup.id) {
+      row.append(el("button", { className: "btn sm danger", type: "button", disabled: !!backups.busy, textContent: "Replace the library with this", onclick: () => backupRestore(backup.id, false) }),
+        el("button", { className: "btn sm", type: "button", textContent: "Keep", onclick: () => { backups.asking = null; renderBackups(); } }));
+    } else {
+      row.append(el("button", { className: "btn sm", type: "button", disabled: !!backups.busy, textContent: "Restore", onclick: () => { backups.asking = backup.id; renderBackups(); } }));
+    }
+    return row;
+  }));
 }
 
 // The first day of this quarter on this Mac's clock, as the engine writes days.
@@ -2858,6 +2977,7 @@ $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#remoteKeyDone").addEventListener("click", hideKey);
+$("#backupUndo").addEventListener("click", () => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
 $$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
