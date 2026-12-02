@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "bible-import: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/bible-import/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/bible-import-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/bible-import-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/bible-import-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/bible-import-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -152,7 +153,7 @@ refuse_xml() {
 refuse_xml laughs "line 2: a DOCTYPE isn't read" "a billion-laughs DOCTYPE"
 refuse_xml external "line 1: a DOCTYPE isn't read" "a DOCTYPE naming an external file"
 marker="ENTITY-MARKER-$RANDOM$RANDOM"
-printf '%s\n' "$marker" > "$files/marker.txt"
+setup_to "$files/marker.txt" printf '%s\n' "$marker"
 for dialect in osis zefania; do
   python3 -I "$make_xml" "$files/external-$dialect.xml" "external-$dialect" "$files/marker.txt"
   "$cli" bible import --id "entity-$dialect" --name Entity --license x "$files/external-$dialect.xml" > "$evidence/entity-$dialect.out" 2> "$evidence/entity-$dialect.err"
@@ -242,10 +243,10 @@ raw_refused unknown 422 "nothing else" "an import with an unknown query field, n
 raw_refused upper 422 "lowercase" "an id with capitals" "id=RAW&name=Raw&license=x"
 raw_refused traversal 422 "lowercase" "an id that climbs out of the folder" "id=..%2Fescape&name=Raw&license=x"
 raw_refused bidi 422 "invisible" "a name with a bidi override" "id=raw&name=Evil%E2%80%AEQUOTEME&license=x"
-dd if=/dev/zero of="$files/big.usfm" bs=1048576 count=33 2> /dev/null
+setup dd if=/dev/zero of="$files/big.usfm" bs=1048576 count=33
 raw_refused big 413 "33554432" "a body over 32 MiB" "id=raw&name=Raw&license=x" "$files/big.usfm"
 expect cli-big 1 "more than a Bible file can be" "the CLI refuses files over 32 MiB before sending them" bible import --id raw --name Raw --license x "$files/big.usfm"
-dd if=/dev/zero of="$files/big.usfm" bs=1048576 count=32 2> /dev/null
+setup dd if=/dev/zero of="$files/big.usfm" bs=1048576 count=32
 expect cli-limit 1 "(bible_file_rejected)" "the CLI sends a file of exactly 32 MiB, which the engine reads and refuses for what it holds" bible import --id raw --name Raw --license x "$files/big.usfm"
 rm -f "${files:?}/big.usfm"
 

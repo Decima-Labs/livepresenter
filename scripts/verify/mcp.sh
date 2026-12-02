@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "mcp: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/mcp/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
+setup mkdir -p "$evidence"
 scratch="${TMPDIR:-/tmp}"
-home="$(mktemp -d "${scratch%/}/mcp-home.XXXXXX")"
+setup_into home mktemp -d "${scratch%/}/mcp-home.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -168,17 +169,17 @@ session plain "$plain_token" "$(call 1 live_show_text '{"text":"Amazing grace"}'
 check "an assistant installed without --allow-live can't show words even while armed" "$evidence/plain.out" 1 'r["result"].get("isError") is True and "(scope_missing)" in r["result"]["content"][0]["text"]'
 check "but it can read what is live" "$evidence/plain.out" 2 'r["result"].get("isError") is not True'
 
-python3 -I -c 'import sys; sys.stdout.write("{\"pad\":\"" + "x" * (1 << 20) + "\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")' > "$evidence/huge.in"
+setup_to "$evidence/huge.in" python3 -I -c 'import sys; sys.stdout.write("{\"pad\":\"" + "x" * (1 << 20) + "\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")'
 "$cli" mcp serve --token "$live_token" < "$evidence/huge.in" > "$evidence/huge.out" 2> "$evidence/huge.err"
 check "a message over 1 MiB is refused" "$evidence/huge.out" null 'r["error"]["code"] == -32600 and "1 MiB" in r["error"]["message"]'
 check "and the server reads on to the next message" "$evidence/huge.out" 1 'r["result"] == {}'
 rm -f "$evidence/huge.in"
 
-python3 -I -c '
+setup_to "$evidence/mib.in" python3 -I -c '
 import sys
 head = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"pad\":\""
 msg = head + "x" * ((1 << 20) - len(head) - 2) + "\"}"
-sys.stdout.write(msg + "\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n")' > "$evidence/mib.in"
+sys.stdout.write(msg + "\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n")'
 "$cli" mcp serve --token "$live_token" < "$evidence/mib.in" > "$evidence/mib.out" 2> "$evidence/mib.err"
 check "a message of exactly 1 MiB ending in CRLF is answered" "$evidence/mib.out" 1 'r["result"] == {}'
 rm -f "$evidence/mib.in"
@@ -220,12 +221,12 @@ python3 -I -c 'import json,os,sys; h=json.load(open(sys.argv[1]))["mcpServers"][
 
 token_count() { "$cli" tokens list 2>>"$log" | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["tokens"]))'; }
 before="$(token_count)"
+code=0
 python3 -I -c '
 import subprocess, sys
 p = subprocess.Popen([sys.argv[1], "mcp", "install", "--name", "Lost assistant"], stdout=subprocess.PIPE, stderr=open(sys.argv[2], "w"))
 p.stdout.close()
-sys.exit(p.wait())' "$cli" "$evidence/install-closed.err"
-code=$?
+sys.exit(p.wait())' "$cli" "$evidence/install-closed.err" || code=$?
 after="$(token_count)"
 [ "$code" != 0 ] && [ "$before" = "$after" ] && ok "install that can't print its settings exits $code and revokes the token it minted" || fail "install with stdout closed exited $code; tokens went from $before to $after"
 
@@ -252,7 +253,7 @@ else
   fail "with HTTP_PROXY set, live status exited $code and the proxy saw: $(cat "$evidence/proxy-seen.txt" 2>/dev/null)"
 fi
 
-fake="$(mktemp -d "${scratch%/}/mcp-fake.XXXXXX")"
+setup_into fake mktemp -d "${scratch%/}/mcp-fake.XXXXXX"
 python3 -I -c '
 import fcntl, json, os, socket, sys, time
 home = sys.argv[1]

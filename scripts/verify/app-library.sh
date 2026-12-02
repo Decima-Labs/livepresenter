@@ -6,11 +6,11 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 files="$scratch/files"
-mkdir -p "$home/bibles" "$files"
-python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png" || { note "couldn't make test media"; exit 2; }
+setup mkdir -p "$home/bibles" "$files"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 # Made-up words, so the loop never carries a copyrighted lyric.
-python3 -I - "$files" <<'PY'
+setup python3 -I - "$files" <<'PY'
 import json, sys
 json.dump({
     "id": "harbour-lights", "title": "Harbour Lights", "ccli": 1234567,

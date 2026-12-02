@@ -64,6 +64,13 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 
 .status { display: flex; align-items: center; gap: 18px; padding: 0 14px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 .status .right { margin-left: auto; }
+.status .out { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.status .out:hover { color: var(--text); }
+.scard .sends { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.scard .sends p { margin: 0; }
+.scard .sends .k { color: var(--text-3); }
+.scard .sends .row { display: flex; gap: 6px; }
+.scard .sends .fault { color: var(--live); }
 .dot.warn { background: var(--warn); }
 button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .pop { position: fixed; z-index: 60; width: 340px; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.35); font-size: 13px; color: var(--text-2); }
@@ -302,3 +309,5 @@ svg[hidden] { display: none; }
 .laypanel { display: flex; flex-direction: column; gap: 8px; }
 .laypanel .row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .laypreview { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background: #000; }
+#sheetTheme .body, #sheetBible .body, #themeForm { display: flex; flex-direction: column; gap: 14px; }
+#themePrev .slide { border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }

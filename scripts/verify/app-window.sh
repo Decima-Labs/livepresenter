@@ -11,10 +11,11 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 app="$(cd "$bin" 2>/dev/null && pwd)/livepresenter-app"
 [ -x "$app" ] || { echo "app-window: $app is missing; run cargo build -p livepresenter-app first" >&2; exit 2; }
 evidence="$root/evidence/app-window/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
+setup mkdir -p "$evidence"
 log="$evidence/steps.log"
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 shasum -a 256 "$app" > "$evidence/revision.txt"

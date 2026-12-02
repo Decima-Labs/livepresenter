@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "media-pages: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -21,11 +22,11 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "media-pa
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 
 evidence="$root/evidence/media-pages/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/media-pages.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/media-pages.XXXXXX"
 home="$scratch/home"
 files="$scratch/files"
-mkdir -p "$files"
+setup mkdir -p "$files"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -47,7 +48,7 @@ trap cleanup EXIT
 } > "$evidence/revision.txt"
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
-make() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@" || { note "couldn't generate test media: $*"; exit 2; }; }
+make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
 # The colour of a frame at x,y as six hex digits.
 at() {
   "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$1" -vf "crop=2:2:$2:$3,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p
@@ -113,10 +114,10 @@ refused() {
   grep -qF "(media_store_failed)" "$evidence/cue-$1.err" && [ "$(field "$evidence/after-$1.json" live)" = "$(field "$evidence/before-$1.json" live)" ] && kill -0 "$engine_pid" 2>/dev/null \
     && ok "$2 is refused and the screens stay as they were" || fail "$2: exit $code $(head -c 300 "$evidence/cue-$1.err") live now $(field "$evidence/after-$1.json" live 2>/dev/null)"
 }
-cp "$files/wide.png" "$home/media/small/page-0.png"
+setup cp "$files/wide.png" "$home/media/small/page-0.png"
 refused small "a page swapped for one of another size"
 "$cli" media import "$files/wide.png" --id grey > /dev/null 2>> "$log"
-cp "$files/gray.png" "$home/media/grey/page-0.png"
+setup cp "$files/gray.png" "$home/media/grey/page-0.png"
 refused grey "a page swapped for a greyscale PNG of the same size"
 "$cli" media import "$files/wide.png" --id linked > /dev/null 2>> "$log"
 rm -f "$home/media/linked/page-0.png" && ln -s "$home/media/wide/page-0.png" "$home/media/linked/page-0.png"
@@ -125,7 +126,7 @@ refused linked "a page that is a symlink"
 rm -f "$home/media/gone/page-0.png"
 refused gone "a page file that is missing"
 "$cli" media import "$files/wide.png" --id cut > /dev/null 2>> "$log"
-head -c 200 "$home/media/wide/page-0.png" > "$home/media/cut/page-0.png"
+setup_to "$home/media/cut/page-0.png" head -c 200 "$home/media/wide/page-0.png"
 refused cut "a page file cut short"
 
 if [ "$failures" -eq 0 ]; then

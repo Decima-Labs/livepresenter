@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "stage: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/stage/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/stage-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/stage-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/stage-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/stage-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -87,7 +88,7 @@ print(f"{width}x{height}", inked(40, 170, 0, half), inked(40, 170, half, width),
 PY
 }
 
-printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"verse","text":"Out past the breakers\nThe lanterns are low"},{"id":"chorus","text":"Bring us in, bring us in\nTo the light upon the shore"}]}' > "$files/song.json"
+setup_to "$files/song.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"verse","text":"Out past the breakers\nThe lanterns are low"},{"id":"chorus","text":"Bring us in, bring us in\nTo the light upon the shore"}]}'
 song='{"kind":"song","song":"harbour-lights"}'
 
 start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }

@@ -13,6 +13,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "$loop: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli -p livepresenter-app first" >&2; exit 2; }
 engine="$bin/livepresenterd" cli="$bin/livepresenter" app="$bin/livepresenter-app"
 for binary in "$engine" "$cli" "$app"; do
@@ -20,10 +21,10 @@ for binary in "$engine" "$cli" "$app"; do
 done
 
 evidence="$root/evidence/$loop/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/$loop.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/$loop.XXXXXX"
 home="$scratch/home"
-mkdir -p "$home"
+setup mkdir -p "$home"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
