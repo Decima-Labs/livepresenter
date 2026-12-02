@@ -53,11 +53,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ok "engine ready (pid $engine_pid)"; return 0; }
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
+  wait_engine "$engine_pid" "$home" && { ok "engine ready (pid $engine_pid)"; return 0; }
   fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"
   exit 1
 }
