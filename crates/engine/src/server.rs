@@ -46,6 +46,7 @@ use crate::video::Player;
 
 mod backup_routes;
 mod bible_routes;
+mod identify_routes;
 mod layout_routes;
 mod macro_routes;
 mod media_routes;
@@ -340,6 +341,7 @@ fn router(shared: Shared) -> Router {
         .merge(settings_routes::routes())
         .merge(backup_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
+    router = router.merge(identify_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -1236,7 +1238,9 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
         Command::Live(LiveCmd::Seek(to)) => return seek_now(&shared, to.position_ms).await,
         Command::Live(LiveCmd::SetLoop(set)) => {
-            shared.player.looping().store(set.on, Ordering::Release);
+            let looping = shared.player.looping();
+            looping.soft.store(set.soft, Ordering::Release);
+            looping.on.store(set.on, Ordering::Release);
             return playback(&shared, None, Rewind::Hold).await;
         }
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,

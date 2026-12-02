@@ -5,7 +5,9 @@
 
 Each changed path takes the loops of the first map row whose regex it matches: loop names, `*` for every
 loop, or `-` for none. A path no row matches, a symlink or submodule, and a change to the selector itself run
-every loop. `pre-pr.sh --all` diffs from the empty tree, so it runs every loop too.
+every loop. A change to the map runs the loops of the rows it adds or alters, and the planter, which checks the
+map; every other changed path then takes the loops of its row in the old map and the new one. `pre-pr.sh --all`
+diffs from the empty tree, so it runs every loop too.
 Everything is read from the commits, never the working tree."""
 
 import re
@@ -18,8 +20,8 @@ VERIFY = "scripts/verify/"
 HELPERS = {"app_drive.sh", "setup_step.sh"}
 # The planter names helpers as data to plant, not as files it reads.
 PLANTER = "repo-rules.sh"
-# The selector, the map and the runner decide what runs, so a change to any of them can't narrow its own check.
-SELECTOR = {MAP, "scripts/check/loops.py", "scripts/pre-pr.sh"}
+# The selector and the runner decide what runs, so a change to either can't narrow its own check.
+SELECTOR = {"scripts/check/loops.py", "scripts/pre-pr.sh"}
 EVERY = "*"
 NONE = "-"
 LINKS = {"120000", "160000"}
@@ -101,28 +103,66 @@ def changes(base: str, sha: str) -> list[tuple[str, str, str]]:
     return found
 
 
+def map_rows(base: str, sha: str, rows: list[Row], loops: list[str]) -> tuple[list[Row], list[Row]] | None:
+    """The base map's rows, and the rows the change adds or alters; None if the base has no map to compare."""
+    try:
+        old, problems = parse_map(git("show", f"{base}:{MAP}").decode(), loops)
+    except subprocess.CalledProcessError:
+        return None
+    if problems:
+        return None
+    before = {(row.pattern.pattern, row.loops) for row in old}
+    return old, [row for row in rows if (row.pattern.pattern, row.loops) not in before]
+
+
 def select(base: str, sha: str) -> list[str]:
     rows, loops = at(sha)
     every = every_loop(rows, loops)
     picked: list[str] = []
-    for path, old_mode, new_mode in changes(base, sha):
-        why = None
-        row = resolve(rows, path)
-        if path in SELECTOR:
-            why = "it decides which loops run"
-        elif "\n" in path or "\r" in path:
-            why = "its name holds a line break, which a regex's $ can match around"
-        elif LINKS & {old_mode, new_mode}:
-            why = "it is a symlink or submodule, which can stand for any file"
-        elif row is None:
-            why = f"no row of {MAP} matches it"
-        elif row.loops == (EVERY,):
-            why = f"{MAP}:{row.line} marks it shared"
-        if why:
-            print(f"loops: every loop, because {path} changed and {why}", file=sys.stderr)
+    changed = changes(base, sha)
+    maps = [rows]
+    if any(path == MAP for path, _, _ in changed):
+        compared = map_rows(base, sha, rows, loops)
+        if compared is None:
+            print(f"loops: every loop, because {MAP} changed and the base has no map to compare", file=sys.stderr)
             return every
-        picked += [n for n in row.loops if n != NONE and n not in picked]
+        old, altered = compared
+        maps.append(old)
+        picked.append(PLANTER)
+        for row in altered:
+            if row.loops == (EVERY,):
+                print(f"loops: every loop, because {MAP}:{row.line} is new or altered and marks its paths shared", file=sys.stderr)
+                return every
+            picked += [n for n in row.loops if n != NONE and n not in picked]
+    for path, old_mode, new_mode in changed:
+        if path == MAP:
+            continue
+        for table in maps:
+            why = pick(table, path, old_mode, new_mode, picked)
+            if why:
+                print(f"loops: every loop, because {path} changed and {why}", file=sys.stderr)
+                return every
     return [n for n in every if n in picked]
+
+
+def pick(rows: list[Row], path: str, old_mode: str, new_mode: str, picked: list[str]) -> str | None:
+    """Adds the loops path's row names to picked, or says why path runs every loop."""
+    why = None
+    row = resolve(rows, path)
+    if path in SELECTOR:
+        why = "it decides which loops run"
+    elif "\n" in path or "\r" in path:
+        why = "its name holds a line break, which a regex's $ can match around"
+    elif LINKS & {old_mode, new_mode}:
+        why = "it is a symlink or submodule, which can stand for any file"
+    elif row is None:
+        why = f"no row of {MAP} matches it"
+    elif row.loops == (EVERY,):
+        why = f"{MAP}:{row.line} marks it shared"
+    if why:
+        return why
+    picked += [n for n in row.loops if n != NONE and n not in picked]
+    return None
 
 
 def check(files: list[str], read_map: str) -> list[str]:

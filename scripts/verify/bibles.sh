@@ -1,4 +1,20 @@
 #!/bin/bash
+# Proves: Puts a made-up translation (written by `make_bible.py`) in a scratch home beside the seven bundled ones
+# (built by `scripts/bundled-bibles.sh`, which refuses a cached source zip changed to say something else in John 3:16,
+# and a cached folder holding a link or an extra file, and an engine that dies at start fails with status 1 and leaves
+# no work folder; the release notes count the bundled translations; with `--out`, as `release.sh` runs it, it builds
+# byte for byte the same files into a new folder of its own, refusing one that exists and never answering with a
+# cached one) and opens it: `bible list` names each with its licence, each bundled one reads John 3:16 as published
+# and can't be deleted or replaced (exit 4, `bible_bundled`), each has its source and licence beside it, an engine
+# inside the app finds them in its Resources, a single verse opens as one unnumbered `bible-verse` slide labelled like
+# `John 3:16 LOOP`, a whole chapter opens as numbered slides whose words are the chapter's in order with each label
+# naming its verses and a long verse split across slides, Psalms label as `Psalm`, `verses_per_slide` puts at most
+# that many verses on each slide (one verse alone, unnumbered), `settings set --verses-per-slide` keeps a default that
+# survives an engine restart and refuses 0, verses or chapters or books the translation lacks exit 3 with
+# `passage_not_found`, the fullest slide's frame stays inside the theme's margins, `theme: bible-large` sets the same
+# words over more slides inside its own margins and a missing theme exits 3 with `theme_not_found`, a garbage,
+# misnamed, inflating or control-character Bible file, or one with a bundled translation's id, stops the engine with a
+# move-it-aside message that quotes none of it, and a broken bundled file stops it with one to reinstall
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bibles.sh [--bin <dir>]: puts a made-up translation in a scratch home, launches the built engine and opens passages from it and from the bundled translations: the slides, their labels and splits, the frame of the fullest one, missing passages, and broken Bible files that must stop the engine"

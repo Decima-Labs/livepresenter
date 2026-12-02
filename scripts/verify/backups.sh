@@ -1,4 +1,11 @@
 #!/bin/bash
+# Proves: Launches the engine on a scratch home and checks that it backs up the library as it starts, that `backup
+# take` with nothing changed answers with the newest backup and adds none, that a changed library is backed up into a
+# private folder holding only the library and settings files (no token, sync key or media), that `backup restore` puts
+# the messages and settings back, backs up the library as it was first and lasts across a restart, that restoring that
+# first backup undoes it, that an unknown backup exits 3 (`backup_not_found`), an id that isn't a date is refused, a
+# backup with a file that won't load is refused naming the file and changing nothing (`backup_invalid`), only the
+# newest 20 are kept, and a restore is refused while sync is on (`sync_on`)
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/backups.sh [--bin <dir>]: launches the built engine on a scratch home and drives library backups: the one taken at start, one taken on request, a restore and its undo, a broken or unknown backup refused, the oldest pruned, no secret in a backup, and a restore refused while sync is on"

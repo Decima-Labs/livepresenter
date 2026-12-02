@@ -66,6 +66,7 @@ pub mod routes {
     pub const STAGE_FRAME: &str = "/v1/screens/stage/frame.png";
     pub const STAGE_PREVIEW: &str = "/v1/screens/stage/preview.png";
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
+    pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";
@@ -325,6 +326,9 @@ pub struct Playback {
     /// `POST /v1/live/set-loop`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub looping: bool,
+    /// The loop dissolves from the last frame into the first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soft_loop: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

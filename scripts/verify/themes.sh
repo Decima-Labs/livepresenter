@@ -1,4 +1,9 @@
 #!/bin/bash
+# Proves: Lists and shows the starter themes through the CLI and the MCP `themes` tool, then shows words in each and
+# reads the audience frame. It checks the background, the text colour, where the words sit (centred, from the left
+# margin, at the bottom or from the top left) and that they are set in the bundled font, measured by their width, that
+# an unknown theme exits 3 and leaves the screens as they were, that a malformed id is refused, and that listing needs
+# `library:read`
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/themes.sh [--bin <dir>]: launches the built engine on a scratch home, lists the starter themes through the CLI and MCP, shows words in each and proves from the audience frame that the background, text colour, placement and bundled font follow the theme"

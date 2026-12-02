@@ -1,5 +1,5 @@
 use anyhow::{Result, bail};
-use clap::{Args, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 use livepresenter_api::client::Client;
 use livepresenter_api::screens::{
     Layers, MovingScreen, SetLook, SetTransition, StageShows, TransitionKind, TransitionMs,
@@ -37,6 +37,12 @@ enum Kind {
     Cut,
     Dissolve,
     Push,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ScreensAction {
+    /// Put each output's name on it for 5 seconds: the screens, each DeckLink output and NDI sender
+    Identify,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

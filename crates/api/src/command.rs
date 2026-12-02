@@ -133,6 +133,10 @@ pub struct Seek {
 #[serde(deny_unknown_fields)]
 pub struct SetLoop {
     pub on: bool,
+    /// Dissolves from the last frame into the first at the loop point, for a video that wasn't
+    /// made to loop; a video that was loops best without it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soft: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

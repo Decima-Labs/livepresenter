@@ -647,6 +647,10 @@
                   "on": {
                     "type": "boolean"
                   },
+                  "soft": {
+                    "description": "Dissolves from the last frame into the first at the loop point, for a video that wasn't\nmade to loop; a video that was loops best without it.",
+                    "type": "boolean"
+                  },
                   "type": {
                     "const": "set_loop",
                     "type": "string"
@@ -1706,6 +1710,30 @@
         ],
         "type": "object"
       },
+      "Identified": {
+        "additionalProperties": false,
+        "description": "The outputs now showing their own names, and when the names come off.",
+        "properties": {
+          "outputs": {
+            "description": "The name each output shows, such as Audience, Stage or Audience · NDI Sanctuary.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "When the names come off, in milliseconds since the Unix epoch on the engine's clock.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "until",
+          "outputs"
+        ],
+        "type": "object"
+      },
       "Item": {
         "additionalProperties": false,
         "description": "One thing on the slide and the box it fills.",
@@ -2544,6 +2572,10 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "soft_loop": {
+            "description": "The loop dissolves from the last frame into the first.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2939,6 +2971,10 @@
         "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again.",
         "properties": {
           "on": {
+            "type": "boolean"
+          },
+          "soft": {
+            "description": "Dissolves from the last frame into the first at the loop point, for a video that wasn't\nmade to loop; a video that was loops best without it.",
             "type": "boolean"
           }
         },
@@ -7838,6 +7874,36 @@
         "summary": "Capture the audience screen as it looks now",
         "x-cli": "frame",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/identify": {
+      "post": {
+        "operationId": "screens_identify",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Identified"
+                }
+              }
+            },
+            "description": "The names are up"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put each output's name on it for 5 seconds, so the booth can see which screen, DeckLink output and NDI sender is which",
+        "x-cli": "screens identify",
+        "x-scope": "live:control"
       }
     },
     "/v1/screens/stage": {
