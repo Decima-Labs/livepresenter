@@ -286,7 +286,7 @@ fn add_resources(
     crate::macros::add_paths(paths, generator, problems);
     crate::layouts::add_paths(paths, generator, problems);
     crate::stage::add_paths(paths, generator, problems);
-    crate::screens::add_paths(paths, problems);
+    crate::screens::add_paths(paths, generator, problems);
     crate::devices::add_paths(paths, generator, problems);
     crate::sync::add_paths(paths, generator, problems);
 }

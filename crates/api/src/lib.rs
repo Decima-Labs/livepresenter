@@ -63,6 +63,7 @@ pub mod routes {
     pub const STAGE: &str = "/v1/screens/stage";
     pub const STAGE_FRAME: &str = "/v1/screens/stage/frame.png";
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
+    pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";

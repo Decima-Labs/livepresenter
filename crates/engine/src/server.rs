@@ -45,6 +45,7 @@ use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
 mod bible_routes;
+mod identify_routes;
 mod layout_routes;
 mod macro_routes;
 mod message_routes;
@@ -325,6 +326,7 @@ fn router(shared: Shared) -> Router {
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
+    router = router.merge(identify_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,

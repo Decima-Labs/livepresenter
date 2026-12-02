@@ -32,6 +32,9 @@ const MESSAGE_PAD: f32 = 28.0;
 /// A long message shrinks to this size before it loses lines, so the live words stay readable
 /// above a band that never takes more than a quarter of the screen.
 const MESSAGE_MIN_SIZE: f32 = 28.0;
+/// Identify puts an output's name in a band across the middle, over whatever it shows.
+const NAME_SIZE: f32 = 80.0;
+const NAME_BAND: [f32; 4] = [-1.0, 0.2, 1.0, -0.2];
 const STAGE_MARGIN: f32 = 60.0;
 const STAGE_CORNER: f32 = 72.0;
 const STAGE_WORDS: f32 = 80.0;
@@ -75,6 +78,9 @@ pub struct Renderer {
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
+    naming: TextRenderer,
+    name: Buffer,
+    name_band: Page,
 }
 
 /// The picture on screen, kept so a video's next frame of the same size reuses its texture.
@@ -162,32 +168,7 @@ impl Renderer {
             .request_device(&wgpu::DeviceDescriptor::default())
             .await
             .context("opening the GPU device")?;
-        let (format, window) = match surface {
-            Some((surface, size)) => {
-                let capabilities = surface.get_capabilities(&adapter);
-                let format = capabilities
-                    .formats
-                    .iter()
-                    .copied()
-                    .find(wgpu::TextureFormat::is_srgb)
-                    .or_else(|| capabilities.formats.first().copied())
-                    .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
-                let config = wgpu::SurfaceConfiguration {
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    format,
-                    color_space: wgpu::SurfaceColorSpace::Auto,
-                    width: size.width.max(1),
-                    height: size.height.max(1),
-                    present_mode: wgpu::PresentMode::AutoVsync,
-                    desired_maximum_frame_latency: 2,
-                    alpha_mode: wgpu::CompositeAlphaMode::Auto,
-                    view_formats: vec![],
-                };
-                surface.configure(&device, &config);
-                (format, Some(WindowTarget { surface, config }))
-            }
-            None => (OFFSCREEN_FORMAT, None),
-        };
+        let (format, window) = target(surface, &adapter, &device)?;
 
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
@@ -206,6 +187,22 @@ impl Renderer {
             .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
             .text;
         let pages = PageDrawing::new(&device, format);
+        let naming =
+            TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
+        let name = Buffer::new(
+            &mut font_system,
+            Metrics::new(NAME_SIZE, NAME_SIZE * LINE_SPACING),
+        );
+        let name_band = pages.upload_at(
+            &device,
+            &queue,
+            &Picture {
+                width: 1,
+                height: 1,
+                rgba: BAND.to_vec(),
+            },
+            NAME_BAND,
+        );
         Ok(Self {
             device,
             queue,
@@ -227,6 +224,9 @@ impl Renderer {
             overlay,
             message,
             band: None,
+            naming,
+            name,
+            name_band,
         })
     }
 
@@ -351,7 +351,7 @@ impl Renderer {
         }
     }
 
-    pub fn present(&mut self, layers: Layers) -> Result<()> {
+    pub fn present(&mut self, layers: Layers, name: Option<&str>) -> Result<()> {
         let Some(target) = &self.window else {
             return Ok(());
         };
@@ -367,26 +367,38 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = (target.config.width, target.config.height);
-        self.draw(&view, width, height, layers, false)?;
+        self.draw(&view, width, height, layers, false, name)?;
         self.queue.present(frame);
         Ok(())
     }
 
-    pub fn capture(&mut self, what: Draw<'_>) -> Result<Capture> {
-        let (pixels, bgra) = self.render_offscreen(CANVAS_WIDTH, CANVAS_HEIGHT, what)?;
+    pub fn capture(&mut self, what: Draw<'_>, name: Option<&str>) -> Result<Capture> {
+        let (pixels, bgra) = self.render_offscreen(CANVAS_WIDTH, CANVAS_HEIGHT, what, name)?;
         Ok(Capture { pixels, bgra })
     }
 
     /// The audience screen drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
-    pub fn capture_bgra(&mut self, width: u32, height: u32, layers: Layers) -> Result<Vec<u8>> {
-        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Feed(layers))?;
+    pub fn capture_bgra(
+        &mut self,
+        width: u32,
+        height: u32,
+        layers: Layers,
+        name: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Feed(layers), name)?;
         Ok(if bgra { pixels } else { swap_red_blue(pixels) })
     }
 
     /// The Words Overlay drawn at `width` by `height`, as 8-bit BGRA rows with no padding whose
     /// alpha is the key: clear where there are no words.
-    pub fn capture_overlay(&mut self, width: u32, height: u32, layers: Layers) -> Result<Vec<u8>> {
-        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Keyed(layers))?;
+    pub fn capture_overlay(
+        &mut self,
+        width: u32,
+        height: u32,
+        layers: Layers,
+        name: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Keyed(layers), name)?;
         Ok(if bgra { pixels } else { swap_red_blue(pixels) })
     }
 
@@ -397,6 +409,7 @@ impl Renderer {
         width: u32,
         height: u32,
         what: Draw<'_>,
+        name: Option<&str>,
     ) -> Result<(Vec<u8>, bool)> {
         let format = self.format;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -415,9 +428,9 @@ impl Renderer {
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         match what {
-            Draw::Stage(stage) => self.draw_stage(&view, stage)?,
-            Draw::Feed(layers) => self.draw(&view, width, height, layers, false)?,
-            Draw::Keyed(layers) => self.draw(&view, width, height, layers, true)?,
+            Draw::Stage(stage) => self.draw_stage(&view, stage, name)?,
+            Draw::Feed(layers) => self.draw(&view, width, height, layers, false, name)?,
+            Draw::Keyed(layers) => self.draw(&view, width, height, layers, true, name)?,
         }
 
         let row_bytes = width * 4;
@@ -480,6 +493,7 @@ impl Renderer {
         height: u32,
         layers: Layers,
         keyed: bool,
+        name: Option<&str>,
     ) -> Result<()> {
         let scale = f32_from(width) / canvas_width();
         let boxes: &[TextBox] = if keyed { &[] } else { &self.boxes };
@@ -501,6 +515,9 @@ impl Renderer {
         let message = layers.message && !keyed;
         if message {
             self.prepare_message(scale, width, height)?;
+        }
+        if let Some(name) = name {
+            self.prepare_name(name, scale, width, height)?;
         }
         let clear = if keyed {
             wgpu::Color::TRANSPARENT
@@ -550,6 +567,9 @@ impl Renderer {
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the message")?;
             }
+            if name.is_some() {
+                self.draw_name(&mut pass)?;
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.atlas.trim();
@@ -558,6 +578,54 @@ impl Renderer {
 }
 
 impl Renderer {
+    /// Lays out an output's name to sit centred in its band.
+    fn prepare_name(&mut self, name: &str, scale: f32, width: u32, height: u32) -> Result<()> {
+        let fs = &mut self.font_system;
+        self.name
+            .set_size(Some(canvas_width() - 2.0 * MESSAGE_PAD), None);
+        self.name.set_text(
+            name,
+            &Attrs::new().family(Family::Name(SANS)),
+            Shaping::Advanced,
+            Some(glyphon::cosmic_text::Align::Center),
+        );
+        self.name.shape_until_scroll(fs, false);
+        let top = (canvas_height() - text_height(&self.name)) / 2.0;
+        self.naming
+            .prepare(
+                &self.device,
+                &self.queue,
+                &mut self.font_system,
+                &mut self.atlas,
+                &self.viewport,
+                [TextArea {
+                    buffer: &self.name,
+                    left: MESSAGE_PAD * scale,
+                    top: top * scale,
+                    scale,
+                    bounds: TextBounds {
+                        left: 0,
+                        top: 0,
+                        right: i32::try_from(width).unwrap_or(i32::MAX),
+                        bottom: i32::try_from(height).unwrap_or(i32::MAX),
+                    },
+                    default_color: Color::rgb(255, 255, 255),
+                    custom_glyphs: &[],
+                }],
+                &mut self.swash_cache,
+            )
+            .context("preparing the output's name")
+    }
+
+    fn draw_name(&self, pass: &mut wgpu::RenderPass<'_>) -> Result<()> {
+        pass.set_pipeline(&self.pages.pipeline);
+        pass.set_bind_group(0, &self.name_band.bind, &[]);
+        pass.draw(0..4, 0..1);
+        self.naming
+            .render(&self.atlas, &self.viewport, pass)
+            .context("drawing the output's name")
+    }
+
     fn prepare_message(&mut self, scale: f32, width: u32, height: u32) -> Result<()> {
         if self.band.is_none() {
             return Ok(());
@@ -595,7 +663,12 @@ impl Renderer {
 impl Renderer {
     /// Draws the stage screen: the clock and a timer along the top, the live words large under
     /// them, and the next slide's words dimmed along the foot.
-    fn draw_stage(&mut self, target: &wgpu::TextureView, stage: &StageView) -> Result<()> {
+    fn draw_stage(
+        &mut self,
+        target: &wgpu::TextureView,
+        stage: &StageView,
+        name: Option<&str>,
+    ) -> Result<()> {
         let width = canvas_width() - 2.0 * STAGE_MARGIN;
         let fs = &mut self.font_system;
         let laid: Vec<(Buffer, f32, f32, [u8; 3])> = stage_parts(stage)
@@ -651,6 +724,9 @@ impl Renderer {
                 &mut self.swash_cache,
             )
             .context("preparing the stage text")?;
+        if let Some(name) = name {
+            self.prepare_name(name, 1.0, CANVAS_WIDTH, CANVAS_HEIGHT)?;
+        }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -671,6 +747,9 @@ impl Renderer {
             self.glyphs
                 .render(&self.atlas, &self.viewport, &mut pass)
                 .context("drawing the stage text")?;
+            if name.is_some() {
+                self.draw_name(&mut pass)?;
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.atlas.trim();
@@ -1012,4 +1091,38 @@ fn swap_red_blue(mut pixels: Vec<u8>) -> Vec<u8> {
         pixel.swap(0, 2);
     }
     pixels
+}
+
+/// The window's surface, set up in a format it offers, or the offscreen format without one.
+fn target(
+    surface: Option<(wgpu::Surface<'static>, winit::dpi::PhysicalSize<u32>)>,
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+) -> Result<(wgpu::TextureFormat, Option<WindowTarget>)> {
+    Ok(match surface {
+        Some((surface, size)) => {
+            let capabilities = surface.get_capabilities(adapter);
+            let format = capabilities
+                .formats
+                .iter()
+                .copied()
+                .find(wgpu::TextureFormat::is_srgb)
+                .or_else(|| capabilities.formats.first().copied())
+                .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
+            let config = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                width: size.width.max(1),
+                height: size.height.max(1),
+                present_mode: wgpu::PresentMode::AutoVsync,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                view_formats: vec![],
+            };
+            surface.configure(device, &config);
+            (format, Some(WindowTarget { surface, config }))
+        }
+        None => (OFFSCREEN_FORMAT, None),
+    })
 }

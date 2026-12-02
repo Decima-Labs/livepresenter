@@ -1573,6 +1573,30 @@
         ],
         "type": "object"
       },
+      "Identified": {
+        "additionalProperties": false,
+        "description": "The outputs now showing their own names, and when the names come off.",
+        "properties": {
+          "outputs": {
+            "description": "The name each output shows, such as Audience, Stage or Audience · NDI Sanctuary.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "When the names come off, in milliseconds since the Unix epoch on the engine's clock.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "until",
+          "outputs"
+        ],
+        "type": "object"
+      },
       "Item": {
         "additionalProperties": false,
         "description": "One thing on the slide and the box it fills.",
@@ -7109,6 +7133,36 @@
         "summary": "Capture the audience screen as it looks now",
         "x-cli": "frame",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/identify": {
+      "post": {
+        "operationId": "screens_identify",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Identified"
+                }
+              }
+            },
+            "description": "The names are up"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put each output's name on it for 5 seconds, so the booth can see which screen, DeckLink output and NDI sender is which",
+        "x-cli": "screens identify",
+        "x-scope": "live:control"
       }
     },
     "/v1/screens/stage": {

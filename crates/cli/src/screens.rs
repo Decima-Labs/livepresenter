@@ -1,5 +1,5 @@
 use anyhow::{Result, bail};
-use clap::{Args, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 use livepresenter_api::client::Client;
 use livepresenter_api::screens::{Layers, SetLook, StageShows};
 use livepresenter_api::{Command, LiveCmd};
@@ -15,6 +15,12 @@ pub struct LookArgs {
     /// What the stage screen shows
     #[arg(long)]
     stage: Option<Stage>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ScreensAction {
+    /// Put each output's name on it for 5 seconds: the screens, each DeckLink output and NDI sender
+    Identify,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
