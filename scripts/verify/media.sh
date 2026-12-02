@@ -56,11 +56,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   LIVEPRESENTER_FFMPEG_DIR="$2" "$engine" --home "$1" > "$evidence/$3.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$1/engine.json" ] && [ "$(field "$1/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ok "engine ready (pid $engine_pid, $3)"; return 0; }
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
+  wait_engine "$engine_pid" "$1" && { ok "engine ready (pid $engine_pid, $3)"; return 0; }
   fail "the engine never started; $(tail -c 300 "$evidence/$3.log")"
   exit 1
 }
@@ -271,11 +267,13 @@ for n in 1 2 3 4; do
   curl -s -o /dev/null --limit-rate 100 -H "Authorization: Bearer $token" -H 'Content-Type: application/octet-stream' -H 'Transfer-Encoding: chunked' --data-binary @"$files/noise" "http://127.0.0.1:$port/v1/library/media/slow$n?name=Slow" &
   slow+=($!)
 done
-sleep 1
+wait_for "four slow uploads to connect" '[ "$(lsof -a -p "$(IFS=,; echo "${slow[*]}")" -iTCP -sTCP:ESTABLISHED 2> /dev/null | grep -c ESTABLISHED)" -ge 4 ]'
+hold 1
 code="$(post busy --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/busy?name=Busy")"
 [ "$code" = 503 ] && grep -qF media_busy "$evidence/post-busy.json" && ok "a fifth upload while four crawl in is refused at once: 503 media_busy" || fail "a fifth upload: $code $(head -c 300 "$evidence/post-busy.json")"
-kill "${slow[0]}"; wait "${slow[0]}" 2>/dev/null; sleep 0.5
-code="$(post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast")"
+kill "${slow[0]}"; wait "${slow[0]}" 2>/dev/null
+wait_for "the engine to free the slow upload's place" 'post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast" > "$scratch/fast.code"; [ "$(cat "$scratch/fast.code")" != 503 ]' 'cat "$scratch/fast.code"'
+code="$(cat "$scratch/fast.code")"
 [ "$code" = 200 ] && [ -f "$home/media/fast/page-0.png" ] && ok "an import goes through while slow uploads are still arriving" || fail "an import beside slow uploads: $code $(head -c 300 "$evidence/post-fast.json")"
 kill "${slow[@]:1}" 2>/dev/null; wait "${slow[@]:1}" 2>/dev/null
 stop_engine
@@ -370,8 +368,7 @@ broken() {
   [ -n "${4:-}" ] && rm -rf "${bad:?}/media/${4:?}"
   "$engine" --home "$bad" > "$evidence/broken-$name.log" 2>&1 &
   local pid=$!
-  for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then
+  if ! wait_gone "$pid"; then
     kill "$pid"; wait "$pid" 2>/dev/null
     fail "$what: the engine started"
   else

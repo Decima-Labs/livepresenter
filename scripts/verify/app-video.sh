@@ -22,27 +22,27 @@ now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
 # app's count of where the video has got to since its last poll, which trails by that poll's trip.
 jumped() { local ran=$(($(now_ms) - $2)); [ "$3" -ge $(($1 - $4 - 2500)) ] && [ "$3" -le $(($1 - $4 + ran + 1000)) ]; }
 
-ask picked 'await d.until(s=>s.link==="up",8000);d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Harbour clip"),8000);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour clip").click();await d.until(s=>s.player,5000)'
+ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Harbour clip"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour clip").click();await d.until(s=>s.player)'
 [ "$(ui picked player)" = True ] && [ "$(ui picked cards)" = False ] && [ "$(ui picked meta)" = Video ] && [ "$(ui picked pp)" = Play ] \
   && [ "$(ui picked rewindDisabled)" = True ] && [ "$(ui picked state)" = "Not on screen. Play puts it on every screen." ] && [ "$(status 's["live"]["type"]')" = '"nothing"' ] \
   && ok "picking a video opens a player, not slide cards, and nothing goes on screen yet" || fail "picking the video: $(cat "$evidence/picked.json")"
 
-ask playing 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Pause",8000);await d.until(s=>s.tc>="0:02",10000)'
+ask playing 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Pause");await d.until(s=>s.tc>="0:02")'
 [ "$(status 's["live"].get("slide")')" = '{"kind": "video", "media": "clip"}' ] && [ "$(status 's.get("video",{}).get("playing")')" = true ] \
   && [ "$(ui playing state)" = "Playing on the audience screens" ] && [ "$(ui playing whatson)" = "Harbour clip · video playing" ] && [[ "$(ui playing tc)" == 0:0[2-9] ]] \
   && ok "Play puts the video on every screen and plays it, and the player counts with the engine: $(ui playing tc), engine at $(position) ms" \
   || fail "playing: engine $(status 's'), app $(cat "$evidence/playing.json")"
 
-ask moving 'const was=d.snap("").program;if(!was||!await d.until(s=>s.program!==was,10000))throw "the program picture held still"'
+ask moving 'const was=d.snap("").program;if(!was)throw "the program had no picture";await d.until(s=>s.program!==was)'
 [ -z "$(ui moving error)" ] && ok "the program picture moves while the video plays" || fail "the program picture: $(cat "$evidence/moving.json")"
 
-ask paused 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Play"&&s.state.startsWith("Paused"),5000)'
-held="$(position)"; sleep 1.5
+ask paused 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Play"&&s.state.startsWith("Paused"))'
+held="$(position)"; hold 1.5
 [ "$(status 's["video"]["playing"]')" = false ] && [ "$held" -gt 2000 ] && [ "$(position)" = "$held" ] && [ "$(ui paused whatson)" = "Harbour clip · video paused" ] \
   && ok "Pause holds the video where it is ($held ms) and the player says so" || fail "pausing: held $held then $(position), app $(cat "$evidence/paused.json")"
 
-ask resumed 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Pause",5000)'
-for _ in $(seq 100); do [ "$(position)" -gt "$held" ] && break; sleep 0.1; done
+ask resumed 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Pause")'
+wait_for "the video to play on from $held ms" '[ "$(position)" -gt "$held" ]' position
 [ "$(status 's["video"]["playing"]')" = true ] && [ "$(position)" -gt "$held" ] \
   && ok "Play carries on from where it was held" || fail "carrying on: held $held, now $(position)"
 
@@ -50,7 +50,7 @@ for _ in $(seq 100); do [ "$(position)" -gt "$held" ] && break; sleep 0.1; done
   && ok "the scrubber is live only while the video is on screen, and the player shows the video's 60 seconds still to run" || fail "the scrubber and remaining time: picked $(cat "$evidence/picked.json"), playing $(cat "$evidence/resumed.json")"
 
 since="$(now_ms)"
-ask scrubbed 'const r=d.$("#scrub").getBoundingClientRect(),o={clientX:r.left+r.width*0.75,clientY:r.top+r.height/2,pointerId:7,bubbles:true};d.$("#scrub").dispatchEvent(new PointerEvent("pointerdown",o));d.$("#scrub").dispatchEvent(new PointerEvent("pointerup",o));await d.until(s=>s.tc>="0:45"&&s.tc<="0:47",5000)'
+ask scrubbed 'const r=d.$("#scrub").getBoundingClientRect(),o={clientX:r.left+r.width*0.75,clientY:r.top+r.height/2,pointerId:7,bubbles:true};d.$("#scrub").dispatchEvent(new PointerEvent("pointerdown",o));d.$("#scrub").dispatchEvent(new PointerEvent("pointerup",o));await d.until(s=>s.tc>="0:45"&&s.tc<="0:47")'
 at="$(position)"
 [ "$at" -ge 45000 ] && [ "$at" -le $((45000 + $(now_ms) - since + 1000)) ] && [ "$(status 's["video"]["playing"]')" = true ] \
   && ok "dragging the scrubber to three quarters moves the video there and it keeps playing: engine at $at ms, remaining $(ui scrubbed rem)" \
@@ -58,31 +58,31 @@ at="$(position)"
 
 sec='const sec=(t)=>{const [m,s]=t.split(":");return m*60+ +s},was=sec(d.snap("").tc);'
 since="$(now_ms)"; from="$(position)"
-ask back "$sec"'d.$("#rewindBtn").click();if(!await d.until(s=>sec(s.tc)<=was-8,5000))throw "the player never went back"'
+ask back "$sec"'d.$("#rewindBtn").click();await d.until(s=>sec(s.tc)<=was-8)'
 back="$(position)"
 [ -z "$(ui back error)" ] && jumped "$from" "$since" "$back" 10000 && [ "$(status 's["video"]["playing"]')" = true ] \
   && ok "Back 10 seconds goes back ten seconds, to $back ms" || fail "back 10 seconds: from $from to $back, app $(cat "$evidence/back.json")"
 
 since="$(now_ms)"; from="$(position)"
-ask keyed "$sec"'d.$("#scrub").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}));if(!await d.until(s=>sec(s.tc)<=was-3,5000))throw "the player never went back"'
+ask keyed "$sec"'d.$("#scrub").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}));await d.until(s=>sec(s.tc)<=was-3)'
 keyed="$(position)"
 [ -z "$(ui keyed error)" ] && jumped "$from" "$since" "$keyed" 5000 && [ "$(status 's["live"]["type"]')" = '"cue"' ] \
   && ok "Left arrow on the scrubber goes back five seconds, to $keyed ms, and stays on this video" || fail "the arrow key: from $from to $keyed, app $(cat "$evidence/keyed.json")"
 
-ask looped 'd.$("#player [data-loop=\"1\"]").click();await d.until(s=>s.loop==="true",5000)'
+ask looped 'd.$("#player [data-loop=\"1\"]").click();await d.until(s=>s.loop==="true")'
 [ "$(status 's["video"].get("looping", False)')" = true ] \
   && ok "Loop makes the engine loop the video" || fail "loop: engine $(status 's.get("video")'), app $(cat "$evidence/looped.json")"
 
-ask unlooped 'd.$("#player [data-loop=\"0\"]").click();await d.until(s=>s.loop==="false",5000)'
+ask unlooped 'd.$("#player [data-loop=\"0\"]").click();await d.until(s=>s.loop==="false")'
 [ "$(status 's["video"].get("looping", False)')" = false ] \
   && ok "Stop at end turns looping off again" || fail "stop at end: engine $(status 's.get("video")'), app $(cat "$evidence/unlooped.json")"
 
 was=$(status 's["video"]')
-ask cleared 'd.$("#clearAll").click();await d.until(s=>s.state.startsWith("Not on screen"),5000)'
+ask cleared 'd.$("#clearAll").click();await d.until(s=>s.state.startsWith("Not on screen"))'
 [ "$(status 's["live"]["type"]')" = '"nothing"' ] && [ "$(ui cleared rewindDisabled)" = True ] && [ "$(ui cleared pp)" = Play ] && [ "$(ui cleared scrubOff)" = true ] \
   && ok "after Clear all the player shows the video is off screen again" || fail "after clearing: $(cat "$evidence/cleared.json")"
 
-ask undone 'd.$("#toastUndo").click();await d.until(s=>!s.state.startsWith("Not on screen")&&s.pp==="Pause",8000)'
+ask undone 'd.$("#toastUndo").click();await d.until(s=>!s.state.startsWith("Not on screen")&&s.pp==="Pause")'
 back=$(status 's.get("video")')
 python3 -I -c 'import json,sys; w,b=(json.loads(a) for a in sys.argv[1:]); sys.exit(0 if b and b["playing"]==w["playing"] and abs(b["position_ms"]-w["position_ms"])<=1000 else 1)' "$was" "$back" \
   && ok "Undo puts the cleared video back within a second of where it was, playing or held as it was" || fail "after Undo: was $was, now $back, app $(cat "$evidence/undone.json")"

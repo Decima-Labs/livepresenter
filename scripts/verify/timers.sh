@@ -53,12 +53,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -92,12 +87,12 @@ expect add-bad-length 1 "M:SS" "the CLI refuses a countdown it can't read" timer
 
 expect start-main 0 '"timer":"main"' "timer start puts the countdown in the live state" timer start main
 [ "$(field "$evidence/start-main.out" timers 0 running 2>/dev/null)" = True ] && ok "the countdown is running" || fail "running after start: $(head -c 300 "$evidence/start-main.out")"
-sleep 1.3
+hold 1.3
 s="$(reading after-second main seconds)"
 between "$s" 296 299 && ok "a second later the countdown reads $s seconds" || fail "the countdown after a second: $s"
 expect stop-main 0 '"running":false' "timer stop holds the countdown" timer stop main
 held="$(field "$evidence/stop-main.out" timers 0 seconds 2>/dev/null)"
-sleep 1.2
+hold 1.2
 [ "$(reading held main seconds)" = "$held" ] && ok "a held countdown stays at $held seconds" || fail "the held countdown moved from $held"
 expect start-again 0 '"running":true' "timer start carries it on" timer start main
 expect reset-main 0 "" "timer reset answers" timer reset main
@@ -107,7 +102,7 @@ expect start-updated 0 "" "the updated countdown starts" timer start main
 between "$(reading updated main seconds)" 598 600 && ok "a reset timer starts from its new setting" || fail "the updated countdown: $(head -c 300 "$evidence/updated.out")"
 
 expect start-segment 0 "" "the count-up starts" timer start segment
-sleep 1.2
+hold 1.2
 between "$(reading counting segment seconds)" 1 3 && ok "the count-up counts up" || fail "the count-up: $(head -c 300 "$evidence/counting.out")"
 expect start-service 0 "" "the time-of-day timer starts" timer start service
 left="$(reading to-service service seconds)"
@@ -119,7 +114,7 @@ expect start-missing 3 "(timer_not_found)" "starting a timer that doesn't exist 
 
 expect add-tiny 0 "" "a one-second countdown is stored" timer add tiny "Tiny" --countdown 1
 expect start-tiny 0 "" "it starts" timer start tiny
-sleep 2.3
+hold 2.3
 over="$(reading over tiny text)"
 case "$over" in '"-0:01"'|'"-0:02"') ok "a countdown runs on past zero with a minus sign ($over)" ;; *) fail "the overrun countdown reads $over" ;; esac
 

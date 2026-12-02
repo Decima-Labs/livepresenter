@@ -52,12 +52,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -137,7 +132,7 @@ grep -qF '"timer"' "$evidence/chosen-unstarted.out" && fail "shows another timer
 "$cli" timer start segment > /dev/null 2>> "$log"
 expect chosen 0 '"timer":"segment"' "stage show --timer picks the count-up" stage show --timer segment
 "$cli" timer start tiny > /dev/null 2>> "$log"
-sleep 2.2
+hold 2.2
 expect overrun 0 '"text":"-0:0' "an overrun countdown shows with a minus sign" stage show --timer tiny
 [ "$(bands overrun --timer tiny)" = "1920x1080 1 1 1 0" ] && ok "the overrun frame has its timer" || fail "the overrun frame: $(bands overrun --timer tiny)"
 python3 -I -B - "$root/scripts/verify" "$evidence/frame-timed.png" "$evidence/frame-overrun.png" > "$evidence/colours.txt" 2>> "$log" <<'PY'
