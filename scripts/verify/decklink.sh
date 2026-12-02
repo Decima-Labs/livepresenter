@@ -956,6 +956,43 @@ else
 fi
 
 rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine withdrawn "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS=2; then
+  agent_audience() {
+    curl -s -o "$evidence/$1.out" -w '%{http_code}' -H "Authorization: Bearer $2" -H 'Content-Type: application/json' -d "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}" "http://127.0.0.1:$(field "$home/engine.json" port)/v1/devices/decklink/audience" > "$evidence/$1.code"
+  }
+  queue_behind() {
+    audience "$1-first" set --output "$eight" --connection sdi --mode Hp59 &
+    local first=$! queued
+    sleep 0.5
+    agent_audience "$1" "$2" &
+    queued=$!
+    sleep 0.5
+    "${@:3}" > /dev/null 2>&1 < /dev/null
+    wait "$first" "$queued"
+    audience "$1-after" show
+  }
+  "$cli" tokens new "Queued helper" --kind agent --scope outputs:admin > "$evidence/withdrawn-mint.out" 2>&1
+  queued="$(field "$evidence/withdrawn-mint.out" token 2>/dev/null)"
+  "$cli" mcp arm --seconds 120 > /dev/null 2>&1 < /dev/null
+  queue_behind withdrawn-disarmed "$queued" "$cli" mcp disarm
+  [ "$(cat "$evidence/withdrawn-disarmed.code")" = 403 ] && grep -q 'AI window closed' "$evidence/withdrawn-disarmed.out" && [ "$(field "$evidence/withdrawn-disarmed-after.out" audience output 2>/dev/null)" = "$eight" ] && ok "an assistant's change queued behind a slow card is refused if the AI window closes before its turn" || fail "a queued change after disarm: HTTP $(cat "$evidence/withdrawn-disarmed.code") $(head -c 300 "$evidence/withdrawn-disarmed.out") audience $(head -c 300 "$evidence/withdrawn-disarmed-after.out")"
+  audience withdrawn-off off
+  "$cli" mcp arm --seconds 120 > /dev/null 2>&1 < /dev/null
+  queue_behind withdrawn-revoked "$queued" "$cli" tokens revoke "$(field "$evidence/withdrawn-mint.out" info id 2>/dev/null)"
+  [ "$(cat "$evidence/withdrawn-revoked.code")" = 401 ] && grep -q 'token was revoked' "$evidence/withdrawn-revoked.out" && [ "$(field "$evidence/withdrawn-revoked-after.out" audience output 2>/dev/null)" = "$eight" ] && ok "and one whose token is revoked before its turn is refused too" || fail "a queued change after revoke: HTTP $(cat "$evidence/withdrawn-revoked.code") $(head -c 300 "$evidence/withdrawn-revoked.out") audience $(head -c 300 "$evidence/withdrawn-revoked-after.out")"
+  "$cli" mcp disarm > /dev/null 2>&1 < /dev/null
+  "$cli" mcp install --name "Lost helper" --allow-outputs >&- 2> "$evidence/lost-install.err"
+  install_code=$?
+  "$cli" tokens new "Lost token" --kind agent --scope live:view >&- 2> "$evidence/lost-new.err"
+  new_code=$?
+  "$cli" tokens list > "$evidence/lost-list.out" 2>&1
+  [ "$install_code" != 0 ] && [ "$new_code" != 0 ] && grep -q 'no token was made' "$evidence/lost-install.err" && grep -q 'no token was made' "$evidence/lost-new.err" && grep -q '"tokens"' "$evidence/lost-list.out" && ! grep -q 'Lost ' "$evidence/lost-list.out" && ok "with stdout closed, mcp install and tokens new fail and mint no token" || fail "minting with stdout closed: exits $install_code $new_code $(head -c 200 "$evidence/lost-install.err") $(head -c 200 "$evidence/lost-new.err") $(head -c 300 "$evidence/lost-list.out")"
+  stop_engine
+else
+  fail "the engine didn't start to withdraw a queued change"
+fi
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
 printf '{"overlay":{"output":"%s","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}' "$(printf %s "$second" | tr a-f A-F)" > "$home/decklink.json"
 if start_engine upper-id "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
   wait_frame "$second" "1920 1080 Hp59 1 4 * 2 *" > /dev/null

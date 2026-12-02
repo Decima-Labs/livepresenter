@@ -124,12 +124,14 @@ struct Waiting {
 
 type ProfileChange = (
     DeckLinkProfileChoice,
+    Permit,
     Answer<Result<DeckLinkReport, Refusal>>,
 );
 
 type Change = (
     Role,
     Option<Wanted>,
+    Permit,
     Answer<Result<DeckLinkStatus, Refusal>>,
 );
 
@@ -199,6 +201,27 @@ pub enum Refusal {
     Store(String),
     #[error("{0}")]
     Unfinished(String),
+    #[error("{0}")]
+    Withdrawn(Withdrawn),
+}
+
+/// Why a caller may no longer make a change it asked for while it waited its turn.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+pub enum Withdrawn {
+    #[error("the AI window closed before the change was made, so it wasn't")]
+    Disarmed,
+    #[error("the token was revoked before the change was made, so it wasn't")]
+    Revoked,
+}
+
+/// Asked again just before a queued change is made, since a caller can lose its right to it
+/// while the change waits behind a slow card.
+pub struct Permit(pub Box<dyn Fn() -> Result<(), Withdrawn> + Send>);
+
+impl std::fmt::Debug for Permit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Permit")
+    }
 }
 
 /// The settings kept in the home: where the audience screen and the Words Overlay go out.
@@ -345,11 +368,12 @@ impl DeckLink {
         &self,
         role: Role,
         wanted: Option<Wanted>,
+        permit: Permit,
     ) -> Result<DeckLinkStatus, Refusal> {
         self.ask(|waiting, answer| {
             let room = waiting.changes.len() + waiting.profiles.len() < MOST_CHANGES;
             if room {
-                waiting.changes.push_back((role, wanted, answer));
+                waiting.changes.push_back((role, wanted, permit, answer));
             }
             room
         })
@@ -365,11 +389,15 @@ impl DeckLink {
     /// # Errors
     /// The card isn't there or doesn't offer that profile, the audience screen or the Words
     /// Overlay goes out on it, or the card wouldn't change.
-    pub async fn profile(&self, choice: DeckLinkProfileChoice) -> Result<DeckLinkReport, Refusal> {
+    pub async fn profile(
+        &self,
+        choice: DeckLinkProfileChoice,
+        permit: Permit,
+    ) -> Result<DeckLinkReport, Refusal> {
         self.ask(|waiting, answer| {
             let room = waiting.changes.len() + waiting.profiles.len() < MOST_CHANGES;
             if room {
-                waiting.profiles.push_back((choice, answer));
+                waiting.profiles.push_back((choice, permit, answer));
             }
             room
         })
@@ -457,7 +485,10 @@ impl Feed {
 
 fn load(bytes: &[u8]) -> Result<Saved> {
     let mut saved: Saved = parse_own_file(bytes)?;
-    for chosen in [&mut saved.audience, &mut saved.overlay].into_iter().flatten() {
+    for chosen in [&mut saved.audience, &mut saved.overlay]
+        .into_iter()
+        .flatten()
+    {
         chosen.output.make_ascii_lowercase();
     }
     for (chosen, keyed) in [(&saved.audience, false), (&saved.overlay, true)] {
@@ -547,14 +578,20 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
             changes,
             profiles,
         } = std::mem::take(&mut *queue.lock());
-        for (role, wanted, reply) in changes {
+        for (role, wanted, permit, reply) in changes {
             if !reply.is_closed() {
-                let _ = reply.send(worker.choose(role, wanted));
+                let made = (permit.0)()
+                    .map_err(Refusal::Withdrawn)
+                    .and_then(|()| worker.choose(role, wanted));
+                let _ = reply.send(made);
             }
         }
-        for (choice, reply) in profiles {
+        for (choice, permit, reply) in profiles {
             if !reply.is_closed() {
-                let _ = reply.send(worker.set_profile(&choice));
+                let made = (permit.0)()
+                    .map_err(Refusal::Withdrawn)
+                    .and_then(|()| worker.set_profile(&choice));
+                let _ = reply.send(made);
             }
         }
         if !statuses.is_empty() {
@@ -604,7 +641,11 @@ impl Worker {
     }
 
     fn status(&self) -> DeckLinkStatus {
-        let shown = |slot: &Slot| slot.health.as_ref().and_then(|reading| reading.shown.clone());
+        let shown = |slot: &Slot| {
+            slot.health
+                .as_ref()
+                .and_then(|reading| reading.shown.clone())
+        };
         let audience_health = shown(&self.slots.audience);
         let overlay_health = shown(&self.slots.overlay);
         let PerRole { audience, overlay } = &self.slots;
@@ -647,7 +688,10 @@ impl Worker {
         {
             return;
         }
-        let good = slot.health.as_ref().and_then(|reading| reading.good.clone());
+        let good = slot
+            .health
+            .as_ref()
+            .and_then(|reading| reading.good.clone());
         let was = slot.health.as_ref().and_then(|reading| reading.why.clone());
         let read = match self.health(output) {
             Ok(health) if good.as_ref().is_some_and(|good| went_back(good, &health)) => {
@@ -776,7 +820,11 @@ impl Worker {
             .ok_or_else(|| refused("the output must be a 16-digit hex persistent id"))?;
         let other = role.other();
         let theirs = self.slot(other);
-        if theirs.chosen.as_ref().and_then(|chosen| output_id(&chosen.output)) == Some(output)
+        if theirs
+            .chosen
+            .as_ref()
+            .and_then(|chosen| output_id(&chosen.output))
+            == Some(output)
             || theirs.running.as_ref().map(|running| running.output) == Some(output)
         {
             return Err(Refusal::Choice(format!(
