@@ -1082,6 +1082,50 @@ function renderSyncFoot() {
   }
   $("#syncText").textContent = text;
   $("#syncText").dataset.state = sync?.state ?? "unknown";
+  renderSyncChip(sync, at);
+}
+
+// The header chip shows only while this Mac shares a library; sync off is the normal case and says
+// nothing there. Whatever it says, the show runs from this Mac, so a stopped pass is a warning only.
+function renderSyncChip(sync, at) {
+  const on = sync?.state === "on";
+  $("#syncChip").hidden = sync !== null && !on;
+  if ($("#syncChip").hidden && !$("#syncPop").hidden) closeSyncPop();
+  const pass = on ? sync.last_pass : null;
+  const state = sync === null ? "unknown" : !pass ? "soon" : pass.problem ? "stopped" : "synced";
+  const dot = { unknown: "dot off", soon: "dot off", stopped: "dot warn", synced: "dot" }[state];
+  $("#syncDot").className = $("#popDot").className = dot;
+  $("#syncChip").dataset.state = state;
+  $("#syncChipText").textContent = { unknown: "Sync unknown", soon: "Syncing soon", stopped: "Sync stopped · show is safe", synced: "Synced" }[state];
+  $("#popTitle").textContent = {
+    unknown: "Can't read sync",
+    soon: "First pass soon",
+    stopped: pass && `Sync stopped at ${at(pass.at)}`,
+    synced: pass && `Synced at ${at(pass.at)}`,
+  }[state];
+  const did = pass?.done ? ` Last pass sent ${pass.done.pushed} and took in ${pass.done.applied}.` : "";
+  $("#popBody").textContent = {
+    unknown: faultText(app.sync?.fault) || "The engine didn't say.",
+    soon: "This Mac shares its library through a folder; the engine syncs it on its own.",
+    stopped: `${pass?.problem ?? ""} Nothing on screen depends on it; the next pass tries again.`,
+    synced: `Songs, services and themes match the other Macs.${did}`,
+  }[state];
+  const recent = on ? sync.conflicts.filter((conflict) => Date.now() - Date.parse(conflict.at) < 86400000) : [];
+  $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
+    el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)));
+}
+
+function openSyncPop() {
+  const chip = $("#syncChip").getBoundingClientRect();
+  $("#syncPop").style.top = `${chip.bottom + 8}px`;
+  $("#syncPop").style.left = `${Math.max(8, Math.min(window.innerWidth - 348, chip.right - 340))}px`;
+  $("#syncPop").hidden = false;
+  $("#syncChip").setAttribute("aria-expanded", "true");
+}
+
+function closeSyncPop() {
+  $("#syncPop").hidden = true;
+  $("#syncChip").setAttribute("aria-expanded", "false");
 }
 
 // Returns the fault when the engine refused it or couldn't be reached, else null.
@@ -1492,6 +1536,8 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", (
 }));
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+  // Escape closes the sync popover first, so dismissing it never clears the screens.
+  if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
   if (event.key === "Escape") clearAll();
   const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
@@ -1504,6 +1550,19 @@ $("#pageBtn").addEventListener("click", openPage);
 $("#pageShow").addEventListener("click", showPage);
 $("#timersBtn").addEventListener("click", openTimers);
 $("#timerChip").addEventListener("click", openTimers);
+$("#syncChip").addEventListener("click", (event) => {
+  event.stopPropagation();
+  if ($("#syncPop").hidden) openSyncPop();
+  else closeSyncPop();
+});
+$("#popSettings").addEventListener("click", () => {
+  closeSyncPop();
+  setMode("setup");
+  showPane("cloud");
+});
+document.addEventListener("click", (event) => {
+  if (!$("#syncPop").hidden && !event.target.closest("#syncPop, #syncChip")) closeSyncPop();
+});
 $("#macrosBtn").addEventListener("click", openMacros);
 $("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
 $("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });

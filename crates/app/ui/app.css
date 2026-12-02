@@ -64,6 +64,13 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 
 .status { display: flex; align-items: center; gap: 18px; padding: 0 14px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 .status .right { margin-left: auto; }
+.dot.warn { background: var(--warn); }
+button.chip:hover { border-color: var(--line-2); color: var(--text); }
+.pop { position: fixed; z-index: 60; width: 340px; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.35); font-size: 13px; color: var(--text-2); }
+.pop p, .pop ul { margin: 0; }
+.pop ul { padding-left: 18px; }
+.pop ul:empty { display: none; }
+.poptitle { display: flex; align-items: center; gap: 8px; font-weight: 650; color: var(--text); }
 
 .view { display: grid; min-height: 0; grid-template-columns: 280px minmax(0,1fr) 384px; }
 [hidden] { display: none !important; }
