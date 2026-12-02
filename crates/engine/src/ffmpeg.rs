@@ -11,10 +11,20 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
+macro_rules! sound_codecs {
+    () => {
+        "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le"
+    };
+}
+
 pub const DIR_ENV: &str = "LIVEPRESENTER_FFMPEG_DIR";
 const FORMATS: &str =
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,tiff_pipe";
-const CODECS: &str = "h264,hevc,prores,vp8,vp9,av1,mpeg4,mpeg2video,png,mjpeg,webp,bmp,tiff";
+/// A video's soundtrack is among them: FFmpeg won't open a file holding a stream it may not decode.
+const CODECS: &str = concat!(
+    "h264,hevc,prores,vp8,vp9,av1,mpeg4,mpeg2video,png,mjpeg,webp,bmp,tiff,",
+    sound_codecs!()
+);
 pub const IMAGE_CODECS: [&str; 5] = ["png", "mjpeg", "webp", "bmp", "tiff"];
 pub const VIDEO_CODECS: [&str; 8] = [
     "h264",
@@ -26,10 +36,9 @@ pub const VIDEO_CODECS: [&str; 8] = [
     "mpeg4",
     "mpeg2video",
 ];
-/// Sound is read through its own lists, so a video or image import never opens an audio decoder.
+/// Sound is read through its own lists, so a sound file can't pass for a picture.
 const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,aac,ogg";
-const SOUND_CODECS: &str =
-    "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le";
+const SOUND_CODECS: &str = sound_codecs!();
 /// The mix's samples per second; every decoder and the output run at it, in stereo `f32`.
 pub const SOUND_RATE: u32 = 48_000;
 /// Wider or taller than 8K is refused before any frame is decoded.
