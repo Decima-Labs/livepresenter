@@ -282,7 +282,7 @@ edfile() { printf '{const t=new DataTransfer();t.items.add(new File([new TextEnc
 usr=$'[File]\r\nType=SongSelect Import File\r\nVersion=3.0\r\n[S A7000003]\r\nTitle=Harbour Lights\r\nFields=Chorus/tVerse 3\r\nWords=Bring us in, bring us in/nTo the light upon the shore/tGulls are crying over the bay/nLanterns lead the way/t\r\n'
 ask edit-import "$(edfile "$usr" "Harbour Lights.usr")"'await d.until(s=>s.edRows.length===6&&s.saved==="Saved");'"$(edfile "slides" "Deck.pptx")"'await d.until(s=>s.edImportErr!=="")'
 [[ "$(song_parts)" == *"; bridge='New slide'; verse-3='Gulls are crying over the bay\nLanterns lead the way' ['verse-1', 'chorus', 'verse-2', 'chorus', 'bridge', 'verse-3'] "* ]] && [[ "$(song_parts)" == *"; chorus='Bring us in, bring us in\nTo the light upon the shore'; "* ]] \
-  && [ "$(ui edit-import edImportErr)" = "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro or ProPresenter song file" ] \
+  && [ "$(ui edit-import edImportErr)" = "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro, OpenLyrics or ProPresenter song file" ] \
   && ok "Import into this song adds a SongSelect file's new group at the end, skips words the song has, and turns a PowerPoint away" \
   || fail "after importing into the song the engine has $(song_parts), the app $(cat "$evidence/edit-import.json")"
 ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length===7)'

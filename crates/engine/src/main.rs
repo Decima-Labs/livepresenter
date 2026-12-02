@@ -11,6 +11,7 @@ mod macros;
 mod media;
 mod messages;
 mod ndi;
+mod openlyrics;
 mod pptx;
 mod render;
 mod server;

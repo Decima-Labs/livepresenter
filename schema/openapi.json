@@ -3405,6 +3405,10 @@
               }
             ],
             "description": "The id to keep it under; made from its title when left out."
+          },
+          "preview": {
+            "description": "Read the file and give back the song it would add, storing nothing.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5301,7 +5305,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
+        "summary": "Add a song from a SongSelect .txt or .usr file, a ChordPro song or an OpenLyrics song, or with preview read it and store nothing; one with the id of a song already there is refused",
         "x-cli": "song import",
         "x-scope": "library:write"
       }
