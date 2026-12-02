@@ -149,7 +149,8 @@
     </section>
     <section class="col canvaswrap" aria-label="Slide canvas">
       <div class="edbar">
-        <span class="small">The slide as the room sees it. Click the words to type.</span>
+        <div class="seg-ctl" role="group" aria-label="Screen" id="edScreens"><button type="button" data-ls="audience" aria-pressed="true">Audience</button><button type="button" data-ls="words" aria-pressed="false">Words overlay</button></div>
+        <span class="small" id="edScreenNote"></span>
         <span class="spacer"></span>
         <span class="small" id="edSaved" role="status"></span>
         <button class="btn primary sm" type="button" id="edDone">Done</button>
