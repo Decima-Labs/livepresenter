@@ -47,7 +47,7 @@ ask empty-media "$(shelf media)"
 "$cli" playlist add sunday '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
 "$cli" playlist create empty-one "Evening" > /dev/null 2>> "$log"
 
-ask songs "$(shelf songs)"
+ask songs "$(shelf songs)await d.until(s=>s.rows.length>0);"
 [ "$(ui songs rows)" = '["Harbour Lights / Song · CCLI 1234567"]' ] \
   && ok "a song added elsewhere appears on the Songs shelf with its CCLI number" || fail "Songs shelf: $(ui songs rows)"
 
@@ -104,7 +104,7 @@ grep -m1 '"tag":"frame-late-seen"' "$report" > "$evidence/frame-late-seen.json"
   && ok "stepping 4, 3, 4 while 4's pictures are slow still shows slide 4's pictures on the monitor and the stream" \
   || fail "after 4, 3, 4 with slow pictures: $(cat "$evidence/frame-late.json") $(cat "$evidence/frame-late-seen.json" 2>/dev/null)"
 
-ask services "$(shelf playlists)"
+ask services "$(shelf playlists)await d.until(s=>s.rows.length>0);"
 [ "$(ui services groups)" = '["Evening", "Nothing in it yet", "Sunday Morning"]' ] \
   && [ "$(ui services rows)" = '["Harbour Lights / Song", "John 3:16 LOOP / Scripture", "Red card / Media"]' ] \
   && ok "the Playlists shelf lists each playlist's running order by name, and says when one is empty" \
