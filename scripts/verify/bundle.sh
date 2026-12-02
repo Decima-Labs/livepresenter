@@ -166,7 +166,7 @@ as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running afte
 HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app-again.log" 2>&1 &
 app_pid=$!
 sleep 4
-count="$(pgrep -f "^$macos/livepresenterd" | wc -l | tr -d ' ')"
+count="$(pgrep -f "^$macos/livepresenterd( |$)" | while read -r pid; do ps -o command= -p "$pid"; done | grep -vc -- " --decklink-host")"
 [ "$count" = 1 ] && [ "$(field "$home/engine.json" pid)" = "$engine_pid" ] && ok "opening the app again uses the running engine and starts no second one" || fail "$count engines run after reopening the app"
 kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
 
