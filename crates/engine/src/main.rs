@@ -86,7 +86,7 @@ fn main() -> Result<()> {
         event_loop.create_proxy(),
     )?;
     let decklink_feed = decklink.feed();
-    let ndi = ndi::Ndi::start();
+    let ndi = ndi::Ndi::start(home.dir().join(livepresenter_api::home::NDI_FILE))?;
     let looping = player.looping();
     let server = server::spawn(
         server::Config {
@@ -112,15 +112,23 @@ fn main() -> Result<()> {
             )?,
             engine_file: home.engine_file(),
             decklink,
-            ndi,
+            ndi: ndi.clone(),
             player,
         },
         event_loop.create_proxy(),
         ready_rx,
     )?;
-    let mut app = app::App::new(ready_tx, audience_window, on_screen, decklink_feed, looping);
+    let mut app = app::App::new(
+        ready_tx,
+        audience_window,
+        on_screen,
+        decklink_feed,
+        ndi.clone(),
+        looping,
+    );
     let run = event_loop.run_app(&mut app);
     server.stop();
+    ndi.stop();
     home.remove_engine_file();
     run.context("running the window event loop")?;
     app.into_result()

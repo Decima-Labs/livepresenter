@@ -235,6 +235,8 @@ pub enum Reference {
 #[serde(deny_unknown_fields)]
 pub struct NdiStatus {
     pub runtime: NdiRuntime,
+    /// The feeds going out, in the order audience, stream, overlay.
+    pub senders: Vec<NdiSender>,
     /// NDI's trademark notice, for the About box.
     pub notice: String,
     /// NDI's page, to link to beside wherever NDI is chosen.
@@ -252,6 +254,87 @@ pub struct NdiRuntime {
     pub problem: Option<String>,
     /// Where to get the runtime.
     pub install_url: String,
+}
+
+/// A screen LivePresenter can send over NDI. The overlay is the live words alone over a clear
+/// background, with an alpha channel to key it over a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NdiFeed {
+    Audience,
+    Stream,
+    Overlay,
+}
+
+impl NdiFeed {
+    pub const ALL: [Self; 3] = [Self::Audience, Self::Stream, Self::Overlay];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Audience => "audience",
+            Self::Stream => "stream",
+            Self::Overlay => "overlay",
+        }
+    }
+}
+
+/// Which screens go out over NDI and the source name each has on the network; a screen left out
+/// isn't sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NdiChoice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<String>,
+}
+
+impl NdiChoice {
+    #[must_use]
+    pub const fn get(&self, feed: NdiFeed) -> Option<&String> {
+        match feed {
+            NdiFeed::Audience => self.audience.as_ref(),
+            NdiFeed::Stream => self.stream.as_ref(),
+            NdiFeed::Overlay => self.overlay.as_ref(),
+        }
+    }
+}
+
+/// A screen going out over NDI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NdiSender {
+    pub feed: NdiFeed,
+    pub name: String,
+    /// How many receivers are watching it.
+    pub receivers: u32,
+    /// Why it isn't going out, when it isn't.
+    pub problem: Option<String>,
+}
+
+pub const NDI_NAME_MAX_CHARS: usize = 64;
+pub const NDI_NAME_RULE: &str =
+    "an NDI source name is 1 to 64 characters on one line, with no control or invisible characters";
+
+/// What is wrong with `name` as an NDI source name, if anything.
+#[must_use]
+pub fn ndi_name_fault(name: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        return Some("is empty");
+    }
+    if name.chars().count() > NDI_NAME_MAX_CHARS {
+        return Some("is longer than 64 characters");
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || crate::hides_or_reorders(c))
+    {
+        return Some("holds a control or invisible character");
+    }
+    None
 }
 
 pub(crate) fn add_paths(
@@ -303,19 +386,7 @@ pub(crate) fn add_paths(
             },
         }),
     );
-    paths.insert(
-        routes::NDI.into(),
-        json!({ "get": {
-            "operationId": "ndi_status",
-            "summary": "Say whether the NDI runtime is installed, and what NDI asks to be shown wherever it is offered",
-            "x-scope": "live:view",
-            "x-cli": "output ndi show",
-            "responses": {
-                "200": { "description": "NDI output", "content": { "application/json": { "schema": generator.subschema_for::<NdiStatus>().to_value() } } },
-                "default": problems,
-            },
-        }}),
-    );
+    add_ndi_path(paths, generator, problems);
     paths.insert(
         routes::DECKLINK_PROFILE.into(),
         json!({ "post": {
@@ -347,6 +418,35 @@ pub(crate) fn add_paths(
                 "x-scope": "outputs:admin",
                 "x-cli": "output decklink overlay off",
                 "responses": status,
+            },
+        }),
+    );
+}
+
+fn add_ndi_path(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, problems: &Value) {
+    paths.insert(
+        routes::NDI.into(),
+        json!({
+            "get": {
+                "operationId": "ndi_status",
+                "summary": "Say whether the NDI runtime is installed, which screens go out over NDI, and what NDI asks to be shown wherever it is offered",
+                "x-scope": "live:view",
+                "x-cli": "output ndi show",
+                "responses": {
+                    "200": { "description": "NDI output", "content": { "application/json": { "schema": generator.subschema_for::<NdiStatus>().to_value() } } },
+                    "default": problems,
+                },
+            },
+            "put": {
+                "operationId": "ndi_choose",
+                "summary": "Send the audience screen, the stream screen and the keyed Words Overlay over NDI under the names given, and stop sending any left out; the choice is kept across restarts",
+                "x-scope": "outputs:admin",
+                "x-cli": "output ndi set",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<NdiChoice>().to_value() } } },
+                "responses": {
+                    "200": { "description": "NDI output, as changed", "content": { "application/json": { "schema": generator.subschema_for::<NdiStatus>().to_value() } } },
+                    "default": problems,
+                },
             },
         }),
     );

@@ -4,10 +4,12 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
 use anyhow::Result;
+use livepresenter_api::NdiFeed;
 use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::screens::{Layers, Look, NoteText, SetLook, StageShows};
 use livepresenter_api::stage::StageView;
+use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use livepresenter_api::timers::Timer;
 use livepresenter_api::{Live, Playback, State};
 use tokio::sync::oneshot;
@@ -18,6 +20,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
+use crate::ndi::Ndi;
 use crate::render::{Draw, Picture, Renderer, Scene};
 use crate::timers::{Clocks, Outcome};
 
@@ -42,6 +45,8 @@ pub enum UserEvent {
     Frame(Shot, oneshot::Sender<Result<Vec<u8>, String>>),
     /// A DeckLink output started or changed size and wants a frame now.
     DeckLinkStarted,
+    /// The screens sent over NDI changed and want a frame now.
+    NdiChosen,
     Shutdown,
     Fail(anyhow::Error),
 }
@@ -112,6 +117,7 @@ pub struct App {
     failure: Option<anyhow::Error>,
     video: Arc<AtomicU64>,
     decklink: Arc<Feed>,
+    ndi: Ndi,
     looping: Arc<AtomicBool>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
@@ -137,6 +143,7 @@ impl App {
         audience_window: bool,
         video: Arc<AtomicU64>,
         decklink: Arc<Feed>,
+        ndi: Ndi,
         looping: Arc<AtomicBool>,
     ) -> Self {
         Self {
@@ -150,6 +157,7 @@ impl App {
             held: None,
             preview: None,
             decklink,
+            ndi,
             looping,
         }
     }
@@ -189,7 +197,7 @@ impl App {
         }
         if let Some(screen) = &mut self.screen {
             screen.renderer.set_live(&self.state.live, &scene);
-            screen.redraw(&self.decklink, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
         }
     }
 
@@ -234,7 +242,7 @@ impl App {
         }
         self.state.screens.frozen = self.held.is_some();
         if let Some(screen) = &mut self.screen {
-            screen.redraw(&self.decklink, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
         }
     }
 
@@ -267,7 +275,7 @@ impl App {
         if let Some(screen) = &mut self.screen {
             let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
             screen.renderer.set_message(text);
-            screen.redraw(&self.decklink, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
         }
     }
 
@@ -278,7 +286,7 @@ impl App {
         }
         if let Some(screen) = &mut self.screen {
             screen.renderer.show_picture(&picture);
-            screen.redraw(&self.decklink, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
         }
     }
 
@@ -304,7 +312,7 @@ impl App {
 impl Screen {
     /// Draws the change in the window, if there is one, and on each DeckLink output that runs:
     /// the audience screen, and the Words Overlay keyed from the stream screen's words.
-    fn redraw(&mut self, decklink: &Feed, look: Look) {
+    fn redraw(&mut self, decklink: &Feed, ndi: &Ndi, look: Look) {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -328,6 +336,25 @@ impl Screen {
                 Err(error) => tracing::warn!(%error, "couldn't draw a frame for DeckLink"),
             }
         }
+        for feed in ndi.wanted() {
+            let (width, height) = (CANVAS_WIDTH, CANVAS_HEIGHT);
+            let drawn = match feed {
+                NdiFeed::Audience => self.renderer.capture_bgra(width, height, look.audience),
+                NdiFeed::Stream => self.renderer.capture_bgra(width, height, look.stream),
+                NdiFeed::Overlay => self.renderer.capture_overlay(width, height, look.stream),
+            };
+            match drawn {
+                Ok(bgra) => ndi.send(
+                    feed,
+                    crate::ndi::Frame {
+                        bgra,
+                        width,
+                        height,
+                    },
+                ),
+                Err(error) => tracing::warn!(%error, "couldn't draw a frame for NDI"),
+            }
+        }
     }
 }
 
@@ -344,7 +371,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         tracing::info!(window = self.audience_window, "audience screen ready");
         if let Some(screen) = &mut self.screen {
-            screen.redraw(&self.decklink, self.state.screens.look);
+            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
         }
         if let Some(ready) = self.ready.take() {
             let _ = ready.send(());
@@ -450,9 +477,9 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Frame(shot, reply) => {
                 let _ = reply.send(self.capture(&shot));
             }
-            UserEvent::DeckLinkStarted => {
+            UserEvent::DeckLinkStarted | UserEvent::NdiChosen => {
                 if let Some(screen) = &mut self.screen {
-                    screen.redraw(&self.decklink, self.state.screens.look);
+                    screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
                 }
             }
             UserEvent::Shutdown => event_loop.exit(),

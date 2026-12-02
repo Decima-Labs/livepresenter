@@ -216,6 +216,15 @@ impl Client {
         self.get_json(routes::NDI)
     }
 
+    pub fn ndi_choose(&self, choice: &crate::NdiChoice) -> Result<crate::NdiStatus, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::NDI)))
+                .send_json(choice)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn decklink_status(&self) -> Result<crate::DeckLinkStatus, ClientError> {
         self.get_json(routes::DECKLINK_AUDIENCE)
     }
