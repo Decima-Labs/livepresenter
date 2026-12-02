@@ -1152,6 +1152,8 @@ function showPane(pane) {
   if (pane === "ccli") loadUsage();
   hideCode();
   if (pane === "cloud") loadSync();
+  if (pane === "remote") loadRemotes();
+  else hideKey();
 }
 
 // The first day of this quarter on this Mac's clock, as the engine writes days.
@@ -1265,6 +1267,86 @@ function marksShown(text) {
   return text.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, (mark) => `\\u{${mark.codePointAt(0).toString(16).toUpperCase()}}`);
 }
 
+async function loadRemotes() {
+  try {
+    app.remote = { ...app.remote, ...(await invoke("remotes")), fault: null, error: null };
+  } catch (fault) {
+    app.remote = { ...app.remote, fault };
+  }
+  renderRemotes();
+}
+
+// One request at a time; a fault shows under the pane and leaves the list as it was.
+async function remoteDo(work) {
+  if (app.remote?.busy) return;
+  app.remote = { ...app.remote, busy: true, error: null };
+  renderRemotes();
+  try {
+    Object.assign(app.remote, await work());
+  } catch (fault) {
+    app.remote.error = fault;
+  }
+  app.remote.busy = false;
+  renderRemotes();
+}
+
+function remoteAdd(event) {
+  event.preventDefault();
+  const name = $("#remoteName").value;
+  const control = $("#remoteControl").value === "control";
+  remoteDo(async () => {
+    const minted = await invoke("remote_add", { name, control });
+    $("#remoteName").value = "";
+    return { minted, revoking: null, tokens: [...(app.remote.tokens ?? []), minted.info] };
+  });
+}
+
+function remoteRevoke(id) {
+  remoteDo(async () => ({ tokens: (await invoke("remote_revoke", { id })).tokens, revoking: null }));
+}
+
+// A new key shows only while someone is looking at it.
+function hideKey() {
+  if (!app.remote?.minted) return;
+  app.remote.minted = null;
+  renderRemotes();
+}
+
+const GRANTS = { human: "A person", device: "A remote", agent: "An AI agent" };
+
+function grantText(grant) {
+  const scopes = grant.scopes ?? [];
+  const does = scopes.includes("live:control") ? "runs the screens" : scopes.includes("live:view") ? "only watches" : scopes.join(", ") || "can do nothing";
+  return `${GRANTS[grant.kind] ?? grant.kind} that ${does}`;
+}
+
+function renderRemotes() {
+  const remote = app.remote;
+  const loaded = !!remote?.address;
+  emptyInto("remote", remote?.fault ? ["Can't read the remotes", faultText(remote.fault)] : !loaded ? ["Reading the remotes", ""] : null);
+  $("#remoteFacts").hidden = !loaded;
+  $("#remoteAddress").textContent = remote?.address ?? "";
+  $("#remoteNew").hidden = !remote?.minted;
+  $("#remoteNewName").textContent = remote?.minted ? `Key for ${remote.minted.info.name}` : "";
+  $("#remoteKey").textContent = remote?.minted?.token ?? "";
+  $("#remoteForm").hidden = !loaded;
+  $("#remoteAdd").disabled = !!remote?.busy;
+  sheetError($("#remoteErr"), remote?.error ?? null);
+  const tokens = remote?.tokens ?? [];
+  $("#remoteList").hidden = !loaded;
+  $("#remoteList").replaceChildren(...(!tokens.length ? [el("div", {}, el("span", { className: "v grow" }, "No remote has a key yet."))] : tokens.map((token) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, token.name), el("span", { className: "v" }, grantText(token.grant)));
+    row.dataset.token = token.id;
+    if (remote.revoking === token.id) {
+      row.append(el("button", { className: "btn sm danger", type: "button", disabled: !!remote.busy, textContent: "Take the key back", onclick: () => remoteRevoke(token.id) }),
+        el("button", { className: "btn sm", type: "button", textContent: "Keep", onclick: () => { remote.revoking = null; renderRemotes(); } }));
+    } else {
+      row.append(el("button", { className: "btn sm", type: "button", disabled: !!remote.busy, textContent: "Revoke", onclick: () => { remote.revoking = token.id; renderRemotes(); } }));
+    }
+    return row;
+  })));
+}
+
 function renderSync() {
   const sync = app.sync;
   const status = sync?.status;
@@ -1353,6 +1435,9 @@ $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
 $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
+$("#remoteForm").addEventListener("submit", remoteAdd);
+$("#remoteKeyDone").addEventListener("click", hideKey);
+$$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
 $("#leaveYes").addEventListener("click", syncLeave);
