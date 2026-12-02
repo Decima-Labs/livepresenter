@@ -129,6 +129,7 @@ else
   engine="$real/livepresenterd"
   if [ ! -e /Library/Frameworks/DeckLinkAPI.framework ]; then
     expect_unavailable real "Desktop Video isn't installed" "a hardened engine with the real shim on a Mac without Desktop Video"
+    expect_unavailable real-named "Desktop Video isn't installed" "a hardened engine ignores a shim named in LIVEPRESENTER_DECKLINK_SHIM" LIVEPRESENTER_DECKLINK_SHIM="$shims/none.dylib"
   elif start_engine real; then
     list real
     why="$(field "$evidence/real.out" unavailable 2>/dev/null)"
