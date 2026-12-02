@@ -5290,7 +5290,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
+        "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
         "x-cli": "song import",
         "x-scope": "library:write"
       }
