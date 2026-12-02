@@ -314,6 +314,9 @@ pub struct Playback {
     /// `POST /v1/live/set-loop`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub looping: bool,
+    /// The loop dissolves from the last frame into the first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soft_loop: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

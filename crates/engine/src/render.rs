@@ -13,7 +13,13 @@ use livepresenter_api::Live;
 use livepresenter_api::SlideText;
 use livepresenter_api::layouts::Content;
 use livepresenter_api::library::Slide;
-use livepresenter_api::screens::{Layers, MovingScreen, NoteText, Screens, StageShows};
+use livepresenter_api::screens::{
+    Layers, Look, MovingScreen, NoteText, Screens, StageShows, Transition, TransitionKind,
+    TransitionMs,
+};
+
+/// How long a soft loop dissolves into the video's first frame.
+const SOFT_LOOP_MS: u16 = 400;
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Rgb, TextStyle, Theme};
 use winit::window::Window;
@@ -283,7 +289,9 @@ impl Renderer {
     /// on black. With nothing live, or no theme, the screen is black. Given the screens, each
     /// moving screen that doesn't cut keeps what it showed to move from.
     pub fn set_live(&mut self, live: &Live, scene: &Scene, screens: Option<&Screens>) {
-        self.fades = screens.map_or_else(Vec::new, |screens| self.leaving(screens));
+        self.fades = screens.map_or_else(Vec::new, |screens| {
+            self.leaving(screens.look, |screen| screens.transitions.of(screen))
+        });
         self.page = scene
             .picture
             .as_ref()
@@ -338,14 +346,31 @@ impl Renderer {
     }
 
     /// Each moving screen that doesn't cut, drawn as it looks now for its transition to start from.
-    fn leaving(&mut self, screens: &Screens) -> Vec<Fade> {
+    /// Dissolves the audience and stream screens from what they show now into a looping video's
+    /// first frame, which comes next.
+    pub fn soften(&mut self, look: Look) {
+        let soft = Transition {
+            kind: TransitionKind::Dissolve,
+            ms: TransitionMs::try_from(SOFT_LOOP_MS).unwrap_or_default(),
+        };
+        let fades = self.leaving(look, |_| soft);
+        self.fades
+            .retain(|fade| fades.iter().all(|soft| soft.screen != fade.screen));
+        self.fades.extend(fades);
+    }
+
+    fn leaving(
+        &mut self,
+        look: Look,
+        transition: impl Fn(MovingScreen) -> Transition,
+    ) -> Vec<Fade> {
         let now = Instant::now();
         let mut fades = Vec::new();
         for (screen, layers) in [
-            (MovingScreen::Audience, screens.look.audience),
-            (MovingScreen::Stream, screens.look.stream),
+            (MovingScreen::Audience, look.audience),
+            (MovingScreen::Stream, look.stream),
         ] {
-            let transition = screens.transitions.of(screen);
+            let transition = transition(screen);
             if transition.cuts() {
                 continue;
             }

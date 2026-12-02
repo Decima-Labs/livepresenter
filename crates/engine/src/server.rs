@@ -1184,7 +1184,9 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
         Command::Live(LiveCmd::Seek(to)) => return seek_now(&shared, to.position_ms).await,
         Command::Live(LiveCmd::SetLoop(set)) => {
-            shared.player.looping().store(set.on, Ordering::Release);
+            let looping = shared.player.looping();
+            looping.soft.store(set.soft, Ordering::Release);
+            looping.on.store(set.on, Ordering::Release);
             return playback(&shared, None, Rewind::Hold).await;
         }
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,

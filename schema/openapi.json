@@ -550,6 +550,10 @@
                   "on": {
                     "type": "boolean"
                   },
+                  "soft": {
+                    "description": "Dissolves from the last frame into the first at the loop point, for a video that wasn't\nmade to loop; a video that was loops best without it.",
+                    "type": "boolean"
+                  },
                   "type": {
                     "const": "set_loop",
                     "type": "string"
@@ -2290,6 +2294,10 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "soft_loop": {
+            "description": "The loop dissolves from the last frame into the first.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2680,6 +2688,10 @@
         "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again.",
         "properties": {
           "on": {
+            "type": "boolean"
+          },
+          "soft": {
+            "description": "Dissolves from the last frame into the first at the loop point, for a video that wasn't\nmade to loop; a video that was loops best without it.",
             "type": "boolean"
           }
         },

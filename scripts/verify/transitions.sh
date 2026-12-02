@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/transitions.sh [--bin <dir>]: launches the built engine on a scratch home, sets the audience screen to dissolve and then push and the stream screen to cut, puts a red and a blue picture live in turn, and reads frames part way through and after each transition; it also proves a too-long transition is refused"
+usage="usage: scripts/verify/transitions.sh [--bin <dir>]: launches the built engine on a scratch home, sets the audience screen to dissolve and then push and the stream screen to cut, puts a red and a blue picture live in turn, and reads frames part way through and after each transition; it loops a red-then-blue clip softly and plainly and reads whether its loop point dissolves; it also proves a too-long transition is refused"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -101,10 +101,12 @@ middle() { cut -d' ' -f2 <<< "$1"; }
 
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0x0000FF:s=640x360 -frames:v 1 "$files/blue.png"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360:r=30:d=1 -f lavfi -i color=c=0x0000FF:s=640x360:r=30:d=1 -filter_complex concat=n=2:v=1 -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4"
 
 start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 quiet media import "$files/red.png" --id red
 quiet media import "$files/blue.png" --id blue
+quiet media import "$files/clip.mp4" --id clip
 red='{"kind":"media","media":"red"}'
 blue='{"kind":"media","media":"blue"}'
 
@@ -130,6 +132,22 @@ pushing="$(shot pushing audience)"
 [ "$(cut -d' ' -f1,3 <<< "$pushing")" = "blue red" ] && ok "part way through a push, the blue picture is going off to the left as red comes in from the right" || fail "the audience screen part way through a push: $pushing"
 sleep 2.8
 [ "$(shot pushed audience)" = "red red red" ] && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
+
+# Prints the middle colour of the audience screen for each of 30 frames read back to back, about
+# four seconds that cross the clip's loop point at least once.
+watch_loop() {
+  local i
+  for i in $(seq 1 30); do middle "$(shot "$1-$i" audience)"; done | sort | uniq -c | tr -s ' \n' ' '
+}
+quiet live cue '{"kind":"media","media":"clip"}'
+expect soft 0 '"soft_loop":true' "live loop on --soft turns on a loop that dissolves into the first frame" live loop on --soft
+quiet live play
+soft="$(watch_loop soft)"
+[[ "$soft" == *mixed* ]] && ok "a soft loop dissolves from the clip's blue end into its red start ($soft)" || fail "the soft loop never mixed blue into red: $soft"
+expect hard 0 '"looping":true' "live loop on turns the soft loop off" live loop on
+hard="$(watch_loop hard)"
+[[ "$hard" == *blue* && "$hard" == *red* && "$hard" != *mixed* ]] && ok "a plain loop cuts from blue straight to red ($hard)" || fail "the plain loop: $hard"
+quiet live stop
 
 expect too-long 2 "" "the CLI refuses a transition over 5000 ms" live transition audience dissolve --ms 5001
 port="$(field "$home/engine.json" port)"
