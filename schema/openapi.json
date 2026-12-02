@@ -1543,6 +1543,18 @@
         ],
         "type": "string"
       },
+      "EffectOffset": {
+        "description": "Pixels on a 1920 by 1080 canvas: right or down when positive",
+        "maximum": 40,
+        "minimum": -40,
+        "type": "integer"
+      },
+      "EffectSize": {
+        "description": "Pixels on a 1920 by 1080 canvas",
+        "maximum": 40,
+        "minimum": 1,
+        "type": "integer"
+      },
       "Fit": {
         "oneOf": [
           {
@@ -1623,6 +1635,23 @@
       "Freeze": {
         "additionalProperties": false,
         "description": "Holds the audience and stream screens on the frame they show now.",
+        "type": "object"
+      },
+      "Glow": {
+        "additionalProperties": false,
+        "description": "A soft light in `color` behind the words, fading out over `radius` pixels.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "radius": {
+            "$ref": "#/components/schemas/EffectSize"
+          }
+        },
+        "required": [
+          "color",
+          "radius"
+        ],
         "type": "object"
       },
       "Grant": {
@@ -2509,6 +2538,23 @@
         "minimum": 0,
         "type": "integer"
       },
+      "Outline": {
+        "additionalProperties": false,
+        "description": "A line `width` pixels wide in `color` round each letter.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "width": {
+            "$ref": "#/components/schemas/EffectSize"
+          }
+        },
+        "required": [
+          "color",
+          "width"
+        ],
+        "type": "object"
+      },
       "Passage": {
         "additionalProperties": false,
         "description": "Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.",
@@ -3026,6 +3072,27 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Shadow": {
+        "additionalProperties": false,
+        "description": "A copy of the words in `color`, moved `x` pixels right and `y` pixels down, behind them.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "x": {
+            "$ref": "#/components/schemas/EffectOffset"
+          },
+          "y": {
+            "$ref": "#/components/schemas/EffectOffset"
+          }
+        },
+        "required": [
+          "color",
+          "x",
+          "y"
+        ],
         "type": "object"
       },
       "ShapeKind": {
@@ -3852,6 +3919,43 @@
           }
         ]
       },
+      "TextEffects": {
+        "additionalProperties": false,
+        "description": "What sets the words apart from a busy background, such as a moving video: a drop shadow, an\noutline round each letter and a soft glow behind them. Each is optional, and a theme without\nany leaves `effects` out.",
+        "properties": {
+          "glow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Glow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shadow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Shadow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "TextStyle": {
         "additionalProperties": false,
         "properties": {
@@ -3860,6 +3964,10 @@
           },
           "color": {
             "$ref": "#/components/schemas/Rgb"
+          },
+          "effects": {
+            "$ref": "#/components/schemas/TextEffects",
+            "default": {}
           },
           "font": {
             "$ref": "#/components/schemas/FontFamily"
