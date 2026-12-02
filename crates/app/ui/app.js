@@ -2301,6 +2301,65 @@ function showPane(pane) {
   if (pane === "cloud") loadSync();
   if (pane === "remote") loadRemotes();
   else hideKey();
+  if (pane === "backups") loadBackups();
+}
+
+const BACKUP_REASONS = { start: "When LivePresenter started", daily: "Daily", asked: "Asked for", before_restore: "Just before a restore" };
+
+function backupTime(backup) {
+  return new Date(backup.taken).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+async function loadBackups() {
+  try {
+    app.backups = { ...app.backups, list: (await invoke("backups")).backups, fault: null };
+  } catch (fault) {
+    app.backups = { ...app.backups, fault };
+  }
+  renderBackups();
+}
+
+// Restoring asks first, and what it answers holds the backup that undoes it.
+async function backupRestore(id, undoing) {
+  app.backups = { ...app.backups, busy: true, error: null };
+  renderBackups();
+  try {
+    const restored = await invoke("backup_restore", { restore: { backup: id } });
+    const from = app.backups.list?.find((backup) => backup.id === id);
+    app.backups.done = undoing ? null : { undo: restored.undo, text: `Restored the backup from ${from ? backupTime(from) : id}.` };
+    app.backups.asking = null;
+    if (undoing) toast("Undid the restore");
+  } catch (fault) {
+    app.backups.error = fault;
+  }
+  app.backups.busy = false;
+  await Promise.all([loadBackups(), loadLibrary()]);
+}
+
+function renderBackups() {
+  const backups = app.backups;
+  const list = backups?.list;
+  emptyInto("backup", backups?.fault ? ["Can't read the backups", faultText(backups.fault)] : !list ? ["Reading the backups", ""]
+    : !list.length ? ["No backups yet", "One is taken each time LivePresenter starts."] : null);
+  $("#backupDone").hidden = !backups?.done;
+  $("#backupDoneText").textContent = backups?.done?.text ?? "";
+  $("#backupUndo").disabled = !!backups?.busy;
+  const error = backups?.error;
+  $("#backupErr").hidden = !error;
+  $("#backupErr").textContent = !error ? "" : error.code === "sync_on"
+    ? "This library is shared through Cloud sync, so a restore would reach every Mac sharing it. Leave Cloud sync first." : faultText(error);
+  $("#backupList").hidden = !list?.length;
+  $("#backupList").replaceChildren(...(list ?? []).map((backup) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, backupTime(backup)), el("span", { className: "v" }, BACKUP_REASONS[backup.reason] ?? backup.reason));
+    row.dataset.backup = backup.id;
+    if (backups.asking === backup.id) {
+      row.append(el("button", { className: "btn sm danger", type: "button", disabled: !!backups.busy, textContent: "Replace the library with this", onclick: () => backupRestore(backup.id, false) }),
+        el("button", { className: "btn sm", type: "button", textContent: "Keep", onclick: () => { backups.asking = null; renderBackups(); } }));
+    } else {
+      row.append(el("button", { className: "btn sm", type: "button", disabled: !!backups.busy, textContent: "Restore", onclick: () => { backups.asking = backup.id; renderBackups(); } }));
+    }
+    return row;
+  }));
 }
 
 // The first day of this quarter on this Mac's clock, as the engine writes days.
@@ -2665,6 +2724,7 @@ $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#remoteKeyDone").addEventListener("click", hideKey);
+$("#backupUndo").addEventListener("click", () => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
 $$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
