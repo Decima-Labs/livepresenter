@@ -68,10 +68,10 @@ ask follows 'await d.until(s=>s.cards.includes("stream:slide-"))'
 patterns() { "$cli" live status | python3 -I -c 'import json,sys; print(json.dumps((json.load(sys.stdin).get("screens") or {}).get("patterns") or {}))'; }
 pressed='const p=(n)=>[...document.querySelectorAll(`#screenCards [data-screen=${n}] [data-pattern][aria-pressed=true]`)].map(b=>b.dataset.pattern).join(",")'
 ask grid "$pressed"';d.$("#screenCards [data-screen=stage] [data-pattern=grid]").click();await d.until(()=>p("stage")==="grid"&&p("audience")==="off")'
-[ "$(patterns)" = '{"stage": "grid"}' ] && ok "Grid on the stage card puts a test pattern on the stage screen alone" || fail "the stage Grid button: engine $(patterns)"
+[ -z "$(ui grid error)" ] && [ "$(patterns)" = '{"stage": "grid"}' ] && ok "Grid on the stage card puts a test pattern on the stage screen alone" || fail "the stage Grid button: engine $(patterns), app $(head -c 300 "$evidence/grid.json")"
 "$cli" screens pattern stage --off > /dev/null 2>> "$log" < /dev/null
 ask grid-off "$pressed"';await d.until(()=>p("stage")==="off")'
-[ "$(patterns)" = '{}' ] && ok "and a pattern taken off elsewhere shows Off on the card" || fail "after the stage pattern went off: engine $(patterns)"
+[ -z "$(ui grid-off error)" ] && [ "$(patterns)" = '{}' ] && ok "and a pattern taken off elsewhere shows Off on the card" || fail "after the stage pattern went off: engine $(patterns), app $(head -c 300 "$evidence/grid-off.json")"
 
 ask light 'd.$(".snav [data-pane=look]").click();await d.until(s=>s.look);d.$("#lookSeg [data-appearance=light]").click();await d.until(s=>s.theme==="light")'
 [ "$(ui light stored)" = light ] && [ "$(ui light pressed)" = light ] && [ "$(ui light screens)" = False ] \
