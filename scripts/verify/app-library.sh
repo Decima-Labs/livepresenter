@@ -241,6 +241,8 @@ ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words")'
 
 # song_parts: the song as the engine keeps it, one line per section, then its arrangement and theme.
 song_parts() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print("; ".join("%s=%r" % (x["id"], x["text"]) for x in s["sections"]), s.get("arrangement"), s.get("theme"))'; }
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=1" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/waves.mp4"
+"$cli" media import "$files/waves.mp4" --id waves --name "Waves" > /dev/null 2>> "$log"
 ask edit-open "$(shelf songs)$(pick "Harbour Lights")"'d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1);d.$("#editBtn").click();await d.until(s=>s.edit&&s.edRows.length>0)'
 [ "$(ui edit-open edRows)" = '["Verse 1|Lanterns on the harbour wall\nCalling every boat home", "Verse 1|Tide is turning, hear the call\nNo one sails alone", "Chorus|Bring us in, bring us in\nTo the light upon the shore", "Verse 2|Morning breaks on quiet sails\nRopes are coiled and stowed"]' ] \
   && [ "$(ui edit-open edArr)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] && [ "$(ui edit-open canvas)" = $'Lanterns on the harbour wall\nCalling every boat home' ] \
@@ -265,9 +267,7 @@ ask edit-theme 'd.$$("#edThemes .theme").find(b=>b.getAttribute("aria-pressed")!
 [ -n "$(ui edit-theme edTheme)" ] && [[ "$(song_parts)" == *" $(ui edit-theme edTheme)" ]] \
   && ok "picking a theme saves it for the whole song: $(ui edit-theme edTheme)" || fail "after picking a theme the engine has $(song_parts), the app $(ui edit-theme edTheme)"
 song_background() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("background", "none"))'; }
-setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=1" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/waves.mp4"
-"$cli" media import "$files/waves.mp4" --id waves --name "Waves" > /dev/null 2>> "$log"
-ask edit-bg 'await d.until(s=>s.edBgs.includes("Waves"));d.$$("#edBgs .gbtn").find(b=>b.textContent==="Red card").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Red card*")&&s.edBgThumbs.length===2&&s.edBgThumbs.every(w=>w>0))'
+ask edit-bg 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Red card").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Red card*")&&s.edBgThumbs.length===2&&s.edBgThumbs.every(w=>w>0))'
 [ "$(ui edit-bg edBgs)" = '["None", "Red card*", "Waves"]' ] && [ "$(ui edit-bg edBgThumbs)" = "[640, 640]" ] && [ "$(song_background)" = red ] \
   && ok "Background shows each picture and video in Media as a thumbnail, and picking one saves it for the whole song" || fail "after picking a background the app has $(ui edit-bg edBgs) with thumbnails $(ui edit-bg edBgThumbs) wide, the engine $(song_background)"
 ask edit-bg-video 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Waves").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Waves*"))'

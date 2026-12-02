@@ -145,7 +145,7 @@ moving() {
   python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-$1.png" > "$evidence/frame-$1.json" 2>> "$log"
   python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r,g,b=bytes.fromhex(s["background"][1:]); print(r if abs(g-128)<=6 and b<=6 and s["ink_pixels"]>4000 else "words "+s["background"])' "$evidence/frame-$1.json"
 }
-setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=black:s=640x360:r=30:d=4,format=gbrp,geq=r='min(N*2\,255)':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/motion.mp4"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=black:s=640x360:r=30:d=10,format=gbrp,geq=r='N*255/299':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/motion.mp4"
 setup_to "$files/song-motion.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["background"]="motion"; print(json.dumps(s))' "$files/song.json"
 expect import-motion 0 '"kind":"video"' "a video for a song's background imports into the media library" media import "$files/motion.mp4" --id motion
 expect update-motion 0 '"background":"motion"' "song update gives the song a moving background" song update "$files/song-motion.json"
@@ -154,20 +154,18 @@ grep -qF '"video"' "$evidence/cue-motion.json" && fail "a moving background show
 first="$(moving motion-first)"
 wait_for "the background video to move on under the words" '[[ "$(moving motion-on)" =~ ^[0-9]+$ ]] && [ "$(moving motion-on)" -gt $((${first//[^0-9]/0} + 40)) ]' 'moving motion-on' \
   && ok "the song's background video plays behind its words, red going from $first to $(moving motion-on)" || fail "the moving background: first $first, then $(moving motion-on)"
+before="$(moving motion-before)"
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 3 > "$evidence/cue-motion-next.json" 2>> "$log"
 carried="$(moving motion-next)"
-[[ "$carried" =~ ^[0-9]+$ ]] && [ "$carried" -gt 30 ] && ok "the next slide with the same background carries the video on rather than starting it again (red $carried)" || fail "the next slide's background: $carried, $(head -c 300 "$evidence/cue-motion-next.json")"
-# looped: whether the red has fallen well below the highest seen so far, kept in a file since wait_for runs this in a
-# subshell.
-setup_to "$files/peak" echo 0
+[[ "$before" =~ ^[0-9]+$ ]] && [[ "$carried" =~ ^[0-9]+$ ]] && [ "$carried" -ge "$before" ] \
+  && ok "the next slide with the same background carries the video on rather than starting it again (red $before, then $carried)" || fail "the next slide's background: red $before, then $carried, $(head -c 300 "$evidence/cue-motion-next.json")"
+# looped: whether the reds seen so far, one a line in $evidence/reds, climb past 200 and later fall under 100.
 looped() {
-  local r peak; r="$(moving motion-loop)"; peak="$(cat "$files/peak")"
-  [[ "$r" =~ ^[0-9]+$ ]] || return 1
-  [ "$r" -ge "$peak" ] && { echo "$r" > "$files/peak" || fail "the peak was not kept"; return 1; }
-  [ "$peak" -gt 150 ] && [ "$r" -lt $((peak - 100)) ]
+  moving motion-loop >> "$evidence/reds"
+  python3 -I -c 'import sys; r=[int(x) for x in open(sys.argv[1]).read().split() if x.isdigit()]; top=[i for i,x in enumerate(r) if x>200]; sys.exit(0 if top and any(x<100 for x in r[top[0]:]) else 1)' "$evidence/reds"
 }
-wait_for "the background video to loop from its end to its start" 'looped' 'echo "peak $(cat "$files/peak"), now $(moving motion-loop)"' \
-  && ok "and loops at its end, red falling from $(cat "$files/peak") back to $(moving motion-loop)" || fail "the background never looped: peak $(cat "$files/peak")"
+wait_for "the background video to loop from its end to its start" 'looped' 'tr "\n" " " < "$evidence/reds"' \
+  && ok "and loops at its end, red climbing past 200 then back under 100: $(tr '\n' ' ' < "$evidence/reds")" || fail "the background never looped: reds $(tr '\n' ' ' < "$evidence/reds")"
 "$cli" live show "Plain words now" > /dev/null 2>> "$log" < /dev/null
 hold 0.5
 [[ "$(moving motion-gone)" == words* ]] && ok "any other cue stops the background video: $(moving motion-gone)" || fail "the background video after other words went live: $(moving motion-gone)"
