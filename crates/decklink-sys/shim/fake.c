@@ -35,6 +35,10 @@
  * the file. To stand in for a card misbehaving, LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS makes each
  * start take that long, LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR makes every frame after an output's
  * second return that error code, and LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS makes stop fail.
+ * LIVEPRESENTER_DECKLINK_FAKE_DROP_EVERY=N drops every Nth frame, counting it in the output's
+ * health and leaving the frame file as it was. An output's reference is none on a card with SDI and
+ * unsupported on one without, unless LIVEPRESENTER_DECKLINK_FAKE_REFERENCE says "unlocked",
+ * "locked:CODE" with a four-letter mode code, or "bogus" for a value outside the ABI.
  *
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
  * Add -DLP_FAKE_ABI=N to build one that claims another ABI version.
@@ -76,7 +80,7 @@ static int kept_total;
 static struct {
     int running;
     uint32_t connection, display_mode, pixel_format, keying, width, height;
-    uint64_t frames;
+    uint64_t frames, dropped;
 } outputs[FAKE_MAX];
 
 static const struct {
@@ -375,6 +379,7 @@ int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t
         outputs[i].width = modes[m].width;
         outputs[i].height = modes[m].height;
         outputs[i].frames = 0;
+        outputs[i].dropped = 0;
         return write_frame(i, persistent_id, NULL, 0);
     }
     return LP_DL_ERR_UNSUPPORTED;
@@ -408,6 +413,12 @@ int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t
     }
     const char *error = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR");
     if (error != NULL && outputs[i].frames >= 2) return (int32_t)atoi(error);
+    const char *every = getenv("LIVEPRESENTER_DECKLINK_FAKE_DROP_EVERY");
+    if (every != NULL && atoi(every) > 0 &&
+        (outputs[i].frames + outputs[i].dropped + 1) % (uint64_t)atoi(every) == 0) {
+        outputs[i].dropped++;
+        return LP_DL_OK;
+    }
     outputs[i].frames++;
     return write_frame(i, persistent_id, bgra, row_bytes);
 }
@@ -469,4 +480,25 @@ int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id) {
         return LP_DL_OK;
     }
     return LP_DL_ERR_UNSUPPORTED;
+}
+
+int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out) {
+    int i = find(persistent_id);
+    if (i < 0 || out == NULL || !outputs[i].running) return LP_DL_ERR_FAILED;
+    memset(out, 0, sizeof *out);
+    const char *reference = getenv("LIVEPRESENTER_DECKLINK_FAKE_REFERENCE");
+    uint32_t sdi = LP_DL_CONNECTION_SDI | LP_DL_CONNECTION_OPTICAL_SDI;
+    if (reference == NULL) {
+        out->reference = (endpoints[i].output_connections & sdi) ? LP_DL_REFERENCE_NONE : LP_DL_REFERENCE_UNSUPPORTED;
+    } else if (strcmp(reference, "unlocked") == 0) {
+        out->reference = LP_DL_REFERENCE_UNLOCKED;
+    } else if (strncmp(reference, "locked:", 7) == 0 && strlen(reference) == 11) {
+        out->reference = LP_DL_REFERENCE_LOCKED;
+        out->reference_mode = CODE(reference[7], reference[8], reference[9], reference[10]);
+    } else {
+        out->reference = 9;
+    }
+    out->completed = outputs[i].frames;
+    out->dropped = outputs[i].dropped;
+    return LP_DL_OK;
 }
