@@ -54,7 +54,6 @@ mod stage_routes;
 mod sync_routes;
 mod timer_routes;
 
-const BODY_LIMIT_BYTES: usize = 64 * 1024;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
 const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
@@ -335,7 +334,7 @@ fn router(shared: Shared) -> Router {
                 ProblemCode::MethodNotAllowed.title(),
             )
         })
-        .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+        .layer(DefaultBodyLimit::max(livepresenter_api::BODY_MAX_BYTES))
         .layer(axum::middleware::from_fn_with_state(shared.clone(), guard))
         .with_state(shared)
 }
