@@ -196,7 +196,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide].join("|");
 }
 
 function liveCue() {
@@ -308,7 +308,7 @@ function renderPick() {
   if (words) return;
   const bible = app.pick.kind === "bible";
   const cue = app.pick.cue;
-  $("#refField").hidden = !bible;
+  $("#refField").hidden = $("#perField").hidden = !bible;
   $("#cueTitle").textContent = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
   $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
@@ -1745,11 +1745,17 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   $("#find").select();
 });
-$("#ref").addEventListener("input", () => {
+function pickPassage() {
   const passage = parsePassage($("#ref").value);
-  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage } : null;
+  const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
+  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}) } : null;
   loadSlides(app.pick.cue);
-});
+}
+$("#ref").addEventListener("input", pickPassage);
+$$("#perSlide button").forEach((button) => button.addEventListener("click", () => {
+  $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+  pickPassage();
+}));
 $("#clearAll").addEventListener("click", clearAll);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);

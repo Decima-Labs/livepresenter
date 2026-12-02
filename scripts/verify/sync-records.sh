@@ -212,6 +212,8 @@ import json
 for message in [
     {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "loop", "version": "1"}}},
     {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sync_status", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "sync_now", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "sync_status", "arguments": {}}},
 ]:
     print(json.dumps(message))
 PY
@@ -224,6 +226,13 @@ r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
 s = json.loads(r[1]["result"]["content"][0]["text"])
 print(len(s["conflicts"]), s["conflicts"][0]["title"], s["last_pass"]["done"] is not None)' "$evidence/mcp.out" 2>> "$log")"
 [ "$mcp" = "2 Harbour Lights (tie $side) True" ] && ok "an assistant reads the conflicts and the last pass through MCP" || fail "MCP sync_status: $mcp $(head -c 300 "$evidence/mcp.err")"
+mcp="$(python3 -I -c '
+import json, sys
+r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
+p = json.loads(r[2]["result"]["content"][0]["text"])
+before, after = (json.loads(r[i]["result"]["content"][0]["text"])["last_pass"]["at"] for i in (1, 3))
+print(sorted(p), after != before)' "$evidence/mcp.out" 2>> "$log")"
+[ "$mcp" = "['applied', 'pushed', 'refused'] True" ] && ok "an assistant syncs the library at once through sync_now, and the status shows the new pass" || fail "MCP sync_now: $mcp $(head -c 300 "$evidence/mcp.out")"
 
 if [[ "$device_a" > "$device_b" ]]; then home_high="$home_a" home_low="$home_b"; else home_high="$home_b" home_low="$home_a"; fi
 song_as twice "Harbour Lights (made twice)"

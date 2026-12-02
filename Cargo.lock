@@ -2596,6 +2596,7 @@ dependencies = [
 name = "livepresenter-decklink-sys"
 version = "0.1.0"
 dependencies = [
+ "core-foundation 0.10.1",
  "exacl",
  "libc",
  "libloading 0.9.1",
