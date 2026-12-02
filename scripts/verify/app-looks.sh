@@ -1,12 +1,13 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`, and
 # drives Setup's Themes and Bibles panes. Changing a starter theme saves a new one and leaves the starter alone,
-# changing your own theme updates it in place, a theme file imports and then replaces, and a file that isn't a theme
-# says why. USFM books picked together import as one translation, an XML file mixed with them is refused, and a file
-# bigger than a translation can be is refused unread.
+# its Outline and Glow switches save those effects with their sizes and show them in the preview, changing your own
+# theme updates it in place, a theme file imports and then replaces, and a file that isn't a theme says why. USFM
+# books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a
+# translation can be is refused unread.
 loop=app-looks
-usage="usage: scripts/verify/app-looks.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives Setup's Themes and Bibles panes: changing a starter theme saves a new one and leaves the starter alone, changing your own theme updates it in place, a theme file imports and then replaces, a file that isn't a theme says why, USFM books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const btn=(s)=>{const e=$(s);return e?(e.disabled?"off:":"on:")+e.textContent:""};return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,grid:$$("#themeGrid .theme").map(b=>b.dataset.theme+"="+b.lastChild.textContent).join("; "),theme:!!($("#sheetTheme")||{}).open,themeH:text("#themeH"),themeFile:shown("#themeFrom"),themeSave:btn("#themeSave"),themeNote:text("#themeNote"),themeEmpty:shown("#themeEmpty"),themeErr:shown("#themeErr"),biblesPane:!!$("#pane-bibles")&&!$("#pane-bibles").hidden,bibles:$$("#bibleList > div").map(r=>r.textContent).join("; "),bibleEmptyPane:shown("#biblePaneEmpty"),bible:!!($("#sheetBible")||{}).open,bibleKind:text("#bibleFileKind"),bibleImport:btn("#bibleImport"),bibleEmpty:shown("#bibleEmpty"),bibleErr:shown("#bibleErr"),toast:text("#toastText")}'
+usage="usage: scripts/verify/app-looks.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives Setup's Themes and Bibles panes: changing a starter theme saves a new one and leaves the starter alone, its Outline and Glow switches save those effects and show them in the preview, changing your own theme updates it in place, a theme file imports and then replaces, a file that isn't a theme says why, USFM books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const btn=(s)=>{const e=$(s);return e?(e.disabled?"off:":"on:")+e.textContent:""};return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,grid:$$("#themeGrid .theme").map(b=>b.dataset.theme+"="+b.lastChild.textContent).join("; "),theme:!!($("#sheetTheme")||{}).open,themeH:text("#themeH"),themeFile:shown("#themeFrom"),themeSave:btn("#themeSave"),themeNote:text("#themeNote"),themeEmpty:shown("#themeEmpty"),themeErr:shown("#themeErr"),themeFx:(($("#themePrev .txt")||{style:{}}).style.textShadow||"")+"|"+(($("#themePrev .txt")||{style:{}}).style.webkitTextStroke||""),biblesPane:!!$("#pane-bibles")&&!$("#pane-bibles").hidden,bibles:$$("#bibleList > div").map(r=>r.textContent).join("; "),bibleEmptyPane:shown("#biblePaneEmpty"),bible:!!($("#sheetBible")||{}).open,bibleKind:text("#bibleFileKind"),bibleImport:btn("#bibleImport"),bibleEmpty:shown("#bibleEmpty"),bibleErr:shown("#bibleErr"),toast:text("#toastText")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 files="$scratch/files"
@@ -38,13 +39,16 @@ ask pane 'await d.until(s=>s.link==="up");d.$("[data-mode=setup]").click();d.$("
 [[ "$(ui pane grid)" == "$starter="*" · starter"* ]] && [ "$(ui pane grid | tr ';' '\n' | grep -c ' · starter$')" = "$count" ] \
   && ok "Setup's Themes pane shows every theme the engine has, each starter marked" || fail "the Themes pane: $(cat "$evidence/pane.json")"
 
-ask copy 'd.$("#themeGrid [data-theme=\"'"$starter"'\"]").click();await d.until(s=>s.theme);'"$(set_field "#thName" "Loop Evening")$(set_field "#thSize" "120")$(set_field "#thBg" "#102030")"'d.$("#thAlign [data-v=left]").click();d.$("#thPosition [data-v=bottom]").click();await d.until(s=>s.themeSave==="on:Save as a new theme");d.report(d.snap("copy-form"));d.$("#themeSave").click();await d.until(s=>!s.theme&&s.grid.includes("Loop Evening"))'
+ask copy 'd.$("#themeGrid [data-theme=\"'"$starter"'\"]").click();await d.until(s=>s.theme);'"$(set_field "#thName" "Loop Evening")$(set_field "#thSize" "120")$(set_field "#thBg" "#102030")"'d.$("#thAlign [data-v=left]").click();d.$("#thPosition [data-v=bottom]").click();d.$("#thOutlineOn").click();'"$(set_field "#thOutline" "6")"'d.$("#thGlowOn").click();await d.until(s=>s.themeSave==="on:Save as a new theme"&&s.themeFx.includes("rgb(0, 0, 0)"));d.report(d.snap("copy-form"));d.$("#themeSave").click();await d.until(s=>!s.theme&&s.grid.includes("Loop Evening"))'
 before="$(themes "t[\"$starter\"]")"
 kept copy-form
 [ "$(ui copy-form themeH)" = "Change a starter theme" ] && [[ "$(ui copy-form themeNote)" == "Starter themes stay as they are"* ]] \
   && [ "$(themes '[[x["name"], x["background"], x["text"]["size"], x["text"]["align"], x["text"]["position"]] for x in t.values() if x["name"]=="Loop Evening"]')" = '[["Loop Evening", "#102030", 120, "left", "bottom"]]' ] \
   && [ "$(themes 'len(t)')" = "$((count + 1))" ] && [ "$(themes "t[\"$starter\"][\"name\"]")" != '"Loop Evening"' ] \
   && ok "changing a starter saves a new theme with the changes and leaves the starter as it was" || fail "changing a starter: engine $(themes 'list(t)'), app $(cat "$evidence/copy-form.json") $(cat "$evidence/copy.json")"
+[ "$(themes '[x["text"].get("effects") for x in t.values() if x["name"]=="Loop Evening"]')" = '[{"glow": {"color": "#000000", "radius": 12}, "outline": {"color": "#000000", "width": 6}}]' ] \
+  && [[ "$(ui copy-form themeFx)" == *"0px 0px "*"|"*" rgb(0, 0, 0)" ]] \
+  && ok "turning on Outline at 6 and Glow saves both effects with those sizes, and the preview draws them" || fail "the effect switches: engine $(themes '[x["text"].get("effects") for x in t.values()]'), app $(cat "$evidence/copy-form.json") $(cat "$evidence/copy.json")"
 mine="$(themes '[k for k,x in t.items() if x["name"]=="Loop Evening"][0]' | tr -d '"')"
 
 ask edit 'd.$("#themeGrid [data-theme=\"'"$mine"'\"]").click();await d.until(s=>s.theme&&s.themeSave==="on:Save theme");'"$(set_field "#thSize" "96")"'d.$("#themeSave").click();await d.until(s=>!s.theme)'
