@@ -493,6 +493,7 @@ if start_engine overlay "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"
   "$cli" live look --stream none > /dev/null 2>> "$log"
   got="$(wait_frame "$second" "1920 1080 Hp59 1 4 * 2 clear dark whole")" && [[ "$(frame_stats "$duo")" == *" solid lit whole" ]] && ok "the overlay follows the stream look: showing none it goes clear, and the audience keeps its words ($got)" || fail "the overlay with the stream showing none: $got"
   "$cli" live look --stream slide,media,message > /dev/null 2>> "$log"
+  wait_frame "$second" "1920 1080 Hp59 1 4 * 2 low-keyed lit whole" > /dev/null || fail "the overlay with the stream look back: $(frame_stats "$second")"
   "$cli" live freeze > /dev/null 2>> "$log"
   "$cli" live clear > /dev/null 2>> "$log"
   sleep 0.5
