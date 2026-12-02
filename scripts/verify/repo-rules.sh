@@ -213,7 +213,7 @@ picks() {
   git -C "$scratch" clean -qfd
   git -C "$scratch" switch -q main
 }
-layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh bundle.sh layout-draw.sh layouts.sh mcp.sh "
+layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-looks.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh bundle.sh layout-draw.sh layouts.sh mcp.sh "
 picks "a layouts-only change" "$layouts_only" 'echo "// planted" >> crates/engine/src/layouts.rs; echo "// planted" >> crates/engine/src/server/layout_routes.rs'
 picks "a change to the CLI's layouts commands" "app-layouts.sh layout-draw.sh layouts.sh " 'echo "// planted" >> crates/cli/src/layouts.rs'
 picks "a docs-only change" "" 'echo planted >> README.md'
