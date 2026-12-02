@@ -300,7 +300,7 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -318,6 +318,10 @@ function renderPick() {
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
   $("#addToBtn").hidden = !cue;
+  const picture = cue?.kind === "media" && named("media", cue.media)?.kind === "image";
+  $("#logoSet").hidden = !picture;
+  $("#logoSet").disabled = picture && cue.media === app.logo;
+  $("#logoSet").textContent = picture && cue.media === app.logo ? "This is the logo" : "Use as logo";
   const from = app.pick.from;
   const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
   $("#plItemCtl").hidden = !from;
@@ -1494,6 +1498,10 @@ function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
   $("#clearAll").disabled = !up || app.sending || !describeLive(app.live);
+  const logo = app.logo && named("media", app.logo);
+  $("#logoBtn").disabled = !up || app.sending || !logo;
+  $("#logoBtn").setAttribute("aria-pressed", String(logoLive()));
+  $("#logoBtn").title = logo ? `${logoLive() ? "Take" : "Put"} ${logo.name} ${logoLive() ? "off" : "on"} every screen` : "Pick a picture in Media and choose Use as logo; then F12 shows it";
   renderScreenControls();
   const cue = liveCue();
   const count = app.liveSlides?.length;
@@ -1757,6 +1765,28 @@ async function step(delta) {
   }
   const from = { playlist: item.playlist, at: item.at };
   if (!(await showSlide(item.cue, slide, from)) && app.pick.kind === "cue") pickCue(item.cue, from);
+}
+
+// The church's logo: a picture from Media, chosen with Use as logo and kept on this Mac.
+function logoLive() {
+  const cue = liveCue()?.cue;
+  return !!app.logo && cue?.kind === "media" && cue.media === app.logo;
+}
+
+// F12 puts the logo on every screen, and takes it off again if it's already up.
+function toggleLogo() {
+  if ($("#logoBtn").disabled) return;
+  if (logoLive()) clearAll();
+  else send({ area: "live", type: "show_cue", cue: { kind: "media", media: app.logo }, slide: 0 });
+}
+
+function useAsLogo() {
+  const cue = app.pick.cue;
+  if (cue?.kind !== "media") return;
+  app.logo = cue.media;
+  localStorage.setItem("logo", cue.media);
+  renderPick();
+  renderButtons();
 }
 
 // F3 takes a video or picture off; words and Bible passages stay up.
@@ -2658,6 +2688,8 @@ for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((
   invoke("settings_set", { settings }).then((kept) => { app.settings = kept; }, (fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", clearAll);
+$("#logoBtn").addEventListener("click", toggleLogo);
+$("#logoSet").addEventListener("click", useAsLogo);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
@@ -2711,8 +2743,8 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
-  // ProPresenter's clear keys: F1 Clear All, F2 Clear Slide, F3 Clear Media, F6 Clear Message.
-  const clears = { Escape: clearAll, F1: clearAll, F2: toggleWords, F3: clearMedia, F6: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); } };
+  // ProPresenter's clear keys: F1 Clear All, F2 Clear Slide, F3 Clear Media, F6 Clear Message, and F12 Logo.
+  const clears = { Escape: clearAll, F1: clearAll, F2: toggleWords, F3: clearMedia, F12: toggleLogo, F6: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); } };
   if (clears[event.key]) { event.preventDefault(); clears[event.key](); return; }
   const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || event.target.isContentEditable;
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
@@ -2817,6 +2849,7 @@ $("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMP
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
+app.logo = localStorage.getItem("logo");
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
 renderLink();
