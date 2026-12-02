@@ -3,7 +3,7 @@
 //! two writers for one file, and an item's record with the highest (lamport, device) wins on
 //! every engine.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Read as _;
 use std::os::fd::OwnedFd;
@@ -14,9 +14,12 @@ use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{KeyInit as _, XChaCha20Poly1305, XNonce};
 use hmac::Mac;
 use livepresenter_api::Theme;
-use livepresenter_api::sync::SyncPass;
+use livepresenter_api::library::Playlist;
+use livepresenter_api::songs::Song;
+use livepresenter_api::sync::{SyncConflict, SyncKind as Kind, SyncPass};
 use rustix::fs::{Dir, Mode, OFlags};
 use rustix::io::Errno;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -40,6 +43,7 @@ const ENTRIES_MAX: usize = 20_000;
 const RECORDS_PER_PASS: usize = 10_000;
 /// Far below `u64::MAX`, so no record can take the last lamport and freeze an item.
 const LAMPORT_MAX: u64 = 1 << 48;
+const CONFLICTS_MAX: usize = 20;
 const NAME_LABEL: &[u8] = b"livepresenter sync v1 name";
 const DATA_LABEL: &[u8] = b"livepresenter sync v1 data";
 
@@ -49,6 +53,8 @@ const DATA_LABEL: &[u8] = b"livepresenter sync v1 data";
 pub(super) struct Memory {
     library: String,
     items: BTreeMap<String, Known>,
+    #[serde(default)]
+    pub(super) conflicts: VecDeque<SyncConflict>,
     #[serde(skip)]
     on_disk: Option<String>,
 }
@@ -63,15 +69,12 @@ struct Known {
     device: String,
     /// The item as this engine last synced it, or None when it had none.
     digest: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
     seen: BTreeSet<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Kind {
-    Song,
-    Playlist,
-    Theme,
+    /// The engine whose concurrent edit this engine's next record replaces.
+    #[serde(default)]
+    dropping: Option<String>,
 }
 
 /// A record's plaintext.
@@ -83,6 +86,9 @@ struct Record {
     device: String,
     lamport: u64,
     value: Option<Value>,
+    /// The engine whose concurrent edit this record replaced, so every engine shows the conflict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dropped: Option<String>,
 }
 
 struct Local {
@@ -105,7 +111,20 @@ impl Known {
             lamport: 0,
             device: String::new(),
             digest: None,
+            title: None,
             seen: BTreeSet::new(),
+            dropping: None,
+        }
+    }
+
+    fn conflict(&self, kept: &str, dropped: String) -> SyncConflict {
+        SyncConflict {
+            kind: self.kind,
+            id: self.id.clone(),
+            title: self.title.clone(),
+            kept: kept.to_owned(),
+            dropped,
+            at: jiff::Timestamp::now().to_string(),
         }
     }
 }
@@ -118,6 +137,15 @@ impl Memory {
         let mut memory: Self = parse_own_file(&bytes)?;
         memory.on_disk = Some(digest_bytes(&bytes));
         Ok(memory)
+    }
+
+    pub(super) fn library(&self) -> &str {
+        &self.library
+    }
+
+    fn note(&mut self, conflict: SyncConflict) {
+        self.conflicts.push_front(conflict);
+        self.conflicts.truncate(CONFLICTS_MAX);
     }
 
     fn save(&mut self, path: &Path) -> Result<()> {
@@ -242,7 +270,7 @@ impl Keys {
     /// The item's folder: a keyed hash, so the folder service sees neither kinds nor ids.
     fn folder(&self, kind: Kind, id: &str) -> String {
         let mut mac = keyed(&self.name);
-        mac.update(kind.name().as_bytes());
+        mac.update(kind_name(kind).as_bytes());
         mac.update(&[0]);
         mac.update(id.as_bytes());
         hex(mac.finalize().into_bytes().get(..16).unwrap_or_default())
@@ -266,13 +294,34 @@ impl Keys {
     }
 }
 
-impl Kind {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Song => "song",
-            Self::Playlist => "playlist",
-            Self::Theme => "theme",
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Song => "song",
+        Kind::Playlist => "playlist",
+        Kind::Theme => "theme",
+    }
+}
+
+fn title_of(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    let title = value.get("title").or_else(|| value.get("name"))?;
+    title.as_str().map(str::to_owned)
+}
+
+/// The value would leave the item as `digest` says it is, so taking it changes nothing.
+fn same_as(kind: Kind, value: Option<&Value>, digest: Option<&str>) -> bool {
+    fn typed<T: Serialize + DeserializeOwned>(value: Option<&Value>, digest: Option<&str>) -> bool {
+        match value {
+            None => digest.is_none(),
+            Some(value) => {
+                T::deserialize(value).is_ok_and(|item| digest == Some(digest_of(&item).as_str()))
+            }
         }
+    }
+    match kind {
+        Kind::Song => typed::<Song>(value, digest),
+        Kind::Playlist => typed::<Playlist>(value, digest),
+        Kind::Theme => typed::<Theme>(value, digest),
     }
 }
 
@@ -403,23 +452,48 @@ fn take(
         .items
         .entry(folder.to_owned())
         .or_insert_with(|| Known::new(record.kind, &record.id));
+    let tie = record.lamport == known.lamport && record.device != known.device;
     if (record.lamport, &record.device) <= (known.lamport, &known.device) {
         known.seen.insert(name);
+        if tie && !same_as(record.kind, record.value.as_ref(), known.digest.as_deref()) {
+            let conflict = known.conflict(&known.device, record.device);
+            memory.note(conflict);
+        }
         return Taken::Seen;
     }
-    // Changed here since the last pass: this engine's edit goes out next, above this record.
     if here != known.digest.as_deref() {
-        known.lamport = record.lamport;
-        known.device = record.device;
         known.seen.insert(name);
+        known.lamport = record.lamport;
+        if same_as(record.kind, record.value.as_ref(), here) {
+            known.digest = here.map(str::to_owned);
+            known.title = title_of(record.value.as_ref());
+        } else {
+            // Changed here since the last pass: this engine's edit goes out next, above this one.
+            known.dropping = Some(record.device.clone());
+        }
+        known.device = record.device;
         return Taken::Seen;
     }
+    let title = title_of(record.value.as_ref());
     match apply(record.kind, &record.id, here, record.value, songs, themes) {
         Ok(digest) => {
+            let dropped = if tie && digest != known.digest {
+                Some(std::mem::take(&mut known.device))
+            } else {
+                record
+                    .dropped
+                    .filter(|dropped| unhex::<8>(dropped).is_some())
+            };
             known.lamport = record.lamport;
             known.device = record.device;
             known.digest = digest;
+            known.title = title;
+            known.dropping = None;
             known.seen.insert(name);
+            if let Some(dropped) = dropped {
+                let conflict = known.conflict(&known.device, dropped);
+                memory.note(conflict);
+            }
             Taken::Applied
         }
         Err(error) => {
@@ -519,12 +593,14 @@ fn write_record(
         .or_insert_with(|| Known::new(kind, &id));
     let lamport = known.lamport + 1;
     let (value, digest) = value.unzip();
+    let title = title_of(value.as_ref());
     let record = Record {
         kind,
         id,
         device: device.to_owned(),
         lamport,
         value,
+        dropped: known.dropping.clone(),
     };
     let name = format!("{device}-{lamport}{SUFFIX}");
     let written = serde_json::to_vec(&record)
@@ -538,6 +614,11 @@ fn write_record(
     known.lamport = lamport;
     device.clone_into(&mut known.device);
     known.digest = digest;
+    known.title = title;
     known.seen.insert(name);
+    if let Some(dropped) = known.dropping.take() {
+        let conflict = known.conflict(device, dropped);
+        memory.note(conflict);
+    }
     Ok(())
 }

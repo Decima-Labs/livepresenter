@@ -1060,7 +1060,26 @@ async function poll() {
     app.pollsSinceLibrary = 0;
     loadThemes();
     loadLibrary();
+    loadSync();
   }
+}
+
+function renderSyncFoot() {
+  const sync = app.sync?.fault ? null : app.sync?.status;
+  if (sync === undefined) return;
+  const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  let text = "Everything runs on this Mac";
+  if (sync === null) text = "Library sync: unknown";
+  else if (sync.state === "on" && !sync.last_pass) text = "Library syncs through a shared folder; first pass soon";
+  else if (sync.state === "on" && sync.last_pass.problem) text = `Library sync stopped at ${at(sync.last_pass.at)}: ${sync.last_pass.problem}`;
+  else if (sync.state === "on") text = `Library synced at ${at(sync.last_pass.at)}`;
+  const conflict = sync?.state === "on" ? sync.conflicts[0] : undefined;
+  if (conflict && Date.now() - Date.parse(conflict.at) < 86400000) {
+    const whose = conflict.kept === sync.device ? "this Mac's" : "another Mac's";
+    text += ` · ${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${whose} edit was kept`;
+  }
+  $("#syncText").textContent = text;
+  $("#syncText").dataset.state = sync?.state ?? "unknown";
 }
 
 // Returns the fault when the engine refused it or couldn't be reached, else null.
@@ -1231,6 +1250,7 @@ function renderSync() {
   $("#startForm").hidden = $("#joinForm").hidden = !status || on;
   for (const button of ["#syncStart", "#syncJoin", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
   sheetError($("#cloudErr"), sync?.error ?? null);
+  renderSyncFoot();
   const fact = (k, v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, v));
   $("#cloudFacts").hidden = !status;
   $("#cloudFacts").replaceChildren(...(!status ? [] : status.state === "on" ? [

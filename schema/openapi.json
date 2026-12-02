@@ -7,7 +7,8 @@
           "library:write",
           "live:view",
           "live:cue",
-          "live:control"
+          "live:control",
+          "outputs:admin"
         ],
         "type": "string"
       },
@@ -945,6 +946,17 @@
           "format": {
             "$ref": "#/components/schemas/PixelFormat"
           },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckLinkHealth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it is doing since it started, while it runs and the card can say."
+          },
           "mode": {
             "type": "string"
           },
@@ -1034,6 +1046,47 @@
           "model",
           "profiles",
           "outputs"
+        ],
+        "type": "object"
+      },
+      "DeckLinkHealth": {
+        "additionalProperties": false,
+        "description": "A running output's reference and frame counts since it started.",
+        "properties": {
+          "frames_completed": {
+            "description": "Frames shown on time.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "frames_dropped": {
+            "description": "Frames the card never showed.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "frames_late": {
+            "description": "Frames shown, but late.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/Reference"
+          },
+          "reference_mode": {
+            "description": "The four-letter display mode of the reference signal, when locked and the card says.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "reference",
+          "frames_completed",
+          "frames_late",
+          "frames_dropped"
         ],
         "type": "object"
       },
@@ -1153,6 +1206,17 @@
         "properties": {
           "connection": {
             "$ref": "#/components/schemas/VideoConnection"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckLinkHealth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it is doing since it started, while it runs and the card can say."
           },
           "keying": {
             "$ref": "#/components/schemas/Keying"
@@ -2306,6 +2370,32 @@
         ],
         "type": "string"
       },
+      "Reference": {
+        "description": "Whether the card's reference input (genlock) has a signal and the output is locked to it.",
+        "oneOf": [
+          {
+            "enum": [
+              "locked"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unsupported",
+            "description": "The card has no reference input.",
+            "type": "string"
+          },
+          {
+            "const": "none",
+            "description": "No signal on the reference input; the output free-runs.",
+            "type": "string"
+          },
+          {
+            "const": "unlocked",
+            "description": "A signal the output isn't locked to.",
+            "type": "string"
+          }
+        ]
+      },
       "Rgb": {
         "description": "An sRGB colour written #rrggbb",
         "pattern": "^#[0-9a-fA-F]{6}$",
@@ -2964,6 +3054,45 @@
         "description": "Stops the live video and shows its first frame again.",
         "type": "object"
       },
+      "SyncConflict": {
+        "additionalProperties": false,
+        "description": "One item two engines changed before either saw the other's edit.",
+        "properties": {
+          "at": {
+            "description": "When this engine saw it, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "dropped": {
+            "description": "The engine whose edit was dropped; it is gone unless someone makes it again.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kept": {
+            "description": "The engine whose edit every engine now holds.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SyncKind"
+          },
+          "title": {
+            "description": "The song's title, or the playlist's or theme's name, as it ended up; None once deleted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "kept",
+          "dropped",
+          "at"
+        ],
+        "type": "object"
+      },
       "SyncCreate": {
         "additionalProperties": false,
         "description": "Starts a new shared library in a folder this Mac syncs.",
@@ -3012,6 +3141,45 @@
         "required": [
           "folder",
           "code"
+        ],
+        "type": "object"
+      },
+      "SyncKind": {
+        "enum": [
+          "song",
+          "playlist",
+          "theme"
+        ],
+        "type": "string"
+      },
+      "SyncLastPass": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "When it finished, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "done": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncPass"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it did, or None when it stopped first."
+          },
+          "problem": {
+            "description": "Why it stopped; the next pass tries again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at"
         ],
         "type": "object"
       },
@@ -3064,6 +3232,13 @@
           {
             "additionalProperties": false,
             "properties": {
+              "conflicts": {
+                "description": "Items two engines changed at once, newest first, the last 20. Each kept one edit\nand dropped the other, on every engine alike.",
+                "items": {
+                  "$ref": "#/components/schemas/SyncConflict"
+                },
+                "type": "array"
+              },
               "device": {
                 "description": "This engine's id among them.",
                 "type": "string"
@@ -3071,6 +3246,17 @@
               "folder": {
                 "description": "The folder holding the library.",
                 "type": "string"
+              },
+              "last_pass": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SyncLastPass"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The last pass since the engine started, or None before its first."
               },
               "library": {
                 "description": "The shared library's id, the same on every engine that syncs it.",
@@ -3085,7 +3271,8 @@
               "state",
               "library",
               "device",
-              "folder"
+              "folder",
+              "conflicts"
             ],
             "type": "object"
           }

@@ -35,9 +35,10 @@ pub use command::{
     Clear, Command, Kind, LiveCmd, Pause, Play, Scope, Seek, SetLoop, ShowCue, ShowText, Stop,
 };
 pub use devices::{
-    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice, DeckLinkReport,
-    DeckLinkStatus, Duplex, Keying, NdiRuntime, NdiStatus, PixelFormat, Profile, VideoConnection,
+    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
+    DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, NdiRuntime, NdiStatus, PixelFormat, Profile,
+    Reference, VideoConnection,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};

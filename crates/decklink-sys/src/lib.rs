@@ -10,7 +10,7 @@ use libloading::Library;
 
 pub mod ndi;
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 pub const MAX_ENDPOINTS: u32 = 256;
 pub const MAX_MODES: u32 = 256;
 pub const MAX_PROFILES: u32 = 16;
@@ -90,6 +90,16 @@ struct RawProfile {
     active: u32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct RawHealth {
+    reference: u32,
+    reference_mode: u32,
+    completed: u64,
+    late: u64,
+    dropped: u64,
+}
+
 type AbiVersionFn = unsafe extern "C" fn() -> u32;
 type CountFn = unsafe extern "C" fn() -> i32;
 type GetFn = unsafe extern "C" fn(u32, *mut RawEndpoint) -> i32;
@@ -101,6 +111,7 @@ type StopFn = unsafe extern "C" fn(u64) -> i32;
 type ProfileCountFn = unsafe extern "C" fn(u64) -> i32;
 type ProfileGetFn = unsafe extern "C" fn(u32, *mut RawProfile) -> i32;
 type ActivateFn = unsafe extern "C" fn(u64, u32) -> i32;
+type HealthFn = unsafe extern "C" fn(u64, *mut RawHealth) -> i32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Connection {
@@ -247,6 +258,28 @@ impl Profile {
     }
 }
 
+/// Whether a card's reference input (genlock) has a signal and the output is locked to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reference {
+    /// The card has no reference input.
+    Unsupported,
+    /// No signal on the reference input; the output free-runs.
+    None,
+    /// A signal the output isn't locked to.
+    Unlocked,
+    /// Locked to a signal in this four-letter display mode, when the card says which.
+    Locked(Option<String>),
+}
+
+/// How a running output is doing since it started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Health {
+    pub reference: Reference,
+    pub completed: u64,
+    pub late: u64,
+    pub dropped: u64,
+}
+
 /// A profile a card offers, and whether it is the one in use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CardProfile {
@@ -331,6 +364,8 @@ pub enum OutputError {
     },
     #[error("the DeckLink shim failed with code {0}")]
     Failed(i32),
+    #[error("the DeckLink shim's health of the output is malformed: {0}")]
+    MalformedHealth(String),
 }
 
 #[derive(Debug)]
@@ -345,6 +380,7 @@ pub struct Shim {
     profile_count: ProfileCountFn,
     profile_get: ProfileGetFn,
     activate: ActivateFn,
+    health: HealthFn,
     path: PathBuf,
     _library: Library,
 }
@@ -384,6 +420,7 @@ impl Shim {
             profile_count: symbol(&library, path, "lp_dl_profile_count")?,
             profile_get: symbol(&library, path, "lp_dl_profile_get")?,
             activate: symbol(&library, path, "lp_dl_profile_activate")?,
+            health: symbol(&library, path, "lp_dl_output_health")?,
             path: path.to_path_buf(),
             _library: library,
         })
@@ -559,7 +596,45 @@ impl Shim {
     pub fn activate(&mut self, group: u64, profile: Profile) -> Result<(), OutputError> {
         outcome(call_activate(self.activate, group, profile.code()))
     }
+
+    /// How running output `endpoint` is doing: its reference and its frame counts since it started.
+    pub fn health(&mut self, endpoint: u64) -> Result<Health, OutputError> {
+        let mut raw = RawHealth::default();
+        outcome(call_health(self.health, endpoint, &mut raw))?;
+        let malformed = |why: String| Err(OutputError::MalformedHealth(why));
+        let mode = raw.reference_mode.to_be_bytes();
+        let reference = match raw.reference {
+            REFERENCE_UNSUPPORTED => Reference::Unsupported,
+            REFERENCE_NONE => Reference::None,
+            REFERENCE_UNLOCKED => Reference::Unlocked,
+            REFERENCE_LOCKED if raw.reference_mode == 0 => Reference::Locked(None),
+            REFERENCE_LOCKED if mode.iter().all(u8::is_ascii_alphanumeric) => {
+                Reference::Locked(Some(String::from_utf8_lossy(&mode).into_owned()))
+            }
+            REFERENCE_LOCKED => {
+                return malformed(format!(
+                    "its reference mode {:#010x} isn't four letters",
+                    raw.reference_mode
+                ));
+            }
+            other => return malformed(format!("reference {other} isn't in the ABI")),
+        };
+        if raw.reference != REFERENCE_LOCKED && raw.reference_mode != 0 {
+            return malformed("it names a reference mode without being locked".into());
+        }
+        Ok(Health {
+            reference,
+            completed: raw.completed,
+            late: raw.late,
+            dropped: raw.dropped,
+        })
+    }
 }
+
+const REFERENCE_UNSUPPORTED: u32 = 0;
+const REFERENCE_NONE: u32 = 1;
+const REFERENCE_UNLOCKED: u32 = 2;
+const REFERENCE_LOCKED: u32 = 3;
 
 const fn outcome(code: i32) -> Result<(), OutputError> {
     match code {
@@ -803,6 +878,13 @@ fn call_profile_get(function: ProfileGetFn, index: u32, out: &mut RawProfile) ->
 fn call_activate(function: ActivateFn, group: u64, profile: u32) -> i32 {
     // SAFETY: lp_dl_profile_activate takes plain integers; every caller holds &mut Shim.
     unsafe { function(group, profile) }
+}
+
+#[allow(unsafe_code)]
+fn call_health(function: HealthFn, endpoint: u64, out: &mut RawHealth) -> i32 {
+    // SAFETY: `out` is a live, writable RawHealth laid out as lp_dl_health, and the shim writes
+    // only within it.
+    unsafe { function(endpoint, out) }
 }
 
 fn mode(raw: &RawMode, endpoint: &Endpoint) -> Result<Mode, String> {

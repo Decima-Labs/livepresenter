@@ -12,7 +12,8 @@ use std::io::{self, BufRead, Read, Write};
 
 use base64::Engine as _;
 use livepresenter_api::client::{Client, ClientError};
-use livepresenter_api::{Kind, PRODUCT_NAME, Scope};
+use livepresenter_api::{DeckLinkProfileChoice, Kind, PRODUCT_NAME, Scope};
+use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
@@ -44,6 +45,7 @@ enum Reading {
     Timers,
     Macros,
     Layouts,
+    SyncStatus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +55,7 @@ enum Tool {
     Song(songs::SongTool),
     Playlist(playlists::PlaylistTool),
     Bible(bibles::BibleTool),
+    DeckLinkProfile,
 }
 
 impl Tool {
@@ -72,6 +75,7 @@ impl Tool {
             Reading::Timers,
             Reading::Macros,
             Reading::Layouts,
+            Reading::SyncStatus,
         ]
         .into_iter()
         .map(Self::Read)
@@ -79,6 +83,7 @@ impl Tool {
         .chain(songs::SongTool::ALL.into_iter().map(Self::Song))
         .chain(playlists::PlaylistTool::ALL.into_iter().map(Self::Playlist))
         .chain(bibles::BibleTool::ALL.into_iter().map(Self::Bible))
+        .chain([Self::DeckLinkProfile])
         .collect()
     }
 
@@ -98,10 +103,12 @@ impl Tool {
             Self::Read(Reading::Timers) => "timers",
             Self::Read(Reading::Macros) => "macros",
             Self::Read(Reading::Layouts) => "layouts",
+            Self::Read(Reading::SyncStatus) => "sync_status",
             Self::Command(kind) => kind.operation().id,
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
             Self::Bible(tool) => tool.name(),
+            Self::DeckLinkProfile => "decklink_profile",
         }
     }
 
@@ -118,6 +125,12 @@ impl Tool {
             Self::Song(tool) => tool.describe(),
             Self::Playlist(tool) => tool.describe(),
             Self::Bible(tool) => tool.describe(),
+            Self::DeckLinkProfile => json!({
+                "name": self.name(),
+                "description": "Switch a DeckLink card to another of the profiles decklink_devices lists for it. The card refuses while the audience screen or the Words Overlay goes out on it, and the change works only while a person in the booth has let AI run the screens",
+                "inputSchema": schema_generator().root_schema_for::<DeckLinkProfileChoice>().to_value(),
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+            }),
             Self::Read(Reading::LiveStatus) => read("Read what is on the audience screens now"),
             Self::Read(Reading::AiArmStatus) => read(
                 "Say whether a person has let AI run the screens, and for how many more seconds",
@@ -134,6 +147,9 @@ impl Tool {
             Self::Read(Reading::Layouts) => {
                 read("List the layouts: where a slide's words, fixed text, shapes and pictures sit")
             }
+            Self::Read(Reading::SyncStatus) => read(
+                "Say whether the library syncs through a shared folder, how the last pass went, and which items two engines changed at once and whose edit was kept",
+            ),
             Self::Read(Reading::Macros) => read(
                 "List the stored macros, each a list of commands that live_run_macro runs in order",
             ),
@@ -154,12 +170,7 @@ impl Tool {
             ),
             Self::Command(kind) => {
                 let operation = kind.operation();
-                let mut generator = SchemaSettings::draft2020_12()
-                    .with(|settings| {
-                        settings.inline_subschemas = true;
-                        settings.meta_schema = None;
-                    })
-                    .into_generator();
+                let mut generator = schema_generator();
                 let mut description = operation.summary.to_owned();
                 if operation.scope == Scope::LiveControl {
                     description.push_str(
@@ -179,6 +190,15 @@ impl Tool {
     fn by_name(name: &str) -> Option<Self> {
         Self::all().into_iter().find(|tool| tool.name() == name)
     }
+}
+
+fn schema_generator() -> SchemaGenerator {
+    SchemaSettings::draft2020_12()
+        .with(|settings| {
+            settings.inline_subschemas = true;
+            settings.meta_schema = None;
+        })
+        .into_generator()
 }
 
 /// Answers each message on `input` until it ends. A bad message gets a JSON-RPC error and the
@@ -373,6 +393,7 @@ fn call(
                 Reading::Timers => as_text(client.timers()),
                 Reading::Macros => as_text(client.macros()),
                 Reading::Layouts => as_text(client.layouts()),
+                Reading::SyncStatus => as_text(client.sync_status()),
                 Reading::Stage => as_text(client.stage(None)),
                 Reading::AudienceFrame => as_image(client.audience_frame()),
                 Reading::StreamFrame => as_image(client.stream_frame()),
@@ -389,6 +410,13 @@ fn call(
         Tool::Song(tool) => tool.call(&client, &arguments),
         Tool::Playlist(tool) => tool.call(&client, &arguments),
         Tool::Bible(tool) => tool.call(&client, &arguments),
+        Tool::DeckLinkProfile => match serde_json::from_value::<DeckLinkProfileChoice>(arguments) {
+            Ok(choice) => as_text(client.decklink_profile(&choice)),
+            Err(failure) => refused(&format!(
+                "those aren't {name}'s arguments: {}",
+                livepresenter_api::problem::json_fault(&failure)
+            )),
+        },
     })
 }
 
