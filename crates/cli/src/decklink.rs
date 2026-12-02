@@ -15,8 +15,20 @@ pub enum OutputAction {
 
 #[derive(Debug, Subcommand)]
 pub enum NdiAction {
-    /// Say whether the NDI runtime is installed
+    /// Say whether the NDI runtime is installed and which screens go out over NDI
     Show,
+    /// Send screens over NDI under the names given; a screen left out stops going out
+    Set {
+        /// The source name receivers see for the audience screen
+        #[arg(long)]
+        audience: Option<String>,
+        /// The source name receivers see for the stream screen
+        #[arg(long)]
+        stream: Option<String>,
+        /// The source name receivers see for the Words Overlay, keyed with alpha
+        #[arg(long)]
+        overlay: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -89,6 +101,18 @@ pub fn run(action: OutputAction, client: &Client) -> Result<String> {
     let action = match action {
         OutputAction::Decklink(action) => action,
         OutputAction::Ndi(NdiAction::Show) => return Ok(serde_json::to_string(&client.ndi()?)?),
+        OutputAction::Ndi(NdiAction::Set {
+            audience,
+            stream,
+            overlay,
+        }) => {
+            let choice = livepresenter_api::NdiChoice {
+                audience,
+                stream,
+                overlay,
+            };
+            return Ok(serde_json::to_string(&client.ndi_choose(&choice)?)?);
+        }
     };
     Ok(match action {
         DeckLinkAction::List => serde_json::to_string(&client.decklink()?)?,

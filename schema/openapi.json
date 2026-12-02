@@ -1998,6 +1998,40 @@
         ],
         "type": "object"
       },
+      "NdiChoice": {
+        "additionalProperties": false,
+        "description": "Which screens go out over NDI and the source name each has on the network; a screen left out\nisn't sent.",
+        "properties": {
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overlay": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "NdiFeed": {
+        "description": "A screen LivePresenter can send over NDI. The overlay is the live words alone over a clear\nbackground, with an alpha channel to key it over a stream.",
+        "enum": [
+          "audience",
+          "stream",
+          "overlay"
+        ],
+        "type": "string"
+      },
       "NdiRuntime": {
         "additionalProperties": false,
         "description": "LivePresenter doesn't ship NDI: it uses the runtime the operator installs from NDI.",
@@ -2030,6 +2064,37 @@
         ],
         "type": "object"
       },
+      "NdiSender": {
+        "additionalProperties": false,
+        "description": "A screen going out over NDI.",
+        "properties": {
+          "feed": {
+            "$ref": "#/components/schemas/NdiFeed"
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why it isn't going out, when it isn't.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "receivers": {
+            "description": "How many receivers are watching it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "feed",
+          "name",
+          "receivers"
+        ],
+        "type": "object"
+      },
       "NdiStatus": {
         "additionalProperties": false,
         "description": "NDI output: whether the NDI runtime is installed, and what NDI's licence asks an app to show\nwherever NDI is offered.",
@@ -2044,10 +2109,18 @@
           },
           "runtime": {
             "$ref": "#/components/schemas/NdiRuntime"
+          },
+          "senders": {
+            "description": "The feeds going out, in the order audience, stream, overlay.",
+            "items": {
+              "$ref": "#/components/schemas/NdiSender"
+            },
+            "type": "array"
           }
         },
         "required": [
           "runtime",
+          "senders",
           "notice",
           "about_url"
         ],
@@ -2356,7 +2429,10 @@
           "sync_folder_refused",
           "sync_wrong_code",
           "sync_store_failed",
-          "decklink_unfinished"
+          "decklink_unfinished",
+          "ndi_choice_refused",
+          "ndi_unavailable",
+          "ndi_store_failed"
         ],
         "type": "string"
       },
@@ -4065,9 +4141,47 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Say whether the NDI runtime is installed, and what NDI asks to be shown wherever it is offered",
+        "summary": "Say whether the NDI runtime is installed, which screens go out over NDI, and what NDI asks to be shown wherever it is offered",
         "x-cli": "output ndi show",
         "x-scope": "live:view"
+      },
+      "put": {
+        "operationId": "ndi_choose",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NdiChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NdiStatus"
+                }
+              }
+            },
+            "description": "NDI output, as changed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Send the audience screen, the stream screen and the keyed Words Overlay over NDI under the names given, and stop sending any left out; the choice is kept across restarts",
+        "x-cli": "output ndi set",
+        "x-scope": "outputs:admin"
       }
     },
     "/v1/health": {

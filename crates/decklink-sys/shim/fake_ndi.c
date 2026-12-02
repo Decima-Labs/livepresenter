@@ -104,14 +104,17 @@ void NDIlib_send_send_video_v2(void *instance, const NDIlib_video_frame_v2_t *fr
     if (!sender || !frame || !frame->p_data) return;
     long slow = number("LP_FAKE_NDI_SLOW_MS");
     if (slow > 0) usleep((useconds_t)slow * 1000);
-    unsigned long opaque = 0, clear = 0, partial = 0;
+    unsigned long opaque = 0, clear = 0, partial = 0, premultiplied = 0;
     for (int y = 0; y < frame->yres; y++) {
         const uint8_t *row = frame->p_data + (size_t)y * (size_t)frame->line_stride_in_bytes;
         for (int x = 0; x < frame->xres; x++) {
             uint8_t alpha = row[x * 4 + 3];
             if (alpha == 255) opaque++;
             else if (alpha == 0) clear++;
-            else partial++;
+            else {
+                partial++;
+                if (row[x * 4] <= alpha && row[x * 4 + 1] <= alpha && row[x * 4 + 2] <= alpha) premultiplied++;
+            }
         }
     }
     const uint8_t *centre = frame->p_data + (size_t)(frame->yres / 2) * (size_t)frame->line_stride_in_bytes
@@ -119,9 +122,9 @@ void NDIlib_send_send_video_v2(void *instance, const NDIlib_video_frame_v2_t *fr
     char fourcc[5] = {0};
     memcpy(fourcc, &frame->FourCC, 4);
     sender->frames++;
-    say("frame %s %dx%d %s stride=%d opaque=%lu clear=%lu partial=%lu centre=%02x%02x%02x%02x",
+    say("frame %s %dx%d %s stride=%d opaque=%lu clear=%lu partial=%lu premultiplied=%lu centre=%02x%02x%02x%02x",
         sender->name, frame->xres, frame->yres, fourcc, frame->line_stride_in_bytes, opaque, clear,
-        partial, centre[2], centre[1], centre[0], centre[3]);
+        partial, premultiplied, centre[2], centre[1], centre[0], centre[3]);
 }
 #endif
 
