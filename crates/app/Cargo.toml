@@ -23,5 +23,8 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "compression"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.18", default-features = false }
+
 [lints]
 workspace = true

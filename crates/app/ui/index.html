@@ -161,19 +161,19 @@
         <div class="kvlist boxed" id="cloudFacts"></div>
         <div class="kvlist boxed" id="cloudCode" hidden>
           <div><span class="k grow">Pairing code</span><code class="code-big" id="syncCode"></code></div>
-          <div><span class="v grow">Type it on each other Mac to join. Anyone with it and the folder can change the whole library, and it isn't shown again.</span><button class="btn sm" type="button" id="codeDone">I've saved it</button></div>
+          <div><span class="v grow">Type it on each other Mac to join. Anyone with it and the folder can change the whole library. Show it again here while sync is on.</span><button class="btn sm" type="button" id="codeDone">I've saved it</button></div>
         </div>
         <div class="kvlist boxed" id="cloudOn" hidden>
-          <div><span class="v grow" id="syncPass">Syncs on its own while the engine runs.</span><button class="btn sm" type="button" id="syncNow">Sync now</button><button class="btn sm danger" type="button" id="syncLeave">Leave</button></div>
+          <div><span class="v grow" id="syncPass">Syncs on its own while the engine runs.</span><button class="btn sm" type="button" id="syncShowCode">Show pairing code</button><button class="btn sm" type="button" id="syncNow">Sync now</button><button class="btn sm danger" type="button" id="syncLeave">Leave</button></div>
           <div id="leaveAsk" hidden><span class="v grow">This Mac stops syncing and keeps its library as it is now. Joining again needs the pairing code.</span><button class="btn sm danger" type="button" id="leaveYes">Leave</button><button class="btn sm" type="button" id="leaveNo">Stay</button></div>
         </div>
         <form class="kvlist boxed" id="startForm" hidden>
           <div><span class="k grow">Start a shared library</span></div>
-          <div><input class="input grow" id="startFolder" autocomplete="off" spellcheck="false" placeholder="A folder this Mac syncs, such as /Users/you/Dropbox/Church" aria-label="Folder to start the library in"><button class="btn sm primary" type="submit" id="syncStart">Start</button></div>
+          <div><input class="input grow" id="startFolder" autocomplete="off" spellcheck="false" placeholder="A folder this Mac syncs, such as /Users/you/Dropbox/Church" aria-label="Folder to start the library in"><button class="btn sm" type="button" data-pick="startFolder">Choose folder…</button><button class="btn sm primary" type="submit" id="syncStart">Start</button></div>
         </form>
         <form class="kvlist boxed" id="joinForm" hidden>
           <div><span class="k grow">Join one another Mac started</span></div>
-          <div><input class="input grow" id="joinFolder" autocomplete="off" spellcheck="false" placeholder="The same folder, as this Mac sees it" aria-label="Folder the library is in"></div>
+          <div><input class="input grow" id="joinFolder" autocomplete="off" spellcheck="false" placeholder="The same folder, as this Mac sees it" aria-label="Folder the library is in"><button class="btn sm" type="button" data-pick="joinFolder">Choose folder…</button></div>
           <div><input class="input grow" id="joinCode" autocomplete="off" spellcheck="false" placeholder="Pairing code" aria-label="Pairing code"><button class="btn sm primary" type="submit" id="syncJoin">Join</button></div>
         </form>
         <span class="err" id="cloudErr" role="alert" hidden></span>

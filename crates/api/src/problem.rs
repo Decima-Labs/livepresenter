@@ -243,7 +243,7 @@ impl ProblemCode {
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
             Self::DecklinkChoiceRefused => {
-                "No DeckLink output offers that connection, mode and format; nothing was changed"
+                "The DeckLink card or output can't take that change; nothing was changed"
             }
             Self::DecklinkFailed => {
                 "The DeckLink card couldn't make that change; nothing was changed"
