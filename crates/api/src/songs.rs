@@ -17,6 +17,7 @@ pub const ARRANGEMENT_MAX: usize = 100;
 pub const SECTION_ID_MAX_CHARS: usize = 24;
 pub const CCLI_MAX: u32 = 99_999_999;
 pub const CHORD_MAX_CHARS: usize = 16;
+pub const TRANSPOSE_MAX: i8 = 11;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SongError {
@@ -40,6 +41,8 @@ pub enum SongError {
         "a section's chords hold its words line for line, each chord in square brackets of at most {CHORD_MAX_CHARS} characters"
     )]
     Chords,
+    #[error("a song's chords move by -{TRANSPOSE_MAX} to {TRANSPOSE_MAX} semitones")]
+    Transpose,
 }
 
 impl SongError {
@@ -54,6 +57,7 @@ impl SongError {
             Self::UnknownSection,
             Self::Ccli,
             Self::Chords,
+            Self::Transpose,
         ]
         .iter()
         .map(ToString::to_string)
@@ -189,6 +193,84 @@ fn chord_words(line: &str) -> Option<String> {
     Some(spaced(&words))
 }
 
+/// A chorded line with each chord's root and bass moved by `steps` semitones. A sharp stays a
+/// sharp and a flat a flat; a chord that doesn't start with a note, such as N.C., is left as it is.
+#[must_use]
+pub fn transposed(line: &str, steps: i8) -> String {
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else {
+            break;
+        };
+        out.push_str(&rest[..=open]);
+        let chord = &after[..close];
+        match chord.split_once('/') {
+            Some((head, bass)) => {
+                let head = moved(head, steps, None);
+                let key = if head.starts_with('F') && !head.starts_with("F#")
+                    || head.get(1..2) == Some("b")
+                {
+                    &FLATS
+                } else {
+                    &SHARPS
+                };
+                out.push_str(&head);
+                out.push('/');
+                out.push_str(&moved(bass, steps, Some(key)));
+            }
+            None => out.push_str(&moved(chord, steps, None)),
+        }
+        out.push(']');
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+const SHARPS: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+const FLATS: [&str; 12] = [
+    "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+];
+
+/// One note name and what follows it, with the note moved and spelled in `key` when given, as a
+/// slash chord's bass is spelled in its root's key.
+fn moved(chord: &str, steps: i8, key: Option<&[&str; 12]>) -> String {
+    // Chord charts spell major and minor keys this way when the written note had no sharp or flat.
+    const MAJOR: [&str; 12] = [
+        "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+    ];
+    const MINOR: [&str; 12] = [
+        "C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B",
+    ];
+    let base: i16 = match chord.chars().next() {
+        Some('C') => 0,
+        Some('D') => 2,
+        Some('E') => 4,
+        Some('F') => 5,
+        Some('G') => 7,
+        Some('A') => 9,
+        Some('B') => 11,
+        _ => return chord.to_owned(),
+    };
+    let after = chord.get(1..).unwrap_or_default();
+    let (shift, names, tail) = if let Some(tail) = after.strip_prefix('#') {
+        (1, &SHARPS, tail)
+    } else if let Some(tail) = after.strip_prefix('b') {
+        (-1, &FLATS, tail)
+    } else if after.starts_with('m') && !after.starts_with("maj") {
+        (0, &MINOR, after)
+    } else {
+        (0, &MAJOR, after)
+    };
+    let names = key.unwrap_or(names);
+    let note = usize::try_from((base + shift + i16::from(steps)).rem_euclid(12)).unwrap_or(0);
+    format!("{}{tail}", names.get(note).copied().unwrap_or_default())
+}
+
 fn spaced(words: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -216,6 +298,16 @@ pub struct Song {
     /// order when left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arrangement: Vec<SectionId>,
+    /// Semitones every chord moves by on the stage screen, keeping the chords as written; 0 when
+    /// left out.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = -11, max = 11))]
+    pub transpose: i8,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(steps: &i8) -> bool {
+    *steps == 0
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -237,6 +329,9 @@ pub(crate) struct SongFields {
     pub(crate) sections: Vec<Section>,
     #[serde(default)]
     pub(crate) arrangement: Vec<SectionId>,
+    #[serde(default)]
+    #[schemars(range(min = -11, max = 11))]
+    pub(crate) transpose: i8,
 }
 
 impl TryFrom<SongFields> for Song {
@@ -261,6 +356,9 @@ impl TryFrom<SongFields> for Song {
                 return Err(SongError::Chords);
             }
         }
+        if !(-TRANSPOSE_MAX..=TRANSPOSE_MAX).contains(&fields.transpose) {
+            return Err(SongError::Transpose);
+        }
         if fields.arrangement.len() > ARRANGEMENT_MAX {
             return Err(SongError::Arrangement);
         }
@@ -277,6 +375,7 @@ impl TryFrom<SongFields> for Song {
             background: fields.background,
             sections: fields.sections,
             arrangement: fields.arrangement,
+            transpose: fields.transpose,
         })
     }
 }

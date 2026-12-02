@@ -3690,6 +3690,13 @@
           },
           "title": {
             "$ref": "#/components/schemas/Label"
+          },
+          "transpose": {
+            "default": 0,
+            "format": "int8",
+            "maximum": 11,
+            "minimum": -11,
+            "type": "integer"
           }
         },
         "required": [

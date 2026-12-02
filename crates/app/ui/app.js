@@ -990,6 +990,7 @@ function openEditor() {
     song,
     theme: song.theme ?? app.slides.list[0]?.theme ?? null,
     background: song.background ?? null,
+    transpose: song.transpose ?? 0,
     sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
     arrangement: song.arrangement ?? null,
     at: [0, 0],
@@ -1018,7 +1019,7 @@ function editedSong() {
       return was?.chords && was.text === s.text ? { ...s, chords: was.chords } : s;
     });
   const kept = new Set(sections.map((s) => s.id));
-  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined };
+  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined, transpose: e.transpose || undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
   return song;
 }
@@ -1140,6 +1141,10 @@ function renderEditor() {
     button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
     return button;
   }));
+  $("#edKeyBox").hidden = !e.song.sections.some((s) => s.chords);
+  $("#edKey").textContent = e.transpose ? `${e.transpose > 0 ? "+" : "\u2212"}${Math.abs(e.transpose)} semitone${Math.abs(e.transpose) === 1 ? "" : "s"}` : "As written";
+  $("#edKeyDown").disabled = e.transpose <= -11;
+  $("#edKeyUp").disabled = e.transpose >= 11;
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
@@ -3251,6 +3256,9 @@ $("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPp
 $("#themeImportBtn").addEventListener("click", () => { $("#themeFile").value = ""; $("#themeFile").click(); });
 $("#themeFile").addEventListener("change", () => { const file = $("#themeFile").files[0]; if (file) pickThemeFile(file); });
 $("#thName").addEventListener("input", () => themeInput((t) => { t.name = $("#thName").value; }));
+for (const [id, by] of [["#edKeyDown", -1], ["#edKeyUp", 1]]) {
+  $(id).addEventListener("click", () => { app.edit.transpose += by; renderEditor(); saveEdit(); });
+}
 $("#thBg").addEventListener("input", () => themeInput((t) => { t.background = $("#thBg").value; }));
 $("#thColor").addEventListener("input", () => themeInput((t) => { t.text.color = $("#thColor").value; }));
 $("#thFont").addEventListener("change", () => themeInput((t) => { t.text.font = $("#thFont").value; }));
