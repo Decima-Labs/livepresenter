@@ -35,6 +35,9 @@ pub enum PlaylistAction {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Import a .lpbundle file: its playlist, and the songs, themes and media it carries that
+    /// the library lacks; what the library already holds is kept as it is
+    Import { file: PathBuf },
 }
 
 pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
@@ -63,6 +66,11 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
             client.playlist_move(&id(name)?, PlaylistMove { from, to })?
         }
         PlaylistAction::Delete { id: name } => client.playlist_delete(&id(name)?)?,
+        PlaylistAction::Import { file } => {
+            let opened = std::fs::File::open(&file)
+                .with_context(|| format!("opening {}", file.display()))?;
+            return Ok(serde_json::to_string(&client.playlist_import(opened)?)?);
+        }
         PlaylistAction::Export { .. } => unreachable!("exported above"),
     })?)
 }

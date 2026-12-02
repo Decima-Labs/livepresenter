@@ -100,6 +100,13 @@ pub struct Staging {
     pub file: fs::File,
 }
 
+impl Staging {
+    /// Where the received file is.
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(SOURCE)
+    }
+}
+
 impl Drop for Staging {
     fn drop(&mut self) {
         remove_dir(&self.dir);
@@ -475,6 +482,84 @@ impl Media {
                 duration_ms: None,
             },
         )
+    }
+
+    /// Keeps an item from a bundle as it came, once each page decodes at the item's size and a
+    /// video's source is one FFmpeg plays; `fill` writes the item's files into the folder given.
+    ///
+    /// # Errors
+    /// The item is taken or doesn't check out, or its files couldn't be written or kept.
+    pub fn adopt(
+        &self,
+        bundled: livepresenter_api::bundles::BundledMedia,
+        fill: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<MediaSummary, ImportError> {
+        let unreadable =
+            |why: String| ImportError::Unreadable(format!("the media item {}: {why}", bundled.id));
+        self.check_new(&bundled.id)?;
+        let pages_fit = match bundled.kind {
+            MediaKind::Image | MediaKind::Video => bundled.pages == 1,
+            MediaKind::Presentation => (1..=MEDIA_PAGES_MAX).contains(&bundled.pages),
+        };
+        if !pages_fit
+            || !(1..=PAGE_MAX_WIDTH).contains(&bundled.width)
+            || !(1..=PAGE_MAX_HEIGHT).contains(&bundled.height)
+        {
+            return Err(unreadable(format!(
+                "{} pages of {} by {} isn't something the engine keeps",
+                bundled.pages, bundled.width, bundled.height
+            )));
+        }
+        let staging = self.stage()?;
+        let source = staging.dir.join(SOURCE);
+        fs::remove_file(&source)
+            .context("clearing an import's folder")
+            .map_err(ImportError::Save)?;
+        fill(&staging.dir).map_err(|error| unreadable(format!("{error:#}")))?;
+        for page in 0..bundled.pages {
+            let path = staging.dir.join(page_file(page));
+            let bytes = read_own_file(&path, PAGE_FILE_MAX_BYTES)
+                .map_err(|error| unreadable(format!("{error:#}")))?
+                .ok_or_else(|| unreadable(format!("page {page} is missing")))?;
+            decode_page(&bytes, bundled.width, bundled.height)
+                .map_err(|error| unreadable(format!("page {page}: {error:#}")))?;
+        }
+        let mut duration_ms = None;
+        if bundled.kind == MediaKind::Video {
+            let probe = self
+                .tools()?
+                .probe(&source)
+                .map_err(|error| unreadable(format!("{error:#}")))?;
+            if probe.format.ends_with("_pipe") || !VIDEO_CODECS.contains(&probe.codec.as_str()) {
+                return Err(unreadable(format!("{} video isn't supported", probe.codec)));
+            }
+            duration_ms = probe
+                .seconds
+                .and_then(|s| Duration::try_from_secs_f64(s).ok())
+                .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        }
+        self.keep(
+            &staging,
+            Item {
+                id: bundled.id,
+                name: bundled.name,
+                kind: bundled.kind,
+                pages: bundled.pages,
+                width: bundled.width,
+                height: bundled.height,
+                duration_ms,
+            },
+        )
+    }
+
+    /// How many more items the library takes.
+    pub fn room(&self) -> usize {
+        MEDIA_ITEMS_MAX.saturating_sub(self.lock().items.len())
+    }
+
+    /// Whether the library holds the item.
+    pub fn holds(&self, id: &MediaId) -> bool {
+        self.lock().items.contains_key(id)
     }
 
     fn keep(&self, staging: &Staging, item: Item) -> Result<MediaSummary, ImportError> {

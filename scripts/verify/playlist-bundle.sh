@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage and a video, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks"
+usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage and a video, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks; then imports it into a second home that holds the theme: refusing a damaged bundle and one with a stray part with nothing left behind, adding the playlist, song and media byte for byte while keeping the theme, and refusing it a second time"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -141,6 +141,65 @@ expect incomplete 4 "(bundle_incomplete)" "exporting a playlist naming a song th
 grep -qF "quiet-sails" "$evidence/incomplete.err" && [ ! -e "$files/evening.lpbundle" ] && [ ! -e "$files/evening.lpbundle.part" ] \
   && ok "the refusal names the missing song and leaves no file" \
   || fail "after the refusal: $(head -c 300 "$evidence/incomplete.err") $(ls "$files" | tr '\n' ' ')"
+setup_to "$evidence/sunday-there.json" "$cli" playlist show sunday-0900
+setup_to "$evidence/song-there.json" "$cli" song show harbour-lights
+
+stop_engine
+home="$scratch/home-elsewhere"
+export LIVEPRESENTER_HOME="$home"
+start_engine
+expect held-theme 0 "" "the other Mac already holds the theme" theme import "$files/theme.json"
+
+# Rewrites the bundle as $1 with python code $2 run on z, its zip opened for appending, and data,
+# its bytes.
+bundle_variant() {
+  setup cp "$out" "$1"
+  setup python3 -I -c 'import sys, zipfile
+path, code = sys.argv[1:3]
+data = bytearray(open(path, "rb").read())
+with zipfile.ZipFile(path, "a") as z:
+    exec(code)' "$1" "$2"
+}
+bundle_variant "$files/damaged.lpbundle" 'i = z.getinfo("media/clip/source"); at = i.header_offset + 30 + len(i.filename) + len(i.extra) + i.file_size // 2; data[at] ^= 0xff; z.close(); open(path, "wb").write(data)'
+bundle_variant "$files/stray.lpbundle" 'z.writestr("media/stray/page-0.png", b"not listed")'
+library() {
+  printf '%s %s %s %s' "$("$cli" playlist list < /dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["playlists"]))')" \
+    "$("$cli" song list < /dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" \
+    "$("$cli" media list < /dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["media"]))')" \
+    "$(find "$home/media" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
+}
+expect damaged 1 "(bundle_invalid)" "a bundle whose video was damaged on the way is refused" playlist import "$files/damaged.lpbundle"
+grep -qF "media/clip/source" "$evidence/damaged.err" && [ "$(library)" = "0 0 0 0" ] \
+  && ok "the refusal names the damaged part, and the picture added before it is taken back" \
+  || fail "after the damaged bundle: $(head -c 300 "$evidence/damaged.err") playlists songs media folders: $(library)"
+expect stray 1 "(bundle_invalid)" "a bundle holding a part its manifest doesn't list is refused" playlist import "$files/stray.lpbundle"
+grep -qF "media/stray/page-0.png" "$evidence/stray.err" && [ "$(library)" = "0 0 0 0" ] \
+  && ok "the refusal names the stray part and adds nothing" \
+  || fail "after the stray part: $(head -c 300 "$evidence/stray.err") $(library)"
+
+expect import 0 '"sunday-0900"' "playlist import brings the bundle into the other Mac's library" playlist import "$out"
+python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); print(v["added"], v["kept"])' "$evidence/import.out" > "$evidence/import-summary.txt" 2>&1
+[ "$(cat "$evidence/import-summary.txt")" = "{'songs': ['harbour-lights'], 'themes': [], 'media': ['backdrop', 'clip']} {'songs': [], 'themes': ['youth-night'], 'media': []}" ] \
+  && ok "it adds the song and both media items, and keeps the theme the library already held" \
+  || fail "what the import says it did: $(head -c 400 "$evidence/import-summary.txt")"
+setup_to "$evidence/sunday-here.json" "$cli" playlist show sunday-0900
+setup_to "$evidence/song-here.json" "$cli" song show harbour-lights
+cmp -s "$evidence/sunday-there.json" "$evidence/sunday-here.json" && cmp -s "$evidence/song-there.json" "$evidence/song-here.json" \
+  && ok "the playlist and its song read the same as on the Mac they came from" \
+  || fail "the playlist or song differs: $(diff "$evidence/sunday-there.json" "$evidence/sunday-here.json" | head -c 300) $(diff "$evidence/song-there.json" "$evidence/song-here.json" | head -c 300)"
+python3 -I - "$out" "$home/media" > "$evidence/media-here.txt" 2>&1 <<'PY'
+import os, sys, zipfile
+path, media = sys.argv[1:3]
+with zipfile.ZipFile(path) as z:
+    for name in z.namelist():
+        if name.startswith("media/") and z.read(name) != open(os.path.join(media, *name.split("/")[1:]), "rb").read():
+            sys.exit(f"{name} differs in the library")
+PY
+[ $? = 0 ] && [ "$(library)" = "1 1 2 2" ] && "$cli" media list < /dev/null | grep -q '"duration_ms"' \
+  && ok "the picture's and video's files are in the library byte for byte, and the video plays for its length" \
+  || fail "the media after import: $(head -c 300 "$evidence/media-here.txt") $(library)"
+expect again 4 "(playlist_exists)" "importing the same bundle again is refused while the playlist is there" playlist import "$out"
+[ "$(library)" = "1 1 2 2" ] && ok "and changes nothing" || fail "a second import changed the library: $(library)"
 
 stop_engine
 if [ "$failures" -gt 0 ]; then

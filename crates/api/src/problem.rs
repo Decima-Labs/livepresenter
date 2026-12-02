@@ -87,6 +87,7 @@ pub enum ProblemCode {
     MediaNotMissing,
     BundleIncomplete,
     BundleTooLarge,
+    BundleInvalid,
 }
 
 impl ProblemCode {
@@ -147,7 +148,8 @@ impl ProblemCode {
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
             | Self::NdiChoiceRefused
-            | Self::BundleTooLarge => 422,
+            | Self::BundleTooLarge
+            | Self::BundleInvalid => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -274,10 +276,9 @@ impl ProblemCode {
             Self::MediaNotMissing => {
                 "That media item is in the library; only a missing one is relinked"
             }
-            Self::BundleIncomplete => {
-                "The playlist names a song or media item the library doesn't hold; relink or remove it first"
-            }
+            Self::BundleIncomplete => "The playlist names a song or media item the library lacks",
             Self::BundleTooLarge => "The playlist's media is more than a bundle holds, 4 GB",
+            Self::BundleInvalid => "That isn't a bundle this LivePresenter can import",
             Self::SyncOff => "This engine doesn't share a library",
             Self::SyncFolderRefused => {
                 "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
