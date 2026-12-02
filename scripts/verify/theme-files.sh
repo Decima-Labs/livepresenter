@@ -1,4 +1,11 @@
 #!/bin/bash
+# Proves: Exports a starter theme to a file, imports a theme of the church's own and shows words in it, then checks
+# that duplicate, starter-id, starter-named, starter-lookalike, mark-stacked, unreadably named, margin-bound,
+# malformed, unknown-format and oversized files are refused with the library untouched and without quoting the file,
+# that a body repeating a key is refused, that `library:read` alone can't import or delete, that imports survive a
+# restart, that a hand edit to the library file, even one landing mid-save, or a symlink in its place is never
+# overwritten, that starter themes can't be deleted, that delete returns only the deleted theme, and that a broken,
+# starter-lookalike, FIFO or symlinked library file stops the engine at once with a fix that quotes nothing from it
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/theme-files.sh [--bin <dir>]: launches the built engine on a scratch home, exports a starter theme to a file, imports a theme of its own and shows words in it, then proves bad, oversized, duplicate, starter-named, starter-lookalike, mark-stacked, unreadably named and margin-bound files, repeated keys, a read-only token and a hand-edited (even mid-save), symlinked or FIFO library are refused without quoting the file, and that imports survive a restart and delete returns only the theme deleted"

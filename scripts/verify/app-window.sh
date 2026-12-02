@@ -1,4 +1,5 @@
 #!/bin/bash
+# Proves: Launches the operator app and checks it stays up, puts a window on screen and logs no errors
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/app-window.sh [--bin <dir>]: launches the built operator app headless and proves it makes its window, keeps it off screen and out of the Dock, and stays up without errors"

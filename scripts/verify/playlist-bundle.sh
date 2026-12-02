@@ -1,4 +1,10 @@
 #!/bin/bash
+# Proves: Builds a playlist of a song set in an imported theme over a picture, a passage in a starter theme and a
+# video, exports it with `playlist export`, and checks the bundle is whole at the size the CLI printed with nothing
+# left beside it, its parts are stored with matching CRCs and are exactly the manifest and the picture's and video's
+# files, byte for byte, and the manifest holds the playlist, its song, the imported theme it uses but neither an
+# unused nor a starter one, and both media items; then that an unknown playlist exits 3, an unreadable id exits 1, and
+# a playlist naming a song the library lacks exits 4 naming it and leaves no file
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage and a video, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks"

@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Imports a generated H.264 video whose red rises frame by frame, cues it and drives `live play`, `pause` and
+# `stop` through the CLI and MCP: it waits on its first frame, plays on frame by frame with FFmpeg decoding through
+# VideoToolbox, holds on pause, carries on after it, goes back to its first frame on stop, ends on its last frame, and
+# stops with its decoder gone when words go live; the media list gives its length; `live seek` shows a held frame from
+# that point or plays on from it; with `live loop on` it starts again from its first frame when it ends; play with no
+# video live is refused with `no_video_live`; a 1080p60 video plays without the engine's memory growing; a jump in a
+# video's timestamps doesn't balloon its decoder; a pipe swapped in for a video's original is refused at once while
+# words still go live; stop works on a video deleted while it played; an assistant's command waiting behind a person's
+# slow play is refused if the AI window closes or its token is revoked first; a body that isn't a JSON object is
+# refused
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that the media list gives its length, that seek moves it to a point held or playing, that with loop on it starts again at its end, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that a jump in a video's timestamps doesn't balloon its decoder, that a pipe swapped in for a video's original is refused at once, that stop still works on a video deleted while it played, that an assistant's command waiting behind a person's slow play is refused if its AI window closes or its token is revoked first, and that play, pause and stop refuse a body that isn't a JSON object"
