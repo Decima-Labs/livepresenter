@@ -889,7 +889,8 @@ const ADMIN_GROUP: u32 = 80;
 /// Why someone other than this user, root or an administrator could change `path`, if they
 /// could. A sticky folder only lets each owner rename their own entries, so others may write
 /// into it.
-fn writable_by_others(
+#[must_use]
+pub fn writable_by_others(
     path: &Path,
     metadata: &std::fs::Metadata,
     folder: bool,

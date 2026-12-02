@@ -112,8 +112,21 @@ for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" 
 [ "$code" = 0 ] && [ "$(cat "$evidence/out.out")" = "$home/out" ] && [ "$same" = yes ] && [ "$(ls "$home/out")" = "$(ls "$bundled_dir")" ] \
   && ok "--out builds the seven translations and their notes from the checked zips, byte for byte what the loops use" \
   || fail "--out: exit $code same=$same $(head -c 200 "$evidence/out.out") $(tail -c 300 "$evidence/out.err")"
+crashing="$home/crashing-bin"
+setup mkdir -p "$crashing" "$home/crash-tmp"
+setup cp "$bin/livepresenter" "$crashing/livepresenter"
+setup_to "$crashing/livepresenterd" printf '#!/bin/sh\necho crashed >&2\nexit 1\n'
+setup chmod +x "$crashing/livepresenterd"
+TMPDIR="$home/crash-tmp/" LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$crashing" --out "$home/out-crash" > /dev/null 2> "$evidence/crash.err"
+code=$?
+[ "$code" = 1 ] && grep -qF "the engine didn't start" "$evidence/crash.err" && [ -z "$(ls -A "$home/crash-tmp")" ] \
+  && ok "an engine that dies at start fails the build with status 1 and leaves no work folder behind" || fail "a dying engine: exit $code, left: $(ls -A "$home/crash-tmp") $(tail -c 300 "$evidence/crash.err")"
 grep -qF 'bundled-bibles.sh --bin "$bin" --out "$out/bibles")' "$root/scripts/assemble-app.sh" && grep -qE 'assemble-app\.sh .*--fresh\)' "$root/scripts/release.sh" \
   && ok "release.sh builds the bundled translations into its own folder" || fail "release.sh ships cached bundled translations"
+count="$(sed -n '/^translations="/,/"$/p' "$root/scripts/bundled-bibles.sh" | grep -c '|')"
+words=(none one two three four five six seven eight nine ten eleven twelve)
+grep -qF "${words[$count]} Bible translations" "$root/scripts/release.sh" \
+  && ok "the release notes count the $count bundled translations" || fail "the release notes don't say ${words[$count]} Bible translations"
 
 setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"

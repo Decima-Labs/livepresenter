@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/signing.sh: proves scripts/release.sh locks the signing keychain again when it fails after unlocking it, and that scripts/notarized.sh accepts only Decima's notarized app, whatever its path says"
+usage="usage: scripts/verify/signing.sh: proves scripts/release.sh locks the signing keychain again when it fails or is quit after unlocking it, builds into the folder it packages, and refuses a commit whose latest main run went red, and that scripts/notarized.sh accepts only Decima's notarized app, whatever its path says"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)" || exit 2
 source "$root/scripts/verify/setup_step.sh"
@@ -81,6 +81,48 @@ decima="Developer ID Application: Decima LLC (262X2S8YKN)"
 notarized "an unsigned app under a path that spells out a pass" fail "a newline" "$stapled" "$decima" "$spoof/Fake.app"
 notarized "another team's notarized app" fail "262X2S8YKN" "$gatekeeper:$stapled" "Developer ID Application: Someone Else (ABCDE12345)" "$app"
 notarized "Decima's notarized app" pass "" "$gatekeeper:$stapled" "$decima" "$app"
+
+fake_cargo="$scratch/fake-cargo"
+setup mkdir -p "$fake_cargo"
+setup_to "$fake_cargo/cargo" printf '#!/bin/bash\nif [ "$1" = build ]; then printf "%%s\\n" "${CARGO_TARGET_DIR:-unset}" > "$FAKE_CARGO_LOG"; sleep "${FAKE_CARGO_SLEEP:-0}"; exit 1; fi\nexec "$REAL_CARGO" "$@"\n'
+setup chmod +x "$fake_cargo/cargo"
+fake_release() {
+  (cd "$repo" && env PATH="$fake_cargo:$PATH" REAL_CARGO="$(command -v cargo)" LIVEPRESENTER_SIGN_KEYCHAIN="$keychain" \
+    LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE="$password_file" LIVEPRESENTER_SIGN_IDENTITY="planted" \
+    ASC_KEY_PATH=/nonexistent.p8 ASC_KEY_ID=planted ASC_ISSUER_ID=planted "$@")
+}
+
+FAKE_CARGO_LOG="$scratch/cargo-target" fake_release env CARGO_TARGET_DIR="$scratch/elsewhere" scripts/release.sh "$version" --dry-run > "$evidence/release-target.log" 2>&1
+built_in="$(cat "$scratch/cargo-target" 2>/dev/null)"
+if [ "$built_in" = "$(cd "$repo" && pwd -P)/target" ]; then note "ok   release.sh builds into the target folder it packages, whatever CARGO_TARGET_DIR says"
+else failed "release.sh built into ${built_in:-nothing} but packages $repo/target"
+fi
+
+setup rm -f "$scratch/cargo-target"
+FAKE_CARGO_LOG="$scratch/cargo-target" FAKE_CARGO_SLEEP=3 fake_release python3 -I -c 'import os, pathlib, signal, sys
+pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+os.execvp(sys.argv[2], sys.argv[2:])' "$scratch/release.pid" scripts/release.sh "$version" --dry-run > "$evidence/release-quit.log" 2>&1 &
+waiter=$!
+for _ in $(seq 1 100); do [ -s "$scratch/cargo-target" ] && break; sleep 0.1; done
+before="$(keychain_state "$keychain")"
+kill -QUIT "$(cat "$scratch/release.pid")"
+wait "$waiter"
+after="$(keychain_state "$keychain")"
+if [ "$before" = unlocked ] && [ "$after" = locked ]; then note "ok   Ctrl-\\ during a release locks the signing keychain again"
+else failed "Ctrl-\\ during a release: the keychain was $before, then $after"
+fi
+
+origin="$scratch/origin.git"
+setup git clone -q --bare "$repo" "$origin"
+setup git -C "$repo" remote add origin "$origin"
+setup mkdir -p "$repo/evidence/main-run"
+sha="$(git -C "$repo" rev-parse HEAD)"
+setup_to "$repo/evidence/main-run/history.log" printf '2026-12-01T00:00:00Z %s green\n2026-12-02T00:00:00Z %s red\n' "$sha" "$sha"
+(cd "$repo" && LIVEPRESENTER_SIGN_KEYCHAIN="$scratch/no.keychain-db" scripts/release.sh "$version") > "$evidence/release-red-after-green.log" 2>&1
+if grep -q "hasn't passed on" "$evidence/release-red-after-green.log"; then note "ok   a release refuses a commit whose latest main run went red after an earlier green"
+else failed "a release went on after a red main run: $(tail -1 "$evidence/release-red-after-green.log")"
+fi
 
 if [ "$failures" -eq 0 ]; then note "signing: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
 note "signing: $failures step(s) failed; evidence in ${evidence#"$root"/}"
