@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "ndi: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -20,10 +21,10 @@ done
 command -v cc > /dev/null || { echo "ndi: no C compiler; run xcode-select --install" >&2; exit 2; }
 
 evidence="$root/evidence/ndi/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
+setup mkdir -p "$evidence"
 scratch="${TMPDIR:-/tmp}"
-home="$(mktemp -d "${scratch%/}/ndi-home.XXXXXX")"
-runtimes="$(mktemp -d "${scratch%/}/ndi-runtimes.XXXXXX")"
+setup_into home mktemp -d "${scratch%/}/ndi-home.XXXXXX"
+setup_into runtimes mktemp -d "${scratch%/}/ndi-runtimes.XXXXXX"
 chmod 755 "$runtimes"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_NDI_LIBRARY NDI_RUNTIME_DIR_V6 NDI_RUNTIME_DIR_V5
 unset LP_FAKE_NDI_LOG LP_FAKE_NDI_INIT_FAIL LP_FAKE_NDI_SLOW_MS LP_FAKE_NDI_CONNECTIONS LP_FAKE_NDI_VERSION
@@ -57,7 +58,7 @@ build "$runtimes/libndi.dylib" "$shim_src/fake_ndi.c" || { fail "the fake NDI ru
 build "$runtimes/nosend.dylib" -DLP_FAKE_NDI_NO_SEND "$shim_src/fake_ndi.c" || fail "the incomplete fake doesn't compile"
 mkdir -m 755 "$runtimes/v6" && cp "$runtimes/libndi.dylib" "$runtimes/v6/libndi.dylib"
 cp "$runtimes/libndi.dylib" "$runtimes/writable.dylib" && chmod 666 "$runtimes/writable.dylib"
-printf 'not a library\n' > "$runtimes/text.dylib"
+setup_to "$runtimes/text.dylib" printf 'not a library\n'
 
 start_engine() {
   local name="$1"; shift
@@ -114,6 +115,7 @@ if start_engine fake LP_FAKE_NDI_LOG="$evidence/runtime-fake.log" LP_FAKE_NDI_VE
   [ "$(field "$evidence/fake.out" notice 2>/dev/null)" = "NDI® is a registered trademark of Vizrt NDI AB" ] && [ "$(field "$evidence/fake.out" about_url 2>/dev/null)" = "https://ndi.video" ] \
     && ok "the status carries NDI's trademark notice and a link to ndi.video" || fail "the notice and link: $(head -c 300 "$evidence/fake.out")"
   grep -qx initialize "$evidence/runtime-fake.log" && ok "the runtime was started once it passed the checks" || fail "the fake runtime logged $(head -c 300 "$evidence/runtime-fake.log")"
+  [ "$(stat -f %Lp "$evidence/runtime-fake.log")" = 600 ] && ok "the fake runtime writes its log readable only by its owner" || fail "the fake runtime's log has mode $(stat -f %Lp "$evidence/runtime-fake.log")"
 
   "$cli" tokens new "Stage display" --kind device --scope live:view > "$evidence/mint-viewer.out" 2>&1
   viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"

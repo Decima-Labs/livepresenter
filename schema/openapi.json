@@ -902,6 +902,27 @@
               },
               "passage": {
                 "$ref": "#/components/schemas/Passage"
+              },
+              "theme": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ThemeId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The theme the slides are set in, and fitted to; bible-verse unless given."
+              },
+              "verses_per_slide": {
+                "description": "At most this many verses on a slide; without it, as many as fit.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -1355,6 +1376,13 @@
                 "type": "null"
               }
             ]
+          },
+          "driver_crashes": {
+            "default": 0,
+            "description": "How many times the Blackmagic driver has crashed or hung since the engine started. The\nengine keeps running through each, and waits longer before each restart of the driver.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "overlay": {
             "anyOf": [

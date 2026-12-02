@@ -8,7 +8,12 @@ use std::path::{Path, PathBuf};
 
 use libloading::Library;
 
+mod host;
 pub mod ndi;
+mod signer;
+
+use host::Op;
+pub use host::{Crash, HOST_FLAG, requested, serve};
 
 pub const ABI_VERSION: u32 = 5;
 pub const MAX_ENDPOINTS: u32 = 256;
@@ -321,10 +326,16 @@ pub enum LoadError {
         "the DeckLink shim at {path} speaks ABI version {found}, but this engine needs {ABI_VERSION}; install the shim that came with this release"
     )]
     Abi { path: PathBuf, found: u32 },
+    #[error("the DeckLink host for the shim at {path} {why}")]
+    Host { path: PathBuf, why: String },
+    #[error("{0}")]
+    Child(String),
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum EnumerateError {
+    #[error("{0}")]
+    Crashed(Crash),
     #[error("Blackmagic Desktop Video isn't installed; install it to use DeckLink cards")]
     NoDriver,
     #[error("the DeckLink shim claimed {0} devices, more than any machine holds")]
@@ -349,6 +360,8 @@ pub enum EnumerateError {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum OutputError {
+    #[error("{0}")]
+    Crashed(Crash),
     #[error("the DeckLink output isn't there now")]
     Gone,
     #[error("the DeckLink output can't send that connection, mode and pixel format")]
@@ -370,6 +383,19 @@ pub enum OutputError {
 
 #[derive(Debug)]
 pub struct Shim {
+    path: PathBuf,
+    calls: Calls,
+}
+
+#[derive(Debug)]
+enum Calls {
+    Here(Box<Here>),
+    Host(host::Host),
+}
+
+/// The shim's functions, loaded into this process.
+#[derive(Debug)]
+struct Here {
     count: CountFn,
     get: GetFn,
     mode_count: ModeCountFn,
@@ -381,7 +407,6 @@ pub struct Shim {
     profile_get: ProfileGetFn,
     activate: ActivateFn,
     health: HealthFn,
-    path: PathBuf,
     _library: Library,
 }
 
@@ -397,8 +422,18 @@ impl Shim {
         )
     }
 
+    /// Loads the shim into a child process, so a driver that crashes can't take this one down.
+    pub fn load_isolated(path: &Path) -> Result<Self, LoadError> {
+        let real = checked(path)?;
+        Ok(Self {
+            calls: Calls::Host(host::Host::start(&real)?),
+            path: real,
+        })
+    }
+
+    /// Loads the shim into this process.
     pub fn load(path: &Path) -> Result<Self, LoadError> {
-        let real = trusted_path(path)?;
+        let real = checked(path)?;
         let path = real.as_path();
         let library = open(path)?;
         let abi_version: AbiVersionFn = symbol(&library, path, "lp_dl_abi_version")?;
@@ -409,7 +444,7 @@ impl Shim {
                 found,
             });
         }
-        Ok(Self {
+        let here = Here {
             count: symbol(&library, path, "lp_dl_endpoint_count")?,
             get: symbol(&library, path, "lp_dl_endpoint_get")?,
             mode_count: symbol(&library, path, "lp_dl_mode_count")?,
@@ -421,8 +456,11 @@ impl Shim {
             profile_get: symbol(&library, path, "lp_dl_profile_get")?,
             activate: symbol(&library, path, "lp_dl_profile_activate")?,
             health: symbol(&library, path, "lp_dl_output_health")?,
-            path: path.to_path_buf(),
             _library: library,
+        };
+        Ok(Self {
+            path: real,
+            calls: Calls::Here(Box::new(here)),
         })
     }
 
@@ -431,10 +469,48 @@ impl Shim {
         &self.path
     }
 
+    /// How many times the driver has crashed or hung since the engine started.
+    #[must_use]
+    pub const fn crashes(&self) -> u32 {
+        match &self.calls {
+            Calls::Here(_) => 0,
+            Calls::Host(host) => host.crashes(),
+        }
+    }
+
+    fn call(&mut self, op: Op, args: [u64; 5], frame: &[u8]) -> Result<(i32, Vec<u8>), Crash> {
+        match &mut self.calls {
+            Calls::Here(here) => Ok(here.call(op, args, frame)),
+            Calls::Host(host) => host.call(op, args, frame),
+        }
+    }
+
+    fn count(&mut self, op: Op, of: u64) -> Result<i32, EnumerateError> {
+        Ok(self.call(op, [of, 0, 0, 0, 0], &[])?.0)
+    }
+
+    /// Item `index` of the last count, or its failure code.
+    fn item<T>(
+        &mut self,
+        op: Op,
+        index: u32,
+        take: fn(&[u8]) -> Option<T>,
+    ) -> Result<Result<T, i32>, EnumerateError> {
+        let (code, raw) = self.call(op, [u64::from(index), 0, 0, 0, 0], &[])?;
+        if code != OK {
+            return Ok(Err(code));
+        }
+        Ok(take(&raw).ok_or(code))
+    }
+
+    fn output(&mut self, op: Op, args: [u64; 5], frame: &[u8]) -> Result<(), OutputError> {
+        outcome(self.call(op, args, frame)?.0)
+    }
+
     /// Lists the endpoints present now. Takes `&mut self` because the ABI forbids two calls at
     /// once.
     pub fn endpoints(&mut self) -> Result<Vec<Endpoint>, EnumerateError> {
-        let total = call_count(self.count);
+        let total = self.count(Op::Count, 0)?;
         let total = match u32::try_from(total) {
             Ok(total) if total <= MAX_ENDPOINTS => total,
             Ok(_) => return Err(EnumerateError::TooMany(total)),
@@ -443,11 +519,9 @@ impl Shim {
         };
         let endpoints = (0..total)
             .map(|index| {
-                let mut raw = RawEndpoint::zeroed();
-                let code = call_get(self.get, index, &mut raw);
-                if code != OK {
-                    return Err(EnumerateError::Failed(code));
-                }
+                let raw = self
+                    .item(Op::Get, index, host::take_endpoint)?
+                    .map_err(EnumerateError::Failed)?;
                 endpoint(&raw).map_err(|why| EnumerateError::Malformed { index, why })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -458,7 +532,7 @@ impl Shim {
     /// The display modes `endpoint` can send, each only on connections the endpoint has.
     pub fn modes(&mut self, endpoint: &Endpoint) -> Result<Vec<Mode>, EnumerateError> {
         let output = endpoint.persistent_id;
-        let total = call_mode_count(self.mode_count, output);
+        let total = self.count(Op::ModeCount, output)?;
         let total = match u32::try_from(total) {
             Ok(total) if total <= MAX_MODES => total,
             Ok(_) => return Err(EnumerateError::TooManyModes(total)),
@@ -468,11 +542,9 @@ impl Shim {
         let mut codes = std::collections::HashSet::new();
         (0..total)
             .map(|index| {
-                let mut raw = RawMode::zeroed();
-                let code = call_mode_get(self.mode_get, index, &mut raw);
-                if code != OK {
-                    return Err(EnumerateError::Failed(code));
-                }
+                let raw = self
+                    .item(Op::ModeGet, index, host::take_mode)?
+                    .map_err(EnumerateError::Failed)?;
                 let malformed = |why| EnumerateError::MalformedMode { output, index, why };
                 let found = mode(&raw, endpoint).map_err(malformed)?;
                 if !codes.insert(raw.display_mode) {
@@ -501,14 +573,14 @@ impl Shim {
             .try_into()
             .map_err(|_| OutputError::Unsupported)?;
         let code = u32::from_be_bytes(bytes);
-        outcome(call_start(
-            self.start,
+        let args = [
             endpoint,
-            connection.bit(),
-            code,
-            format.bit(),
-            keying.map_or(0, Keying::bit),
-        ))
+            u64::from(connection.bit()),
+            u64::from(code),
+            u64::from(format.bit()),
+            u64::from(keying.map_or(0, Keying::bit)),
+        ];
+        self.output(Op::Start, args, &[])
     }
 
     /// Shows a frame of 8-bit BGRA on a started endpoint until the next one.
@@ -520,27 +592,28 @@ impl Shim {
         height: u32,
         row_bytes: u32,
     ) -> Result<(), OutputError> {
-        let holds = width.checked_mul(4).is_some_and(|row| row <= row_bytes)
-            && usize::try_from(row_bytes)
-                .ok()
-                .zip(usize::try_from(height).ok())
-                .and_then(|(row, rows)| row.checked_mul(rows))
-                .is_some_and(|needed| needed <= bgra.len());
-        if !holds {
+        let Some(shown) =
+            frame_bytes(width, height, row_bytes).and_then(|needed| bgra.get(..needed))
+        else {
             return Err(OutputError::Short {
                 bytes: bgra.len(),
                 width,
                 height,
                 row_bytes,
             });
-        }
-        outcome(call_frame(
-            self.frame, endpoint, bgra, width, height, row_bytes,
-        ))
+        };
+        let args = [
+            endpoint,
+            u64::from(width),
+            u64::from(height),
+            u64::from(row_bytes),
+            0,
+        ];
+        self.output(Op::Frame, args, shown)
     }
 
     pub fn stop(&mut self, endpoint: u64) -> Result<(), OutputError> {
-        outcome(call_stop(self.stop, endpoint))
+        self.output(Op::Stop, [endpoint, 0, 0, 0, 0], &[])
     }
 
     /// The profiles card `group` offers, exactly one of them active; empty when it has no choice.
@@ -550,7 +623,7 @@ impl Shim {
         group: u64,
         outputs: u32,
     ) -> Result<Vec<CardProfile>, EnumerateError> {
-        let total = call_profile_count(self.profile_count, group);
+        let total = self.count(Op::ProfileCount, group)?;
         let total = match u32::try_from(total) {
             Ok(total) if total <= MAX_PROFILES => total,
             Ok(_) => return Err(EnumerateError::TooManyProfiles(total)),
@@ -559,11 +632,9 @@ impl Shim {
         };
         let mut listed: Vec<CardProfile> = Vec::new();
         for index in 0..total {
-            let mut raw = RawProfile::default();
-            let code = call_profile_get(self.profile_get, index, &mut raw);
-            if code != OK {
-                return Err(EnumerateError::Failed(code));
-            }
+            let raw = self
+                .item(Op::ProfileGet, index, host::take_profile)?
+                .map_err(EnumerateError::Failed)?;
             let malformed = |why: String| EnumerateError::MalformedProfile {
                 card: group,
                 index,
@@ -614,14 +685,21 @@ impl Shim {
 
     /// Makes `profile` card `group`'s active profile, once the card has changed.
     pub fn activate(&mut self, group: u64, profile: Profile) -> Result<(), OutputError> {
-        outcome(call_activate(self.activate, group, profile.code()))
+        self.output(
+            Op::Activate,
+            [group, u64::from(profile.code()), 0, 0, 0],
+            &[],
+        )
     }
 
     /// How running output `endpoint` is doing: its reference and its frame counts since it started.
     pub fn health(&mut self, endpoint: u64) -> Result<Health, OutputError> {
-        let mut raw = RawHealth::default();
-        outcome(call_health(self.health, endpoint, &mut raw))?;
+        let (code, raw) = self.call(Op::Health, [endpoint, 0, 0, 0, 0], &[])?;
+        outcome(code)?;
         let malformed = |why: String| Err(OutputError::MalformedHealth(why));
+        let Some(raw) = host::take_health(&raw) else {
+            return malformed("its answer is the wrong size".into());
+        };
         let mode = raw.reference_mode.to_be_bytes();
         let reference = match raw.reference {
             REFERENCE_UNSUPPORTED => Reference::Unsupported,
@@ -654,6 +732,101 @@ impl Shim {
             late: raw.late,
             dropped: raw.dropped,
         })
+    }
+}
+
+impl Here {
+    /// Makes one ABI call with `args` as host requests carry them, answering its code and, when
+    /// it succeeds, the raw struct it filled.
+    fn call(&self, op: Op, args: [u64; 5], frame: &[u8]) -> (i32, Vec<u8>) {
+        let [first, second, third, fourth, fifth] = args;
+        let small = |arg: u64| u32::try_from(arg).unwrap_or(u32::MAX);
+        let filled = |code: i32, raw: Vec<u8>| (code, if code == OK { raw } else { Vec::new() });
+        match op {
+            Op::Count => (call_count(self.count), Vec::new()),
+            Op::Get => {
+                let mut raw = RawEndpoint::zeroed();
+                let code = call_get(self.get, small(first), &mut raw);
+                filled(code, host::put_endpoint(&raw))
+            }
+            Op::ModeCount => (call_mode_count(self.mode_count, first), Vec::new()),
+            Op::ModeGet => {
+                let mut raw = RawMode::zeroed();
+                let code = call_mode_get(self.mode_get, small(first), &mut raw);
+                filled(code, host::put_mode(&raw))
+            }
+            Op::Start => {
+                let code = call_start(
+                    self.start,
+                    first,
+                    small(second),
+                    small(third),
+                    small(fourth),
+                    small(fifth),
+                );
+                (code, Vec::new())
+            }
+            Op::Frame => {
+                let (width, height, row_bytes) = (small(second), small(third), small(fourth));
+                let code = match frame_bytes(width, height, row_bytes).and_then(|n| frame.get(..n))
+                {
+                    Some(shown) => call_frame(self.frame, first, shown, width, height, row_bytes),
+                    None => ERR_UNSUPPORTED,
+                };
+                (code, Vec::new())
+            }
+            Op::Stop => (call_stop(self.stop, first), Vec::new()),
+            Op::ProfileCount => (call_profile_count(self.profile_count, first), Vec::new()),
+            Op::ProfileGet => {
+                let mut raw = RawProfile::default();
+                let code = call_profile_get(self.profile_get, small(first), &mut raw);
+                filled(code, host::put_profile(&raw))
+            }
+            Op::Activate => (
+                call_activate(self.activate, first, small(second)),
+                Vec::new(),
+            ),
+            Op::Health => {
+                let mut raw = RawHealth::default();
+                let code = call_health(self.health, first, &mut raw);
+                filled(code, host::put_health(&raw))
+            }
+        }
+    }
+}
+
+/// The bytes a frame of `width` x `height` in rows `row_bytes` apart needs, when the rows hold it.
+fn frame_bytes(width: u32, height: u32, row_bytes: u32) -> Option<usize> {
+    if width.checked_mul(4).is_none_or(|row| row > row_bytes) {
+        return None;
+    }
+    usize::try_from(row_bytes)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)
+}
+
+/// The shim's path once it is safe to load: nobody else can change it, and in a release it is
+/// signed the way this engine is.
+fn checked(path: &Path) -> Result<PathBuf, LoadError> {
+    let real = trusted_path(path)?;
+    if hardened_runtime() {
+        signer::signed_like_this_process(&real).map_err(|why| LoadError::Unsafe {
+            path: real.clone(),
+            why,
+        })?;
+    }
+    Ok(real)
+}
+
+impl From<Crash> for EnumerateError {
+    fn from(crash: Crash) -> Self {
+        Self::Crashed(crash)
+    }
+}
+
+impl From<Crash> for OutputError {
+    fn from(crash: Crash) -> Self {
+        Self::Crashed(crash)
     }
 }
 

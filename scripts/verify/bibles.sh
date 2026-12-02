@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "bibles: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/bibles/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
+setup mkdir -p "$evidence"
 tmp="${TMPDIR:-/tmp}"
-home="$(mktemp -d "${tmp%/}/bibles-home.XXXXXX")"
+setup_into home mktemp -d "${tmp%/}/bibles-home.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_CACHES
 bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
 export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"
@@ -52,7 +53,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 # A cache where the KJV zip has been changed to say QUOTEME in John 3:16, beside the real
 # other five, so nothing is downloaded.
 caches="$home/caches"
-mkdir -p "$caches/bible-sources"
+setup mkdir -p "$caches/bible-sources"
 for zip in "$(dirname "$bundled_dir")"/bible-sources/*.zip; do
   case "$zip" in */eng-kjv_*) ;; *) ln "$zip" "$caches/bible-sources/" ;; esac
 done
@@ -74,36 +75,36 @@ code=$?
   || fail "a tampered cached zip: exit $code $(tail -c 300 "$evidence/tampered.err")"
 planted="$(sed -n 's/.*cached in \(.*\))$/\1/p' "$evidence/tampered.err")"
 [ -n "$planted" ] || { fail "bundled-bibles.sh didn't say where it caches: $(tail -c 300 "$evidence/tampered.err")"; planted="$caches/unknown"; }
-mkdir -p "$planted"
+setup mkdir -p "$planted"
 for file in "$bundled_dir"/*; do cp "$file" "$planted/"; done
-printf 'planted' > "$planted/kjv.lpb"
+setup_to "$planted/kjv.lpb" printf 'planted'
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out-tampered" > "$evidence/out-tampered.out" 2> "$evidence/out-tampered.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "doesn't match its pinned SHA-256" "$evidence/out-tampered.err" && [ ! -s "$evidence/out-tampered.out" ] \
   && ok "--out, as release.sh runs it, builds from the checked zips and never answers with a cached folder" \
   || fail "--out beside a planted cache: exit $code $(head -c 200 "$evidence/out-tampered.out") $(tail -c 300 "$evidence/out-tampered.err")"
-mkdir -p "$home/out-taken"
+setup mkdir -p "$home/out-taken"
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out-taken" > /dev/null 2> "$evidence/out-taken.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "already exists" "$evidence/out-taken.err" && [ -z "$(ls "$home/out-taken")" ] \
   && ok "--out refuses a folder that already exists, so nothing planted there is shipped" || fail "--out into an existing folder: exit $code $(tail -c 300 "$evidence/out-taken.err")"
 planted_kjv="${planted:?}/kjv.lpb"
 rm -f "${planted_kjv:?}"
-ln -s "$bundled_dir/kjv.lpb" "$planted_kjv"
+setup ln -s "$bundled_dir/kjv.lpb" "$planted_kjv"
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/linked.out" 2> "$evidence/linked.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "kjv.lpb is missing or a link; delete" "$evidence/linked.err" \
   && ok "a cached folder holding a link instead of a file is refused" || fail "a linked cached file: exit $code $(head -c 200 "$evidence/linked.out") $(tail -c 300 "$evidence/linked.err")"
 rm -f "${planted_kjv:?}"
-cp "$bundled_dir/kjv.lpb" "$planted_kjv"
-printf 'extra' > "$planted/nkjv.lpb"
+setup cp "$bundled_dir/kjv.lpb" "$planted_kjv"
+setup_to "$planted/nkjv.lpb" printf 'extra'
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/extra.out" 2> "$evidence/extra.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "holds files it shouldn't" "$evidence/extra.err" \
   && ok "a cached folder holding an extra translation is refused" || fail "an extra cached file: exit $code $(head -c 200 "$evidence/extra.out") $(tail -c 300 "$evidence/extra.err")"
 fake_zip="$caches/bible-sources/$(basename "$kjv_zip")"
 rm -f "${fake_zip:?}"
-ln "$kjv_zip" "$fake_zip"
+setup ln "$kjv_zip" "$fake_zip"
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out" > "$evidence/out.out" 2> "$evidence/out.err"
 code=$?
 same=yes
@@ -114,9 +115,9 @@ for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" 
 grep -qF 'bundled-bibles.sh --bin target/release --out "$work/bibles")' "$root/scripts/release.sh" \
   && ok "release.sh builds the bundled translations into its own folder" || fail "release.sh ships cached bundled translations"
 
-mkdir -p "$home/bibles"
-python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
-cp "$home/bibles/loop.lpb" "$evidence/loop.lpb"
+setup mkdir -p "$home/bibles"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup cp "$home/bibles/loop.lpb" "$evidence/loop.lpb"
 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
@@ -205,6 +206,13 @@ PY
 slides "$(passage Ps 23 1 2)" psalm
 [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["slides"][0]["text"])' "$evidence/psalm.json" 2>/dev/null)" = "$(printf '1 Made-up psalm verse 1. 2 Made-up psalm verse 2.\n\nPsalm 23:1-2 LOOP')" ] && ok "Psalms 23:1-2 is labelled Psalm 23:1-2 LOOP" || fail "Psalm 23:1-2: $(head -c 300 "$evidence/psalm.json") $(head -c 300 "$evidence/psalm.err")"
 
+texts() { python3 -I -c 'import json,sys; print(json.dumps([s["text"] for s in json.load(open(sys.argv[1]))["slides"]]))' "$evidence/$1.json" 2>/dev/null; }
+slides "$(passage Ps 23 1 3 | sed 's/}}$/},"verses_per_slide":1}/')" per-one
+slides "$(passage Ps 23 1 3 | sed 's/}}$/},"verses_per_slide":2}/')" per-two
+[ "$(texts per-one)" = '["Made-up psalm verse 1.\n\nPsalm 23:1 LOOP", "Made-up psalm verse 2.\n\nPsalm 23:2 LOOP", "Made-up psalm verse 3.\n\nPsalm 23:3 LOOP"]' ] \
+  && [ "$(texts per-two)" = '["1 Made-up psalm verse 1. 2 Made-up psalm verse 2.\n\nPsalm 23:1-2 LOOP", "3 Made-up psalm verse 3.\n\nPsalm 23:3 LOOP"]' ] \
+  && ok "verses_per_slide puts one or two verses on each slide, a lone verse unnumbered" || fail "verses per slide: $(texts per-one) $(head -c 300 "$evidence/per-one.err") / $(texts per-two)"
+
 missing() {
   local cue="$1" what="$2" n="$3"
   "$cli" library slides "$cue" > /dev/null 2> "$evidence/missing-$n.err"
@@ -227,6 +235,32 @@ box = s["ink_box"] or [0, 0, 0, 0]
 sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0] >= 190 and box[2] <= 1730 and box[1] >= 40 and box[3] <= 1040 else 1)' "$evidence/frame-fullest.json" \
   && ok "the fullest slide of John 3 (slide $fullest) sits inside the bible-verse margins: $(cat "$evidence/frame-fullest.json")" \
   || fail "the fullest slide of John 3 runs past the theme's margins or didn't show: $(cat "$evidence/frame-fullest.json")"
+
+large="$(passage John 3 | sed 's/}}$/},"theme":"bible-large"}/')"
+slides "$large" large
+check="$(python3 -I - "$evidence/chapter.json" "$evidence/large.json" 2>&1 <<'PY'
+import json, sys
+verse, large = (json.load(open(p))["slides"] for p in sys.argv[1:3])
+body = lambda s: " ".join(x["text"].rpartition("\n\n")[0] for x in s)
+themes = sorted({x["theme"] for x in large})
+fine = themes == ["bible-large"] and body(large) == body(verse) and len(large) > len(verse)
+print("same" if fine else f"{len(large)} slides against {len(verse)}, themes {themes}")
+PY
+)"
+fullest="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print(max(range(len(s)), key=lambda i: len(s[i]["text"])))' "$evidence/large.json")"
+"$cli" live cue "$large" --slide "$fullest" > /dev/null 2>> "$log"
+"$cli" frame --out "$evidence/frame-large.png" > /dev/null 2>> "$log"
+python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-large.png" > "$evidence/frame-large.json" 2>> "$log"
+[ "$check" = same ] && python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+box = s["ink_box"] or [0, 0, 0, 0]
+sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0] >= 150 and box[2] <= 1770 and box[1] >= 40 and box[3] <= 1040 else 1)' "$evidence/frame-large.json" \
+  && ok "theme bible-large sets John 3 in the larger type over more slides, the same words, its fullest slide inside the margins: $(cat "$evidence/frame-large.json")" \
+  || fail "John 3 in bible-large: $check $(head -c 300 "$evidence/large.err") $(cat "$evidence/frame-large.json")"
+"$cli" library slides "$(passage John 3 | sed 's/}}$/},"theme":"no-such"}/')" > /dev/null 2> "$evidence/no-theme.err"
+code=$?
+[ "$code" = 3 ] && grep -qF "(theme_not_found)" "$evidence/no-theme.err" && ok "a passage in a theme that doesn't exist: exit 3, theme_not_found" || fail "a passage in a missing theme: exit $code $(head -c 300 "$evidence/no-theme.err")"
 stop_engine
 
 broken() {

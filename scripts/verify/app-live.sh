@@ -1,7 +1,7 @@
 #!/bin/bash
 loop=app-live
 usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, puts them back on Z until something else goes live, follows changes made elsewhere, and says so when the engine stops"
-snap='return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent}'
+snap='return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 start_engine
 
@@ -13,6 +13,9 @@ ask connected 'await d.until(s=>s.link==="up"&&s.themes.length>0&&s.whatson==="c
 [ "$(ui connected link)" = up ] && [ "$(ui connected onair)" = CLEAR ] && [ "$(ui connected themes)" = "$want_themes" ] && [ "$(ui connected showDisabled)" = True ] \
   && ok "it finds the engine with its token, shows the screens clear and lists the engine's themes in order: $want_themes" \
   || fail "on connect: want link up, CLEAR, themes $want_themes and Show disabled; got $(cat "$evidence/connected.json")"
+[ "$(ui connected brand)" = "read:LivePresenter shown:LivePresenter" ] \
+  && ok "the top bar names LivePresenter in words, to the eye and to a screen reader, with no other brand" \
+  || fail "the top bar's brand: want read:LivePresenter shown:LivePresenter; got $(ui connected brand)"
 
 words="Grace upon grace"
 ask shown "d.type(\"#words\",\"$words\");d.\$('#themes [data-theme=lyrics]').click();d.\$('#showBtn').click();await d.until(s=>s.onair===\"LIVE\",5000)"
@@ -34,7 +37,7 @@ ask followed 'await d.until(s=>s.program==="Sent from elsewhere",5000)'
   || fail "after the CLI showed other words the app shows $(cat "$evidence/followed.json")"
 
 "$cli" theme export lyrics --out "$scratch/late.json" > /dev/null 2>> "$log"
-python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="late-theme", name="Late Theme", background="#a01010"); json.dump(v, open(sys.argv[1],"w"))' "$scratch/late.json"
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="late-theme", name="Late Theme", background="#a01010"); json.dump(v, open(sys.argv[1],"w"))' "$scratch/late.json"
 "$cli" theme import "$scratch/late.json" > /dev/null 2>> "$log"
 "$cli" live show "In a theme added later" --theme late-theme > /dev/null 2>> "$log"
 ask late 'await d.until(s=>s.themes.includes("late-theme")&&s.whatsonText.includes("Late Theme"),5000)'
@@ -69,7 +72,7 @@ proxy_pid=$!
 for _ in $(seq 1 50); do [ -f "$slow/engine.json" ] && break; sleep 0.1; done
 start_app slow "LIVEPRESENTER_HOME=$slow"
 ask slowready 'await d.until(s=>s.program==="Words before a slow read",8000)'
-touch "$slow/slow"
+setup touch "$slow/slow"
 for _ in $(seq 1 50); do [ -f "$slow/reading" ] && break; sleep 0.1; done
 ask slowpoll 'const badge=d.$("#onair"),seen=[badge.textContent];const watch=new MutationObserver(()=>{if(seen.at(-1)!==badge.textContent)seen[seen.length]=badge.textContent});watch.observe(badge,{childList:true,characterData:true,subtree:true});d.$("#clearAll").click();await new Promise(z=>setTimeout(z,3000));watch.disconnect();const at=seen.indexOf("CLEAR");d.report({tag:"slowpoll-seen",seen,cleared:at>=0,relapsed:at>=0&&seen.slice(at).includes("LIVE")})'
 grep -m1 '"tag":"slowpoll-seen"' "$report" > "$evidence/slowpoll-seen.json"

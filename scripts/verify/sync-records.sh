@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "sync-records: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,11 +20,11 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/sync-records/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home_a="$(mktemp -d "${TMPDIR:-/tmp}/records-home-a.XXXXXX")"
-home_b="$(mktemp -d "${TMPDIR:-/tmp}/records-home-b.XXXXXX")"
-shared="$(mktemp -d "${TMPDIR:-/tmp}/records-folder.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/records-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home_a mktemp -d "${TMPDIR:-/tmp}/records-home-a.XXXXXX"
+setup_into home_b mktemp -d "${TMPDIR:-/tmp}/records-home-b.XXXXXX"
+setup_into shared mktemp -d "${TMPDIR:-/tmp}/records-folder.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/records-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 log="$evidence/steps.log"
 failures=0
@@ -95,8 +96,8 @@ mode() { stat -f %Lp "$1" 2>/dev/null || echo none; }
 conflicts() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["conflicts"]; print(len(c), *([c[0][k] for k in ("kind","title","kept","dropped")] if c else []))'; }
 # newest <home>: the title, kept and dropped of the two newest conflicts sync status lists.
 newest() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; print(*[" ".join((c["title"], c["kept"], c["dropped"])) for c in json.load(sys.stdin)["conflicts"][:2]], sep="; ")'; }
-song_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
-tide_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v.update(id="tide", title=sys.argv[2]); json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/tide-$1.json"; }
+song_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
+tide_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v.update(id="tide", title=sys.argv[2]); json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/tide-$1.json"; }
 
 pid_a="$(start_engine a "$home_a")" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
 pid_b="$(start_engine b "$home_b")" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
@@ -107,14 +108,14 @@ field "$files/created.json" code > "$files/code" 2>> "$log"
 LIVEPRESENTER_HOME="$home_b" "$cli" sync join --folder "$shared" < "$files/code" > "$evidence/join.out" 2>> "$log" \
   && ok "engine A starts a library and engine B joins it" || fail "joining failed; $(tail -c 300 "$log")"
 
-cat > "$files/song.json" <<'EOF'
+setup_to "$files/song.json" cat <<'EOF'
 {"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"chorus","text":"Bring us in, bring us in\nHarbour lights are burning"}]}
 EOF
 on "$home_a" song add "$files/song.json"
 on "$home_a" playlist create sunday "Sunday Morning"
 on "$home_a" playlist add sunday '{"kind":"song","song":"harbour-lights"}'
 on "$home_a" theme export lyrics --out "$files/theme.json"
-python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="harbour-theme", name="Harbour Night"); json.dump(v, open(sys.argv[1],"w"))' "$files/theme.json"
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="harbour-theme", name="Harbour Night"); json.dump(v, open(sys.argv[1],"w"))' "$files/theme.json"
 on "$home_a" theme import "$files/theme.json"
 expect "$home_a" push-first 0 "$(passed 3 0 0)" "engine A's first pass writes its song, playlist and theme" sync now
 find "$shared" -print | sed "s|^$shared||" > "$evidence/folder-after-push.txt"
@@ -130,7 +131,7 @@ expect "$home_b" echo-b 0 "$(passed 0 0 0)" "engine B's next pass writes nothing
 expect "$home_a" echo-a 0 "$(passed 0 0 0)" "nor does engine A's" sync now
 
 records > "$files/before-edit"
-python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]="Harbour Lights (Evening)"; json.dump(v, open(sys.argv[1],"w"))' "$files/song.json"
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]="Harbour Lights (Evening)"; json.dump(v, open(sys.argv[1],"w"))' "$files/song.json"
 on "$home_b" song update "$files/song.json"
 expect "$home_b" push-edit 0 "$(passed 1 0 0)" "engine B writes its edit" sync now
 song_dir="$(dirname "$(written_since "$files/before-edit" | head -1)")"
@@ -180,7 +181,7 @@ on "$home_a" song update "$files/song-tie-a.json"
 on "$home_b" song update "$files/song-tie-b.json"
 records > "$files/before-tie"
 on "$home_a" sync now
-mkdir -p "$files/hidden"
+setup mkdir -p "$files/hidden"
 written_since "$files/before-tie" > "$files/tie-a"
 while IFS= read -r record; do mv "$record" "$files/hidden/"; done < "$files/tie-a"
 on "$home_b" sync now
@@ -212,6 +213,8 @@ import json
 for message in [
     {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "loop", "version": "1"}}},
     {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sync_status", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "sync_now", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "sync_status", "arguments": {}}},
 ]:
     print(json.dumps(message))
 PY
@@ -224,6 +227,13 @@ r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
 s = json.loads(r[1]["result"]["content"][0]["text"])
 print(len(s["conflicts"]), s["conflicts"][0]["title"], s["last_pass"]["done"] is not None)' "$evidence/mcp.out" 2>> "$log")"
 [ "$mcp" = "2 Harbour Lights (tie $side) True" ] && ok "an assistant reads the conflicts and the last pass through MCP" || fail "MCP sync_status: $mcp $(head -c 300 "$evidence/mcp.err")"
+mcp="$(python3 -I -c '
+import json, sys
+r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
+p = json.loads(r[2]["result"]["content"][0]["text"])
+before, after = (json.loads(r[i]["result"]["content"][0]["text"])["last_pass"]["at"] for i in (1, 3))
+print(sorted(p), after != before)' "$evidence/mcp.out" 2>> "$log")"
+[ "$mcp" = "['applied', 'pushed', 'refused'] True" ] && ok "an assistant syncs the library at once through sync_now, and the status shows the new pass" || fail "MCP sync_now: $mcp $(head -c 300 "$evidence/mcp.out")"
 
 if [[ "$device_a" > "$device_b" ]]; then home_high="$home_a" home_low="$home_b"; else home_high="$home_b" home_low="$home_a"; fi
 song_as twice "Harbour Lights (made twice)"
@@ -258,23 +268,23 @@ want="Harbour Lights (A twice) $device_a $device_b; Harbour Lights (B) $device_b
 
 latest="$(records | grep -F "$song_dir/" | tail -1)"
 title_b="$(title "$home_b")"
-python3 -I -c 'import sys; b=bytearray(open(sys.argv[1],"rb").read()); b[len(b)//2]^=1; open(sys.argv[2],"wb").write(b)' "$latest" "$song_dir/$device_a-90.lpsync"
+setup python3 -I -c 'import sys; b=bytearray(open(sys.argv[1],"rb").read()); b[len(b)//2]^=1; open(sys.argv[2],"wb").write(b)' "$latest" "$song_dir/$device_a-90.lpsync"
 expect "$home_b" tampered 0 "$(passed 0 0 1)" "a record with one byte flipped is refused" sync now
 [ "$(title "$home_b")" = "$title_b" ] && ok "and engine B's song is unchanged" || fail "the tampered record changed the song to '$(title "$home_b")'"
 rm -f "${song_dir:?}/$device_a-90.lpsync"
 
 moved_dir="$items/0123456789abcdef0123456789abcdef"
-mkdir -p "$moved_dir"
-cp "$theme_made" "$moved_dir/"
+setup mkdir -p "$moved_dir"
+setup cp "$theme_made" "$moved_dir/"
 expect "$home_b" moved 0 "$(passed 0 0 1)" "the deleted theme's first record, copied into another item's folder, is refused" sync now
 LIVEPRESENTER_HOME="$home_b" "$cli" theme list > "$evidence/b-themes-moved.json" 2>> "$log"
 grep -qF harbour-theme "$evidence/b-themes-moved.json" && fail "the moved record brought the deleted theme back" || ok "and the deleted theme stays deleted"
 rm -rf "${moved_dir:?}"
 
-cp "$latest" "${latest%.lpsync} (Booth's conflicted copy 2026-12-01).lpsync"
-cp "$latest" "${latest%.lpsync} 2.lpsync"
-printf 'half a rec' > "$song_dir/.$device_a-91.lpsync.0011223344556677.partial"
-printf 'half a rec' > "$song_dir/$device_a-92.lpsync.icloud"
+setup cp "$latest" "${latest%.lpsync} (Booth's conflicted copy 2026-12-01).lpsync"
+setup cp "$latest" "${latest%.lpsync} 2.lpsync"
+setup_to "$song_dir/.$device_a-91.lpsync.0011223344556677.partial" printf 'half a rec'
+setup_to "$song_dir/$device_a-92.lpsync.icloud" printf 'half a rec'
 expect "$home_a" copies 0 "$(passed 0 0 0)" "conflicted copies of a record are taken once and unfinished files are ignored" sync now
 expect "$home_b" copies-b 0 "$(passed 0 0 0)" "on both engines" sync now
 
@@ -293,8 +303,8 @@ on "$home_b" sync now
 [ "$(title "$home_b")" = "Harbour Lights (past the squatters)" ] && ok "and engine B takes it" || fail "past the squatters engine B has '$(title "$home_b")'"
 
 stuffed="$items/00000000000000000000000000000000"
-mkdir -p "$stuffed"
-python3 -I -c 'import sys; [open(f"{sys.argv[1]}/{n:05d}.lpsync", "w").write("junk") for n in range(10000)]' "$stuffed"
+setup mkdir -p "$stuffed"
+setup python3 -I -c 'import sys; [open(f"{sys.argv[1]}/{n:05d}.lpsync", "w").write("junk") for n in range(10000)]' "$stuffed"
 song_as stuffed "Harbour Lights (through the junk)"
 on "$home_a" song update "$files/song-stuffed.json"
 on "$home_a" sync now
@@ -305,7 +315,7 @@ state_was="$(stat -f %Fm "$home_b/sync-state.json")"
 expect "$home_b" junk-read 0 "$(passed 0 0 0)" "and junk already read isn't read again" sync now
 [ "$(stat -f %Fm "$home_b/sync-state.json")" = "$state_was" ] && ok "and a pass that finds nothing new leaves the sync state file untouched" || fail "an idle pass rewrote sync-state.json"
 
-python3 -I -c '
+setup python3 -I -c '
 import os, sys
 for source, folder in zip(sys.argv[1::2], sys.argv[2::2]):
     data = open(source, "rb").read()
@@ -328,7 +338,7 @@ on "$home_low" sync now
 on "$home_low" song update "$files/tide-2.json"
 on "$home_low" sync now
 if [ "$high" = a ]; then stop "$pid_a"; else stop "$pid_b"; fi
-printf '{"library": damaged' > "$home_high/sync-state.json"
+setup_to "$home_high/sync-state.json" printf '{"library": damaged'
 if [ "$high" = a ]; then pid_a="$(start_engine a-damaged "$home_a")"; else pid_b="$(start_engine b-damaged "$home_b")"; fi
 started=$?
 [ "$started" = 0 ] && [ -f "$home_high/sync-state.json.damaged" ] && ok "an engine whose sync state file is damaged starts, moving the file aside" || fail "with a damaged sync state engine $high started $started; $(tail -c 300 "$evidence/engine-$high-damaged.log")"
@@ -353,7 +363,7 @@ on "$home_a" sync now
 [ "$(title "$home_a" tide)" = "Tide, four times" ] && [ "$(conflicts "$home_a" | cut -d' ' -f1)" = "$listed" ] \
   && ok "an engine whose unsent edit matches the newest of two records it takes sends its next edit with no conflict" || fail "after the matching edit engine A has '$(title "$home_a" tide)' and lists $(conflicts "$home_a" | cut -d' ' -f1) conflicts, $listed before"
 
-home_c="$(mktemp -d "${TMPDIR:-/tmp}/records-home-c.XXXXXX")"
+setup_into home_c mktemp -d "${TMPDIR:-/tmp}/records-home-c.XXXXXX"
 pid_c="$(start_engine c "$home_c")" || fail "engine C never started; $(tail -c 300 "$evidence/engine-c.log")"
 LIVEPRESENTER_HOME="$home_c" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
 on "$home_c" sync now
@@ -361,8 +371,8 @@ on "$home_c" sync now
   || fail "engine C, joining later, has '$(title "$home_c")' and lists '$(conflicts "$home_c")'"
 stop "$pid_c"
 
-home_d="$(mktemp -d "${TMPDIR:-/tmp}/records-home-d.XXXXXX")"
-cp -R "$home_b/." "$home_d/"
+setup_into home_d mktemp -d "${TMPDIR:-/tmp}/records-home-d.XXXXXX"
+setup cp -R "$home_b/." "$home_d/"
 rm -f "$home_d/engine.json"
 pid_d="$(start_engine d "$home_d")" && ok "engine D starts from a copy of engine B's home, device id and all" || fail "engine D never started; $(tail -c 300 "$evidence/engine-d.log")"
 tide_as b "Tide from B"
@@ -371,7 +381,7 @@ on "$home_b" song update "$files/tide-b.json"
 on "$home_d" song update "$files/tide-d.json"
 records > "$files/before-twins"
 on "$home_b" sync now
-mkdir -p "$files/hidden"
+setup mkdir -p "$files/hidden"
 written_since "$files/before-twins" > "$files/from-b"
 while IFS= read -r record; do mv "$record" "$files/hidden/"; done < "$files/from-b"
 on "$home_d" sync now

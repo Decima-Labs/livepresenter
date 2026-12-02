@@ -50,6 +50,10 @@ struct Args {
 }
 
 fn main() -> Result<()> {
+    if let Some(shim) = livepresenter_decklink_sys::requested() {
+        return livepresenter_decklink_sys::serve(&shim)
+            .map_err(|why| anyhow::anyhow!("{} {why}", livepresenter_decklink_sys::HOST_FLAG));
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {

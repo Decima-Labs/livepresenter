@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "layout-draw: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -20,9 +21,9 @@ done
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "layout-draw: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 
 evidence="$root/evidence/layout-draw/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/layout-draw-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/layout-draw-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/layout-draw-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/layout-draw-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -112,13 +113,15 @@ drawn() {
   [ "${seen[9]}" -gt 50 ] && ok "$1: the fixed text shows in its box in its own colour" || fail "$1: ${seen[9]} yellow pixels in the text box"
 }
 
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png" || { note "couldn't make the red picture"; exit 2; }
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0x00FF00:s=320x180:r=30:d=1 -c:v h264_videotoolbox -b:v 1M "$files/green.mp4" || { note "couldn't make the video"; exit 2; }
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=1200x300 -frames:v 1 "$files/banner.png"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0x00FF00:s=320x180:r=30:d=1 -c:v h264_videotoolbox -b:v 1M "$files/green.mp4"
 
 : > "$files/stdin"
 start_engine first || { fail "the engine didn't start; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
 expect import-red 0 '"id":"red"' "a picture is imported for the layout" media import "$files/red.png" --id red
 expect import-clip 0 '"id":"clip"' "a video is imported to be refused" media import "$files/green.mp4" --id clip
+expect import-banner 0 '"id":"banner"' "a long thin picture is imported" media import "$files/banner.png" --id banner
 
 item() { printf '{"frame":{"x":%s,"y":%s,"width":%s,"height":%s},"content":%s}' "$1" "$2" "$3" "$4" "$5"; }
 layout() { printf '{"id":"%s","name":"%s","items":[%s]}' "$1" "$2" "$3"; }
@@ -130,7 +133,7 @@ fitted="$(item 1200 400 600 400 '{"kind":"media","media":"red","fit":"fit"}')"
 heading="$(item 100 700 800 150 '{"kind":"text","text":"Welcome","style":{"color":"#ffd60a","size":72,"align":"left"}}')"
 words="$(item 1000 850 900 200 '{"kind":"words","style":{"color":"#00ffff"}}')"
 card="$(layout card Card "$blue,$half,$ellipse,$filled,$fitted,$heading,$words")"
-printf '%s' "$card" > "$files/stdin"
+setup_to "$files/stdin" printf '%s' "$card"
 expect add 0 '"id":"card"' "a layout of shapes, pictures, fixed text and a words box is stored" layout add
 : > "$files/stdin"
 
@@ -138,10 +141,21 @@ expect live-card 0 '"layout":"card"' "words go live in the layout, and what is l
 "$cli" frame --out "$evidence/frame-card.png" > /dev/null 2>> "$log"
 drawn live "$evidence/frame-card.png"
 
-printf '%s' "$card" > "$files/stdin"
+setup_to "$files/stdin" printf '%s' "$card"
 expect preview 0 '"bytes"' "layout preview draws a layout without storing it" layout preview --out "$evidence/preview-card.png" --text "Grace upon grace"
 : > "$files/stdin"
 drawn preview "$evidence/preview-card.png"
+"$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log" < /dev/null
+agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
+python3 -I -c 'import json, sys; print(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "layout_preview", "arguments": {"layout": json.loads(sys.argv[1]), "text": "Grace upon grace"}}}))' "$card" \
+  | "$cli" mcp serve --token "$agent" > "$evidence/mcp-preview.out" 2> "$evidence/mcp-preview.err"
+python3 -I -c '
+import base64, json, sys
+content = json.load(open(sys.argv[1]))["result"]["content"][0]
+assert content["type"] == "image" and content["mimeType"] == "image/png"
+open(sys.argv[2], "wb").write(base64.b64decode(content["data"]))' "$evidence/mcp-preview.out" "$evidence/mcp-preview.png" 2>> "$log" \
+  && ok "an assistant gets a layout's preview through MCP as a PNG" || fail "MCP layout_preview: $(head -c 300 "$evidence/mcp-preview.out") $(head -c 300 "$evidence/mcp-preview.err")"
+[ -s "$evidence/mcp-preview.png" ] && drawn "MCP preview" "$evidence/mcp-preview.png"
 "$cli" frame --out "$evidence/frame-after-preview.png" > /dev/null 2>> "$log"
 cmp -s "$evidence/frame-card.png" "$evidence/frame-after-preview.png" && ok "a preview leaves the audience screen as it was" || fail "the audience frame changed after a preview"
 "$cli" live status > "$evidence/status-after-preview.json" 2>> "$log" < /dev/null
@@ -153,7 +167,7 @@ read -r -a seen <<< "$(colours "$evidence/frame-plain.png" 300,200)"
 near "${seen[0]:-x}" 000000 && [ "${seen[3]:-0}" -gt 50 ] && ok "with no layout the words fill the theme's margins and nothing else is drawn" || fail "with no layout: ${seen[*]}"
 ! grep -qF '"layout"' "$evidence/live-plain.out" && ok "what is live names no layout when none was asked for" || fail "live-plain names a layout: $(head -c 300 "$evidence/live-plain.out")"
 
-printf '%s' "$(layout bare Bare "$blue")" > "$files/stdin"
+setup_to "$files/stdin" printf '%s' "$(layout bare Bare "$blue")"
 expect add-bare 0 '"id":"bare"' "a layout with no words box is stored" layout add
 : > "$files/stdin"
 expect live-bare 0 "" "words go live in a layout with no words box" live show "Grace upon grace" --layout bare
@@ -190,7 +204,7 @@ code="$(preview '{"layout":'"$card"',"text":"‮'"$marker"'"}' 4)"
 [ "$code" = 422 ] && grep -qF "U+202E" "$evidence/api-4.out" && ! grep -qF "${marker}" "$evidence/api-4.out" && ok "preview words holding a bidi override are refused, unquoted: 422" || fail "preview with a bidi override: $code $(head -c 300 "$evidence/api-4.out")"
 code="$(preview '{"layout":'"$card"',"'"$marker"'":1}' 5)"
 [ "$code" = 422 ] && ! grep -qF "${marker}" "$evidence/api-5.out" && ok "an unknown field in a preview is refused, unquoted: 422" || fail "preview with an unknown field: $code $(head -c 300 "$evidence/api-5.out")"
-python3 -I -c 'import sys; print("{\"layout\":" + sys.argv[1] + ",\"text\":\"" + "a" * 1200000 + "\"}")' "$card" > "$files/big.json"
+setup_to "$files/big.json" python3 -I -c 'import sys; print("{\"layout\":" + sys.argv[1] + ",\"text\":\"" + "a" * 1200000 + "\"}")' "$card"
 code="$(preview "@$files/big.json" 6)"
 [ "$code" = 413 ] && ok "a preview over the body limit is refused: 413" || fail "an oversized preview: $code $(head -c 300 "$evidence/api-6.out")"
 
@@ -202,6 +216,8 @@ code="$(preview '{"layout":'"$card"'}' 7 "$reader")"
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 code="$(preview '{"layout":'"$card"'}' 8 "$viewer")"
 [ "$code" = 403 ] && grep -qF "scope_missing" "$evidence/api-8.out" && ok "a live:view token can't preview a layout: 403" || fail "a live:view preview: $code $(head -c 300 "$evidence/api-8.out")"
+code="$(preview '{"layout":'"$(layout x X "$(item 0 0 1 1080 '{"kind":"media","media":"banner","fit":"fit"}')")"'}' 9 "$reader")"
+[ "$code" = 200 ] && kill -0 "$engine_pid" 2>/dev/null && ok "a library:read preview fitting a long thin picture into a one-pixel frame draws, and the engine stays up" || fail "a thin fitted picture: $code, the engine $(kill -0 "$engine_pid" 2>/dev/null && echo is up || echo exited); $(grep -m1 -A4 panicked "$evidence/engine-first.log")"
 
 expect delete-red 0 "" "the layout's picture is deleted from the media library" media delete red
 expect live-deleted 0 '"layout":"card"' "words still go live in a layout whose picture was deleted" live show "Grace upon grace" --layout card

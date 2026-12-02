@@ -2,6 +2,7 @@
 """The repo's own rules, each one a check whose message names the fix. Run from the repo root:
 python3 -I scripts/check/repo_rules.py. Exit 1 on any violation."""
 
+import importlib.util
 import pathlib
 import re
 import subprocess
@@ -180,11 +181,161 @@ def one_xml_parser(files: list[pathlib.Path], problems: list[str]) -> None:
                                 f"build a tree with crate::xml::parse in {XML_HELPER} instead")
 
 
+def every_path_mapped(files: list[pathlib.Path], problems: list[str]) -> None:
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("loops", ROOT / "scripts/check/loops.py")
+    if spec is None or spec.loader is None:
+        problems.append("scripts/check/loops.py: missing; pre-pr picks its loops with it")
+        return
+    loops = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loops)
+    map_file = ROOT / loops.MAP
+    if not map_file.is_file():
+        problems.append(f"{loops.MAP}: missing; it says which loops each changed path needs")
+        return
+    problems.extend(loops.check(sorted(rel(path) for path in files), map_file.read_text()))
+
+
+SHIM_FAKE = re.compile(r"\bfake(_ndi)?\.(c|dylib)\b|shim/fake")
+FAKE_USERS = ("scripts/verify/", "crates/decklink-sys/shim/")
+
+
+def fakes_stay_in_loops(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if name.startswith(FAKE_USERS) or path.suffix == ".md" or name == "scripts/check/repo_rules.py":
+            continue
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if SHIM_FAKE.search(line):
+                problems.append(f"{name}:{number}: the DeckLink and NDI fakes in crates/decklink-sys/shim are for the loops "
+                                "in scripts/verify only; build and ship the real shim with scripts/decklink-shim.sh, and "
+                                "let the user install the NDI runtime")
+
+
+SETUP_HELPER = "scripts/verify/setup_step.sh"
+STATEMENT = re.compile(r'(?:^|[{;]\s*|(?<!\$)\(\s*|\b(?:then|do|else)\s+)(?P<cmd>"?\$?[\w.-]+"?)(?=(?P<rest>.*))')
+WRITERS = {"mkdir", "cp", "mv", "ln", "touch", "dd", "tar", "unzip", "ditto", "cc", "clang", "swiftc", "ffmpeg",
+           '"$ffmpeg"', "sips", "hdiutil", "zip", "openssl", "base64", "printf", "echo", "cat", "head", "sed", "tr", "awk", "sort", "cut", "python3",
+           '"$python"'}
+TO_FILE = re.compile(r'(?<![2&])>{1,2}\s*"?(?!&|/dev/null|"?\$(?:evidence|log)\b|"?\$\{?log\b)[^\s;|)]+')
+PY_WRITES = re.compile(r'open\([^)]*["\'][wa]b?["\']|\.write(_text|_bytes)?\(|json\.dump\(|make_\w+\.py|\.save\(')
+HANDLED = re.compile(r'\|\||&&|&\s*\Z|^\s*(if|while|until|elif)\b|\b(ok|fail)\s+"')
+CHECK_OUTPUT = re.compile(r'>\s*"\$evidence/[^"]*"\s+2>&1')
+USES_SETUP = re.compile(r'(?m)^\s*setup(_to|_append|_into)?\s')
+MKTEMP = re.compile(r'^\s*(?P<var>\w+)="\$\((?P<cmd>mktemp\b[^)]*)\)"\s*$')
+
+
+def shell_commands(text: str) -> list[tuple[int, str, str]]:
+    """Each command of a shell script as (line number, the command with its single-quoted text, comments and
+    heredocs blanked, the whole command as written)."""
+    lines = text.splitlines()
+    commands, quote, heredoc, index = [], None, None, 0
+    while index < len(lines):
+        first, body, masked = index, [], []
+        while index < len(lines):
+            line = lines[index]
+            body.append(line)
+            index += 1
+            if heredoc:
+                if line.strip() == heredoc:
+                    heredoc = None
+                    if not quote:
+                        break
+                continue
+            out, at = [], 0
+            while at < len(line):
+                char = line[at]
+                if quote == "'":
+                    out.append("'" if char == "'" else "_")
+                    quote = None if char == "'" else quote
+                elif quote == '"':
+                    out.append(char)
+                    if char == "\\":
+                        out.append(line[at + 1:at + 2])
+                        at += 1
+                    elif char == '"':
+                        quote = None
+                elif char == "#" and (at == 0 or line[at - 1] in " \t;"):
+                    break
+                else:
+                    out.append(char)
+                    if char == "\\":
+                        out.append(line[at + 1:at + 2])
+                        at += 1
+                    elif char in "'\"":
+                        quote = char
+                at += 1
+            masked.append("".join(out))
+            opens = "".join(out).find("<<")
+            marker = re.match(r"<<-?\s*'?(\w+)'?", line[opens:]) if opens >= 0 else None
+            if marker and not quote:
+                heredoc = marker.group(1)
+            if not quote and not heredoc and not line.endswith("\\"):
+                break
+        commands.append((first + 1, "\n".join(masked), "\n".join(body)))
+    return commands
+
+
+def loops_stop_on_setup(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or not name.startswith("scripts/verify/") or name in (SETUP_HELPER, PLANTER):
+            continue
+        text = path.read_text()
+        if USES_SETUP.search(text) and SETUP_HELPER not in text and DRIVER not in text:
+            problems.append(f"{name}: source {SETUP_HELPER} before its first setup step")
+        for number, masked, command in shell_commands(text):
+            if not masked.strip() or HANDLED.search(masked):
+                continue
+            made = MKTEMP.match(masked)
+            if made:
+                problems.append(f"{name}:{number}: a mktemp that fails, such as on a full disk, leaves "
+                                f"${made['var']} empty and the loop writing at the root; run it as "
+                                f"`setup_into {made['var']} {made['cmd']}` from {SETUP_HELPER}")
+                continue
+            for found in STATEMENT.finditer(masked.split("\n", 1)[0]):
+                cmd, rest = found.group("cmd"), found.group("rest")
+                if cmd not in WRITERS or rest.startswith("="):
+                    continue
+                if cmd in {"printf", "echo", "cat", "head", "base64", "sed", "tr", "awk", "sort", "cut"} and not TO_FILE.search(rest):
+                    continue
+                if cmd in {"python3", '"$python"'} and (CHECK_OUTPUT.search(rest) or not (PY_WRITES.search(command)
+                                                                                         or TO_FILE.search(rest))):
+                    continue
+                problems.append(f"{name}:{number}: a setup write that fails, such as on a full disk, must stop the "
+                                f"loop, not leave it checking what isn't there; run it as `setup {cmd} ...` (or "
+                                f"`setup_to <file> {cmd} ...`, `setup_append <file> {cmd} ...`) from {SETUP_HELPER}, or "
+                                "handle its failure with `||`")
+                break
+
+
+OLD_BRAND = re.compile("up" + "2" + "live", re.IGNORECASE)
+
+
+def from_decima_labs(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            text = ""
+        for number, line in enumerate([name, *text.splitlines()]):
+            if OLD_BRAND.search(line):
+                where = name if number == 0 else f"{name}:{number}"
+                problems.append(f"{where}: LivePresenter is from Decima Labs; name Decima Labs, or just LivePresenter, "
+                                "instead of the old brand")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_name_their_build,
-                  no_echoed_rejections, one_xml_parser):
+                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup,
+                  every_path_mapped, from_decima_labs):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
