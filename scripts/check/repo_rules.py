@@ -196,11 +196,31 @@ def every_path_mapped(files: list[pathlib.Path], problems: list[str]) -> None:
     problems.extend(loops.check(sorted(rel(path) for path in files), map_file.read_text()))
 
 
+SHIM_FAKE = re.compile(r"\bfake(_ndi)?\.(c|dylib)\b|shim/fake")
+FAKE_USERS = ("scripts/verify/", "crates/decklink-sys/shim/")
+
+
+def fakes_stay_in_loops(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if name.startswith(FAKE_USERS) or path.suffix == ".md" or name == "scripts/check/repo_rules.py":
+            continue
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if SHIM_FAKE.search(line):
+                problems.append(f"{name}:{number}: the DeckLink and NDI fakes in crates/decklink-sys/shim are for the loops "
+                                "in scripts/verify only; build and ship the real shim with scripts/decklink-shim.sh, and "
+                                "let the user install the NDI runtime")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_name_their_build,
-                  no_echoed_rejections, one_xml_parser, every_path_mapped):
+                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, every_path_mapped):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
