@@ -701,7 +701,7 @@ impl Renderer {
                 &self.viewport,
                 std::iter::once(if keyed { &self.keyed } else { &self.words })
                     .chain(boxes)
-                    .map(|words| words.area(scale, width, height)),
+                    .flat_map(|words| words.areas(scale, width, height)),
                 &mut self.swash_cache,
             )
             .context("preparing the slide text")?;
