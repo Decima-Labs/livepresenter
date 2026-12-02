@@ -18,6 +18,7 @@ macro_rules! handler {
             engine::open_link,
             engine::ndi,
             engine::ndi_choose,
+            engine::outputs,
             engine::decklink,
             engine::decklink_audience,
             engine::decklink_overlay,
