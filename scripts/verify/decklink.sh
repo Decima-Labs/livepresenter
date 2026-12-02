@@ -1095,8 +1095,8 @@ rm -f "${home:?}/decklink.json"
 # A shim must be signed the way the engine is. An engine signed ad hoc, as a self-built copy is,
 # takes a shim that is also signed ad hoc and unchanged, and nothing else.
 signed="$shims/signed"
-mkdir -m 755 "$signed"
-cp "$engine" "$signed/livepresenterd"
+setup mkdir -m 755 "$signed"
+setup cp "$engine" "$signed/livepresenterd"
 if codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entitlements" "$signed/livepresenterd" 2>> "$log"; then
   tested="$engine"
   engine="$signed/livepresenterd"
@@ -1116,7 +1116,7 @@ if codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entit
   expect_unavailable unsigned "it isn't signed" "an unsigned shim" LIVEPRESENTER_DECKLINK_FAKE="$cards"
   other="$(find /Applications -maxdepth 6 -name '*.dylib' -type f 2>/dev/null | while read -r dylib; do codesign -dv "$dylib" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]\{10\}$' && { echo "$dylib"; break; }; done)"
   if [ -n "$other" ]; then
-    rm -f "${beside:?}"; cp "$other" "$beside"
+    rm -f "${beside:?}"; setup cp "$other" "$beside"
     expect_unavailable other-team "isn't signed by the team that signed this engine" "a library another team signed ($(basename "$other"))"
   else
     note "skip the other-team case: no team-signed library under /Applications"
