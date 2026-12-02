@@ -296,7 +296,8 @@ function renderPick() {
   const up = app.link === "up";
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
-    const card = el("button", { className: `card${i === liveIndex ? " is-live" : ""}`, type: "button", disabled: !up || app.sending },
+    const mark = i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "";
+    const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slide(face.text, themeById(face.theme)),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
     card.dataset.index = String(i);
@@ -379,6 +380,7 @@ function renderLink() {
   $("#linkText").textContent = chip;
   $("#footText").textContent = foot;
   $("#link").dataset.state = app.link;
+  renderSyncFoot();
 }
 
 function renderThemes() {
@@ -1065,8 +1067,7 @@ async function poll() {
 }
 
 function renderSyncFoot() {
-  const sync = app.sync?.fault ? null : app.sync?.status;
-  if (sync === undefined) return;
+  const sync = app.link !== "up" || app.sync?.fault ? null : app.sync?.status ?? null;
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   let text = "Everything runs on this Mac";
   if (sync === null) text = "Library sync: unknown";
@@ -1076,7 +1077,8 @@ function renderSyncFoot() {
   const conflict = sync?.state === "on" ? sync.conflicts[0] : undefined;
   if (conflict && Date.now() - Date.parse(conflict.at) < 86400000) {
     const whose = conflict.kept === sync.device ? "this Mac's" : "another Mac's";
-    text += ` · ${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${whose} edit was kept`;
+    // The verdict goes before the title, so a long title can't push it out of sight or fake it.
+    text += ` · Kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two Macs at once`;
   }
   $("#syncText").textContent = text;
   $("#syncText").dataset.state = sync?.state ?? "unknown";
@@ -1152,6 +1154,8 @@ function showPane(pane) {
   if (pane === "ccli") loadUsage();
   hideCode();
   if (pane === "cloud") loadSync();
+  if (pane === "remote") loadRemotes();
+  else hideKey();
 }
 
 // The first day of this quarter on this Mac's clock, as the engine writes days.
@@ -1190,22 +1194,31 @@ function renderUsage() {
       el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
 }
 
+// A request in flight answers for itself, so a refresh landing meanwhile is dropped rather than
+// writing an older state over what that request brings back.
 async function loadSync() {
+  if (app.sync?.busy) return;
+  const asked = app.syncAsked;
+  let read;
   try {
-    app.sync = { ...app.sync, status: await invoke("sync_status"), fault: null, error: null };
+    read = { status: await invoke("sync_status"), fault: null, error: null };
   } catch (fault) {
-    app.sync = { ...app.sync, fault };
+    read = { fault };
   }
+  if (app.sync?.busy || app.syncAsked !== asked) return;
+  app.sync = { ...app.sync, ...read };
   renderSync();
 }
 
 // One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
 async function syncDo(work) {
   if (app.sync?.busy) return;
+  app.syncAsked = (app.syncAsked ?? 0) + 1;
   app.sync = { ...app.sync, busy: true, error: null, leaving: false };
   renderSync();
   try {
-    Object.assign(app.sync, await work());
+    const done = await work();
+    Object.assign(app.sync, done);
   } catch (fault) {
     app.sync.error = fault;
   }
@@ -1253,7 +1266,7 @@ function syncShowCode() {
 }
 
 function syncNow() {
-  syncDo(async () => ({ pass: await invoke("sync_now") }));
+  syncDo(async () => ({ pass: await invoke("sync_now"), status: await invoke("sync_status") }));
 }
 
 function syncLeave() {
@@ -1263,6 +1276,86 @@ function syncLeave() {
 // Direction and invisible marks in a name could make it read as another, so they show as escapes.
 function marksShown(text) {
   return text.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, (mark) => `\\u{${mark.codePointAt(0).toString(16).toUpperCase()}}`);
+}
+
+async function loadRemotes() {
+  try {
+    app.remote = { ...app.remote, ...(await invoke("remotes")), fault: null, error: null };
+  } catch (fault) {
+    app.remote = { ...app.remote, fault };
+  }
+  renderRemotes();
+}
+
+// One request at a time; a fault shows under the pane and leaves the list as it was.
+async function remoteDo(work) {
+  if (app.remote?.busy) return;
+  app.remote = { ...app.remote, busy: true, error: null };
+  renderRemotes();
+  try {
+    Object.assign(app.remote, await work());
+  } catch (fault) {
+    app.remote.error = fault;
+  }
+  app.remote.busy = false;
+  renderRemotes();
+}
+
+function remoteAdd(event) {
+  event.preventDefault();
+  const name = $("#remoteName").value;
+  const control = $("#remoteControl").value === "control";
+  remoteDo(async () => {
+    const minted = await invoke("remote_add", { name, control });
+    $("#remoteName").value = "";
+    return { minted, revoking: null, tokens: [...(app.remote.tokens ?? []), minted.info] };
+  });
+}
+
+function remoteRevoke(id) {
+  remoteDo(async () => ({ tokens: (await invoke("remote_revoke", { id })).tokens, revoking: null }));
+}
+
+// A new key shows only while someone is looking at it.
+function hideKey() {
+  if (!app.remote?.minted) return;
+  app.remote.minted = null;
+  renderRemotes();
+}
+
+const GRANTS = { human: "A person", device: "A remote", agent: "An AI agent" };
+
+function grantText(grant) {
+  const scopes = grant.scopes ?? [];
+  const does = scopes.includes("live:control") ? "runs the screens" : scopes.includes("live:view") ? "only watches" : scopes.join(", ") || "can do nothing";
+  return `${GRANTS[grant.kind] ?? grant.kind} that ${does}`;
+}
+
+function renderRemotes() {
+  const remote = app.remote;
+  const loaded = !!remote?.address;
+  emptyInto("remote", remote?.fault ? ["Can't read the remotes", faultText(remote.fault)] : !loaded ? ["Reading the remotes", ""] : null);
+  $("#remoteFacts").hidden = !loaded;
+  $("#remoteAddress").textContent = remote?.address ?? "";
+  $("#remoteNew").hidden = !remote?.minted;
+  $("#remoteNewName").textContent = remote?.minted ? `Key for ${remote.minted.info.name}` : "";
+  $("#remoteKey").textContent = remote?.minted?.token ?? "";
+  $("#remoteForm").hidden = !loaded;
+  $("#remoteAdd").disabled = !!remote?.busy;
+  sheetError($("#remoteErr"), remote?.error ?? null);
+  const tokens = remote?.tokens ?? [];
+  $("#remoteList").hidden = !loaded;
+  $("#remoteList").replaceChildren(...(!tokens.length ? [el("div", {}, el("span", { className: "v grow" }, "No remote has a key yet."))] : tokens.map((token) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, token.name), el("span", { className: "v" }, grantText(token.grant)));
+    row.dataset.token = token.id;
+    if (remote.revoking === token.id) {
+      row.append(el("button", { className: "btn sm danger", type: "button", disabled: !!remote.busy, textContent: "Take the key back", onclick: () => remoteRevoke(token.id) }),
+        el("button", { className: "btn sm", type: "button", textContent: "Keep", onclick: () => { remote.revoking = null; renderRemotes(); } }));
+    } else {
+      row.append(el("button", { className: "btn sm", type: "button", disabled: !!remote.busy, textContent: "Revoke", onclick: () => { remote.revoking = token.id; renderRemotes(); } }));
+    }
+    return row;
+  })));
 }
 
 function renderSync() {
@@ -1353,6 +1446,9 @@ $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
 $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
+$("#remoteForm").addEventListener("submit", remoteAdd);
+$("#remoteKeyDone").addEventListener("click", hideKey);
+$$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
 $("#leaveYes").addEventListener("click", syncLeave);
@@ -1397,11 +1493,13 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", (
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") clearAll();
-  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
-  if (!typing && event.key === "ArrowRight") { event.preventDefault(); step(1); }
+  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
+  // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
+  if (!typing && (event.key === "ArrowRight" || event.key === " ")) { event.preventDefault(); step(1); }
   if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
 });
 $("#nextBtn").addEventListener("click", () => step(1));
+$$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
 $("#pageBtn").addEventListener("click", openPage);
 $("#pageShow").addEventListener("click", showPage);
 $("#timersBtn").addEventListener("click", openTimers);

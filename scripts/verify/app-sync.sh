@@ -1,8 +1,8 @@
 #!/bin/bash
 export LIVEPRESENTER_HEADLESS=1
 loop=app-sync
-usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, and says why a pass stopped"
-snap='return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||""}'
+usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, says why a pass stopped, keeps the pairing code when a refresh lands while a library is being made, starts afresh after leaving and joining again, updates at once after sync now in the app, and says sync is unknown once the engine is gone"
+snap='return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||"",busy:!!app.sync?.busy,coded:!!app.sync?.code}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 shared="$scratch/shared"
@@ -31,6 +31,12 @@ footer off 's.state==="off"'
 off="$shown"
 [ "$off" = "Everything runs on this Mac" ] && ok "with sync off the footer says everything runs on this Mac" || fail "with sync off the footer says '$off'"
 
+mkdir -p "$scratch/race"
+ask race "showPane(\"cloud\"); d.type(\"#startFolder\",\"$scratch/race\"); d.\$(\"#startForm\").requestSubmit(); loadSync(); await d.until(s=>!s.busy&&s.coded,12000)"
+[ "$(ui race busy) $(ui race coded)" = "False True" ] && ok "a status refresh landing while a library is made leaves the pane free and its pairing code shown" \
+  || fail "after a refresh raced the new library the pane is busy: $(ui race busy), code shown: $(ui race coded)"
+a sync leave
+
 "$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log" < /dev/null
 field "$files/created.json" code > "$files/code" 2>> "$log"
 LIVEPRESENTER_HOME="$home_b" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
@@ -54,14 +60,28 @@ b sync now
 a sync now
 footer conflict 's.sync.includes("two Macs")'
 conflict="$shown"
-[[ "$conflict" == *" · Harbour Lights (b) was changed on two Macs at once; another Mac's edit was kept" ]] \
+[[ "$conflict" == *" · Kept another Mac's edit of Harbour Lights (b), changed on two Macs at once" ]] \
   && ok "after both engines change the song at once, the footer names it and says the other Mac's edit was kept" || fail "after the conflict the footer says '$conflict'"
 
 mv "$shared" "$scratch/moved"
 a sync now
 footer stopped 's.sync.startsWith("Library sync stopped")'
 stopped="$shown"
-[[ "$stopped" == "Library sync stopped at "*"isn't on this Mac now; check the service that syncs it · Harbour Lights (b)"* ]] \
+[[ "$stopped" == "Library sync stopped at "*"isn't on this Mac now; check the service that syncs it · Kept another Mac's edit of Harbour Lights (b)"* ]] \
   && ok "when the folder is gone the footer says the pass stopped and why" || fail "with the folder gone the footer says '$stopped'"
+
+mv "$scratch/moved" "$shared"
+a sync leave
+"$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
+footer rejoined 's.state==="on"'
+rejoined="$shown"
+[ "$rejoined" = "Library syncs through a shared folder; first pass soon" ] && ok "after leaving and joining again the footer waits for a first pass, with nothing from before" || fail "after rejoining the footer says '$rejoined'"
+ask now 'showPane("cloud"); d.$("#syncNow").click(); await d.until(s=>s.sync.startsWith("Library synced"),5000)'
+[[ "$(ui now sync)" == "Library synced at "* ]] && ok "sync now in the app brings the footer up to date at once" || fail "after sync now in the app the footer says '$(ui now sync)'"
+
+stop "$engine_pid"
+ask gone 'await d.until(s=>s.state==="unknown",20000)'
+gone="$(ui gone sync)"
+[ "$gone" = "Library sync: unknown" ] && ok "once the engine is gone the footer says sync is unknown" || fail "with the engine gone the footer says '$gone'"
 
 finish
