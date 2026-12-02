@@ -1,0 +1,120 @@
+#!/bin/bash
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/bundle.sh [--bin <dir>]: lays the built engine, app and CLI out as LivePresenter.app on a scratch home, opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app, and that the CLI's install links it onto a PATH safely"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+bin="$(cd "$bin" 2>/dev/null && pwd)" || { echo "bundle: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-app -p livepresenter-cli first" >&2; exit 2; }
+for name in livepresenterd livepresenter-app livepresenter lp; do
+  [ -x "$bin/$name" ] || { echo "bundle: $bin/$name is missing; run cargo build -p livepresenter-engine -p livepresenter-app -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/bundle/$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$evidence"
+scratch="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/bundle.XXXXXX")" && pwd -P)"
+log="$evidence/steps.log"
+failures=0
+app_pid=""
+engine_pid=""
+mounted=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  for pid in "$app_pid" "$engine_pid"; do
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; fi
+  done
+  [ -z "$mounted" ] || hdiutil detach -quiet -force "$mounted" 2>/dev/null
+  rm -rf "${scratch:?}"
+}
+trap cleanup EXIT
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+no_windows() { swift "$root/scripts/verify/windows.swift" "$1" > "$evidence/windows-$2.json" 2>>"$log" && python3 -I -c 'import json,sys; sys.exit(0 if not json.load(open(sys.argv[1]))["windows"] else 1)' "$evidence/windows-$2.json"; }
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$bin"/livepresenterd "$bin"/livepresenter-app "$bin"/livepresenter "$bin"/lp
+} > "$evidence/revision.txt"
+
+apps="$scratch/Applications"
+macos="$apps/LivePresenter.app/Contents/MacOS"
+mkdir -p "$macos"
+cp "$bin"/livepresenterd "$bin"/livepresenter-app "$bin"/livepresenter "$bin"/lp "$macos/"
+user="$scratch/home"
+mkdir -p "$user"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+home="$user/Library/Application Support/LivePresenter"
+# Only LivePresenter sees the scratch home; tools such as python3 may need the real one.
+as_user() { HOME="$user" "$@"; }
+cli="$macos/livepresenter"
+
+HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app.log" 2>&1 &
+app_pid=$!
+for _ in $(seq 1 200); do
+  [ -f "$home/engine.json" ] && engine_pid="$(field "$home/engine.json" pid 2>/dev/null)" && [ -n "$engine_pid" ] && break
+  sleep 0.1
+done
+started="$(ps -o comm= -p "${engine_pid:-0}" 2>/dev/null)"
+[ "$started" = "$macos/livepresenterd" ] && ok "opening the app with no engine running starts the engine beside it on the default home (pid $engine_pid)" || fail "no engine from the bundle answered on $home within 20 s: engine.json $(cat "$home/engine.json" 2>/dev/null), process '$started'"
+if [ -z "$started" ]; then
+  HOME="$user" "$macos/livepresenterd" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  for _ in $(seq 1 150); do [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break; sleep 0.1; done
+  note "the loop started the engine itself (pid $engine_pid) so the steps after this one still run"
+fi
+sleep 2
+no_windows "$app_pid" app && no_windows "$engine_pid" engine && ok "headless, neither the app nor the engine puts a window on screen" || fail "a window is on screen: app $(cat "$evidence/windows-app.json") engine $(cat "$evidence/windows-engine.json")"
+
+port="$(field "$home/engine.json" port)"
+curl -sf -H "Authorization: Bearer $(cat "$home/api-token")" "http://127.0.0.1:$port/v1/health" > "$evidence/health.json" 2>>"$log" && [ "$(field "$evidence/health.json" product 2>/dev/null)" = LivePresenter ] && ok "the API answers health over HTTP" || fail "the API's health: $(head -c 300 "$evidence/health.json")"
+as_user "$cli" live show "Bundle words" > /dev/null 2>>"$log"
+as_user "$cli" live status > "$evidence/status.json" 2>>"$log"
+grep -q "Bundle words" "$evidence/status.json" && ok "the bundled CLI finds the engine on the default home and drives it" || fail "the CLI's live status: $(head -c 300 "$evidence/status.json")"
+as_user "$cli" mcp install --name "Bundle check" > "$evidence/mcp-install.json" 2>>"$log"
+printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_status","arguments":{}}}' > "$evidence/mcp.in"
+LIVEPRESENTER_TOKEN="$(field "$evidence/mcp-install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)" as_user "$cli" mcp serve < "$evidence/mcp.in" > "$evidence/mcp.out" 2> "$evidence/mcp.err"
+grep -q "Bundle words" "$evidence/mcp.out" && ok "the bundled MCP server reads the live status" || fail "mcp serve: $(head -c 300 "$evidence/mcp.out") $(head -c 300 "$evidence/mcp.err")"
+
+kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
+sleep 1
+as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running after the app quits, so the screens never blank" || fail "the engine stopped with the app"
+HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app-again.log" 2>&1 &
+app_pid=$!
+sleep 4
+count="$(pgrep -f "^$macos/livepresenterd" | wc -l | tr -d ' ')"
+[ "$count" = 1 ] && [ "$(field "$home/engine.json" pid)" = "$engine_pid" ] && ok "opening the app again uses the running engine and starts no second one" || fail "$count engines run after reopening the app"
+kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
+
+links="$scratch/bin"
+mkdir -p "$links"
+"$cli" install --dir "$links" > "$evidence/install.json" 2> "$evidence/install.err"
+[ "$(readlink "$links/livepresenter")" = "$macos/livepresenter" ] && [ "$(readlink "$links/lp")" = "$macos/lp" ] && as_user "$links/lp" live status 2>>"$log" | grep -q "Bundle words" && ok "install links livepresenter and lp to the app's copies, and they drive the engine" || fail "install: $(cat "$evidence/install.json" "$evidence/install.err")"
+"$cli" install --dir "$links" > /dev/null 2> "$evidence/install-again.err" && ok "installing again replaces its own links" || fail "installing again: $(cat "$evidence/install-again.err")"
+rm -f "$links/lp"; printf '#!/bin/sh\n' > "$links/lp"
+"$cli" install --dir "$links" > /dev/null 2> "$evidence/install-foreign.err"
+[ $? -ne 0 ] && grep -q "another program" "$evidence/install-foreign.err" && [ "$(head -c 9 "$links/lp")" = '#!/bin/sh' ] && ok "install refuses to replace another program and leaves it alone" || fail "install over another program: $(cat "$evidence/install-foreign.err")"
+for who in anyone:757 "its group, staff,:775"; do
+  shared="$scratch/shared-${who##*:}"
+  mkdir -p "$shared" && chmod "${who##*:}" "$shared"
+  "$cli" install --dir "$shared" > /dev/null 2> "$shared.err"
+  [ $? -ne 0 ] && grep -q "can be changed by other people" "$shared.err" && [ -z "$(ls -A "$shared")" ] && ok "install refuses a folder ${who%:*} can write to" || fail "install into a folder ${who%:*} can write to: $(cat "$shared.err")"
+done
+hdiutil create -quiet -fs HFS+ -srcfolder "$apps" -volname "LivePresenter check" "$scratch/ro.dmg" 2>>"$log"
+mounted="$scratch/mnt"
+mkdir -p "$mounted"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mounted" "$scratch/ro.dmg" 2>>"$log" || mounted=""
+mkdir -p "$scratch/bin-ro"
+"$mounted/LivePresenter.app/Contents/MacOS/livepresenter" install --dir "$scratch/bin-ro" > /dev/null 2> "$evidence/install-ro.err"
+[ $? -ne 0 ] && grep -q "drag LivePresenter to Applications" "$evidence/install-ro.err" && [ -z "$(ls -A "$scratch/bin-ro")" ] && ok "install from a read-only disk image says to drag the app to Applications, and links nothing" || fail "install from a disk image: $(cat "$evidence/install-ro.err")"
+
+if [ "$failures" -eq 0 ]; then note "bundle: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
+note "bundle: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+exit 1
