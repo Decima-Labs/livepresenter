@@ -62,7 +62,7 @@ for area in song:songs playlist:playlists media:media; do
 done
 
 "$cli" bible list > "$evidence/bible-list.json" 2> "$evidence/bible-list.err"
-[ "$(python3 -I -c 'import json,sys; print(" ".join(b["id"] + ":" + str(bool(b["license"])) for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json" 2>/dev/null)" = "asv:True bsb:True kjv:True lsv:True web:True ylt:True" ] && ok "bible list answers with only the six translations that come with LivePresenter, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json") $(head -c 300 "$evidence/bible-list.err")"
+[ "$(python3 -I -c 'import json,sys; print(" ".join(b["id"] + ":" + str(bool(b["license"])) for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json" 2>/dev/null)" = "asv:True bsb:True kjv:True lsv:True web:True webbe:True ylt:True" ] && ok "bible list answers with only the seven translations that come with LivePresenter, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json") $(head -c 300 "$evidence/bible-list.err")"
 
 missing() {
   local cue="$1" code_want="$2" what="$3"
