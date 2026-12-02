@@ -11,6 +11,7 @@ mod macros;
 mod media;
 mod messages;
 mod ndi;
+mod planning_center;
 mod pptx;
 mod render;
 mod server;
@@ -121,6 +122,10 @@ fn main() -> Result<()> {
                 home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
             )?,
             backups: backups::Backups::open(home.dir().join(livepresenter_api::home::BACKUPS_DIR))?,
+            planning_center: planning_center::PlanningCenter::open(
+                home.dir()
+                    .join(livepresenter_api::home::PLANNING_CENTER_FILE),
+            )?,
             settings: settings::Store::open(
                 home.dir().join(livepresenter_api::home::SETTINGS_FILE),
             )?,

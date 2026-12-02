@@ -88,6 +88,11 @@ pub enum ProblemCode {
     NdiUnavailable,
     NdiStoreFailed,
     MediaNotMissing,
+    PlaceholderCue,
+    PlanningCenterOff,
+    PlanningCenterRefused,
+    PlanningCenterUnreachable,
+    PlanningCenterStoreFailed,
 }
 
 impl ProblemCode {
@@ -138,7 +143,9 @@ impl ProblemCode {
             | Self::LayoutLibraryFull
             | Self::SyncOn
             | Self::SyncOff
-            | Self::MediaNotMissing => 409,
+            | Self::MediaNotMissing
+            | Self::PlaceholderCue
+            | Self::PlanningCenterOff => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -148,7 +155,8 @@ impl ProblemCode {
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
             | Self::NdiChoiceRefused
-            | Self::BackupInvalid => 422,
+            | Self::BackupInvalid
+            | Self::PlanningCenterRefused => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -165,7 +173,8 @@ impl ProblemCode {
             | Self::BackupFailed
             | Self::DecklinkStoreFailed
             | Self::SyncStoreFailed
-            | Self::NdiStoreFailed => 500,
+            | Self::NdiStoreFailed
+            | Self::PlanningCenterStoreFailed => 500,
             Self::ShuttingDown
             | Self::MediaToolsMissing
             | Self::MediaBusy
@@ -173,7 +182,8 @@ impl ProblemCode {
             | Self::PreviewBusy
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
-            | Self::NdiUnavailable => 503,
+            | Self::NdiUnavailable
+            | Self::PlanningCenterUnreachable => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -275,19 +285,48 @@ impl ProblemCode {
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
             | Self::DecklinkStoreFailed => self.output_title(),
-            Self::SyncOn => "This engine already shares a library; leave it first",
+            Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
+                self.output_title()
+            }
+            Self::MediaNotMissing
+            | Self::SyncOn
+            | Self::SyncOff
+            | Self::SyncFolderRefused
+            | Self::SyncWrongCode
+            | Self::SyncStoreFailed
+            | Self::PlaceholderCue
+            | Self::PlanningCenterOff
+            | Self::PlanningCenterRefused
+            | Self::PlanningCenterUnreachable
+            | Self::PlanningCenterStoreFailed => self.library_title(),
+        }
+    }
+
+    const fn library_title(self) -> &'static str {
+        match self {
             Self::MediaNotMissing => {
                 "That media item is in the library; only a missing one is relinked"
             }
+            Self::SyncOn => "This engine already shares a library; leave it first",
             Self::SyncOff => "This engine doesn't share a library",
             Self::SyncFolderRefused => {
                 "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
             }
             Self::SyncWrongCode => "That isn't the library's code; nothing was changed",
             Self::SyncStoreFailed => "The sync settings couldn't be saved; nothing was changed",
-            Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
-                self.output_title()
+            Self::PlaceholderCue => {
+                "That item came from Planning Center without a song in the library; add the song, then pull the plan again"
             }
+            Self::PlanningCenterOff => {
+                "This engine isn't connected to Planning Center; connect it in Setup first"
+            }
+            Self::PlanningCenterRefused => {
+                "Planning Center didn't accept that token; check its application id and secret"
+            }
+            Self::PlanningCenterUnreachable => {
+                "Planning Center couldn't be reached or gave an answer the engine can't read; try again shortly"
+            }
+            _ => "The Planning Center token couldn't be saved; nothing was changed",
         }
     }
 
