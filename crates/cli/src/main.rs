@@ -629,11 +629,11 @@ fn backup(action: BackupAction, client: &Client) -> Result<String> {
     Ok(match action {
         BackupAction::List => serde_json::to_string(&client.backups()?)?,
         BackupAction::Take => serde_json::to_string(&client.backup_take()?)?,
-        BackupAction::Restore { id } => serde_json::to_string(
-            &client.backup_restore(&livepresenter_api::backups::BackupRestore {
+        BackupAction::Restore { id } => serde_json::to_string(&client.backup_restore(
+            &livepresenter_api::backups::BackupRestore {
                 backup: livepresenter_api::library::BackupId::try_from(id)?,
-            })?,
-        )?,
+            },
+        )?)?,
     })
 }
 
