@@ -5,7 +5,7 @@ snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const row=(f)=>{const r=
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 shims="$scratch/shims" frames="$scratch/frames"
-mkdir -p "$shims" "$frames"
+setup mkdir -p "$shims" "$frames"
 cc -dynamiclib -Wall -Werror -I "$root/crates/decklink-sys/shim" -o "$shims/fake.dylib" "$root/crates/decklink-sys/shim/fake.c" 2>> "$log" || { fail "the fake DeckLink shim doesn't compile"; exit 1; }
 cards='DeckLink Duo 2|3c|2|1|2;DeckLink 8K Pro|6b1f09a2|4|5;Mini Monitor YUV|9a|1|2'
 first=000000000000003c second=000000000000003d
