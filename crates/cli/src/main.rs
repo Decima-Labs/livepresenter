@@ -625,6 +625,18 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
     })
 }
 
+fn backup(action: BackupAction, client: &Client) -> Result<String> {
+    Ok(match action {
+        BackupAction::List => serde_json::to_string(&client.backups()?)?,
+        BackupAction::Take => serde_json::to_string(&client.backup_take()?)?,
+        BackupAction::Restore { id } => serde_json::to_string(
+            &client.backup_restore(&livepresenter_api::backups::BackupRestore {
+                backup: livepresenter_api::library::BackupId::try_from(id)?,
+            })?,
+        )?,
+    })
+}
+
 fn run(action: Action, client: &Client) -> Result<String> {
     Ok(match action {
         Action::Live(action) => live(action, client)?,
@@ -646,13 +658,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
-        Action::Backup(BackupAction::List) => serde_json::to_string(&client.backups()?)?,
-        Action::Backup(BackupAction::Take) => serde_json::to_string(&client.backup_take()?)?,
-        Action::Backup(BackupAction::Restore { id }) => serde_json::to_string(
-            &client.backup_restore(&livepresenter_api::backups::BackupRestore {
-                backup: livepresenter_api::library::BackupId::try_from(id)?,
-            })?,
-        )?,
+        Action::Backup(action) => backup(action, client)?,
         Action::Settings(SettingsAction::Show) => serde_json::to_string(&client.settings()?)?,
         Action::Settings(SettingsAction::Set { verses_per_slide }) => serde_json::to_string(
             &client.settings_set(&livepresenter_api::settings::Settings { verses_per_slide })?,
