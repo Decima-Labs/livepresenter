@@ -27,6 +27,7 @@ use livepresenter_api::macros::MacroList;
 use livepresenter_api::messages::MessageList;
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
+use livepresenter_api::settings::Settings;
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
@@ -411,6 +412,19 @@ pub fn timers(engine: tauri::State<'_, Engine>) -> Result<TimerList, Fault> {
 #[tauri::command(async)]
 pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
     Ok(engine.client()?.macros()?)
+}
+
+#[tauri::command(async)]
+pub fn settings(engine: tauri::State<'_, Engine>) -> Result<Settings, Fault> {
+    Ok(engine.client()?.settings()?)
+}
+
+#[tauri::command(async)]
+pub fn settings_set(
+    engine: tauri::State<'_, Engine>,
+    settings: Settings,
+) -> Result<Settings, Fault> {
+    Ok(engine.client()?.settings_set(&settings)?)
 }
 
 #[tauri::command(async)]

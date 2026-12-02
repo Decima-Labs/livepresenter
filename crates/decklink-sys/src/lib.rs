@@ -281,8 +281,10 @@ pub enum Reference {
 pub struct Health {
     pub reference: Reference,
     pub completed: u64,
-    pub late: u64,
-    pub dropped: u64,
+    /// `None` when the card can't say.
+    pub late: Option<u64>,
+    /// `None` when the card can't say.
+    pub dropped: Option<u64>,
 }
 
 /// A profile a card offers, and whether it is the one in use.
@@ -720,17 +722,20 @@ impl Shim {
         if raw.reference != REFERENCE_LOCKED && raw.reference_mode != 0 {
             return malformed("it names a reference mode without being locked".into());
         }
-        if [raw.completed, raw.late, raw.dropped]
-            .iter()
-            .any(|&count| count > MOST_FRAMES)
+        let counted = |count: u64| (count != FRAMES_UNKNOWN).then_some(count);
+        let (late, dropped) = (counted(raw.late), counted(raw.dropped));
+        if [Some(raw.completed), late, dropped]
+            .into_iter()
+            .flatten()
+            .any(|count| count > MOST_FRAMES)
         {
             return malformed("a frame count is past any a card could reach".into());
         }
         Ok(Health {
             reference,
             completed: raw.completed,
-            late: raw.late,
-            dropped: raw.dropped,
+            late,
+            dropped,
         })
     }
 }
@@ -832,6 +837,7 @@ impl From<Crash> for OutputError {
 
 /// The largest count a JSON client reads exactly, and over 4,000 years of frames at 60 a second.
 const MOST_FRAMES: u64 = (1 << 53) - 1;
+const FRAMES_UNKNOWN: u64 = u64::MAX;
 const REFERENCE_UNSUPPORTED: u32 = 0;
 const REFERENCE_NONE: u32 = 1;
 const REFERENCE_UNLOCKED: u32 = 2;

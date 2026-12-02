@@ -1,0 +1,49 @@
+//! The operator's settings' routes.
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Extension, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use livepresenter_api::settings::Settings;
+use livepresenter_api::{ProblemCode, Scope, routes};
+
+use super::{Access, Shared, guarded, object_body, problem};
+use crate::tokens::Caller;
+
+type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
+
+pub(super) fn routes() -> Router<Shared> {
+    Router::new().route(
+        routes::SETTINGS,
+        guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(guarded(
+            Access::Scope(Scope::LibraryWrite),
+            axum::routing::put(set),
+        )),
+    )
+}
+
+async fn show(State(shared): State<Shared>) -> Json<Settings> {
+    Json(shared.settings.get())
+}
+
+async fn set(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let settings = match object_body::<Settings>(body) {
+        Ok(settings) => settings,
+        Err(response) => return *response,
+    };
+    match shared.settings.set(settings) {
+        Ok(settings) => {
+            tracing::info!(by = caller.id, ?settings, "changed the settings");
+            Json(settings).into_response()
+        }
+        Err(error) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't save the settings");
+            problem(ProblemCode::SettingsStoreFailed, "see the engine log")
+        }
+    }
+}

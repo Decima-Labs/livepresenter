@@ -104,7 +104,7 @@ pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))
 signal.signal(signal.SIGQUIT, signal.SIG_DFL)
 os.execvp(sys.argv[2], sys.argv[2:])' "$scratch/release.pid" scripts/release.sh "$version" --dry-run > "$evidence/release-quit.log" 2>&1 &
 waiter=$!
-for _ in $(seq 1 100); do [ -s "$scratch/cargo-target" ] && break; sleep 0.1; done
+wait_for "release.sh to reach its build" '[ -s "$scratch/cargo-target" ]'
 before="$(keychain_state "$keychain")"
 kill -QUIT "$(cat "$scratch/release.pid")"
 wait "$waiter"

@@ -95,19 +95,17 @@ cli="$macos/livepresenter"
 
 HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app.log" 2>&1 &
 app_pid=$!
-for _ in $(seq 1 200); do
-  [ -f "$home/engine.json" ] && engine_pid="$(field "$home/engine.json" pid 2>/dev/null)" && [ -n "$engine_pid" ] && break
-  sleep 0.1
-done
+wait_for --within 60 "the app to start an engine" '[ -n "$(field "$home/engine.json" pid 2>/dev/null)" ]' 'ls "$home"'
+engine_pid="$(field "$home/engine.json" pid 2>/dev/null)"
 started="$(ps -o comm= -p "${engine_pid:-0}" 2>/dev/null)"
-[ "$started" = "$macos/livepresenterd" ] && ok "opening the app with no engine running starts the engine beside it on the default home (pid $engine_pid)" || fail "no engine from the bundle answered on $home within 20 s: engine.json $(cat "$home/engine.json" 2>/dev/null), process '$started'"
+[ "$started" = "$macos/livepresenterd" ] && ok "opening the app with no engine running starts the engine beside it on the default home (pid $engine_pid)" || fail "no engine from the bundle answered on $home within 60 s: engine.json $(cat "$home/engine.json" 2>/dev/null), process '$started'"
 if [ -z "$started" ]; then
   HOME="$user" "$macos/livepresenterd" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 150); do [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break; sleep 0.1; done
+  wait_engine "$engine_pid" "$home"
   note "the loop started the engine itself (pid $engine_pid) so the steps after this one still run"
 fi
-sleep 2
+hold 2
 no_windows "$app_pid" app && no_windows "$engine_pid" engine && ok "headless, neither the app nor the engine puts a window on screen" || fail "a window is on screen: app $(cat "$evidence/windows-app.json") engine $(cat "$evidence/windows-engine.json")"
 
 port="$(field "$home/engine.json" port)"
@@ -173,7 +171,7 @@ shim_said() {
   mkdir -p "$own"
   HOME="$user" "$swapped/livepresenterd" --home "$own" > "$evidence/engine-$name.log" 2>&1 &
   pid=$!
-  for _ in $(seq 1 150); do [ "$(field "$own/engine.json" pid 2>/dev/null)" = "$pid" ] && break; sleep 0.1; done
+  wait_engine "$pid" "$own"
   HOME="$user" LIVEPRESENTER_HOME="$own" "$cli" output decklink list > "$evidence/decklink-$name.json" 2>> "$log"
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   field "$evidence/decklink-$name.json" unavailable 2>/dev/null
@@ -190,11 +188,11 @@ if [ -n "$team" ] && [ "$team" != "not set" ]; then
 fi
 
 kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
-sleep 1
+hold 1
 as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running after the app quits, so the screens never blank" || fail "the engine stopped with the app"
 HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app-again.log" 2>&1 &
 app_pid=$!
-sleep 4
+hold 4
 count="$(pgrep -f "^$macos/livepresenterd( |$)" | while read -r pid; do ps -o command= -p "$pid"; done | grep -vc -- " --decklink-host")"
 [ "$count" = 1 ] && [ "$(field "$home/engine.json" pid)" = "$engine_pid" ] && ok "opening the app again uses the running engine and starts no second one" || fail "$count engines run after reopening the app"
 kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null

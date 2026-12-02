@@ -51,31 +51,25 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   env "$@" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started: $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+  wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started: $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 }
 
 report="$evidence/report.jsonl"
 : > "$report"
 
-prelude='window.__drive={report:(o)=>window.__TAURI_INTERNALS__.invoke("drive_report",{line:JSON.stringify(o)}),$:(s)=>document.querySelector(s),$$:(s)=>[...document.querySelectorAll(s)],snap(tag){const $=this.$,$$=this.$$;'"$snap"'},async until(pred,ms){const end=Date.now()+ms;while(Date.now()<end){try{if(pred(this.snap("")))return true}catch(e){}await new Promise(r=>setTimeout(r,100))}return false},type(s,text){const e=this.$(s);e.value=text;e.dispatchEvent(new Event("input",{bubbles:true}))}};'
+prelude='window.__drive={report:(o)=>window.__TAURI_INTERNALS__.invoke("drive_report",{line:JSON.stringify(o)}),$:(s)=>document.querySelector(s),$$:(s)=>[...document.querySelectorAll(s)],snap(tag){const $=this.$,$$=this.$$;'"$snap"'},async until(pred){const end=Date.now()+30000;let seen;for(;;){try{seen=this.snap("");if(pred(seen))return true}catch(e){seen=String(e)}if(Date.now()>=end)break;await this.hold(100)}throw new Error("waited 30s for "+pred+"; last saw "+JSON.stringify(seen))},hold(ms){return new Promise(r=>setTimeout(r,ms))},type(s,text){const e=this.$(s);e.value=text;e.dispatchEvent(new Event("input",{bubbles:true}))}};'
 
 # ask <tag> <js body>: runs the body in the app, then reports a snapshot of the UI tagged <tag>.
 # It waits as long as the app is up and the body may still be waiting, since a busy Mac stretches
 # every wait in the body; a body's own waits bound how long a broken step takes.
+# In the body, `await d.until(s => ...)` waits up to 30 s for the snapshot to pass the test, and
+# fails the step with what it last saw if it never does; `await d.hold(ms)` lets time pass on
+# purpose, to see that something does not happen.
 ask() {
   local tag="$1" body="$2"
   printf '(async()=>{const d=window.__drive;try{%s}catch(e){d.report({tag:"%s",error:String(e)});return}d.report(d.snap("%s"))})();\n' "$body" "$tag" "$tag" >&3
-  for _ in $(seq 1 600); do
-    grep -m1 "\"tag\":\"$tag\"" "$report" > "$evidence/$tag.json" 2>/dev/null && return 0
-    kill -0 "$app_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  echo '{}' > "$evidence/$tag.json"
+  wait_for --within 120 "the app to answer $tag" 'grep -m1 "\"tag\":\"$tag\"" "$report" > "$evidence/$tag.json" 2>/dev/null || ! kill -0 "$app_pid" 2>/dev/null'
+  [ -s "$evidence/$tag.json" ] || echo '{}' > "$evidence/$tag.json"
 }
 ui() { field "$evidence/$1.json" "${@:2}" 2>/dev/null; }
 
@@ -94,12 +88,8 @@ start_app() {
   app_pid=$!
   exec 3<>"$fifo"
   printf '%s window.__drive.report({tag:"ready-%s"});\n' "$prelude" "$name" >&3
-  for _ in $(seq 1 200); do
-    kill -0 "$app_pid" 2>/dev/null || break
-    grep -q "\"tag\":\"ready-$name\"" "$report" && return 0
-    sleep 0.1
-  done
-  return 1
+  wait_for --within 60 "the app to start" '! kill -0 "$app_pid" 2>/dev/null || grep -q "\"tag\":\"ready-$name\"" "$report"'
+  grep -q "\"tag\":\"ready-$name\"" "$report"
 }
 
 # finish: checks no window reached the screen and the app is alive without errors, then exits.
