@@ -313,31 +313,9 @@ def loops_stop_on_setup(files: list[pathlib.Path], problems: list[str]) -> None:
                 break
 
 
-UNTIL = re.compile(r"\bd\.until\(")
-DEADLINE = re.compile(r",\s*\d+\s*$")
+NESTED = r"(?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*"
+UNTIL_DEADLINE = re.compile(r"\bd\.until\(" + NESTED + r",\s*\d+\s*\)")
 JS_TIMER = re.compile(r"\bsetTimeout\(")
-
-
-def until_arguments(text: str, start: int) -> str:
-    """What a d.until call is given, from just after its ( to the ) that closes it."""
-    depth, at, quote = 1, start, None
-    while at < len(text) and text[at] != "\n":
-        char = text[at]
-        if quote:
-            if char == "\\":
-                at += 1
-            elif char == quote:
-                quote = None
-        elif char in "\"`":
-            quote = char
-        elif char in "([{":
-            depth += 1
-        elif char in ")]}":
-            depth -= 1
-            if depth == 0:
-                return text[start:at]
-        at += 1
-    return ""
 
 
 def loops_wait_for_conditions(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -353,10 +331,9 @@ def loops_wait_for_conditions(files: list[pathlib.Path], problems: list[str]) ->
                                     "one; wait for what the step needs with `wait_for '<what>' '<condition>'`, or let "
                                     f"time pass on purpose with `hold <seconds>`, from {SETUP_HELPER}")
                     break
-        for found in UNTIL.finditer(text):
-            if DEADLINE.search(until_arguments(text, found.end())):
-                problems.append(f"{name}:{text.count(chr(10), 0, found.start()) + 1}: d.until takes no deadline: it "
-                                "waits 30 s, long enough for a loaded Mac, and fails the step with what it last saw")
+        for found in UNTIL_DEADLINE.finditer(text):
+            problems.append(f"{name}:{text.count(chr(10), 0, found.start()) + 1}: d.until takes no deadline: it "
+                            "waits 30 s, long enough for a loaded Mac, and fails the step with what it last saw")
         if name != DRIVER:
             for found in JS_TIMER.finditer(text):
                 problems.append(f"{name}:{text.count(chr(10), 0, found.start()) + 1}: in the app, wait for what the "
