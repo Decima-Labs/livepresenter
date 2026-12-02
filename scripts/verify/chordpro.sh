@@ -178,7 +178,8 @@ song_is import-bare "each bare block is a verse" \
   '[x["id"] for x in s["sections"]] == ["verse-1", "verse-2"]' 's["sections"][0]["text"] == "First block here\nSecond line"'
 
 expect cue 0 "Up on the hill the lanterns burn" "an imported ChordPro song goes live without its chords" live cue '{"kind":"song","song":"lantern-hill"}'
-grep -qF "[G]" "$evidence/cue.out" && fail "the live slide shows a chord" || ok "the live slide shows no chord"
+python3 -I -c 'import json,sys; sys.exit("[" in json.load(open(sys.argv[1]))["live"]["slide"]["text"])' "$evidence/cue.out" 2>> "$log" \
+  && ok "the live slide's words show no chord" || fail "the live slide's words show a chord: $(head -c 300 "$evidence/cue.out")"
 
 for case in "no-title:has no {title} directive:a ChordPro file with no title" \
   "no-words:has no {title} directive, or no words:a ChordPro file whose lines are only chords" \
