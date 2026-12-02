@@ -2,6 +2,9 @@
 //! The one schema every client and the engine share. The Rust types here are the source of
 //! truth; `schema/openapi.json` is generated from them and checked for drift.
 
+/// The largest request body the engine takes.
+pub const BODY_MAX_BYTES: usize = 64 * 1024;
+
 pub mod auth;
 pub mod bible;
 #[cfg(feature = "client")]

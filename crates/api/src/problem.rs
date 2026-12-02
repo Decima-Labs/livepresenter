@@ -60,6 +60,7 @@ pub enum ProblemCode {
     TimerStoreFailed,
     TimerCantHold,
     BibleBusy,
+    PreviewBusy,
     BibleBundled,
     MacroNotFound,
     MacroExists,
@@ -159,10 +160,21 @@ impl ProblemCode {
             | Self::MediaToolsMissing
             | Self::MediaBusy
             | Self::BibleBusy
+            | Self::PreviewBusy
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
             | Self::NdiUnavailable => 503,
             Self::RendererTimeout => 504,
+        }
+    }
+
+    fn busy_title(self) -> &'static str {
+        match self {
+            Self::MediaBusy => {
+                "As many files as the engine takes at once are arriving; try again shortly"
+            }
+            Self::BibleBusy => "Another translation is being imported; try again once it finishes",
+            _ => "Another layout preview is being drawn; try again shortly",
         }
     }
 
@@ -218,9 +230,7 @@ impl ProblemCode {
                 "There are as many translations as there can be; delete one first"
             }
             Self::BibleStoreFailed => "The translation couldn't be saved; nothing was changed",
-            Self::MediaBusy => {
-                "As many files as the engine takes at once are arriving; try again shortly"
-            }
+            Self::MediaBusy | Self::BibleBusy | Self::PreviewBusy => self.busy_title(),
             Self::NoVideoLive => "No video is live; cue one first",
             Self::MessageNotFound => "No message has that id",
             Self::MessageExists => "A message already has that id; nothing was changed",
@@ -235,7 +245,6 @@ impl ProblemCode {
             Self::TimerCantHold => {
                 "A time-of-day timer counts to its time and can't be held; reset it to take it away"
             }
-            Self::BibleBusy => "Another translation is being imported; try again once it finishes",
             Self::BibleBundled => {
                 "That translation comes with LivePresenter and can't be replaced or deleted"
             }

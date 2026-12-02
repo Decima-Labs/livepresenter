@@ -28,7 +28,13 @@ use crate::timers::{Clocks, Outcome};
 pub enum UserEvent {
     Show(Live, Scene, Ticket, oneshot::Sender<State>),
     /// Draws a slide offscreen as a PNG, leaving the screens as they are.
-    Preview(Live, Scene, oneshot::Sender<Result<Capture, String>>),
+    /// Skipped once its caller has given up waiting.
+    Preview(
+        Live,
+        Scene,
+        Ticket,
+        oneshot::Sender<Result<Capture, String>>,
+    ),
     State(oneshot::Sender<State>),
     /// Plays or holds the live video, or leaves it as it is.
     Playback(Option<bool>, Rewind, oneshot::Sender<State>),
@@ -468,8 +474,10 @@ impl ApplicationHandler<UserEvent> for App {
                     video.playing = false;
                 }
             }
-            UserEvent::Preview(live, scene, reply) => {
-                let _ = reply.send(self.preview(&live, &scene));
+            UserEvent::Preview(live, scene, ticket, reply) => {
+                if ticket.take() {
+                    let _ = reply.send(self.preview(&live, &scene));
+                }
             }
             UserEvent::Frame(shot, reply) => {
                 let _ = reply.send(self.capture(&shot));
