@@ -26,6 +26,13 @@ const STALL: Duration = Duration::from_secs(10);
 /// ends.
 pub type Starter = Arc<dyn Fn(Duration) -> Result<Stream, ImportError> + Send + Sync>;
 
+/// Whether a video starts again when it ends, and whether it dissolves into its start.
+#[derive(Debug, Default)]
+pub struct Looping {
+    pub on: AtomicBool,
+    pub soft: AtomicBool,
+}
+
 /// A video being decoded: FFmpeg writes `width` x `height` RGBA frames, one every `period`.
 #[derive(Debug)]
 pub struct Stream {
@@ -41,7 +48,7 @@ pub struct Player {
     now: Mutex<Option<Playing>>,
     sessions: AtomicU64,
     on_screen: Arc<AtomicU64>,
-    looping: Arc<AtomicBool>,
+    looping: Arc<Looping>,
 }
 
 #[derive(Debug)]
@@ -72,7 +79,7 @@ impl Player {
     }
 
     /// Whether a video starts again when it ends.
-    pub fn looping(&self) -> Arc<AtomicBool> {
+    pub fn looping(&self) -> Arc<Looping> {
         Arc::clone(&self.looping)
     }
 
@@ -219,10 +226,15 @@ impl Player {
             .name("video".into())
             .spawn(move || {
                 while shown.play_out(&frames, &controls, &proxy) == Ended::AtItsEnd
-                    && restart.looping.load(Ordering::Acquire)
+                    && restart.looping.on.load(Ordering::Acquire)
                 {
                     match restart.again(&decoder, &mut shown) {
-                        Ok(next) => frames = next,
+                        Ok(next) => {
+                            frames = next;
+                            if restart.looping.soft.load(Ordering::Acquire) {
+                                let _ = proxy.send_event(UserEvent::VideoLooped(shown.session));
+                            }
+                        }
                         Err(error) => {
                             tracing::warn!("couldn't start the video again: {error:#}");
                             break;
@@ -242,7 +254,7 @@ impl Player {
 /// How a looping video starts again from its first frame when it ends.
 struct Restart {
     start: Starter,
-    looping: Arc<AtomicBool>,
+    looping: Arc<Looping>,
 }
 
 impl Restart {

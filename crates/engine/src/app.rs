@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,7 @@ use crate::decklink::{Feed, Frame, Role};
 use crate::ndi::Ndi;
 use crate::render::{Capture, Draw, Picture, Renderer, Scene};
 use crate::timers::{Clocks, Outcome};
+use crate::video::Looping;
 
 #[derive(Debug)]
 pub enum UserEvent {
@@ -47,6 +48,8 @@ pub enum UserEvent {
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64),
     VideoEnded(u64),
+    /// A soft-looping video session went back to its first frame.
+    VideoLooped(u64),
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
     Screens(ScreenOp, Ticket, oneshot::Sender<State>),
     /// Captures a screen as its look has it now.
@@ -132,7 +135,7 @@ pub struct App {
     video: Arc<AtomicU64>,
     decklink: Arc<Feed>,
     ndi: Ndi,
-    looping: Arc<AtomicBool>,
+    looping: Arc<Looping>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
     /// Draws previews, made the first time one is asked for, so they never touch the screens.
@@ -158,7 +161,7 @@ impl App {
         video: Arc<AtomicU64>,
         decklink: Arc<Feed>,
         ndi: Ndi,
-        looping: Arc<AtomicBool>,
+        looping: Arc<Looping>,
         cut: bool,
     ) -> Self {
         Self {
@@ -331,7 +334,8 @@ impl App {
                 .clocks
                 .readings(Instant::now(), &jiff::ZonedDateTime::now()),
             video: self.state.video.map(|video| Playback {
-                looping: self.looping.load(Ordering::Acquire),
+                looping: self.looping.on.load(Ordering::Acquire),
+                soft_loop: self.looping.soft.load(Ordering::Acquire),
                 ..video
             }),
             ..self.state.clone()
@@ -517,6 +521,15 @@ impl ApplicationHandler<UserEvent> for App {
                         video.position_ms = position_ms;
                     }
                     self.show_picture(picture);
+                }
+            }
+            UserEvent::VideoLooped(session) => {
+                if self.on_screen(session)
+                    && self.held.is_none()
+                    && !self.cut
+                    && let Some(screen) = &mut self.screen
+                {
+                    screen.renderer.soften(self.state.screens.look);
                 }
             }
             UserEvent::VideoEnded(session) => {

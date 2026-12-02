@@ -217,6 +217,9 @@ enum LiveAction {
     Loop {
         #[arg(value_enum)]
         switch: Switch,
+        /// Dissolve from the last frame into the first, for a video that wasn't made to loop
+        #[arg(long)]
+        soft: bool,
     },
     /// Print what is live
     Status,
@@ -581,8 +584,9 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
                 LiveAction::Pause => LiveCmd::Pause(Pause {}),
                 LiveAction::Stop => LiveCmd::Stop(Stop {}),
                 LiveAction::Seek { position_ms } => LiveCmd::Seek(Seek { position_ms }),
-                LiveAction::Loop { switch } => LiveCmd::SetLoop(SetLoop {
+                LiveAction::Loop { switch, soft } => LiveCmd::SetLoop(SetLoop {
                     on: matches!(switch, Switch::On),
+                    soft,
                 }),
                 LiveAction::Freeze => LiveCmd::Freeze(Freeze {}),
                 LiveAction::Unfreeze => LiveCmd::Unfreeze(Unfreeze {}),
