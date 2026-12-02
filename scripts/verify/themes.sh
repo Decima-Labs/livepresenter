@@ -59,11 +59,11 @@ listed="$(python3 -I - "$evidence/list.json" <<'PY'
 import json, sys
 themes = {t["id"]: t for t in json.load(open(sys.argv[1]))["themes"]}
 plain = {"id": "plain", "name": "Plain", "background": "#000000", "text": {"color": "#ffffff", "font": "sans", "size": 88, "align": "center", "position": "middle", "margin": 120}}
-fine = list(themes) == ["plain", "lyrics", "bible-verse", "lower-third", "announcements", "stage-display"] and themes["plain"] == plain
+fine = list(themes) == ["plain", "lyrics", "bible-verse", "bible-large", "lower-third", "announcements", "stage-display"] and themes["plain"] == plain
 print("same" if fine else json.dumps(list(themes.values())))
 PY
 )"
-[ "$listed" = same ] && ok "theme list gives the starter pack: plain first and matching the old look, then lyrics, Bible verse, lower third, announcements and stage display" || fail "theme list: $listed $(head -c 300 "$evidence/list.err")"
+[ "$listed" = same ] && ok "theme list gives the starter pack: plain first and matching the old look, then lyrics, Bible verse, Bible large, lower third, announcements and stage display" || fail "theme list: $listed $(head -c 300 "$evidence/list.err")"
 
 "$cli" theme show bible-verse > "$evidence/show.json" 2> "$evidence/show.err"
 [ "$(field "$evidence/show.json" text font 2>/dev/null)" = serif ] && [ "$(field "$evidence/show.json" background 2>/dev/null)" = "#1c1917" ] && ok "theme show bible-verse prints one theme" || fail "theme show bible-verse: $(head -c 300 "$evidence/show.json") $(head -c 300 "$evidence/show.err")"
@@ -159,11 +159,42 @@ tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
 show = tools["live_show_text"]["inputSchema"]["properties"]
 call = replies[2]["result"]
 listed = json.loads(call["content"][0]["text"])
-fine = tools["themes"]["annotations"]["readOnlyHint"] and "theme" in show and not call.get("isError") and len(listed["themes"]) == 6
+fine = tools["themes"]["annotations"]["readOnlyHint"] and "theme" in show and not call.get("isError") and len(listed["themes"]) == 7
 print("same" if fine else json.dumps(replies))
 PY
 )"
 [ "$mcp" = same ] && ok "an assistant lists the themes through the read-only themes tool, and live_show_text takes a theme" || fail "MCP themes: $mcp $(head -c 300 "$evidence/mcp.err")"
+
+"$cli" mcp install --name "Booth assistant" > "$home/install.json" 2>> "$log" < /dev/null
+editor="$(field "$home/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
+python3 -I - "$evidence/show.json" > "$evidence/mcp-edit.in" <<'PY'
+import json, sys
+verse = json.load(open(sys.argv[1]))
+mine = dict(verse, id="youth-night", name="Youth night")
+renamed = dict(mine, name="Youth night, late", background="#102030")
+calls = [("theme", {"id": "bible-verse"}), ("theme_add", {"theme": mine}), ("theme_update", {"theme": renamed}),
+         ("theme_update", {"theme": dict(verse, name="Mine now")}), ("theme_delete", {"id": "youth-night"}),
+         ("theme_delete", {"id": "youth-night"})]
+for n, (name, arguments) in enumerate(calls, 1):
+    print(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments}}))
+PY
+"$cli" mcp serve --token "$editor" < "$evidence/mcp-edit.in" > "$evidence/mcp-edit.out" 2> "$evidence/mcp-edit.err"
+mcp="$(python3 -I - "$evidence/mcp-edit.out" "$evidence/show.json" <<'PY'
+import json, sys
+r = {m["id"]: m.get("result", m) for m in map(json.loads, open(sys.argv[1]))}
+text = lambda n: r[n]["content"][0]["text"]
+fine = (json.loads(text(1)) == json.load(open(sys.argv[2])),
+        json.loads(text(2))["name"] == "Youth night",
+        json.loads(text(3))["background"] == "#102030",
+        r[4].get("isError") is True and "(theme_read_only)" in text(4),
+        json.loads(text(5))["id"] == "youth-night",
+        r[6].get("isError") is True and "(theme_not_found)" in text(6))
+print(" ".join(map(str, fine)))
+PY
+)"
+[ "$mcp" = "True True True True True True" ] && ok "an assistant reads, adds, changes and deletes a theme through MCP, and can't change a starter theme" || fail "MCP theme editing: $mcp $(head -c 300 "$evidence/mcp-edit.out") $(head -c 300 "$evidence/mcp-edit.err")"
+"$cli" theme list > "$evidence/list-after-mcp.json" 2>> "$log"
+grep -qF youth-night "$evidence/list-after-mcp.json" && fail "the theme an assistant deleted is still listed" || ok "the theme an assistant deleted is gone from theme list"
 
 if [ "$failures" -eq 0 ]; then
   note "themes: passed; evidence in ${evidence#"$root"/}"

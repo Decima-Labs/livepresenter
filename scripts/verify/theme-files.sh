@@ -49,7 +49,7 @@ trap cleanup EXIT
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 ids() { "$cli" theme list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(t["id"] for t in json.load(sys.stdin)["themes"]))'; }
-starter="plain lyrics bible-verse lower-third announcements stage-display"
+starter="plain lyrics bible-verse bible-large lower-third announcements stage-display"
 
 start_engine() {
   local name="$1"

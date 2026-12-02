@@ -235,6 +235,32 @@ box = s["ink_box"] or [0, 0, 0, 0]
 sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0] >= 190 and box[2] <= 1730 and box[1] >= 40 and box[3] <= 1040 else 1)' "$evidence/frame-fullest.json" \
   && ok "the fullest slide of John 3 (slide $fullest) sits inside the bible-verse margins: $(cat "$evidence/frame-fullest.json")" \
   || fail "the fullest slide of John 3 runs past the theme's margins or didn't show: $(cat "$evidence/frame-fullest.json")"
+
+large="$(passage John 3 | sed 's/}}$/},"theme":"bible-large"}/')"
+slides "$large" large
+check="$(python3 -I - "$evidence/chapter.json" "$evidence/large.json" 2>&1 <<'PY'
+import json, sys
+verse, large = (json.load(open(p))["slides"] for p in sys.argv[1:3])
+body = lambda s: " ".join(x["text"].rpartition("\n\n")[0] for x in s)
+themes = sorted({x["theme"] for x in large})
+fine = themes == ["bible-large"] and body(large) == body(verse) and len(large) > len(verse)
+print("same" if fine else f"{len(large)} slides against {len(verse)}, themes {themes}")
+PY
+)"
+fullest="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print(max(range(len(s)), key=lambda i: len(s[i]["text"])))' "$evidence/large.json")"
+"$cli" live cue "$large" --slide "$fullest" > /dev/null 2>> "$log"
+"$cli" frame --out "$evidence/frame-large.png" > /dev/null 2>> "$log"
+python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-large.png" > "$evidence/frame-large.json" 2>> "$log"
+[ "$check" = same ] && python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+box = s["ink_box"] or [0, 0, 0, 0]
+sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0] >= 150 and box[2] <= 1770 and box[1] >= 40 and box[3] <= 1040 else 1)' "$evidence/frame-large.json" \
+  && ok "theme bible-large sets John 3 in the larger type over more slides, the same words, its fullest slide inside the margins: $(cat "$evidence/frame-large.json")" \
+  || fail "John 3 in bible-large: $check $(head -c 300 "$evidence/large.err") $(cat "$evidence/frame-large.json")"
+"$cli" library slides "$(passage John 3 | sed 's/}}$/},"theme":"no-such"}/')" > /dev/null 2> "$evidence/no-theme.err"
+code=$?
+[ "$code" = 3 ] && grep -qF "(theme_not_found)" "$evidence/no-theme.err" && ok "a passage in a theme that doesn't exist: exit 3, theme_not_found" || fail "a passage in a missing theme: exit $code $(head -c 300 "$evidence/no-theme.err")"
 stop_engine
 
 broken() {

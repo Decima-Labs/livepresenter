@@ -41,6 +41,9 @@ struct Show {
     /// At most this many verses on a slide; as many as fit unless given.
     #[serde(default)]
     verses_per_slide: Option<std::num::NonZeroU8>,
+    /// The theme to set the slides in, such as bible-large; bible-verse unless given.
+    #[serde(default)]
+    theme: Option<livepresenter_api::ThemeId>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -139,6 +142,7 @@ impl BibleTool {
                     reference,
                     slide,
                     verses_per_slide,
+                    theme,
                 }) => as_text(
                     client
                         .bible_lookup(&bible, &BibleLookup { reference })
@@ -147,6 +151,7 @@ impl BibleTool {
                                 bible,
                                 passage: found.passage,
                                 verses_per_slide,
+                                theme,
                             };
                             client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide })))
                         }),

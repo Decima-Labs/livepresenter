@@ -145,6 +145,17 @@ setup_to "$files/stdin" printf '%s' "$card"
 expect preview 0 '"bytes"' "layout preview draws a layout without storing it" layout preview --out "$evidence/preview-card.png" --text "Grace upon grace"
 : > "$files/stdin"
 drawn preview "$evidence/preview-card.png"
+"$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log" < /dev/null
+agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
+python3 -I -c 'import json, sys; print(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "layout_preview", "arguments": {"layout": json.loads(sys.argv[1]), "text": "Grace upon grace"}}}))' "$card" \
+  | "$cli" mcp serve --token "$agent" > "$evidence/mcp-preview.out" 2> "$evidence/mcp-preview.err"
+python3 -I -c '
+import base64, json, sys
+content = json.load(open(sys.argv[1]))["result"]["content"][0]
+assert content["type"] == "image" and content["mimeType"] == "image/png"
+open(sys.argv[2], "wb").write(base64.b64decode(content["data"]))' "$evidence/mcp-preview.out" "$evidence/mcp-preview.png" 2>> "$log" \
+  && ok "an assistant gets a layout's preview through MCP as a PNG" || fail "MCP layout_preview: $(head -c 300 "$evidence/mcp-preview.out") $(head -c 300 "$evidence/mcp-preview.err")"
+[ -s "$evidence/mcp-preview.png" ] && drawn "MCP preview" "$evidence/mcp-preview.png"
 "$cli" frame --out "$evidence/frame-after-preview.png" > /dev/null 2>> "$log"
 cmp -s "$evidence/frame-card.png" "$evidence/frame-after-preview.png" && ok "a preview leaves the audience screen as it was" || fail "the audience frame changed after a preview"
 "$cli" live status > "$evidence/status-after-preview.json" 2>> "$log" < /dev/null

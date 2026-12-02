@@ -195,6 +195,30 @@ import json, sys
 r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
 print([l["id"] for l in json.loads(r[1]["result"]["content"][0]["text"])["layouts"]])' "$evidence/mcp.out" 2>> "$log")"
 [ "$mcp" = "['welcome']" ] && ok "an assistant reads the layouts through MCP" || fail "MCP layouts: $mcp $(head -c 300 "$evidence/mcp.err")"
+python3 -I - "$(layout made "Made by an assistant" "$shape,$words")" > "$evidence/mcp-edit.in" <<'PY'
+import json, sys
+made = json.loads(sys.argv[1])
+moved = dict(made, name="Moved by an assistant", items=made["items"][1:])
+calls = [("layout", {"id": "welcome"}), ("layout_add", {"layout": made}), ("layout_update", {"layout": moved}),
+         ("layout_delete", {"id": "made"}), ("layout", {"id": "made"})]
+for n, (name, arguments) in enumerate(calls, 1):
+    print(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments}}))
+PY
+"$cli" mcp serve --token "$agent" < "$evidence/mcp-edit.in" > "$evidence/mcp-edit.out" 2> "$evidence/mcp-edit.err"
+"$cli" layout show welcome > "$evidence/show-welcome.json" 2>> "$log" < /dev/null
+mcp="$(python3 -I - "$evidence/mcp-edit.out" "$evidence/show-welcome.json" <<'PY'
+import json, sys
+r = {m["id"]: m.get("result", m) for m in map(json.loads, open(sys.argv[1]))}
+text = lambda n: r[n]["content"][0]["text"]
+fine = (json.loads(text(1)) == json.load(open(sys.argv[2])),
+        json.loads(text(2))["id"] == "made",
+        [i["content"]["kind"] for i in json.loads(text(3))["items"]] == ["words"],
+        json.loads(text(4))["name"] == "Moved by an assistant",
+        r[5].get("isError") is True and "(layout_not_found)" in text(5))
+print(" ".join(map(str, fine)))
+PY
+)"
+[ "$mcp" = "True True True True True" ] && ok "an assistant reads, adds, changes and deletes a layout through MCP, as layout show sees it" || fail "MCP layout editing: $mcp $(head -c 300 "$evidence/mcp-edit.out") $(head -c 300 "$evidence/mcp-edit.err")"
 
 layout spare "Spare" "$words" > "$files/stdin"
 expect add-spare 0 '"id":"spare"' "a second layout is stored" layout add
