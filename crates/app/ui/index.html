@@ -32,7 +32,7 @@
         <input class="input" id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Search this shelf" aria-label="Search this shelf" aria-keyshortcuts="Meta+F">
       </div>
       <div class="scroll"><div class="shelf" id="shelf"></div></div>
-      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="importBtn" title="Import a SongSelect, ProPresenter or PowerPoint file">Import</button><input type="file" id="importFile" accept=".usr,.txt,.pro,.pptx" hidden></div>
+      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="importBtn" title="Import a SongSelect, ProPresenter or PowerPoint file">Import</button><input type="file" id="importFile" accept=".usr,.txt,.pro,.pptx" hidden></div>
     </section>
 
     <section class="col center" aria-label="Item" id="cuePane" hidden>
@@ -42,6 +42,8 @@
           <div class="meta" id="cueMeta"></div>
         </div>
         <span class="spacer"></span>
+        <span class="row" id="plItemCtl" hidden><button class="btn sm" type="button" id="plUp" aria-label="Move up in the playlist">Move up</button><button class="btn sm" type="button" id="plDown" aria-label="Move down in the playlist">Move down</button><button class="btn sm" type="button" id="plRemove">Remove from playlist</button></span>
+        <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
         <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
       </div>
       <div class="arr" id="cueArr" aria-label="Arrangement" hidden></div>
@@ -166,8 +168,11 @@
   <main class="view setup" id="setup" aria-label="Setup" hidden>
     <nav class="col snav" aria-label="Setup sections">
       <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
+      <button type="button" data-pane="decklink" aria-current="false">DeckLink</button>
       <button type="button" data-pane="ndi" aria-current="false">NDI</button>
       <div class="sep"></div>
+      <button type="button" data-pane="themes" aria-current="false">Themes</button>
+      <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
       <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
       <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
@@ -180,6 +185,41 @@
         <h1>Screens &amp; outputs</h1>
         <p class="lead">Choose what each screen shows. Changes go out live, and nothing goes black while you change them.</p>
         <div class="screens" id="screenCards"></div>
+      </section>
+      <section class="spane" id="pane-themes" hidden>
+        <h1>Themes</h1>
+        <p class="lead">How words look on the screens. Pick a theme to change it, or bring in a theme file from another Mac.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Import</span><span class="v">A theme file, as livepresenter theme export writes it<button type="button" class="btn sm" id="themeImportBtn">Import a theme file</button></span></div>
+        </div>
+        <input type="file" id="themeFile" accept=".json,application/json" hidden>
+        <div class="empty-state" id="themePaneEmpty" hidden><b id="themePaneEmptyHead"></b><span id="themePaneEmptyWhy"></span></div>
+        <div class="themes" id="themeGrid"></div>
+      </section>
+      <section class="spane" id="pane-bibles" hidden>
+        <h1>Bibles</h1>
+        <p class="lead">Translations on this Mac, so scripture never needs the internet. Import a USFM, OSIS or Zefania file, such as a free translation from eBible.org.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Import</span><span class="v">One OSIS or Zefania file, or a USFM file for each book<button type="button" class="btn sm" id="bibleImportBtn">Import a translation</button></span></div>
+        </div>
+        <input type="file" id="bibleFile" accept=".usfm,.sfm,.xml,.osis" multiple hidden>
+        <div class="empty-state" id="biblePaneEmpty" hidden><b id="biblePaneEmptyHead"></b><span id="biblePaneEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="bibleList"></div>
+      </section>
+      <section class="spane" id="pane-decklink" hidden>
+        <h1>DeckLink</h1>
+        <p class="lead">Send the audience screen out of a Blackmagic DeckLink card over SDI or HDMI, and the words overlay with its key for a vision mixer.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Card</span><span class="v" id="dlCard"></span></div>
+        </div>
+        <form class="kvlist boxed" id="dlForm">
+          <div data-feed="audience"><span class="k grow">Audience</span><span class="v small" data-state></span>
+            <select class="input" data-field="output" aria-label="The DeckLink output the audience screen goes to"></select><select class="input" data-field="connection" aria-label="The audience output's connector"></select><select class="input" data-field="mode" aria-label="The audience output's video format"></select></div>
+          <div data-feed="overlay"><span class="k grow">Words overlay</span><span class="v small" data-state></span>
+            <select class="input" data-field="output" aria-label="The DeckLink output the words overlay goes to"></select><select class="input" data-field="connection" aria-label="The overlay output's connector"></select><select class="input" data-field="mode" aria-label="The overlay output's video format"></select><select class="input" data-field="keying" aria-label="How the card keys the words"></select></div>
+          <div><span class="v grow small">Pick an output to send a screen; pick Not sent to stop.</span><button class="btn sm primary" type="submit" id="dlSave">Save</button></div>
+        </form>
+        <span class="err" id="dlErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-ndi" hidden>
         <h1>NDI</h1>
@@ -284,6 +324,15 @@
     <footer><span class="err" id="pageErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
   </dialog>
 
+  <dialog class="sheet" id="sheetPlaylist" aria-labelledby="plH">
+    <header><h2 id="plH">Add to playlist</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="kvlist" id="plList"></div>
+      <div class="field"><label for="plName" id="plNameLab">New playlist</label><div class="row"><input class="input grow" id="plName" autocomplete="off" spellcheck="false" placeholder="Sunday Morning"><button class="btn" type="button" id="plCreate" disabled>Make playlist</button></div></div>
+    </div>
+    <footer><span class="err" id="plErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
+  </dialog>
+
   <dialog class="sheet" id="sheetTimers" aria-labelledby="timH">
     <header><h2 id="timH">Timers</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="body">
@@ -336,6 +385,40 @@
       <div class="empty-state" id="songEmpty" hidden><b id="songEmptyHead"></b><span id="songEmptyWhy"></span></div>
     </div>
     <footer><span class="err" id="songErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="songImport" disabled>Import song</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetTheme" aria-labelledby="themeH">
+    <header><h2 id="themeH">Theme</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="banner file" id="themeFrom" hidden><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg><span><b id="themeFileName"></b><br><span class="small" id="themeFileKind"></span></span></div>
+      <div class="empty-state" id="themeEmpty" hidden><b id="themeEmptyHead"></b><span id="themeEmptyWhy"></span></div>
+      <div id="themeForm">
+        <div id="themePrev"></div>
+        <div class="row"><label class="field"><span class="lab">Name</span><input class="input" id="thName" maxlength="80" autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span class="lab">Background</span><input class="input" type="color" id="thBg"></label>
+          <label class="field"><span class="lab">Words</span><input class="input" type="color" id="thColor"></label></div>
+        <div class="row"><label class="field"><span class="lab">Font</span><select class="input" id="thFont"><option value="sans">Mona Sans</option><option value="serif">Source Serif 4</option><option value="monospace">DM Mono</option></select></label>
+          <label class="field"><span class="lab">Size</span><input class="input" type="number" id="thSize" min="16" max="240"></label>
+          <label class="field"><span class="lab">Margin</span><input class="input" type="number" id="thMargin" min="0" max="480"></label></div>
+        <div class="row"><span class="seg-ctl" role="group" aria-label="Line up the words" id="thAlign"><button type="button" data-v="left">Left</button><button type="button" data-v="center">Centre</button><button type="button" data-v="right">Right</button></span>
+          <span class="seg-ctl" role="group" aria-label="Where the words sit" id="thPosition"><button type="button" data-v="top">Top</button><button type="button" data-v="middle">Middle</button><button type="button" data-v="bottom">Bottom</button></span></div>
+        <p class="small" id="themeNote"></p>
+      </div>
+    </div>
+    <footer><span class="err" id="themeErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="themeSave" disabled>Save theme</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetBible" aria-labelledby="bibleH">
+    <header><h2 id="bibleH">Import a translation</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="banner file"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg><span><b id="bibleFileName"></b><br><span class="small" id="bibleFileKind"></span></span></div>
+      <div class="empty-state" id="bibleEmpty" hidden><b id="bibleEmptyHead"></b><span id="bibleEmptyWhy"></span></div>
+      <div class="row"><label class="field"><span class="lab">Name</span><input class="input" id="bibleName" maxlength="200" autocomplete="off" placeholder="World English Bible"></label>
+        <label class="field"><span class="lab">Abbreviation</span><input class="input" id="bibleAbbr" maxlength="64" autocomplete="off" spellcheck="false" placeholder="WEB"></label></div>
+      <label class="field"><span class="lab">Who may copy it</span><input class="input" id="bibleLicense" maxlength="200" autocomplete="off" placeholder="Public domain"></label>
+      <p class="small">Import only a translation your church may show. The abbreviation follows each reference on screen, like John 3:16 WEB.</p>
+    </div>
+    <footer><span class="err" id="bibleErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="bibleImport" disabled>Import</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetPptx" aria-labelledby="pptxH">

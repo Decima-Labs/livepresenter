@@ -5,17 +5,18 @@
 ^scripts/pre-pr\.sh$	*
 ^scripts/check/loops\.py$	*
 ^scripts/verify/map\.tsv$	*
+^scripts/verify/setup_step\.sh$	*
 ^Cargo\.(toml|lock)$	*
 ^(rust-toolchain\.toml|\.tool-versions)$	*
 ^crates/(api|decklink-sys)/	*
 # Layouts: the engine's store and routes, which the app lists as it starts, and the CLI's layouts commands.
-^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$	layouts.sh layout-draw.sh mcp.sh app-window.sh bundle.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh
+^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$	layouts.sh layout-draw.sh mcp.sh app-window.sh bundle.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh app-looks.sh
 ^crates/cli/src/layouts\.rs$	layouts.sh layout-draw.sh app-layouts.sh
 # The rest of each crate.
-^crates/engine/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh
-^crates/cli/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh bundle.sh ndi.sh
+^crates/engine/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh app-looks.sh
+^crates/cli/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh bundle.sh ndi.sh app-looks.sh
 ^crates/mcp/	mcp.sh decklink.sh themes.sh library.sh songs.sh playlists.sh bible-search.sh songselect.sh messages.sh timers.sh stage.sh macros.sh sync-records.sh screens.sh layouts.sh ndi.sh media.sh usage.sh layout-draw.sh
-^crates/app/	app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh bundle.sh
+^crates/app/	app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh bundle.sh app-looks.sh
 # Scripts and repo settings.
 ^scripts/check/repo_rules\.py$	repo-rules.sh
 ^\.githooks/	repo-rules.sh
@@ -27,7 +28,7 @@
 ^scripts/(decklink-shim\.sh|engine\.entitlements)$	decklink.sh
 ^scripts/(apply-repo-settings|main-run|setup)\.sh$	-
 # Helpers the loops share; scripts/check/repo_rules.py checks each names every loop that reads it.
-^scripts/verify/app_drive\.sh$	app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh
+^scripts/verify/app_drive\.sh$	app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh app-looks.sh
 ^scripts/verify/make_bible\.py$	app-library.sh bibles.sh bible-search.sh
 ^scripts/verify/make_pptx\.py$	app-import.sh media-pptx.sh
 ^scripts/verify/make_usfm\.py$	bible-import.sh
@@ -35,16 +36,18 @@
 ^scripts/verify/mcp_video\.py$	media-video.sh
 ^scripts/verify/png_stats\.py$	text-slide.sh mcp.sh themes.sh theme-files.sh theme-edit.sh songs.sh app-layouts.sh bibles.sh messages.sh screens.sh layout-draw.sh
 ^scripts/verify/slow_engine\.py$	app-live.sh
-^scripts/verify/windows\.swift$	text-slide.sh app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh bundle.sh
+^scripts/verify/windows\.swift$	text-slide.sh app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh bundle.sh app-looks.sh
 # Each loop runs when its own script changes.
 ^scripts/verify/app-controls\.sh$	app-controls.sh
 ^scripts/verify/app-import\.sh$	app-import.sh
+^scripts/verify/app-looks\.sh$	app-looks.sh
 ^scripts/verify/app-layouts\.sh$	app-layouts.sh
 ^scripts/verify/app-library\.sh$	app-library.sh
 ^scripts/verify/app-live\.sh$	app-live.sh
 ^scripts/verify/app-macros\.sh$	app-macros.sh
 ^scripts/verify/app-screens\.sh$	app-screens.sh
 ^scripts/verify/app-setup\.sh$	app-setup.sh
+^scripts/verify/app-decklink\.sh$	app-decklink.sh
 ^scripts/verify/app-sync\.sh$	app-sync.sh
 ^scripts/verify/app-video\.sh$	app-video.sh
 ^scripts/verify/app-window\.sh$	app-window.sh

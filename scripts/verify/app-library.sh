@@ -1,16 +1,16 @@
 #!/bin/bash
 loop=app-library
 usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, the slide marked NEXT, searching a shelf, stepping with Back, Next and Space, and the engine's own picture of the screen"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edArr:$$("#edArr span").map(e=>e.textContent)}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plErr:text("#plErr"),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edArr:$$("#edArr span").map(e=>e.textContent)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 files="$scratch/files"
-mkdir -p "$home/bibles" "$files"
-python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png" || { note "couldn't make test media"; exit 2; }
+setup mkdir -p "$home/bibles" "$files"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 # Made-up words, so the loop never carries a copyrighted lyric.
-python3 -I - "$files" <<'PY'
+setup python3 -I - "$files" <<'PY'
 import json, sys
 json.dump({
     "id": "harbour-lights", "title": "Harbour Lights", "ccli": 1234567,
@@ -35,7 +35,7 @@ pick() { printf 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent=
 ask empty-services 'await d.until(s=>s.link==="up"&&s.empty!=="Loading"&&s.empty!=="Not connected",8000)'
 ask empty-songs "$(shelf songs)"
 ask empty-media "$(shelf media)"
-[ "$(ui empty-services empty)" = "No playlists yet" ] && [ "$(ui empty-services shelfName)" = "Playlists" ] && [ "$(ui empty-songs empty)" = "No songs yet" ] && [ "$(ui empty-media empty)" = "No media yet" ] \
+[ "$(ui empty-services empty)" = "No playlists yet" ] && [[ "$(ui empty-services emptyWhy)" == "Make one with New playlist below"* ]] && [ "$(ui empty-services newPl)" = True ] && [ "$(ui empty-services shelfName)" = "Playlists" ] && [ "$(ui empty-songs empty)" = "No songs yet" ] && [ "$(ui empty-media empty)" = "No media yet" ] \
   && ok "an empty library says so on each shelf, with how to fill it: $(ui empty-songs emptyWhy)" \
   || fail "empty shelves: playlists $(ui empty-services shelfName) $(ui empty-services empty), songs $(ui empty-songs empty), media $(ui empty-media empty)"
 
@@ -91,6 +91,11 @@ grep -m1 '"tag":"frame-song-px"' "$report" > "$evidence/frame-song-px.json"
 python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1])); sys.exit(0 if f["w"]==1920 and f["h"]==1080 and f["lit"]>2000 else 1)' "$evidence/frame-song-px.json" 2>> "$log" \
   && ok "the picture of the screen is the engine's own 1920x1080 frame, with the live slide's words drawn on it: $(cat "$evidence/frame-song-px.json")" \
   || fail "the program picture: $(cat "$evidence/frame-song-px.json" 2>/dev/null) $(ui frame-song frameW)"
+# A picture the engine doesn't answer for, as on a busy Mac, is asked for again rather than left blank.
+ask frame-retry 'const U=window.Uint8Array;let failed=0;const end=Date.now()+10000;window.Uint8Array=new Proxy(U,{construct(t,a,n){if(a[0] instanceof ArrayBuffer&&a[0].byteLength>1000&&failed<6&&Date.now()<end){failed++;throw new Error("busy")}return Reflect.construct(t,a,n)}});d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1,5000);await d.until(()=>failed>=6||Date.now()>end,11000);window.Uint8Array=U;await d.until(s=>s.frameW>0,20000);d.report({tag:"frame-retry-failed",failed})'
+grep -m1 '"tag":"frame-retry-failed"' "$report" > "$evidence/frame-retry-failed.json"
+[ "$(ui frame-retry live)" = 1 ] && [ "$(ui frame-retry frameW)" = 1920 ] && [ "$(ui frame-retry-failed failed)" -ge 3 ] \
+  && ok "when the engine doesn't answer for the screen's picture, the app asks again and shows it" || fail "the picture after a failed fetch: $(cat "$evidence/frame-retry.json") $(cat "$evidence/frame-retry-failed.json")"
 
 ask services "$(shelf playlists)"
 [ "$(ui services groups)" = '["Evening", "Nothing in it yet", "Sunday Morning"]' ] \
@@ -126,6 +131,29 @@ cleared_all="$(live_is)"
 ask undo-f1 "$(key z)"'await d.until(s=>s.onair==="LIVE",5000)'
 [ "$kept" = "song 4" ] && [ "$cleared_all" = "nothing " ] && [ "$(live_is)" = "song 4" ] \
   && ok "F3 leaves a song's words up, F1 (Clear All) clears every screen, and Z puts the song back" || fail "F3 then F1: $kept, $cleared_all, after Z $(live_is)"
+
+# A volunteer builds a playlist in the app: New playlist, then Add to playlist from an open song or
+# passage, then Move up and Remove on a playlist item, each stored by the engine.
+pl_items() { "$cli" playlist show "$1" | python3 -I -c 'import json,sys; print(json.dumps([c.get("song") or c.get("passage",{}).get("book") or c.get("media") for c in json.load(sys.stdin)["items"]]))'; }
+ask pl-new 'd.$("#newPlBtn").click();await d.until(s=>s.plOpen,3000);d.type("#plName","Youth Night");d.$("#plCreate").click();await d.until(s=>!s.plOpen&&s.groups.includes("Youth Night"),5000)'
+[ "$(ui run-last newPl)" = True ] && [ "$(ui pl-new groups)" = '["Evening", "Nothing in it yet", "Sunday Morning", "Youth Night", "Nothing in it yet"]' ] && [ "$(pl_items youth-night)" = '[]' ] \
+  && ok "New playlist on the Playlists shelf makes Youth Night from just a name" || fail "New playlist: $(cat "$evidence/pl-new.json") engine $(pl_items youth-night 2>&1)"
+ask pl-song "$(shelf songs)$(pick "Harbour Lights")"'d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plRows.length===3,3000);d.report(d.snap("pl-sheet"));d.$("#plList [data-playlist=youth-night] button").click();await d.until(s=>!s.plOpen,5000)'
+grep -m1 '"tag":"pl-sheet"' "$report" > "$evidence/pl-sheet.json"
+[ "$(ui pl-sheet plH)" = "Add Harbour Lights to a playlist" ] && [ "$(ui pl-sheet plRows)" = '["empty-one: 0 items", "sunday: 3 items, already has it", "youth-night: 0 items"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights"]' ] \
+  && ok "Add to playlist on an open song lists every playlist, says which already has it, and adds it to the one picked" \
+  || fail "adding a song: sheet $(ui pl-sheet plH) $(ui pl-sheet plRows), engine $(pl_items youth-night)"
+ask pl-bible "$(shelf bibles)$(pick "Loop Made-Up Translation")"'d.type("#ref","John 3:16");await d.until(s=>s.slides.length>0&&s.addTo,5000);d.$("#addToBtn").click();await d.until(s=>s.plOpen,3000);d.$("#plList [data-playlist=youth-night] button").click();await d.until(s=>!s.plOpen,5000)'
+[ "$(pl_items youth-night)" = '["harbour-lights", "John"]' ] \
+  && ok "a Bible passage typed in goes into the playlist the same way" || fail "adding a passage: engine $(pl_items youth-night), app $(cat "$evidence/pl-bible.json")"
+ask pl-pick "$(shelf playlists)"'d.$$("#shelf .item")[4].click();await d.until(s=>s.pane==="cue"&&s.title==="John 3:16 LOOP"&&s.plCtl,5000)'
+ask pl-up 'd.$("#plUp").click();await d.until(s=>s.plUpOff&&!s.plDownOff,5000)'
+up_order="$(pl_items youth-night)"
+ask pl-remove 'd.$("#plRemove").click();await d.until(s=>!s.plCtl,5000)'
+[ "$(ui pl-pick plDownOff)" = True ] && [ "$(ui pl-pick plUpOff)" = False ] && [ "$up_order" = '["John", "harbour-lights"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights"]' ] \
+  && ok "on a playlist item, Move up moves it up a place and Remove takes it out, both kept by the engine" \
+  || fail "Move up then Remove: after Move up $up_order, after Remove $(pl_items youth-night); app $(cat "$evidence/pl-pick.json")"
+ask pl-back "$(shelf playlists)"
 
 search() { printf 'd.type("#find",%s);await new Promise(z=>setTimeout(z,300));' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
 ask find-service "$(search RED)"
