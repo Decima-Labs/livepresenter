@@ -265,9 +265,22 @@ impl TryFrom<PassageFields> for Passage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cue {
-    Song { song: SongId },
-    Scripture { bible: BibleId, passage: Passage },
-    Media { media: MediaId },
+    Song {
+        song: SongId,
+    },
+    Scripture {
+        bible: BibleId,
+        passage: Passage,
+        /// At most this many verses on a slide; without it, as many as fit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        verses_per_slide: Option<std::num::NonZeroU8>,
+        /// The theme the slides are set in, and fitted to; bible-verse unless given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        theme: Option<ThemeId>,
+    },
+    Media {
+        media: MediaId,
+    },
 }
 
 /// One slide of a cue, as the audience screens show it.
@@ -277,6 +290,9 @@ pub enum Slide {
     Text {
         text: SlideText,
         theme: ThemeId,
+        /// A picture from the media library behind the words, over the theme's colour.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<MediaId>,
     },
     /// A still page of media, such as one slide of an imported presentation.
     Page {
@@ -418,6 +434,10 @@ pub const MEDIA_FILE_MAX_BYTES: u64 = 4 << 30;
 pub const MEDIA_ITEMS_MAX: usize = 1000;
 /// The most pages one media item, such as a presentation, holds.
 pub const MEDIA_PAGES_MAX: u32 = 1000;
+/// The box a media thumbnail fits in, keeping its shape: twice the app's largest slide thumbnail,
+/// so it stays sharp on a Retina screen.
+pub const MEDIA_THUMBNAIL_WIDTH: u32 = 640;
+pub const MEDIA_THUMBNAIL_HEIGHT: u32 = 360;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -137,6 +137,12 @@ enum MediaAction {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Save a picture's or presentation's first page, fitted inside 640 by 360, as a PNG
+    Thumbnail {
+        id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Delete an item and its files
     Delete { id: String },
 }
@@ -608,6 +614,9 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?
+        }
+        Action::Media(MediaAction::Thumbnail { id, out }) => {
+            saved(&out, &client.media_thumbnail(&MediaId::try_from(id)?)?)?
         }
         Action::Media(MediaAction::Delete { id }) => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?

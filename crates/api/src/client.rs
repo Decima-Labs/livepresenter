@@ -39,6 +39,17 @@ fn stage_path(route: &str, timer: Option<&TimerId>) -> String {
 /// Long enough to send a large file and for the engine to check and convert it.
 const IMPORT_WITHIN: Duration = Duration::from_secs(600);
 
+/// An agent for sending a whole file to import, which the engine may take longer than a
+/// command's deadline to receive and parse.
+fn importer() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(IMPORT_WITHIN))
+        .http_status_as_error(false)
+        .proxy(None)
+        .build()
+        .into()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     #[error(
@@ -216,6 +227,19 @@ impl Client {
 
     pub fn decklink(&self) -> Result<crate::DeckLinkReport, ClientError> {
         self.get_json(routes::DECKLINK)
+    }
+
+    pub fn ndi(&self) -> Result<crate::NdiStatus, ClientError> {
+        self.get_json(routes::NDI)
+    }
+
+    pub fn ndi_choose(&self, choice: &crate::NdiChoice) -> Result<crate::NdiStatus, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::NDI)))
+                .send_json(choice)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn decklink_status(&self) -> Result<crate::DeckLinkStatus, ClientError> {
@@ -553,7 +577,7 @@ impl Client {
         file: &[u8],
     ) -> Result<BibleImported, ClientError> {
         Ok(accept(
-            self.authorized(self.agent.post(format!("{}{}", self.base, routes::BIBLES)))
+            self.authorized(importer().post(format!("{}{}", self.base, routes::BIBLES)))
                 .query("id", about.id.to_string())
                 .query("name", about.name.as_str())
                 .query("license", about.license.as_str())
@@ -585,25 +609,24 @@ impl Client {
         name: &Label,
         file: impl ureq::AsSendBody,
     ) -> Result<MediaSummary, ClientError> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(IMPORT_WITHIN))
-            .http_status_as_error(false)
-            .proxy(None)
-            .build()
-            .into();
         let url = format!(
             "{}{}",
             self.base,
             routes::MEDIA_ITEM.replace("{id}", &id.to_string())
         );
         Ok(accept(
-            self.authorized(agent.post(url))
+            self.authorized(importer().post(url))
                 .query("name", String::from(name.clone()))
                 .header("Content-Type", "application/octet-stream")
                 .send(file)?,
         )?
         .body_mut()
         .read_json()?)
+    }
+
+    /// A picture's or presentation's first page, fitted inside 640 by 360, as a PNG.
+    pub fn media_thumbnail(&self, id: &MediaId) -> Result<Vec<u8>, ClientError> {
+        self.png(&routes::MEDIA_THUMBNAIL.replace("{id}", &id.to_string()))
     }
 
     pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {

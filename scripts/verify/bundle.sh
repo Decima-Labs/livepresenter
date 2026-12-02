@@ -13,6 +13,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 if [ -n "$dmg" ]; then
   dmg="$(cd "$(dirname "$dmg")" 2>/dev/null && pwd)/$(basename "$dmg")"
   [ -f "$dmg" ] || { echo "bundle: no disk image at $dmg" >&2; exit 2; }
@@ -24,8 +25,9 @@ else
 fi
 
 evidence="$root/evidence/bundle/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-scratch="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/bundle.XXXXXX")" && pwd -P)"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/bundle.XXXXXX"
+scratch="$(cd "$scratch" && pwd -P)"
 log="$evidence/steps.log"
 failures=0
 app_pid=""
@@ -53,12 +55,12 @@ if [ -z "$dmg" ]; then
     [ "$(basename "$binary")" = livepresenter-app ] && continue
     entitlements=()
     [ "$(basename "$binary")" = livepresenterd ] && entitlements=(--entitlements "$root/scripts/engine.entitlements")
-    codesign --force --sign - --options runtime ${entitlements[@]+"${entitlements[@]}"} "$binary" 2>>"$log"
+    setup codesign --force --sign - --options runtime ${entitlements[@]+"${entitlements[@]}"} "$binary"
   done
-  codesign --force --sign - --options runtime "$built" 2>>"$log"
-  mkdir -p "$scratch/image"
-  ditto "$built" "$scratch/image/LivePresenter.app"
-  ln -s /Applications "$scratch/image/Applications"
+  setup codesign --force --sign - --options runtime "$built"
+  setup mkdir -p "$scratch/image"
+  setup ditto "$built" "$scratch/image/LivePresenter.app"
+  setup ln -s /Applications "$scratch/image/Applications"
   dmg="$scratch/LivePresenter-$version.dmg"
   hdiutil create -quiet -volname "LivePresenter $version" -srcfolder "$scratch/image" -format UDZO -fs APFS "$dmg" 2>>"$log" || { note "FAIL hdiutil couldn't make the disk image"; exit 1; }
   shipped=false
@@ -71,11 +73,11 @@ fi
 } > "$evidence/revision.txt"
 
 mounted="$scratch/mnt"
-mkdir -p "$mounted"
+setup mkdir -p "$mounted"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mounted" "$dmg" 2>>"$log" || { mounted=""; note "FAIL hdiutil couldn't mount $dmg"; exit 1; }
 apps="$scratch/Applications"
-mkdir -p "$apps"
-ditto "$mounted/LivePresenter.app" "$apps/LivePresenter.app"
+setup mkdir -p "$apps"
+setup ditto "$mounted/LivePresenter.app" "$apps/LivePresenter.app"
 macos="$apps/LivePresenter.app/Contents/MacOS"
 resources="$apps/LivePresenter.app/Contents/Resources"
 if "$shipped"; then
@@ -84,7 +86,7 @@ if "$shipped"; then
     || fail "Gatekeeper doesn't accept the disk image or its app as notarized; spctl's verdict is in steps.log"
 fi
 user="$scratch/home"
-mkdir -p "$user"
+setup mkdir -p "$user"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_DECKLINK_SHIM
 home="$user/Library/Application Support/LivePresenter"
 # Only LivePresenter sees the scratch home; tools such as python3 may need the real one.
@@ -142,11 +144,12 @@ done
 
 fonts="$(ls "$resources/fonts"/*.woff2 2>/dev/null | wc -l | tr -d ' ')"
 font_licences="$(ls "$resources/fonts"/OFL-*.txt 2>/dev/null | wc -l | tr -d ' ')"
+wanted_bibles="$(ls "$root"/crates/engine/bibles/*.txt | wc -l | tr -d ' ')"
 bibles="$(ls "$resources/bibles"/*.lpb 2>/dev/null | wc -l | tr -d ' ')"
 bible_notes=0
 for bible in "$resources/bibles"/*.lpb; do [ -s "${bible%.lpb}.txt" ] && bible_notes=$((bible_notes + 1)); done
-[ "$fonts" -gt 0 ] && [ "$font_licences" -gt 0 ] && [ "$bibles" = 6 ] && [ "$bible_notes" = 6 ] \
-  && ok "the app holds its fonts with their OFL licences and six Bible translations, each with its source and licence" \
+[ "$fonts" -gt 0 ] && [ "$font_licences" -gt 0 ] && [ "$bibles" = "$wanted_bibles" ] && [ "$bible_notes" = "$wanted_bibles" ] \
+  && ok "the app holds its fonts with their OFL licences and every Bible translation it ships, each with its source and licence" \
   || fail "fonts $fonts with $font_licences licences, $bibles Bibles with $bible_notes notes"
 
 as_user "$cli" output decklink list > "$evidence/decklink.json" 2> "$evidence/decklink.err"
@@ -162,8 +165,8 @@ fi
 
 # The engine loads only a shim signed the way it is, so a swapped library never runs in it.
 swapped="$scratch/swapped"
-mkdir -m 755 "$swapped"
-ditto "$macos/livepresenterd" "$swapped/livepresenterd"
+setup mkdir -m 755 "$swapped"
+setup ditto "$macos/livepresenterd" "$swapped/livepresenterd"
 team="$(codesign -dv "$macos/livepresenterd" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 shim_said() {
   local name="$1" own="$scratch/$1-home" pid
@@ -175,8 +178,8 @@ shim_said() {
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   field "$evidence/decklink-$name.json" unavailable 2>/dev/null
 }
-cp "$macos/liblivepresenter_decklink.dylib" "$swapped/"
-printf 'x' >> "$swapped/liblivepresenter_decklink.dylib"
+setup cp "$macos/liblivepresenter_decklink.dylib" "$swapped/"
+setup_append "$swapped/liblivepresenter_decklink.dylib" printf 'x'
 tampered="$(shim_said tampered)"
 [[ "$tampered" == *"was changed after it was signed"* ]] && ok "the bundled engine refuses its shim once it is changed after signing" || fail "a changed shim: $tampered"
 if [ -n "$team" ] && [ "$team" != "not set" ]; then
@@ -192,16 +195,16 @@ as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running afte
 HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app-again.log" 2>&1 &
 app_pid=$!
 sleep 4
-count="$(pgrep -f "^$macos/livepresenterd" | wc -l | tr -d ' ')"
+count="$(pgrep -f "^$macos/livepresenterd( |$)" | while read -r pid; do ps -o command= -p "$pid"; done | grep -vc -- " --decklink-host")"
 [ "$count" = 1 ] && [ "$(field "$home/engine.json" pid)" = "$engine_pid" ] && ok "opening the app again uses the running engine and starts no second one" || fail "$count engines run after reopening the app"
 kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
 
 links="$scratch/bin"
-mkdir -p "$links"
+setup mkdir -p "$links"
 "$cli" install --dir "$links" > "$evidence/install.json" 2> "$evidence/install.err"
 [ "$(readlink "$links/livepresenter")" = "$macos/livepresenter" ] && [ "$(readlink "$links/lp")" = "$macos/lp" ] && as_user "$links/lp" live status 2>>"$log" | grep -q "Bundle words" && ok "install links livepresenter and lp to the app's copies, and they drive the engine" || fail "install: $(cat "$evidence/install.json" "$evidence/install.err")"
 "$cli" install --dir "$links" > /dev/null 2> "$evidence/install-again.err" && ok "installing again replaces its own links" || fail "installing again: $(cat "$evidence/install-again.err")"
-rm -f "$links/lp"; printf '#!/bin/sh\n' > "$links/lp"
+rm -f "$links/lp"; setup_to "$links/lp" printf '#!/bin/sh\n'
 "$cli" install --dir "$links" > /dev/null 2> "$evidence/install-foreign.err"
 [ $? -ne 0 ] && grep -q "another program" "$evidence/install-foreign.err" && [ "$(head -c 9 "$links/lp")" = '#!/bin/sh' ] && ok "install refuses to replace another program and leaves it alone" || fail "install over another program: $(cat "$evidence/install-foreign.err")"
 for who in anyone:757 "its group, staff,:775"; do
@@ -210,7 +213,7 @@ for who in anyone:757 "its group, staff,:775"; do
   "$cli" install --dir "$shared" > /dev/null 2> "$shared.err"
   [ $? -ne 0 ] && grep -q "can be changed by other people" "$shared.err" && [ -z "$(ls -A "$shared")" ] && ok "install refuses a folder ${who%:*} can write to" || fail "install into a folder ${who%:*} can write to: $(cat "$shared.err")"
 done
-mkdir -p "$scratch/bin-ro"
+setup mkdir -p "$scratch/bin-ro"
 "$mounted/LivePresenter.app/Contents/MacOS/livepresenter" install --dir "$scratch/bin-ro" > /dev/null 2> "$evidence/install-ro.err"
 [ $? -ne 0 ] && grep -q "drag LivePresenter to Applications" "$evidence/install-ro.err" && [ -z "$(ls -A "$scratch/bin-ro")" ] && ok "install from a read-only disk image says to drag the app to Applications, and links nothing" || fail "install from a disk image: $(cat "$evidence/install-ro.err")"
 

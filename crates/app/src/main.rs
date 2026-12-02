@@ -15,16 +15,27 @@ macro_rules! handler {
         tauri::generate_handler![
             $($extra,)*
             engine::live,
+            engine::open_link,
+            engine::ndi,
+            engine::ndi_choose,
+            engine::outputs,
+            engine::decklink,
+            engine::decklink_audience,
+            engine::decklink_overlay,
+            engine::app_version,
             engine::remotes,
             engine::remote_add,
             engine::remote_revoke,
             engine::send,
             engine::themes,
+            engine::theme_starters,
+            engine::theme_file,
+            engine::theme_add,
+            engine::theme_update,
             engine::messages,
             engine::timers,
             engine::macros,
             engine::usage,
-            engine::decklink,
             engine::usage_csv,
             engine::save_csv,
             engine::sync_status,
@@ -37,10 +48,16 @@ macro_rules! handler {
             engine::songs,
             engine::song,
             engine::playlists,
+            engine::playlist_create,
+            engine::playlist_add,
+            engine::playlist_remove,
+            engine::playlist_move,
             engine::bibles,
+            engine::bible_lookup,
             engine::media,
             engine::slides,
             engine::frame,
+            engine::media_thumbnail,
             engine::stage_frame,
             engine::stream_frame,
             engine::song_file,
@@ -49,6 +66,7 @@ macro_rules! handler {
             engine::media_file_chunk,
             engine::song_replace,
             engine::import_limits,
+            engine::bible_file_import,
             layouts::layouts,
             layouts::layout_save,
             layouts::layout_delete,
@@ -84,13 +102,24 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     bundled::add_menu(app)?;
     let title = format!("{} · Operator", livepresenter_api::PRODUCT_NAME);
-    if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
-        window.set_title(&title)?;
-        if !headless {
-            window.show()?;
-        }
-        #[cfg(debug_assertions)]
-        drive::start(window);
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .ok_or("tauri.conf.json has no main window")?
+        .clone();
+    #[cfg(debug_assertions)]
+    {
+        config.incognito = drive::driven();
     }
+    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    window.set_title(&title)?;
+    if !headless {
+        window.show()?;
+    }
+    #[cfg(debug_assertions)]
+    drive::start(window);
     Ok(())
 }

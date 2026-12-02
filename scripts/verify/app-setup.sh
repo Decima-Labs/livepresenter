@@ -1,13 +1,13 @@
 #!/bin/bash
 loop=app-setup
-usage="usage: scripts/verify/app-setup.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Setup: Screens & outputs says what to install when Desktop Video is missing and where to get it, shows the audience, words overlay and stage screens with what each one shows and its picture, a layer switched off there and a new stage choice go to the engine, the engine's look shows back in the cards, Appearance switches the operator screen light and back to following the Mac, SongSelect & CCLI lists the songs shown live this quarter and exports them as a CCLI CSV, Cloud sync fills its folder from Choose folder, refuses a file and its own home, starts a shared library, syncs, shows the code again, leaves, refuses an old-format library, refuses a wrong code and joins with the right one, Remote & Companion gives the address, adds a key that runs or only watches the screens, shows it once, refuses a bad name or one that looks like another remote's, lists and revokes only remotes' keys after asking, hides the key on going to Run, drops the address once the engine is gone, and Run comes back"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const cards=[...document.querySelectorAll("#screenCards .scard")];return {tag,needs:v("#outputNeeds")?[...document.querySelectorAll("#outputNeeds > div")].map(r=>r.textContent).join("|"):"",link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),run:v("#run"),setup:v("#setup"),screens:v("#pane-screens"),look:v("#pane-look"),cards:cards.map(c=>c.dataset.screen+":"+[...c.querySelectorAll(".check")].map(b=>b.dataset.layer+(b.getAttribute("aria-pressed")==="true"?"+":"-")).join("")+(c.querySelector("select")||{value:""}).value).join(" "),pictures:cards.filter(c=>c.querySelector("img.frame")).length,theme:document.documentElement.dataset.theme||"",stored:localStorage.getItem("appearance")||"",pressed:([...document.querySelectorAll("#lookSeg [aria-pressed=true]")].map(b=>b.dataset.appearance||"mac")).join(","),ccliPane:v("#pane-ccli"),exported:$("#exportNote")?.textContent??"",csv:window.__csv||"",ccli:($("#ccliCount")||{textContent:""}).textContent,usage:[...document.querySelectorAll("#usageList > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),usageEmpty:v("#usageEmpty")?$("#usageEmptyHead").textContent:"",cloud:[...document.querySelectorAll("#cloudFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),forms:v("#startForm")&&v("#joinForm"),code:v("#cloudCode")?$("#syncCode").textContent:"",pass:v("#cloudOn")?$("#syncPass").textContent:"",leaveAsk:v("#leaveAsk"),startFolder:($("#startFolder")||{value:""}).value,joinFolder:($("#joinFolder")||{value:""}).value,remote:v("#remoteFacts")?$("#remoteAddress").textContent:"",remotes:[...document.querySelectorAll("#remoteList > div")].map(r=>r.children[0].textContent+"="+(r.children[1]?.textContent??"")+(r.querySelector("button.danger")?" (asking)":"")).join("; "),key:v("#remoteNew")?$("#remoteKey").textContent.replace(/^(lp_[a-z]{3}_)[0-9a-f]{64}$/,"$1…"):"",remoteErr:v("#remoteErr")?$("#remoteErr").textContent:"",cloudErr:v("#cloudErr")?$("#cloudErr").textContent:""}'
+usage="usage: scripts/verify/app-setup.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Setup: Screens & outputs says what to install when Desktop Video is missing and where to get it, shows the audience, words overlay and stage screens with what each one shows and its picture, a layer switched off there and a new stage choice go to the engine, the engine's look shows back in the cards, NDI says why without the runtime and offers its download, then sends and stops screens by name with a fake runtime, Appearance switches the operator screen light and back to following the Mac, SongSelect & CCLI lists the songs shown live this quarter and exports them as a CCLI CSV, Cloud sync fills its folder from Choose folder, refuses a file and its own home, starts a shared library, syncs, shows the code again, leaves, refuses an old-format library, refuses a wrong code and joins with the right one, Remote & Companion gives the address, adds a key that runs or only watches the screens, shows it once, refuses a bad name or one that looks like another remote's, lists and revokes only remotes' keys after asking, hides the key on going to Run, drops the address once the engine is gone, and Run comes back"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const cards=[...document.querySelectorAll("#screenCards .scard")];return {tag,needs:v("#outputNeeds")?[...document.querySelectorAll("#outputNeeds > div")].map(r=>r.textContent).join("|"):"",foot:[...document.querySelectorAll(".status [data-out]")].map(b=>b.textContent).join(" | "),link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),run:v("#run"),setup:v("#setup"),screens:v("#pane-screens"),look:v("#pane-look"),cards:cards.map(c=>c.dataset.screen+":"+[...c.querySelectorAll(".check")].map(b=>b.dataset.layer+(b.getAttribute("aria-pressed")==="true"?"+":"-")).join("")+(c.querySelector("select")||{value:""}).value).join(" "),pictures:cards.filter(c=>c.querySelector("img.frame")).length,theme:document.documentElement.dataset.theme||"",stored:localStorage.getItem("appearance")||"",pressed:([...document.querySelectorAll("#lookSeg [aria-pressed=true]")].map(b=>b.dataset.appearance||"mac")).join(","),ccliPane:v("#pane-ccli"),exported:$("#exportNote")?.textContent??"",csv:window.__csv||"",ccli:($("#ccliCount")||{textContent:""}).textContent,usage:[...document.querySelectorAll("#usageList > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),usageEmpty:v("#usageEmpty")?$("#usageEmptyHead").textContent:"",cloud:[...document.querySelectorAll("#cloudFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),forms:v("#startForm")&&v("#joinForm"),code:v("#cloudCode")?$("#syncCode").textContent:"",pass:v("#cloudOn")?$("#syncPass").textContent:"",leaveAsk:v("#leaveAsk"),startFolder:($("#startFolder")||{value:""}).value,joinFolder:($("#joinFolder")||{value:""}).value,remote:v("#remoteFacts")?$("#remoteAddress").textContent:"",remotes:[...document.querySelectorAll("#remoteList > div")].map(r=>r.children[0].textContent+"="+(r.children[1]?.textContent??"")+(r.querySelector("button.danger")?" (asking)":"")).join("; "),key:v("#remoteNew")?$("#remoteKey").textContent.replace(/^(lp_[a-z]{3}_)[0-9a-f]{64}$/,"$1…"):"",remoteErr:v("#remoteErr")?$("#remoteErr").textContent:"",about:v("#pane-about")?[...document.querySelectorAll("#aboutFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "):"",links:[...document.querySelectorAll("#pane-about [data-link]")].map(b=>b.dataset.link).join(","),linkErr:v("#linkErr")?$("#linkErr").textContent:"",ndiPane:v("#pane-ndi"),ndiRuntime:$("#ndiRuntime").textContent,ndiGet:v("#ndiGet"),ndiLinks:[...document.querySelectorAll("#pane-ndi [data-link]")].filter(b=>!b.hidden).map(b=>b.dataset.link).join(","),ndiNotice:v("#ndiCredit")?$("#ndiCredit").textContent:"",ndiErr:v("#ndiErr")?$("#ndiErr").textContent:"",ndiRows:[...document.querySelectorAll("#ndiForm [data-feed]")].map(r=>r.dataset.feed+"="+r.querySelector("input").value+"|"+r.querySelector("[data-state]").textContent).join("; "),thumbs:getComputedStyle(document.documentElement).getPropertyValue("--thumb").trim()+"|"+(localStorage.getItem("thumbs")||"")+"|"+[...document.querySelectorAll("#thumbSeg [aria-pressed=true]")].map(b=>b.textContent).join(","),cloudErr:v("#cloudErr")?$("#cloudErr").textContent:"",marker:localStorage.getItem("loop-marker")||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 cc -dynamiclib -Wall -Werror -I "$root/crates/decklink-sys/shim" "$root/crates/decklink-sys/shim/fake.c" -o "$scratch/fake.dylib" 2>> "$log" || { fail "the fake DeckLink shim doesn't compile"; exit 1; }
-start_engine LIVEPRESENTER_DECKLINK_SHIM="$scratch/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
+start_engine LIVEPRESENTER_NDI_LIBRARY="$scratch/no-ndi/libndi.dylib" LIVEPRESENTER_DECKLINK_SHIM="$scratch/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
 "$cli" live show "Grace upon grace" > /dev/null 2>> "$log" < /dev/null
-printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"sections":[{"id":"verse-1","text":"Lanterns on the water"}]}' > "$scratch/harbour.json"
+setup_to "$scratch/harbour.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"sections":[{"id":"verse-1","text":"Lanterns on the water"}]}'
 "$cli" song add "$scratch/harbour.json" > /dev/null 2>> "$log" < /dev/null
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -40,6 +40,30 @@ ask light 'd.$(".snav [data-pane=look]").click();await d.until(s=>s.look,3000);d
 ask mac 'd.$("#lookSeg [data-appearance=\"\"]").click();await d.until(s=>s.theme==="",3000)'
 [ "$(ui mac stored)" = "" ] && [ "$(ui mac pressed)" = mac ] && ok "Match the Mac drops the choice and follows the Mac again" || fail "Match the Mac: $(cat "$evidence/mac.json")"
 
+ask thumbs 'd.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.thumbs.startsWith("300px"),3000)'
+ask thumbs-back 'd.$("#thumbSeg [data-thumbs=\"\"]").click();await d.until(s=>s.thumbs.startsWith("|"),3000)'
+[ "$(ui thumbs thumbs)" = "300px|large|Large" ] && [ "$(ui thumbs-back thumbs)" = "||Medium" ] \
+  && ok "Slide thumbnails makes the slides large and keeps it, and Medium goes back" || fail "Slide thumbnails: large $(ui thumbs thumbs), medium $(ui thumbs-back thumbs)"
+
+ask seed 'localStorage.setItem("loop-marker","'"$$"'");d.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.marker!==""&&s.thumbs.startsWith("300px"),3000)'
+start_app fresh || fail "the app never came back: $(tail -3 "$evidence/app.log")"
+ask fresh 'await d.until(s=>s.link==="up"&&s.setupBtn,8000);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup,8000)'
+[ "$(ui seed marker)" = "$$" ] && [ "$(ui fresh marker)" = "" ] && [ "$(ui fresh thumbs)" = "||Medium" ] \
+  && ok "a loop's app keeps its web storage to itself: what one run stored is gone when the app starts again, so no loop or developer run sees another's" \
+  || fail "web storage carried across a restart: before $(ui seed marker) $(ui seed thumbs), after $(ui fresh marker) $(ui fresh thumbs)"
+
+version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$(git rev-parse --show-toplevel)/Cargo.toml" | head -1)"
+ask about 'd.$(".snav [data-pane=about]").click();await d.until(s=>s.about.includes("Version=0"),3000);d.$("#pane-about [data-link=source]").click();await d.until(s=>s.linkErr!=="",3000)'
+[ "$(ui about about)" = "Version=$version; Licence=Apache License 2.0; Source=github.com/Decima-Labs/livepresenter; NDI=NDI® is a registered trademark of Vizrt NDI AB ndi.video" ] && [ "$(ui about links)" = source,ndi ] && [ "$(ui about linkErr)" = "links don't open in a headless run" ] \
+  && ok "About names the version, the licence, the source and NDI's trademark notice with its link, which the app opens itself and never in a headless run" || fail "About: $(cat "$evidence/about.json")"
+
+notice="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["notice"])')"
+ask ndi-off 'd.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiPane&&s.ndiRuntime!=="",5000);d.$("#pane-ndi [data-link=ndi-runtime]").click();await d.until(s=>s.linkErr!==""||!s.ndiPane,3000);d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiErr!=="",5000)'
+[[ "$(ui ndi-off ndiRuntime)" == *"https://ndi.link/NDIRedistV6Apple"* ]] && [ "$(ui ndi-off ndiGet)" = True ] && [ "$(ui ndi-off ndiLinks)" = ndi-runtime,ndi ] \
+  && [ "$(ui ndi-off ndiNotice)" = "$notice ndi.video" ] && [ -n "$notice" ] && [[ "$(ui ndi-off ndiErr)" == *NDI* ]] \
+  && [ "$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["senders"]))')" = 0 ] \
+  && ok "without the NDI runtime the NDI pane says why, offers NDI's download and its notice and link, and sends nothing: $(ui ndi-off ndiErr)" || fail "the NDI pane without the runtime: $(cat "$evidence/ndi-off.json")"
+
 ask ccli 'd.$(".snav [data-pane=ccli]").click();await d.until(s=>s.ccliPane&&s.usage!=="",5000)'
 [ "$(ui ccli usage)" = "Harbour Lights=CCLI 1234567 · 1 day" ] && [[ "$(ui ccli ccli)" == "1 song shown since "*-01 ]] && [ "$(ui ccli look)" = False ] \
   && ok "SongSelect & CCLI lists the song shown live this quarter, with its CCLI number and the days it was shown" || fail "the CCLI pane: engine $("$cli" usage list), app $(cat "$evidence/ccli.json")"
@@ -68,7 +92,7 @@ ask inhome 'd.$("#startFolder").value="'"$home"'";d.$("#startForm").requestSubmi
   && ok "Start in the engine's own home is refused, since no other Mac syncs it" || fail "Start in the engine home: engine $("$cli" sync status), app $(cat "$evidence/inhome.json")"
 
 shared="$scratch/shared$(printf '\xe2\x80\xae')x"
-mkdir -p "$shared"
+setup mkdir -p "$shared"
 ask cloudon 'd.$("#startFolder").value="'"$shared"'";d.$("#startForm").requestSubmit();await d.until(s=>s.code!=="",10000)'
 code=$(ui cloudon code)
 synced=$("$cli" sync status 2>> "$log" < /dev/null)
@@ -88,8 +112,8 @@ ask away 'd.$(".snav [data-pane=ccli]").click();d.$(".snav [data-pane=cloud]").c
 ask leave 'd.$("#syncLeave").click();await d.until(s=>s.leaveAsk,3000);d.$("#leaveYes").click();await d.until(s=>s.cloud.startsWith("Status=Off"),10000)'
 [[ "$("$cli" sync status 2>> "$log" < /dev/null)" == *off* ]] && [ "$(ui leave forms)" = True ] && ok "Leave asks first, then turns sync off on this Mac" || fail "leaving: engine $("$cli" sync status), app $(cat "$evidence/leave.json")"
 
-mkdir -p "$scratch/old/LivePresenter Library"
-printf '{"format":0,"library":"%s","check":"%s"}' 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeeff > "$scratch/old/LivePresenter Library/library.json"
+setup mkdir -p "$scratch/old/LivePresenter Library"
+setup_to "$scratch/old/LivePresenter Library/library.json" printf '{"format":0,"library":"%s","check":"%s"}' 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeeff
 old=$(printf '%s' "$code" | "$cli" sync join --folder "$scratch/old" 2>&1)
 [[ "$old" == *"isn't one LivePresenter wrote"* && "$old" != *newer* ]] && ok "a library of an older or unknown format isn't called newer" || fail "joining a format 0 library: $old"
 
@@ -149,5 +173,19 @@ ask enginegone 'await loadRemotes()'
 
 ask back 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&!s.setup,3000)'
 [ -z "$(ui back error)" ] && ok "Run brings the live view back" || fail "back to Run: $(cat "$evidence/back.json")"
+
+setup mkdir -p "$scratch/ndi"
+cc -dynamiclib -Wall -Werror -o "$scratch/ndi/libndi.dylib" "$root/crates/decklink-sys/shim/fake_ndi.c" 2>> "$log" || fail "the fake NDI runtime doesn't compile"
+start_engine LIVEPRESENTER_NDI_LIBRARY="$scratch/ndi/libndi.dylib" LP_FAKE_NDI_VERSION="NDI SDK LOOP 6.0" LP_FAKE_NDI_CONNECTIONS=2
+ask ndi-on 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiRuntime==="NDI SDK LOOP 6.0",8000);d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm [data-feed=overlay] input").value="Words key";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiRows.includes("audience=Sanctuary|2 receivers")&&s.ndiRows.includes("overlay=Words key|2 receivers"),10000)'
+sent="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(" ".join(s["feed"]+"="+s["name"] for s in json.load(sys.stdin)["senders"]))')"
+[ "$sent" = "audience=Sanctuary overlay=Words key" ] && [ "$(ui ndi-on ndiGet)" = False ] && [ "$(ui ndi-on ndiRows)" = "audience=Sanctuary|2 receivers; stream=|; overlay=Words key|2 receivers" ] \
+  && ok "with the runtime the NDI pane shows its version, and Save sends the audience screen and the words overlay under the names typed, each with its receivers" || fail "the NDI pane with the runtime: engine sends $sent, app $(cat "$evidence/ndi-on.json")"
+ask ndi-foot 'await d.until(s=>s.foot.includes("Sanctuary")&&s.foot.includes("Words key"),8000)'
+[ "$(ui ndi-foot foot)" = "Audience · NDI “Sanctuary” | Words overlay · NDI “Words key”" ] \
+  && ok "the footer says each screen goes out over NDI under its name" || fail "the footer with NDI on: $(cat "$evidence/ndi-foot.json")"
+ask ndi-stop 'd.$("#ndiForm [data-feed=overlay] input").value="";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiRows.includes("overlay=|;")||s.ndiRows.endsWith("overlay=|"),10000)'
+sent="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(" ".join(s["feed"]+"="+s["name"] for s in json.load(sys.stdin)["senders"]))')"
+[ "$sent" = "audience=Sanctuary" ] && ok "clearing a name and saving stops sending that screen" || fail "stopping the overlay: engine sends $sent, app $(cat "$evidence/ndi-stop.json")"
 
 finish

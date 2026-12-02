@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "theme-files: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/theme-files/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/theme-files-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/theme-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/theme-files-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/theme-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -48,7 +49,7 @@ trap cleanup EXIT
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 ids() { "$cli" theme list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(t["id"] for t in json.load(sys.stdin)["themes"]))'; }
-starter="plain lyrics bible-verse lower-third announcements stage-display"
+starter="plain lyrics bible-verse bible-large lower-third announcements stage-display"
 
 start_engine() {
   local name="$1"
@@ -83,7 +84,7 @@ import json, sys
 f = json.load(open(sys.argv[1]))
 sys.exit(0 if set(f) == {"format", "theme"} and f["format"] == "livepresenter-theme/1" and f["theme"]["id"] == "lyrics" and f["theme"]["background"] == "#0b1d3a" else 1)
 PY
-cp "$files/lyrics.json" "$evidence/lyrics-export.json"
+setup cp "$files/lyrics.json" "$evidence/lyrics-export.json"
 expect export-again 1 "mustn't exist yet" "exporting over a file that exists is refused, naming why" theme export plain --out "$files/lyrics.json"
 cmp -s "$files/lyrics.json" "$evidence/lyrics-export.json" && ok "the refused export left the file as it was" || fail "the refused export changed $files/lyrics.json"
 
@@ -178,7 +179,7 @@ for i, (label, name, want, text) in enumerate(cases):
     print("ok  " if good else "FAIL", label, code, body[:160])
 sys.exit(1 if bad else 0)
 PY
-printf '%s' '{"id":"thanh-ca","name":"Th\u00e1nh ca Vi\u1ec7t","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":100}}' > "$files/vietnamese.json"
+setup_to "$files/vietnamese.json" printf '%s' '{"id":"thanh-ca","name":"Th\u00e1nh ca Vi\u1ec7t","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":100}}'
 code="$(curl -s -o "$evidence/api-vietnamese.json" -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$files/vietnamese.json" "$base/v1/library/themes")"
 [ "$code" = 200 ] && ok "a Vietnamese name is still accepted" || fail "POST a Vietnamese name: $code $(head -c 300 "$evidence/api-vietnamese.json")"
 "$cli" theme delete thanh-ca > /dev/null 2>> "$log"
@@ -203,20 +204,20 @@ stop_engine
 start_engine second && ok "the engine restarts on the same home" || fail "the engine didn't restart: $(tail -c 300 "$evidence/engine-second.log")"
 [ "$(ids)" = "$starter from-reader youth-night" ] && ok "imported themes survive a restart, in id order after the starter pack" || fail "after restart: $(ids)"
 
-cp "$home/themes.json" "$evidence/themes-before-edit.json"
-printf '%s\n' '{"themes":[]}' > "$home/themes.json"
+setup cp "$home/themes.json" "$evidence/themes-before-edit.json"
+setup_to "$home/themes.json" printf '%s\n' '{"themes":[]}'
 theme_file "$files/after-edit.json" after-edit
 expect import-after-edit 1 "theme_store_failed" "an import after someone hand-edits the library file is refused rather than overwriting their edit" theme import "$files/after-edit.json"
 [ "$(cat "$home/themes.json")" = '{"themes":[]}' ] && ok "the hand edit is kept" || fail "the hand edit was overwritten: $(head -c 300 "$home/themes.json")"
-cp "$evidence/themes-before-edit.json" "$home/themes.json"
+setup cp "$evidence/themes-before-edit.json" "$home/themes.json"
 chmod 600 "$home/themes.json"
-mv "$home/themes.json" "$files/linked-themes.json"
-ln -s "$files/linked-themes.json" "$home/themes.json"
+setup mv "$home/themes.json" "$files/linked-themes.json"
+setup ln -s "$files/linked-themes.json" "$home/themes.json"
 theme_file "$files/via-link.json" via-link
 expect import-via-link 1 "theme_store_failed" "an import after themes.json became a symlink is refused" theme import "$files/via-link.json"
 [ -L "$home/themes.json" ] && cmp -s "$files/linked-themes.json" "$evidence/themes-before-edit.json" && ok "the symlink and the file it points at are left as they were" || fail "the symlinked library changed: $(ls -l "$home/themes.json")"
 rm -f "${home:?}/themes.json"
-mv "$files/linked-themes.json" "$home/themes.json"
+setup mv "$files/linked-themes.json" "$home/themes.json"
 
 python3 -I - "$engine" "$files/race" > "$evidence/race.txt" 2>&1 <<'PY' && ok "a hand edit landing while an import saves is never lost behind a 200: the import fails with theme_store_failed or the edit lands after it ($(tail -1 "$evidence/race.txt"))" || fail "an import overwrote a hand edit and returned 200: $(tail -3 "$evidence/race.txt")"
 import json, os, random, subprocess, sys, threading, time, urllib.request, urllib.error
@@ -295,19 +296,19 @@ refused_start() {
 }
 
 stop_engine
-printf '%s' '{"themes":[{"id":"lyrics","name":"Mine","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":0}}]}' > "$home/themes.json"
+setup_to "$home/themes.json" printf '%s' '{"themes":[{"id":"lyrics","name":"Mine","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":0}}]}'
 refused_start starter-id
 code=$?
 [ "$code" != 0 ] && grep -q "themes.json isn't a valid themes file" "$evidence/engine-starter-id.log" && grep -q "starter theme" "$evidence/engine-starter-id.log" && ok "an engine whose library file claims a starter theme's id refuses to start, naming the file" || fail "starter id in themes.json: exit $code $(tail -c 300 "$evidence/engine-starter-id.log")"
-printf '%s' '{"themes":[{"id":"mine","name":"Pl\u0430in","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":0}}]}' > "$home/themes.json"
+setup_to "$home/themes.json" printf '%s' '{"themes":[{"id":"mine","name":"Pl\u0430in","background":"#000000","text":{"color":"#ffffff","font":"sans","size":80,"align":"center","position":"middle","margin":0}}]}'
 refused_start lookalike
 code=$?
 [ "$code" != 0 ] && grep -q "starter theme's name" "$evidence/engine-lookalike.log" && ok "an engine whose library file holds a name that only looks like a starter theme's refuses to start" || fail "lookalike name in themes.json: exit $code $(tail -c 300 "$evidence/engine-lookalike.log")"
-printf '%s' '{"themes":"lp_hum_SENTINELSECRET0123456789\u001b]0;pwned\u0007"}' > "$home/themes.json"
+setup_to "$home/themes.json" printf '%s' '{"themes":"lp_hum_SENTINELSECRET0123456789\u001b]0;pwned\u0007"}'
 refused_start secret
 code=$?
 [ "$code" != 0 ] && grep -q "move it aside" "$evidence/engine-secret.log" && grep -q "line 1 column" "$evidence/engine-secret.log" && ! grep -q -e SENTINEL -e $'\x1b' "$evidence/engine-secret.log" && ok "an engine refusing a broken library file names the fault and its place without quoting the file" || fail "broken themes.json quoted: exit $code $(tail -c 300 "$evidence/engine-secret.log" | od -c | head -5)"
-printf '%s' '{"themes":[' > "$home/themes.json"
+setup_to "$home/themes.json" printf '%s' '{"themes":['
 refused_start broken
 code=$?
 [ "$code" != 0 ] && grep -q "move it aside" "$evidence/engine-broken.log" && ok "an engine whose library file is broken refuses to start and says to move it aside" || fail "broken themes.json: exit $code $(tail -c 300 "$evidence/engine-broken.log")"
@@ -317,8 +318,8 @@ refused_start fifo
 code=$?
 [ "$code" != 0 ] && grep -q "isn't a plain file" "$evidence/engine-fifo.log" && ok "an engine whose library file is a FIFO refuses to start at once rather than hanging" || fail "FIFO themes.json: exit $code $(tail -c 300 "$evidence/engine-fifo.log")"
 rm -f "${home:?}/themes.json"
-printf '%s' '{"themes":[]}' > "$files/elsewhere.json"
-ln -s "$files/elsewhere.json" "$home/themes.json"
+setup_to "$files/elsewhere.json" printf '%s' '{"themes":[]}'
+setup ln -s "$files/elsewhere.json" "$home/themes.json"
 refused_start symlink
 code=$?
 [ "$code" != 0 ] && grep -q "is a symlink" "$evidence/engine-symlink.log" && ok "an engine whose library file is a symlink refuses to start, naming why" || fail "symlinked themes.json: exit $code $(tail -c 300 "$evidence/engine-symlink.log")"

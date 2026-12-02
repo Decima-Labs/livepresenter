@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "usage: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/usage/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/usage-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/usage-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/usage-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/usage-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -84,8 +85,8 @@ print(" ".join(u["day"] + ":" + u["song"] + ":" + str(u.get("ccli", "-")) for u 
 day() { python3 -I -c 'import datetime, sys; print(datetime.date.today() + datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
 today="$(day 0)"
 
-printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"author":"Ada Wren","copyright":"2024 Made Up Music","sections":[{"id":"verse-1","text":"Lanterns on the water"},{"id":"chorus","text":"Bring us in, bring us in"}]}' > "$files/harbour.json"
-printf '%s' '{"id":"spreadsheet-trap","title":"=HYPERLINK(\"http://example.invalid\",\"Click\")","author":"+Sum, \"Quoted\" Writer","copyright":"@Made Up","sections":[{"id":"chorus","text":"Nothing to run here"}]}' > "$files/trap.json"
+setup_to "$files/harbour.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"author":"Ada Wren","copyright":"2024 Made Up Music","sections":[{"id":"verse-1","text":"Lanterns on the water"},{"id":"chorus","text":"Bring us in, bring us in"}]}'
+setup_to "$files/trap.json" printf '%s' '{"id":"spreadsheet-trap","title":"=HYPERLINK(\"http://example.invalid\",\"Click\")","author":"+Sum, \"Quoted\" Writer","copyright":"@Made Up","sections":[{"id":"chorus","text":"Nothing to run here"}]}'
 
 start_engine first && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
 expect add-harbour 0 "" "a made-up song with a CCLI number is in the library" song add "$files/harbour.json"
@@ -107,6 +108,12 @@ import json, sys
 u = json.load(open(sys.argv[1]))["uses"][0]
 sys.exit(0 if (u["title"], u["author"], u["copyright"]) == ("Harbour Lights", "Ada Wren", "2024 Made Up Music") else 1)' "$evidence/after-cues.out" \
   && ok "the log keeps its title, author and copyright" || fail "the logged details: $(head -c 300 "$evidence/after-cues.out")"
+"$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log" < /dev/null
+agent="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mcpServers"]["livepresenter"]["env"]["LIVEPRESENTER_TOKEN"])' "$files/install.json" 2>> "$log")"
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"usage","arguments":{}}}' \
+  | "$cli" mcp serve --token "$agent" > "$evidence/mcp-usage.out" 2> "$evidence/mcp-usage.err"
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline())["result"]; print(json.dumps(json.loads(r["content"][0]["text"])) if not r.get("isError") else r)' "$evidence/mcp-usage.out" > "$evidence/mcp-usage.json" 2>> "$log"
+[ "$(logged "$evidence/mcp-usage.json")" = "$got" ] && ok "an assistant reads the same log through the MCP usage tool" || fail "MCP usage: $(head -c 300 "$evidence/mcp-usage.json") $(head -c 300 "$evidence/mcp-usage.err")"
 
 expect cue-trap 0 "Nothing to run here" "the second song goes live" live cue '{"kind":"song","song":"spreadsheet-trap"}'
 expect export 0 "" "usage export prints CSV" usage export
@@ -142,9 +149,9 @@ expect after-restart 0 "" "usage list after the restart" usage list
 got="$(logged "$evidence/after-restart.out")"
 [ "$got" = "$today:harbour-lights:1234567 $today:spreadsheet-trap:-" ] && ok "the log survives a restart, still once a song a day: $got" || fail "log after restart: $got"
 
-printf '\n' >> "$home/usage.json"
+setup_append "$home/usage.json" printf '\n'
 before="$(shasum -a 256 < "$home/usage.json")"
-sed 's/"harbour-lights"/"quiet-sails"/' "$files/harbour.json" > "$files/quiet.json"
+setup_to "$files/quiet.json" sed 's/"harbour-lights"/"quiet-sails"/' "$files/harbour.json"
 expect add-third 0 "" "a third made-up song is in the library" song add "$files/quiet.json"
 expect cue-hand-edited 0 "Lanterns" "a song still goes live when the log can't save" live cue '{"kind":"song","song":"quiet-sails"}'
 [ "$(shasum -a 256 < "$home/usage.json")" = "$before" ] && ok "the hand-edited usage file is untouched" || fail "the hand-edited usage file was overwritten"
@@ -152,11 +159,11 @@ grep -qF "usage log couldn't take" "$evidence/engine-second.log" && ok "the engi
 
 stop_engine
 marker="QUOTEME$$"
-printf '{"uses":[{"day":"%s","song":"x","title":"X"' "$marker" > "$home/usage.json"
+setup_to "$home/usage.json" printf '{"uses":[{"day":"%s","song":"x","title":"X"' "$marker"
 start_engine broken && fail "the engine started with a broken usage file" || true
 stop_engine
 grep -qF "move it aside" "$evidence/engine-broken.log" && ! grep -qF "$marker" "$evidence/engine-broken.log" && ok "a broken usage file stops the engine with the fix, quoting nothing from it" || fail "broken usage file: $(tail -c 300 "$evidence/engine-broken.log")"
-printf '{"uses":[{"day":"%s","song":"x","title":"X","ccli":0}]}' "$today" > "$home/usage.json"
+setup_to "$home/usage.json" printf '{"uses":[{"day":"%s","song":"x","title":"X","ccli":0}]}' "$today"
 start_engine zero && fail "the engine started with CCLI number 0 in its usage file" || true
 stop_engine
 grep -qF "breaks a rule" "$evidence/engine-zero.log" && ok "a usage file with CCLI number 0 stops the engine" || fail "CCLI 0 in the file: $(tail -c 300 "$evidence/engine-zero.log")"
