@@ -35,6 +35,7 @@ use crate::layouts::Layouts;
 use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
+use crate::ndi::Ndi;
 use crate::render::{Picture, Placed, Scene};
 use crate::songs::Songs;
 use crate::sync::Sharing;
@@ -74,6 +75,7 @@ pub struct Config {
     pub sync: Sharing,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
+    pub ndi: Ndi,
     pub player: Arc<Player>,
 }
 
@@ -104,6 +106,7 @@ struct Shared {
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
+    ndi: Arc<Ndi>,
     themes: Arc<Themes>,
     songs: Arc<Songs>,
     bibles: Arc<Bibles>,
@@ -147,6 +150,7 @@ pub fn spawn(
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         decklink: Arc::new(config.decklink),
+        ndi: Arc::new(config.ndi),
         themes: Arc::new(config.themes),
         songs: Arc::new(config.songs),
         bibles: Arc::new(config.bibles),
@@ -290,6 +294,10 @@ fn router(shared: Shared) -> Router {
                 Access::Scope(Scope::OutputsAdmin),
                 post(decklink_overlay).delete(decklink_overlay_off),
             ),
+        )
+        .route(
+            routes::NDI,
+            guarded(Access::Scope(Scope::LiveView), get(ndi)),
         )
         .route(
             routes::DECKLINK_PROFILE,
@@ -759,6 +767,12 @@ async fn decklink(
     axum::extract::State(shared): axum::extract::State<Shared>,
 ) -> Json<livepresenter_api::DeckLinkReport> {
     Json(shared.decklink.report().await)
+}
+
+async fn ndi(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+) -> Json<livepresenter_api::NdiStatus> {
+    Json(shared.ndi.status())
 }
 
 async fn decklink_status(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {

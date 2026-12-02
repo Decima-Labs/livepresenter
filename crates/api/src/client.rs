@@ -212,6 +212,10 @@ impl Client {
         self.get_json(routes::DECKLINK)
     }
 
+    pub fn ndi(&self) -> Result<crate::NdiStatus, ClientError> {
+        self.get_json(routes::NDI)
+    }
+
     pub fn decklink_status(&self) -> Result<crate::DeckLinkStatus, ClientError> {
         self.get_json(routes::DECKLINK_AUDIENCE)
     }

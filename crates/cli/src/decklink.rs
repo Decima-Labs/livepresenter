@@ -8,6 +8,15 @@ pub enum OutputAction {
     /// Blackmagic DeckLink cards
     #[command(subcommand)]
     Decklink(DeckLinkAction),
+    /// NDI, sent over the network with the NDI runtime the operator installs
+    #[command(subcommand)]
+    Ndi(NdiAction),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NdiAction {
+    /// Say whether the NDI runtime is installed
+    Show,
 }
 
 #[derive(Debug, Subcommand)]
@@ -77,7 +86,10 @@ pub enum OverlayAction {
 }
 
 pub fn run(action: OutputAction, client: &Client) -> Result<String> {
-    let OutputAction::Decklink(action) = action;
+    let action = match action {
+        OutputAction::Decklink(action) => action,
+        OutputAction::Ndi(NdiAction::Show) => return Ok(serde_json::to_string(&client.ndi()?)?),
+    };
     Ok(match action {
         DeckLinkAction::List => serde_json::to_string(&client.decklink()?)?,
         DeckLinkAction::Audience(AudienceAction::Show) => {
