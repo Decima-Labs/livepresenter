@@ -49,6 +49,7 @@
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
  * Add -DLP_FAKE_ABI=N to build one that claims another ABI version.
  */
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,6 +139,16 @@ static int offered_profiles(uint32_t subs, uint32_t *out) {
     return 0;
 }
 
+/* A file only this user can read, replaced whole, never through a symlink. */
+static FILE *private_file(const char *path) {
+    if (path[0] != '/') return NULL;
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return NULL;
+    FILE *file = fdopen(fd, "wb");
+    if (file == NULL) close(fd);
+    return file;
+}
+
 static int profile_path(char *path, size_t size, uint64_t group) {
     const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
     if (dir == NULL || *dir == '\0') return 0;
@@ -167,7 +178,7 @@ static uint32_t active_profile(uint64_t group, const uint32_t *offered, int coun
 static void keep_profile(uint64_t group, uint32_t profile) {
     char path[1024];
     if (profile_path(path, sizeof path, group)) {
-        FILE *f = fopen(path, "w");
+        FILE *f = private_file(path);
         if (f != NULL) {
             fprintf(f, "%x\n", profile);
             fclose(f);
@@ -397,7 +408,7 @@ static int32_t write_frame(int i, uint64_t persistent_id, const uint8_t *bgra, u
         !frame_path(staged, sizeof staged, persistent_id, ".part")) {
         return LP_DL_OK;
     }
-    FILE *f = fopen(staged, "wb");
+    FILE *f = private_file(staged);
     if (f == NULL) return LP_DL_ERR_FAILED;
     uint32_t code = outputs[i].display_mode;
     fprintf(f, "%u %u %c%c%c%c %u %u %" PRIu64 " %u\n", outputs[i].width, outputs[i].height,
@@ -503,7 +514,7 @@ int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out) {
     char path[1024];
     const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
     if (dir != NULL && snprintf(path, sizeof path, "%s/health.calls", dir) < (int)sizeof path) {
-        FILE *file = fopen(path, "w");
+        FILE *file = private_file(path);
         if (file != NULL) {
             fprintf(file, "%llu\n", calls);
             fclose(file);

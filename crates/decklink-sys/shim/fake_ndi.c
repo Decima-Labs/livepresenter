@@ -1,6 +1,7 @@
 // A stand-in for the NDI runtime, for scripts/verify/ndi.sh. It exports the functions the engine
 // loads, with NDI's struct layouts, and writes a line per sender and frame to $LP_FAKE_NDI_LOG so
-// the loop can check what a receiver would get.
+// the loop can check what a receiver would get. Never shipped: scripts/check/repo_rules.py keeps
+// every build and release script from naming it.
 //
 // LP_FAKE_NDI_INIT_FAIL=1   NDIlib_initialize says this CPU can't run NDI
 // LP_FAKE_NDI_SLOW_MS=n     each frame takes n ms to send
@@ -8,6 +9,7 @@
 // LP_FAKE_NDI_VERSION=text  the version NDIlib_version gives
 // -DLP_FAKE_NDI_NO_SEND     builds a runtime missing NDIlib_send_send_video_v2
 
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -49,9 +51,14 @@ static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 static void say(const char *format, ...) {
     const char *path = getenv("LP_FAKE_NDI_LOG");
-    if (!path) return;
-    FILE *log = fopen(path, "a");
-    if (!log) return;
+    if (!path || path[0] != '/') return;
+    int fd = open(path, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    FILE *log = fdopen(fd, "a");
+    if (!log) {
+        close(fd);
+        return;
+    }
     va_list args;
     va_start(args, format);
     vfprintf(log, format, args);
@@ -104,14 +111,17 @@ void NDIlib_send_send_video_v2(void *instance, const NDIlib_video_frame_v2_t *fr
     if (!sender || !frame || !frame->p_data) return;
     long slow = number("LP_FAKE_NDI_SLOW_MS");
     if (slow > 0) usleep((useconds_t)slow * 1000);
-    unsigned long opaque = 0, clear = 0, partial = 0;
+    unsigned long opaque = 0, clear = 0, partial = 0, premultiplied = 0;
     for (int y = 0; y < frame->yres; y++) {
         const uint8_t *row = frame->p_data + (size_t)y * (size_t)frame->line_stride_in_bytes;
         for (int x = 0; x < frame->xres; x++) {
             uint8_t alpha = row[x * 4 + 3];
             if (alpha == 255) opaque++;
             else if (alpha == 0) clear++;
-            else partial++;
+            else {
+                partial++;
+                if (row[x * 4] <= alpha && row[x * 4 + 1] <= alpha && row[x * 4 + 2] <= alpha) premultiplied++;
+            }
         }
     }
     const uint8_t *centre = frame->p_data + (size_t)(frame->yres / 2) * (size_t)frame->line_stride_in_bytes
@@ -119,9 +129,9 @@ void NDIlib_send_send_video_v2(void *instance, const NDIlib_video_frame_v2_t *fr
     char fourcc[5] = {0};
     memcpy(fourcc, &frame->FourCC, 4);
     sender->frames++;
-    say("frame %s %dx%d %s stride=%d opaque=%lu clear=%lu partial=%lu centre=%02x%02x%02x%02x",
+    say("frame %s %dx%d %s stride=%d opaque=%lu clear=%lu partial=%lu premultiplied=%lu centre=%02x%02x%02x%02x",
         sender->name, frame->xres, frame->yres, fourcc, frame->line_stride_in_bytes, opaque, clear,
-        partial, centre[2], centre[1], centre[0], centre[3]);
+        partial, premultiplied, centre[2], centre[1], centre[0], centre[3]);
 }
 #endif
 

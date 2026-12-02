@@ -1,18 +1,22 @@
 #!/bin/bash
 set -euo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/pre-pr.sh [--all]: proves the committed change on this branch (lints, a build of what changed, its loops), then pushes it and marks that commit passed on GitHub, the status main requires; --all checks every file, as scripts/main-run.sh does"
+usage="usage: scripts/pre-pr.sh [--all | --plan]: proves the committed change on this branch (lints, a build of what changed, the loops scripts/verify/map.tsv names for it), then pushes it and marks that commit passed on GitHub, the status main requires; --all checks every file and runs every loop, as scripts/main-run.sh does; --plan only lists the loops this commit would run"
 all=false
+plan=false
 case "$*" in
   "") ;;
   --all) all=true ;;
+  --plan) plan=true ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
-[ "$(git config core.hooksPath || true)" = ".githooks" ] || { echo "pre-pr: run scripts/setup.sh first so the commit and push hooks are on" >&2; exit 1; }
-[ -z "$(git status --porcelain)" ] || { echo "pre-pr: commit or stash every change first; the check proves exactly what will be pushed" >&2; exit 1; }
+if ! "$plan"; then
+  [ "$(git config core.hooksPath || true)" = ".githooks" ] || { echo "pre-pr: run scripts/setup.sh first so the commit and push hooks are on" >&2; exit 1; }
+  [ -z "$(git status --porcelain)" ] || { echo "pre-pr: commit or stash every change first; the check proves exactly what will be pushed" >&2; exit 1; }
+fi
 sha="$(git rev-parse HEAD)"
 
 if "$all"; then base="$(git hash-object -t tree /dev/null)"
@@ -20,8 +24,16 @@ elif git rev-parse -q --verify origin/main >/dev/null; then base="$(git merge-ba
 elif git rev-parse -q --verify main >/dev/null && [ "$(git rev-parse main)" != "$sha" ]; then base="$(git merge-base "$sha" main)"
 else base="$(git hash-object -t tree /dev/null)"
 fi
-changed="$(git diff --name-only "$base" "$sha")"
+changed="$(git diff --name-only --no-renames "$base" "$sha")"
 [ -n "$changed" ] || { echo "pre-pr: nothing changed since $base" >&2; exit 1; }
+# Read from $sha itself: a path the map doesn't cover, a symlink, or a change to the map or its selector runs every loop.
+selected="$(python3 -I scripts/check/loops.py select "$base" "$sha")" || { echo "pre-pr: couldn't pick the loops from scripts/verify/map.tsv" >&2; exit 1; }
+loops=()
+while IFS= read -r loop; do [ -z "$loop" ] || loops+=("$loop"); done <<<"$selected"
+if "$plan"; then
+  [ "${#loops[@]}" -eq 0 ] || printf '%s\n' "${loops[@]}"
+  exit 0
+fi
 if ! "$all"; then
   size="$(git diff --numstat "$base" "$sha" -- . ':!Cargo.lock' ':!schema/' ':!crates/decklink-sys/shim/sdk/' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}')"
   [ "$size" -le 1000 ] || { echo "pre-pr: this change touches $size lines, not counting Cargo.lock, schema/ and the vendored DeckLink SDK; split it into pull requests that each do one thing, 1000 lines at most" >&2; exit 1; }
@@ -104,11 +116,7 @@ if touches '^crates/(api|cli)/|^schema/'; then
   step "a CLI leaf for every operation" cli_leaves
 fi
 
-loops=()
-while IFS=$'\t' read -r pattern loop; do
-  [[ -z "$pattern" || "$pattern" == \#* ]] && continue
-  if touches "$pattern" && [[ ! " ${loops[*]-} " == *" $loop "* ]]; then loops+=("$loop"); fi
-done < scripts/verify/map.tsv
+echo "pre-pr: ${#loops[@]} loop(s) for this change: ${loops[*]-none}" >&2
 # Each loop names the packages it runs in its "run cargo build ... first" hint, so a loop never runs
 # a binary built before the change.
 binaries=()

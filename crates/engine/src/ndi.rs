@@ -1,56 +1,362 @@
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-use livepresenter_api::{NdiRuntime, NdiStatus};
+use anyhow::{Context as _, Result};
+use livepresenter_api::{
+    NdiChoice, NdiFeed, NdiRuntime, NdiSender, NdiStatus, ndi_name_fault, ndi_name_key,
+};
 use livepresenter_decklink_sys::ndi as sys;
+
+use crate::home::{parse_own_file, replace_own_file};
+use crate::tokens::{digest_bytes, read_if_present};
 
 pub const LIBRARY_ENV: &str = "LIVEPRESENTER_NDI_LIBRARY";
 const LOADING: &str = "the NDI runtime is still loading";
+const STARTING: &str = "not going out yet; the NDI runtime hasn't started it";
 
-/// NDI output. The runtime loads on its own thread, so one that hangs while starting holds only
-/// that thread and the status says it is still loading.
+/// How often the newest frame is sent again while the screen doesn't change, so a receiver that
+/// joins late gets a picture.
+const RESEND: Duration = Duration::from_secs(1);
+const STOP_WAIT: Duration = Duration::from_secs(2);
+
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("{0}")]
+    Choice(&'static str),
+    #[error("{0}")]
+    Unavailable(String),
+    #[error("{0}")]
+    Store(&'static str),
+}
+
+/// One frame of a feed: BGRA rows with no padding.
 #[derive(Debug)]
+pub struct Frame {
+    pub bgra: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// NDI output. The runtime loads and the senders run on their own thread, so a runtime that hangs
+/// holds only that thread, and the renderer only ever replaces each feed's newest frame.
+#[derive(Debug, Clone)]
 pub struct Ndi {
-    runtime: Arc<Mutex<NdiRuntime>>,
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    state: Mutex<State>,
+    wake: Condvar,
+}
+
+#[derive(Debug)]
+struct State {
+    runtime: NdiRuntime,
+    chosen: NdiChoice,
+    path: PathBuf,
+    on_disk: Option<String>,
+    /// Frames drawn since the sender thread last looked, newest per feed.
+    frames: HashMap<NdiFeed, Frame>,
+    /// What the sender thread last did with each feed: the name it went out under, its
+    /// receivers and why it isn't going out, if it isn't.
+    senders: HashMap<NdiFeed, (String, u32, Option<String>)>,
+    stopping: bool,
+    stopped: bool,
 }
 
 impl Ndi {
-    pub fn start() -> Self {
-        let runtime = Arc::new(Mutex::new(NdiRuntime {
-            available: false,
-            version: None,
-            problem: Some(LOADING.into()),
-            install_url: sys::RUNTIME_DOWNLOAD.into(),
-        }));
-        let shared = Arc::clone(&runtime);
+    /// # Errors
+    /// The settings file can't be read, or isn't one this engine wrote.
+    pub fn start(path: PathBuf) -> Result<Self> {
+        let move_aside = || {
+            format!(
+                "{} isn't a valid NDI settings file; move it aside to start with no NDI output",
+                path.display()
+            )
+        };
+        let on_disk = read_if_present(&path).with_context(move_aside)?;
+        let chosen = match &on_disk {
+            Some(bytes) => load(bytes).with_context(move_aside)?,
+            None => NdiChoice::default(),
+        };
+        let inner = Arc::new(Inner {
+            state: Mutex::new(State {
+                runtime: NdiRuntime {
+                    available: false,
+                    version: None,
+                    problem: Some(LOADING.into()),
+                    install_url: sys::RUNTIME_DOWNLOAD.into(),
+                },
+                chosen,
+                path,
+                on_disk: on_disk.as_deref().map(digest_bytes),
+                frames: HashMap::new(),
+                senders: HashMap::new(),
+                stopping: false,
+                stopped: false,
+            }),
+            wake: Condvar::new(),
+        });
+        let worker = Arc::clone(&inner);
         let started = std::thread::Builder::new()
             .name("ndi".into())
-            .spawn(move || {
-                let described = describe(load());
-                *lock(&shared) = described;
-            });
+            .spawn(move || serve(&worker));
         if let Err(error) = started {
             tracing::warn!(%error, "NDI output is off: no thread to load the runtime on");
-            lock(&runtime).problem = Some("NDI output is off; see the engine log".into());
+            let mut state = inner.lock();
+            state.runtime.problem = Some("NDI output is off; see the engine log".into());
+            state.stopped = true;
         }
-        Self { runtime }
+        Ok(Self { inner })
     }
 
     pub fn status(&self) -> NdiStatus {
+        let state = self.inner.lock();
+        let senders = NdiFeed::ALL
+            .into_iter()
+            .filter_map(|feed| {
+                let name = state.chosen.get(feed)?.clone();
+                let (receivers, problem) = match state.senders.get(&feed) {
+                    Some((sent, receivers, problem)) if *sent == name => {
+                        (*receivers, problem.clone())
+                    }
+                    _ => (0, Some(STARTING.into())),
+                };
+                Some(NdiSender {
+                    feed,
+                    name,
+                    receivers,
+                    problem,
+                })
+            })
+            .collect();
         NdiStatus {
-            runtime: lock(&self.runtime).clone(),
+            runtime: state.runtime.clone(),
+            senders,
             notice: sys::TRADEMARK.into(),
             about_url: sys::ABOUT_LINK.into(),
         }
     }
+
+    /// The feeds that go out, which the renderer draws a frame of on each change.
+    pub fn wanted(&self) -> Vec<NdiFeed> {
+        let state = self.inner.lock();
+        if !state.runtime.available {
+            return Vec::new();
+        }
+        NdiFeed::ALL
+            .into_iter()
+            .filter(|&feed| state.chosen.get(feed).is_some())
+            .collect()
+    }
+
+    pub fn send(&self, feed: NdiFeed, frame: Frame) {
+        let mut state = self.inner.lock();
+        state.frames.insert(feed, frame);
+        self.inner.wake.notify_all();
+    }
+
+    /// Sends each feed of `choice` under its name and stops the rest, keeping the choice across
+    /// restarts.
+    ///
+    /// # Errors
+    /// A name is malformed or used twice, the runtime isn't loaded, or the choice couldn't be kept.
+    /// Also says whether the choice changed what goes out, so an unchanged one draws nothing.
+    pub fn choose(&self, choice: NdiChoice) -> Result<(NdiStatus, bool), Refusal> {
+        let names: Vec<&String> = NdiFeed::ALL
+            .into_iter()
+            .filter_map(|feed| choice.get(feed))
+            .collect();
+        if names.iter().any(|name| ndi_name_fault(name).is_some()) {
+            return Err(Refusal::Choice(livepresenter_api::NDI_NAME_RULE));
+        }
+        if names.iter().enumerate().any(|(i, name)| {
+            let key = ndi_name_key(name);
+            names
+                .iter()
+                .skip(i + 1)
+                .any(|other| ndi_name_key(other) == key)
+        }) {
+            return Err(Refusal::Choice(
+                "each feed needs its own NDI name, so receivers can tell them apart",
+            ));
+        }
+        {
+            let mut state = self.inner.lock();
+            if !names.is_empty() && !state.runtime.available {
+                let why = state.runtime.problem.clone().unwrap_or_default();
+                return Err(Refusal::Unavailable(why));
+            }
+            if state.chosen == choice {
+                drop(state);
+                return Ok((self.status(), false));
+            }
+            save(&mut state, &choice)?;
+            for feed in NdiFeed::ALL {
+                if choice.get(feed).is_none() {
+                    state.frames.remove(&feed);
+                    state.senders.remove(&feed);
+                }
+            }
+            state.chosen = choice;
+            self.inner.wake.notify_all();
+        }
+        Ok((self.status(), true))
+    }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+impl Ndi {
+    /// Takes every NDI source off the network and shuts the runtime down, waiting a little for a
+    /// runtime that is slow to let go.
+    pub fn stop(&self) {
+        let mut state = self.inner.lock();
+        state.stopping = true;
+        self.inner.wake.notify_all();
+        let deadline = std::time::Instant::now() + STOP_WAIT;
+        while !state.stopped {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                tracing::warn!("the NDI runtime didn't shut down in time");
+                return;
+            }
+            state = self
+                .inner
+                .wake
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn load(bytes: &[u8]) -> Result<NdiChoice> {
+    let choice: NdiChoice = parse_own_file(bytes)?;
+    for feed in NdiFeed::ALL {
+        if let Some(fault) = choice.get(feed).and_then(|name| ndi_name_fault(name)) {
+            anyhow::bail!("the {} name {fault}", feed.as_str());
+        }
+    }
+    Ok(choice)
+}
+
+fn save(state: &mut State, choice: &NdiChoice) -> Result<(), Refusal> {
+    let bytes = serde_json::to_vec_pretty(choice)
+        .map_err(|_| Refusal::Store("the NDI settings couldn't be written"))?;
+    match replace_own_file(&state.path, state.on_disk.as_deref(), &bytes) {
+        Ok(digest) => {
+            state.on_disk = Some(digest);
+            Ok(())
+        }
+        Err(error) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't save the NDI settings"
+            );
+            Err(Refusal::Store(
+                "ndi.json couldn't be saved or was changed outside the engine; see the engine log",
+            ))
+        }
+    }
+}
+
+/// Loads the runtime, then sends each chosen feed's newest frame as it arrives, and again every
+/// second while nothing changes.
+fn serve(inner: &Inner) {
+    send_until_stopped(inner);
+    inner.lock().stopped = true;
+    inner.wake.notify_all();
+}
+
+fn send_until_stopped(inner: &Inner) {
+    let ndi = match load_runtime() {
+        Ok(ndi) => ndi,
+        Err(error) => {
+            inner.lock().runtime = described(None, Some(error.to_string()));
+            return;
+        }
+    };
+    inner.lock().runtime = described(Some(ndi.version().to_owned()), None);
+    let mut running: HashMap<NdiFeed, (String, sys::Sender)> = HashMap::new();
+    let mut frames: HashMap<NdiFeed, Frame> = HashMap::new();
+    loop {
+        let (chosen, drawn) = {
+            let state = inner.lock();
+            let mut state = if state.frames.is_empty() && !state.stopping {
+                inner
+                    .wake
+                    .wait_timeout(state, RESEND)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            } else {
+                state
+            };
+            if state.stopping {
+                return;
+            }
+            (state.chosen.clone(), std::mem::take(&mut state.frames))
+        };
+        frames.extend(drawn);
+        running.retain(|feed, (name, _)| chosen.get(*feed) == Some(name));
+        frames.retain(|feed, _| chosen.get(*feed).is_some());
+        let mut report = HashMap::new();
+        for feed in NdiFeed::ALL {
+            let Some(name) = chosen.get(feed) else {
+                continue;
+            };
+            if let Entry::Vacant(slot) = running.entry(feed) {
+                match ndi.sender(name) {
+                    Ok(sender) => {
+                        slot.insert((name.clone(), sender));
+                    }
+                    Err(error) => {
+                        report.insert(feed, (name.clone(), 0, Some(error.to_string())));
+                        continue;
+                    }
+                }
+            }
+            let Some((_, sender)) = running.get_mut(&feed) else {
+                continue;
+            };
+            let sent = frames.get(&feed).map(|frame| {
+                sender.send(
+                    &frame.bgra,
+                    frame.width,
+                    frame.height,
+                    frame.width * 4,
+                    feed == NdiFeed::Overlay,
+                )
+            });
+            let problem = match sent {
+                Some(Err(error)) => Some(error.to_string()),
+                _ => None,
+            };
+            report.insert(feed, (name.clone(), sender.connections(), problem));
+        }
+        inner.lock().senders = report;
+    }
+}
+
+fn described(version: Option<String>, problem: Option<String>) -> NdiRuntime {
+    NdiRuntime {
+        available: problem.is_none(),
+        version,
+        problem,
+        install_url: sys::RUNTIME_DOWNLOAD.into(),
+    }
 }
 
 /// The runtime the operator named, else the first where NDI's installers put it.
-fn load() -> Result<sys::Ndi, sys::NdiError> {
+fn load_runtime() -> Result<sys::Ndi, sys::NdiError> {
     let loaded = match std::env::var_os(LIBRARY_ENV).filter(|path| !path.is_empty()) {
         Some(path) => sys::Ndi::load(&PathBuf::from(path)),
         None => sys::Ndi::find(&sys::Ndi::installed_paths()),
@@ -67,17 +373,4 @@ fn load() -> Result<sys::Ndi, sys::NdiError> {
         Err(error) => tracing::warn!(%error, "NDI output is off"),
     }
     loaded
-}
-
-fn describe(loaded: Result<sys::Ndi, sys::NdiError>) -> NdiRuntime {
-    let (version, problem) = match loaded {
-        Ok(ndi) => (Some(ndi.version().to_owned()), None),
-        Err(error) => (None, Some(error.to_string())),
-    };
-    NdiRuntime {
-        available: problem.is_none(),
-        version,
-        problem,
-        install_url: sys::RUNTIME_DOWNLOAD.into(),
-    }
 }
