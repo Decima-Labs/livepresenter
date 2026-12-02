@@ -1,4 +1,15 @@
 #!/bin/bash
+# Proves: Stores a five-minute countdown, a count-up and a countdown to a time of day through `timer add`, then
+# starts, stops, carries on and resets them with `timer start|stop|reset`, reading each one's seconds and text from
+# `live status`. It checks a held countdown stays put, a reset one starts from its updated setting, a countdown runs
+# past zero with a minus sign, reset takes a timer off the stage, a time-of-day timer can't be held, a missing timer
+# exits 3, and on a day the clock goes back a time-of-day timer counts to the right 00:10. It refuses zero and
+# over-a-day countdowns, a length with a plus sign, unreadable, unpadded, out-of-range and full-width times, unknown
+# kinds, a count-up given a length, bidi and joiner-only names, repeated keys and unknown fields, each quoting nothing
+# it was sent. `library:read` can't add or start one and `live:cue` can't stop or reset one; an assistant lists, stops
+# and resets one over MCP. A deleted timer leaves the stage at once and timers started and deleted over and over don't
+# pile up, timers survive a restart with none running, a hand-edited timers file is never overwritten, and a timers
+# file holding a zero-second countdown stops the engine
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/timers.sh [--bin <dir>]: launches the built engine on a scratch home, stores a countdown, a count-up and a time-of-day timer through the CLI, starts, stops and resets them and reads their times from the live state, and proves an overrun, a day the clock goes back, bad settings, unscoped tokens, an assistant over MCP, a deleted timer, a hand-edited timers file and a restart are handled"

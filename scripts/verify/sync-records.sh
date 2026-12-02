@@ -1,4 +1,24 @@
 #!/bin/bash
+# Proves: Launches two engines on two scratch homes sharing one library in a scratch folder. A song, a playlist and an
+# imported theme added on the first reach the second with `sync now`, as three encrypted records under hashed folder
+# names, with no title, id or lyric readable in the folder. A pass after that writes nothing back. An edit on either
+# engine and a deletion reach the other; an engine that missed two edits to a song takes both in one pass; when both
+# edit one song at once, the edit synced last wins on both and the next pass changes nothing. A record with a flipped
+# byte, and a deleted theme's old record copied into another item's folder, are refused and change nothing; a
+# service's conflicted copies of a record are taken once, and unfinished `.partial` and `.icloud` files are ignored.
+# `sync status`, on the CLI and through MCP's `sync_status`, lists no conflict for edits made one side at a time or
+# for the same edit made on both; after a concurrent edit, and after two edits that each went out before the other was
+# seen, both engines list the song with the engine whose edit was kept. Both list two conflicts in a row alike, each
+# under the kept edit's title; the same edit sent unseen from both, then a one-sided edit, lists none; an engine
+# joining later lists none of the conflicts settled before it came, and one leaving and joining again starts with
+# none. The state file is 0600, a restart pushes nothing again, `sync now` on an engine that shares nothing exits 4,
+# and no log, evidence or record holds the key or the code. Against a folder anyone can write to: files planted at an
+# engine's next record names don't stop it pushing; 10,000 junk files hold a change back one pass and are not read
+# again; 25 copies of a losing record under other names list its conflict once; 22,000 long-named copies of real
+# records are read once and leave the state file under 1 MiB; a pass that finds nothing leaves the state file
+# untouched; an engine whose state file is damaged starts, moves it aside and takes the other engine's newer edit
+# rather than writing its old copy over it; an unsent edit matching a record taken sends its next edit with no
+# conflict; and two engines started from one copied home settle on one edit
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song at once the edit synced last wins on both, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, that a restart pushes nothing again, and that sync status, on the CLI and through MCP, names each item two engines changed at once with whose edit was kept, and no conflict for one-sided or identical edits; and against a folder anyone can write to: that files planted at an engine's next record names don't block it, that 10,000 junk files can't keep a change out, that 22,000 copies of real records are read once and keep the state small, that an engine whose sync state is damaged starts and takes newer edits rather than writing its old copies over them, that two engines started from one copied home settle on one edit, that copies of a losing record list its conflict once, that the same edit sent unseen from both engines is no conflict, that both engines list conflicts alike under the kept edit's title, and that an engine joining later, or joining again, lists no old conflict"

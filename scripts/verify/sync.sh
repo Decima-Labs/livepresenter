@@ -1,4 +1,15 @@
 #!/bin/bash
+# Proves: Launches two engines on two scratch homes beside one scratch folder. `sync create` on the first starts a
+# shared library and shows its 52-letter code once; the folder holds only `library.json`, with no unfinished file, and
+# neither the key nor the code is in the folder, a log or the evidence. The key file is 0600. A wrong or short code, a
+# folder with no library, a library folder that is a link, and a second library over the first are refused with
+# nothing written, and a create whose key can't be saved takes back the folder it made without writing through a
+# linked key file; a library iCloud hasn't downloaded yet says to wait, and a conflicted copy of `library.json` beside
+# it is ignored. A device's admin token and an assistant's token can't create or join (exit 5), though the assistant
+# reads the status. The second engine joins with the code in lower case; there `sync code` shows the same code to a
+# person's admin token and to no device, assistant or live:view token (exit 5). It holds the same key under its own
+# device id, keeps it over a restart, can't join twice, and `sync leave` forgets it without touching the folder. A
+# `sync.json` the engine can't read stops it
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/sync.sh [--bin <dir>]: launches two built engines on two scratch homes, starts a shared library in a scratch folder from the first with sync create and joins it from the second with sync join, and proves the code is shown once and never written to the folder or a log, the key file is private, a wrong or malformed code, a second library, a linked library folder, an agent and a device token are refused with nothing changed, sync code shows the code only to a person's admin token, and joining survives a restart and leave forgets it"
