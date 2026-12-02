@@ -26,6 +26,10 @@ pub const VIDEO_CODECS: [&str; 8] = [
     "mpeg4",
     "mpeg2video",
 ];
+/// Sound is read through its own lists, so a video or image import never opens an audio decoder.
+const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,aac,ogg";
+const SOUND_CODECS: &str =
+    "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le";
 /// Wider or taller than 8K is refused before any frame is decoded.
 pub const MAX_SIDE: u32 = 8192;
 const MAX_PIXELS: &str = "67108864";
@@ -225,6 +229,70 @@ impl Tools {
             .stderr(Stdio::null());
         command.spawn().context("starting FFmpeg")
     }
+
+    /// `file` as sound alone in a codec LivePresenter plays: an audio stream and no picture but
+    /// cover art. None for anything else, a video with sound included.
+    pub fn sound_only(&self, file: &Path) -> Result<Option<SoundFile>> {
+        let mut command = quiet(&self.ffprobe);
+        command.args(["-loglevel", "error"]).args(sound_options());
+        command.args([
+            "-show_entries",
+            "format=format_name,duration:stream=codec_type,codec_name:stream_disposition=attached_pic",
+            "-of",
+            "json",
+        ]);
+        command.arg(file_url(file)?);
+        let Ok(json) = run(command, PROBE_WITHIN, PROBE_MAX_BYTES) else {
+            return Ok(None);
+        };
+        let report: Report =
+            serde_json::from_slice(&json).context("ffprobe's report wasn't readable")?;
+        let picture = report.streams.iter().any(|stream| {
+            stream.codec_type.as_deref() == Some("video")
+                && stream
+                    .disposition
+                    .as_ref()
+                    .is_none_or(|d| d.attached_pic == 0)
+        });
+        let sound = report
+            .streams
+            .iter()
+            .find(|stream| stream.codec_type.as_deref() == Some("audio"));
+        let Some(sound) = sound.filter(|_| !picture) else {
+            return Ok(None);
+        };
+        let codec = sound.codec_name.as_deref().unwrap_or_default();
+        if !SOUND_CODECS.split(',').any(|known| known == codec) {
+            return Ok(None);
+        }
+        Ok(Some(SoundFile {
+            length: report
+                .format
+                .duration
+                .and_then(|s| s.parse::<f64>().ok())
+                .and_then(|s| Duration::try_from_secs_f64(s).ok()),
+        }))
+    }
+}
+
+/// A file that is sound alone.
+#[derive(Debug, Clone, Copy)]
+pub struct SoundFile {
+    /// How long it runs, when the file says.
+    pub length: Option<Duration>,
+}
+
+/// Options for reading one untrusted local file's sound: nothing but `file:` and the sound
+/// containers and codecs.
+fn sound_options() -> [&'static str; 6] {
+    [
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        SOUND_FORMATS,
+        "-codec_whitelist",
+        SOUND_CODECS,
+    ]
 }
 
 /// Refuses a program with GPL, LGPL 3 or non-free parts: LivePresenter may ship only LGPL 2.1.
@@ -276,6 +344,13 @@ struct Stream {
     height: Option<u32>,
     avg_frame_rate: Option<String>,
     nb_frames: Option<String>,
+    disposition: Option<Disposition>,
+}
+
+#[derive(Deserialize)]
+struct Disposition {
+    #[serde(default)]
+    attached_pic: u8,
 }
 
 #[derive(Deserialize)]

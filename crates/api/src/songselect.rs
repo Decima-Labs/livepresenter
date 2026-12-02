@@ -8,6 +8,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::chordpro;
 use crate::library::{Label, SongId};
 use crate::songs::{
     ARRANGEMENT_MAX, CCLI_MAX, SECTION_ID_MAX_CHARS, SECTIONS_MAX, Section, SectionId, Song,
@@ -50,6 +51,8 @@ pub enum ImportError {
     Heading,
     #[error("its Fields and Words list a different number of sections")]
     Mismatch,
+    #[error("it reads as ChordPro but has no {{title}} directive, or no words")]
+    NotChordPro,
     #[error("{0}")]
     Song(#[from] SongError),
 }
@@ -67,6 +70,7 @@ impl ImportError {
             Self::Ccli,
             Self::Heading,
             Self::Mismatch,
+            Self::NotChordPro,
         ]
         .iter()
         .map(ToString::to_string)
@@ -123,7 +127,8 @@ pub(crate) fn windows_1252(byte: u8) -> char {
     }
 }
 
-/// Reads a `SongSelect` `.usr` or lyrics `.txt` file, which it tells apart by its first line.
+/// Reads a `SongSelect` `.usr` or lyrics `.txt` file, or a `ChordPro` song, telling them apart by
+/// what they hold.
 ///
 /// # Errors
 /// The file isn't one, or what it holds breaks a rule every song keeps.
@@ -138,6 +143,8 @@ pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
     let draft = if text.trim_start().starts_with("[File]") {
         usr(text)
+    } else if chordpro::is_chordpro(text) {
+        chordpro::chordpro(text)
     } else {
         lyrics(text)
     };
@@ -153,6 +160,8 @@ pub(crate) struct Draft {
     pub(crate) copyright: Option<String>,
     /// Each section's heading and lines, in the order they are sung.
     pub(crate) sections: Vec<(String, Vec<String>)>,
+    /// The lines hold `[chord]`s, which the words leave out and the section's chords keep.
+    pub(crate) chorded: bool,
 }
 
 impl Draft {
@@ -178,14 +187,34 @@ impl Draft {
         let mut sections: Vec<Section> = Vec::new();
         let mut arrangement = Vec::new();
         for (place, (name, lines)) in self.sections.into_iter().enumerate() {
-            let words = lines.join("\n");
+            let chords = (self.chorded && lines.iter().any(|line| line.contains('[')))
+                .then(|| SlideText::try_from(lines.join("\n")).ok())
+                .flatten();
+            let words = if self.chorded {
+                lines
+                    .iter()
+                    .map(|line| chordpro::without_chords(line))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                lines.join("\n")
+            };
             if words.trim().is_empty() {
                 continue;
             }
             let text = SlideText::try_from(words).map_err(|_| ImportError::Words)?;
             let wanted = SectionId::try_from(slug(&name, SECTION_ID_MAX_CHARS))
                 .or_else(|_| SectionId::try_from(format!("part-{}", place + 1)))?;
-            if let Some(same) = sections.iter().find(|s| s.id == wanted && s.text == text) {
+            let candidate = Section {
+                id: wanted.clone(),
+                text: text.clone(),
+                chords,
+            };
+            let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
+            if let Some(same) = sections
+                .iter()
+                .find(|s| s.id == wanted && s.text == text && s.chords == chords)
+            {
                 arrangement.push(same.id.clone());
                 continue;
             }
@@ -196,7 +225,7 @@ impl Draft {
                 .find(|candidate| sections.iter().all(|s| &s.id != candidate))
                 .ok_or(SongError::Sections)?;
             arrangement.push(id.clone());
-            sections.push(Section { id, text });
+            sections.push(Section { id, text, chords });
         }
         if sections.is_empty() {
             return Err(ImportError::NotSongSelect);
@@ -446,7 +475,7 @@ pub(crate) fn add_paths(
         routes::SONGSELECT_IMPORT.into(),
         json!({ "post": {
             "operationId": "song_import",
-            "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
+            "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
             "x-scope": "library:write",
             "x-cli": "song import",
             "requestBody": { "required": true, "content": { "application/json": {

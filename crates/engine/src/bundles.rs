@@ -498,13 +498,13 @@ fn unique(ids: impl Iterator<Item = String>, what: &str) -> Result<BTreeSet<Stri
 fn wanted_parts(manifest: &BundleManifest) -> BTreeSet<String> {
     let mut wanted = BTreeSet::from([BUNDLE_MANIFEST.to_owned()]);
     for item in &manifest.media {
-        let pages = if item.kind == MediaKind::Presentation {
-            item.pages.min(MEDIA_PAGES_MAX)
-        } else {
-            1
+        let pages = match item.kind {
+            MediaKind::Presentation => item.pages.min(MEDIA_PAGES_MAX),
+            MediaKind::Audio => 0,
+            MediaKind::Image | MediaKind::Video => 1,
         };
         wanted.extend((0..pages).map(|page| media_part(&item.id, &format!("page-{page}.png"))));
-        if item.kind == MediaKind::Video {
+        if matches!(item.kind, MediaKind::Video | MediaKind::Audio) {
             wanted.insert(media_part(&item.id, "source"));
         }
     }

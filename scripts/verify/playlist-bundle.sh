@@ -1,17 +1,17 @@
 #!/bin/bash
-# Proves: Builds a playlist of a song set in an imported theme over a picture, a passage in a starter theme and a
-# video, exports it with `playlist export`, and checks the bundle is whole at the size the CLI printed with nothing
-# left beside it, its parts are stored with matching CRCs and are exactly the manifest and the picture's and video's
-# files, byte for byte, and the manifest holds the playlist, its song, the imported theme it uses but neither an
-# unused nor a starter one, and both media items; then that an unknown playlist exits 3, an unreadable id exits 1, and
+# Proves: Builds a playlist of a song set in an imported theme over a picture, a passage in a starter theme, a
+# video and a sound file, exports it with `playlist export`, and checks the bundle is whole at the size the CLI printed with nothing
+# left beside it, its parts are stored with matching CRCs and are exactly the manifest and the picture's, video's and
+# sound's files, byte for byte, and the manifest holds the playlist, its song, the imported theme it uses but neither
+# an unused nor a starter one, and the three media items; then that an unknown playlist exits 3, an unreadable id exits 1, and
 # a playlist naming a song the library lacks exits 4 naming it and leaves no file. It then starts a second home that
 # already holds the theme and checks `playlist import` refuses a bundle with a damaged video part, taking back the
 # picture it added first, and one with a part its manifest doesn't list, both as `bundle_invalid` naming the part;
 # imports the bundle, reporting the song and media added and the theme kept, with the playlist and song reading the
-# same as at home and the media byte for byte; and refuses a second import as `playlist_exists` changing nothing
+# same as at home, the media byte for byte and the sound kept as sound with its length; and refuses a second import as `playlist_exists` changing nothing
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage and a video, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks; then imports it into a second home that holds the theme: refusing a damaged bundle and one with a stray part with nothing left behind, adding the playlist, song and media byte for byte while keeping the theme, and refusing it a second time"
+usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage, a video and a sound file, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks; then imports it into a second home that holds the theme: refusing a damaged bundle and one with a stray part with nothing left behind, adding the playlist, song and media byte for byte while keeping the theme, and refusing it a second time"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -83,12 +83,14 @@ expect() {
 
 setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0x203040:s=640x360 -frames:v 1 "$files/backdrop.png"
 setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.mp4"
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -ac 2 -c:a aac "$files/tone.m4a"
 setup_to "$files/theme.json" printf '%s' '{"format":"livepresenter-theme/1","theme":{"id":"youth-night","name":"Youth night","background":"#0f5132","text":{"color":"#fff3cd","font":"monospace","size":90,"align":"center","position":"middle","margin":140}}}'
 setup_to "$files/song.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","theme":"youth-night","background":"backdrop","sections":[{"id":"chorus","text":"Bring us in, bring us in\nTo the light upon the shore"}]}'
 
 start_engine
 expect import-backdrop 0 "" "a picture is in the library" media import "$files/backdrop.png" --id backdrop
 expect import-clip 0 "" "a video is in the library" media import "$files/clip.mp4" --id clip
+expect import-tone 0 "" "a sound file is in the library" media import "$files/tone.m4a" --id tone
 expect theme 0 "" "a theme of the church's own is in the library" theme import "$files/theme.json"
 setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="spare-theme", name="Spare"); json.dump(v, open(sys.argv[2],"w"))' "$files/theme.json" "$files/spare.json"
 expect spare 0 "" "a theme nothing in the playlist uses is in the library" theme import "$files/spare.json"
@@ -97,6 +99,7 @@ expect create 0 "" "a playlist is made" playlist create sunday-0900 "Sunday 9am"
 expect add-song 0 "" "the song goes in" playlist add sunday-0900 '{"kind":"song","song":"harbour-lights"}'
 expect add-passage 0 "" "a passage in a starter theme goes in" playlist add sunday-0900 '{"kind":"scripture","bible":"kjv","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":17}},"theme":"bible-verse"}'
 expect add-clip 0 "" "the video goes in" playlist add sunday-0900 '{"kind":"media","media":"clip"}'
+expect add-tone 0 "" "the sound goes in" playlist add sunday-0900 '{"kind":"media","media":"tone"}'
 
 out="$files/sunday.lpbundle"
 expect export 0 '"bytes"' "playlist export saves the bundle" playlist export sunday-0900 --out "$out"
@@ -119,7 +122,7 @@ with zipfile.ZipFile(path) as z:
     if names[0] != "bundle.json":
         sys.exit(f"the first part is {names[0]}")
     want = {"bundle.json"}
-    for item in ("backdrop", "clip"):
+    for item in ("backdrop", "clip", "tone"):
         want.update(f"media/{item}/{file}" for file in os.listdir(os.path.join(media, item)))
     if set(names) != want or len(names) != len(want):
         sys.exit(f"parts {sorted(names)} want {sorted(want)}")
@@ -128,8 +131,8 @@ with zipfile.ZipFile(path) as z:
             sys.exit(f"{name} differs from the library's copy")
     print(" ".join(names))
 PY
-[ $? = 0 ] && grep -q 'media/clip/source' "$evidence/parts.txt" \
-  && ok "the zip's parts are stored, their CRCs match, and they're the manifest and exactly the picture's and video's files: $(cat "$evidence/parts.txt")" \
+[ $? = 0 ] && grep -q 'media/clip/source' "$evidence/parts.txt" && grep -q 'media/tone/source' "$evidence/parts.txt" \
+  && ok "the zip's parts are stored, their CRCs match, and they're the manifest and exactly the picture's, video's and sound's files: $(cat "$evidence/parts.txt")" \
   || fail "the zip's parts: $(head -c 400 "$evidence/parts.txt")"
 
 python3 -I - "$out" > "$evidence/manifest.txt" 2>&1 <<'PY'
@@ -139,8 +142,8 @@ print(m["format"], m["playlist"]["id"], len(m["playlist"]["items"]),
       [s["id"] for s in m["songs"]], [t["id"] for t in m["themes"]],
       [(x["id"], x["kind"], x["pages"]) for x in m["media"]])
 PY
-[ "$(cat "$evidence/manifest.txt")" = "1 sunday-0900 3 ['harbour-lights'] ['youth-night'] [('backdrop', 'image', 1), ('clip', 'video', 1)]" ] \
-  && ok "the manifest holds the playlist, its song, the imported theme it uses but not the unused or starter ones, and both media items" \
+[ "$(cat "$evidence/manifest.txt")" = "1 sunday-0900 4 ['harbour-lights'] ['youth-night'] [('backdrop', 'image', 1), ('clip', 'video', 1), ('tone', 'audio', 0)]" ] \
+  && ok "the manifest holds the playlist, its song, the imported theme it uses but not the unused or starter ones, and the three media items" \
   || fail "the manifest: $(head -c 400 "$evidence/manifest.txt")"
 
 expect unknown 3 "(playlist_not_found)" "exporting an unknown playlist exits 3" playlist export missing --out "$files/missing.lpbundle"
@@ -189,8 +192,8 @@ grep -qF "media/stray/page-0.png" "$evidence/stray.err" && [ "$(library)" = "0 0
 
 expect import 0 '"sunday-0900"' "playlist import brings the bundle into the other Mac's library" playlist import "$out"
 python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); print(v["added"], v["kept"])' "$evidence/import.out" > "$evidence/import-summary.txt" 2>&1
-[ "$(cat "$evidence/import-summary.txt")" = "{'songs': ['harbour-lights'], 'themes': [], 'media': ['backdrop', 'clip']} {'songs': [], 'themes': ['youth-night'], 'media': []}" ] \
-  && ok "it adds the song and both media items, and keeps the theme the library already held" \
+[ "$(cat "$evidence/import-summary.txt")" = "{'songs': ['harbour-lights'], 'themes': [], 'media': ['backdrop', 'clip', 'tone']} {'songs': [], 'themes': ['youth-night'], 'media': []}" ] \
+  && ok "it adds the song and the three media items, and keeps the theme the library already held" \
   || fail "what the import says it did: $(head -c 400 "$evidence/import-summary.txt")"
 setup_to "$evidence/sunday-here.json" "$cli" playlist show sunday-0900
 setup_to "$evidence/song-here.json" "$cli" song show harbour-lights
@@ -205,11 +208,11 @@ with zipfile.ZipFile(path) as z:
         if name.startswith("media/") and z.read(name) != open(os.path.join(media, *name.split("/")[1:]), "rb").read():
             sys.exit(f"{name} differs in the library")
 PY
-[ $? = 0 ] && [ "$(library)" = "1 1 2 2" ] && "$cli" media list < /dev/null | grep -q '"duration_ms"' \
-  && ok "the picture's and video's files are in the library byte for byte, and the video plays for its length" \
+[ $? = 0 ] && [ "$(library)" = "1 1 3 3" ] && [ "$("$cli" media list < /dev/null | python3 -I -c 'import json,sys; print(sorted((i["id"], i["kind"], 1900 <= (i.get("duration_ms") or 0) <= 2100) for i in json.load(sys.stdin)["media"] if i["id"] != "backdrop"))')" = "[('clip', 'video', False), ('tone', 'audio', True)]" ] \
+  && ok "the picture's and video's files are in the library byte for byte, and the sound is kept as sound with its length" \
   || fail "the media after import: $(head -c 300 "$evidence/media-here.txt") $(library)"
 expect again 4 "(playlist_exists)" "importing the same bundle again is refused while the playlist is there" playlist import "$out"
-[ "$(library)" = "1 1 2 2" ] && ok "and changes nothing" || fail "a second import changed the library: $(library)"
+[ "$(library)" = "1 1 3 3" ] && ok "and changes nothing" || fail "a second import changed the library: $(library)"
 
 stop_engine
 if [ "$failures" -gt 0 ]; then

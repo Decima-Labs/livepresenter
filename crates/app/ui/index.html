@@ -14,6 +14,7 @@
     <div class="brand"><span class="sr">LivePresenter</span><span class="wordmark" aria-hidden="true">LivePresenter</span></div>
     <div class="modes" role="group" aria-label="Mode"><button type="button" data-mode="run" aria-pressed="true">Run</button><button type="button" data-mode="setup" aria-pressed="false">Setup</button></div>
     <div class="spacer"></div>
+    <button class="chip" type="button" id="lockChip" hidden title="Editing and Setup are locked. Type the password to unlock"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Locked</button>
     <button class="chip" type="button" id="timerChip" hidden title="Timers"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><span id="timerName"></span><span class="clock" id="timerClock"></span></button>
     <button class="chip" type="button" id="syncChip" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="syncPop"><span class="dot" id="syncDot"></span><span id="syncChipText"></span></button>
     <span class="chip" id="link" role="status"><span class="dot off" id="linkDot"></span><span id="linkText">Looking for the engine</span></span>
@@ -44,6 +45,7 @@
         <span class="spacer"></span>
         <span class="row" id="plItemCtl" hidden><button class="btn sm" type="button" id="plUp" aria-label="Move up in the playlist">Move up</button><button class="btn sm" type="button" id="plDown" aria-label="Move down in the playlist">Move down</button><button class="btn sm" type="button" id="plRemove">Remove from playlist</button></span>
         <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
+        <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
         <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
       </div>
       <div class="arr" id="cueArr" aria-label="Arrangement" hidden></div>
@@ -72,7 +74,7 @@
             <div class="seg-ctl" role="group" aria-label="When it ends"><button type="button" data-loop="1" aria-pressed="false">Loop</button><button type="button" data-loop="0" aria-pressed="true">Stop at end</button></div>
           </div>
         </div>
-        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span></div>
+        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><input type="file" id="relinkFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx" hidden></div>
       </div>
       <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="spacer"></span><span class="small">Click a slide to put it on every screen</span></div>
     </section>
@@ -125,6 +127,7 @@
       <div class="small" id="nextUp"></div>
       <div class="clears">
         <button class="btn" type="button" id="clearWords" disabled title="Take the slide's words off, keep the background"><span id="clearWordsText">Clear slide</span> <kbd>F2</kbd></button>
+        <button class="btn" type="button" id="logoBtn" disabled>Logo <kbd>F12</kbd></button>
         <button class="btn danger" type="button" id="clearAll" disabled title="Every screen to its blank look (F1 or Esc); Z puts it back">Clear all <kbd>F1</kbd></button>
       </div>
       <div class="toggles">
@@ -163,7 +166,7 @@
       <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
       <div><h3>Background</h3><div class="groups" id="edBgs"></div><p class="small">A picture from Media behind every slide in this song.</p></div>
       <div><h3>Arrangement</h3><div class="arr" id="edArr"></div><p class="small">Groups repeat without copying slides.</p></div>
-      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.pro" hidden>
+      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect, ChordPro or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.cho,.chordpro,.chopro,.crd,.pro" hidden>
         <p class="small">Adds the file's slides to this song's groups, and any group it lacks at the end.</p><span class="err" id="edImportErr" role="alert" hidden></span></div>
     </aside>
   </main>
@@ -178,9 +181,11 @@
       <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
       <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
       <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
+      <button type="button" data-pane="backups" aria-current="false">Backups</button>
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
+      <button type="button" data-pane="lock" aria-current="false">Volunteer lock</button>
       <button type="button" data-pane="about" aria-current="false">About</button>
     </nav>
     <div class="scroll">
@@ -275,6 +280,16 @@
         </form>
         <span class="err" id="cloudErr" role="alert" hidden></span>
       </section>
+      <section class="spane" id="pane-backups" hidden>
+        <h1>Backups</h1>
+        <p class="lead">Songs, playlists, themes, messages and settings are backed up each time LivePresenter starts and once a day, and the newest 20 are kept. Media files and imported Bibles aren't in a backup.</p>
+        <div class="kvlist boxed" id="backupDone" role="status" hidden>
+          <div><span class="v grow" id="backupDoneText"></span><button class="btn sm" type="button" id="backupUndo">Undo restore</button></div>
+        </div>
+        <div class="empty-state" id="backupEmpty" hidden><b id="backupEmptyHead"></b><span id="backupEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="backupList"></div>
+        <span class="err" id="backupErr" role="alert" hidden></span>
+      </section>
       <section class="spane" id="pane-remote" hidden>
         <h1>Remote &amp; Companion</h1>
         <p class="lead">Let Bitfocus Companion, a Stream Deck or a script run Next, Back and Clear. Each one gets its own key, and you can take a key back at any time.</p>
@@ -303,6 +318,17 @@
           <div><span class="k grow">Slide thumbnails</span><span class="v"><span class="seg-ctl" role="group" aria-label="Slide thumbnails" id="thumbSeg"><button type="button" data-thumbs="small">Small</button><button type="button" data-thumbs="">Medium</button><button type="button" data-thumbs="large">Large</button></span></span></div>
         </div>
       </section>
+      <section class="spane" id="pane-lock" hidden>
+        <h1>Volunteer lock</h1>
+        <p class="lead">Lock the app before handing it to a volunteer. They can still pick any item, put any slide live, use Next, Back and the clears, and show the messages and timers you've made. Editing, importing, playlist changes and Setup stay hidden until someone types the password.</p>
+        <p class="small">This guards against accidents, not people. The command line and remote keys keep working while it's locked.</p>
+        <form class="kvlist boxed" id="lockForm">
+          <div><input class="input grow" type="password" id="lockPass" autocomplete="new-password" maxlength="200" placeholder="Password" aria-label="Password">
+            <input class="input grow" type="password" id="lockAgain" autocomplete="new-password" maxlength="200" placeholder="The same password again" aria-label="The same password again">
+            <button class="btn sm primary" type="submit" id="lockNow">Lock now</button></div>
+        </form>
+        <span class="err" id="lockErr" role="alert" hidden></span>
+      </section>
       <section class="spane" id="pane-about" hidden>
         <h1>About</h1>
         <p class="lead">Free presentation software for churches, from Decima Labs.</p>
@@ -324,8 +350,15 @@
       <div class="row" id="msgFields"></div>
       <div id="msgPrevWrap"><div class="lab">On the audience screen</div><div id="msgPrev"></div></div>
       <div class="empty-state" id="msgEmpty" hidden><b id="msgEmptyHead"></b><span id="msgEmptyWhy"></span></div>
+      <div id="msgNew" hidden>
+        <div class="lab">New message</div>
+        <div class="field"><label for="msgNewName">Name</label><input class="input" id="msgNewName" autocomplete="off" spellcheck="false" placeholder="Nursery"></div>
+        <div class="field"><label for="msgNewText">Words</label><input class="input" id="msgNewText" autocomplete="off" spellcheck="false" placeholder="Parent of {Child}, please come to the nursery"></div>
+        <p class="small">Put anything you'll type in each time between braces, like {Child}.</p>
+        <div class="row"><span class="err" id="msgNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="msgSave" disabled>Save message</button></div>
+      </div>
     </div>
-    <footer><span class="err" id="pageErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
+    <footer><span class="err" id="pageErr" role="alert" hidden></span><button class="btn" type="button" id="msgNewBtn" hidden>New message</button><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetPlaylist" aria-labelledby="plH">
@@ -342,7 +375,7 @@
     <div class="body">
       <div class="kvlist" id="impKinds">
         <div><span class="grow"><span class="k">Songs from ProPresenter</span><br><span class="v">Your .pro song files. Pick a whole folder's worth at once.</span></span><button class="btn sm" type="button" data-import="pro">Choose files…</button></div>
-        <div><span class="grow"><span class="k">Songs from SongSelect</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
+        <div><span class="grow"><span class="k">Songs from SongSelect or ChordPro</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect, or ChordPro songs (.cho), whose chords are kept with the song off the slides.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
         <div><span class="grow"><span class="k">PowerPoint</span><br><span class="v">A .pptx deck. Each slide comes in as a picture.</span></span><button class="btn sm" type="button" data-import="pptx">Choose files…</button></div>
         <div><span class="grow"><span class="k">Pictures and video</span><br><span class="v">Backgrounds, announcement slides and videos: PNG, JPEG, MP4, MOV and more.</span></span><button class="btn sm" type="button" data-import="media">Choose files…</button></div>
         <div><span class="grow"><span class="k">Playlist bundle</span><br><span class="v">A .lpbundle file from another Mac: the playlist with its songs, themes and media.</span></span><button class="btn sm" type="button" data-import="bundle">Choose files…</button></div>
@@ -363,6 +396,12 @@
       <div class="kvlist" id="timerList"></div>
       <div class="empty-state" id="timerEmpty" hidden><b id="timerEmptyHead"></b><span id="timerEmptyWhy"></span></div>
       <p class="small">Started timers show on the stage screen.</p>
+      <div id="timNew">
+        <div class="lab">New timer</div>
+        <div class="seg-ctl" role="group" aria-label="What it counts" id="timKinds"><button type="button" data-kind="countdown">Counts down from</button><button type="button" data-kind="time_of_day">Counts down to</button><button type="button" data-kind="count_up">Counts up</button></div>
+        <div class="row"><input class="input grow" id="timNewName" aria-label="Timer name" placeholder="Service starts" autocomplete="off" spellcheck="false"><input class="input" id="timNewValue" aria-label="How long" placeholder="5:00" size="7" autocomplete="off" spellcheck="false"><button class="btn" type="button" id="timAdd" disabled>Add timer</button></div>
+        <span class="err" id="timNewErr" role="alert" hidden></span>
+      </div>
     </div>
     <footer><span class="err" id="timerErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
@@ -426,6 +465,7 @@
           <label class="field"><span class="lab">Margin</span><input class="input" type="number" id="thMargin" min="0" max="480"></label></div>
         <div class="row"><span class="seg-ctl" role="group" aria-label="Line up the words" id="thAlign"><button type="button" data-v="left">Left</button><button type="button" data-v="center">Centre</button><button type="button" data-v="right">Right</button></span>
           <span class="seg-ctl" role="group" aria-label="Where the words sit" id="thPosition"><button type="button" data-v="top">Top</button><button type="button" data-v="middle">Middle</button><button type="button" data-v="bottom">Bottom</button></span></div>
+        <div class="row" role="group" aria-label="Help the words read over busy video"><label class="field"><span class="lab"><input type="checkbox" id="thShadowOn"> Shadow</span><input class="input" type="number" id="thShadow" min="1" max="40" aria-label="Shadow distance"></label><label class="field"><span class="lab"><input type="checkbox" id="thOutlineOn"> Outline</span><input class="input" type="number" id="thOutline" min="1" max="40" aria-label="Outline width"></label><label class="field"><span class="lab"><input type="checkbox" id="thGlowOn"> Glow</span><input class="input" type="number" id="thGlow" min="1" max="40" aria-label="Glow size"></label></div>
         <p class="small" id="themeNote"></p>
       </div>
     </div>
@@ -452,6 +492,12 @@
       <p class="small" id="pptxWhy">Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist.</p>
     </div>
     <footer><span class="err" id="pptxErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pptxImport">Add to Media</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetUnlock" aria-labelledby="unlockH">
+    <header><h2 id="unlockH">Unlock</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <form class="body" id="unlockForm"><label class="field"><span class="lab">Password</span><input class="input" type="password" id="unlockPass" autocomplete="current-password" maxlength="200"></label></form>
+    <footer><span class="err" id="unlockErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" form="unlockForm" id="unlockBtn">Unlock</button></footer>
   </dialog>
 
   <div class="pop" id="syncPop" role="dialog" aria-label="Library sync" hidden>

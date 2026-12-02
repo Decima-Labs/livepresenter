@@ -44,6 +44,7 @@ use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
+mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
 mod identify_routes;
@@ -77,6 +78,7 @@ pub struct Config {
     pub layouts: Layouts,
     pub sync: Sharing,
     pub settings: crate::settings::Store,
+    pub backups: crate::backups::Backups,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub ndi: Ndi,
@@ -121,6 +123,7 @@ struct Shared {
     layouts: Arc<Layouts>,
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
+    backups: Arc<crate::backups::Backups>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
@@ -166,6 +169,7 @@ pub fn spawn(
         layouts: Arc::new(config.layouts),
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
+        backups: Arc::new(config.backups),
         player: config.player,
         live: Arc::default(),
         importing: Arc::default(),
@@ -231,6 +235,7 @@ async fn serve(
 
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
+    let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -239,6 +244,7 @@ async fn serve(
         })
         .await;
     passes.abort();
+    backups.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -332,8 +338,10 @@ fn router(shared: Shared) -> Router {
     router = router.merge(media_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
-    router = router.merge(settings_routes::routes());
-    router = router.merge(bundle_routes::routes());
+    router = router
+        .merge(settings_routes::routes())
+        .merge(backup_routes::routes())
+        .merge(bundle_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
     for kind in Kind::all() {
@@ -551,11 +559,20 @@ async fn media_thumbnail(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    if shared.media.slides(&id).is_none() {
-        return problem(
-            ProblemCode::MediaNotFound,
-            &format!("{id} isn't in the media library"),
-        );
+    match shared.media.slides(&id) {
+        None => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!("{id} isn't in the media library"),
+            );
+        }
+        Some(slides) if slides.is_empty() => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!("{id} is sound, with no picture"),
+            );
+        }
+        Some(_) => {}
     }
     let library = Arc::clone(&shared.media);
     let made = tokio::task::spawn_blocking(move || {
@@ -826,6 +843,10 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             ),
         },
         Cue::Media { media } => match shared.media.slides(media) {
+            Some(slides) if slides.is_empty() => (
+                ProblemCode::InvalidRequest,
+                format!("{media} is sound, with no picture to cue"),
+            ),
             Some(slides) => return Ok(slides),
             None => (
                 ProblemCode::MediaNotFound,

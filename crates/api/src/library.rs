@@ -79,6 +79,7 @@ library_id!(MessageId, "a message shown over the screens", "child-page");
 library_id!(TimerId, "a timer shown on the stage", "main");
 library_id!(MacroId, "a macro", "sermon");
 library_id!(LayoutId, "a layout", "welcome-card");
+library_id!(BackupId, "a backup of the library", "20261202-093000");
 
 fn is_library_id(id: &str) -> bool {
     let mut chars = id.chars();
@@ -415,6 +416,8 @@ pub enum MediaKind {
     Video,
     Image,
     Presentation,
+    /// Sound alone, played as walk-in music.
+    Audio,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -423,7 +426,7 @@ pub struct MediaSummary {
     pub id: MediaId,
     pub name: Label,
     pub kind: MediaKind,
-    /// How long a video runs, in milliseconds, when its file said.
+    /// How long a video or sound item runs, in milliseconds, when its file said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
 }

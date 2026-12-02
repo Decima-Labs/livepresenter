@@ -7,8 +7,8 @@
 # Stage picture beside the program is the engine's 1920x1080 stage screen, showing the live words and following a
 # running timer
 loop=app-controls
-usage="usage: scripts/verify/app-controls.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the show controls: Page a parent puts a stored message up with its blanks filled and takes it down, and the Timers sheet starts, stops and resets timers the header shows; the Stage picture beside the program is the engine's stage screen"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const open=(s)=>!!($(s)&&$(s).open);return {tag,link:$("#link").dataset.state||"",pageOpen:open("#sheetPage"),timersOpen:open("#sheetTimers"),kinds:$$("#msgKinds button").map(b=>b.textContent),picked:text("#msgKinds [aria-pressed=true]"),fields:$$("#msgFields label").map(l=>l.textContent),preview:text("#msgPrev .txt"),showDisabled:($("#pageShow")||{}).disabled,msgEmpty:($("#msgEmpty")||{hidden:true}).hidden?"":text("#msgEmptyHead"),pageErr:($("#pageErr")||{hidden:true}).hidden?"":text("#pageErr"),banner:($("#msgBanner")||{hidden:true}).hidden?"":text("#msgText"),timerRows:$$("#timerList > div").map(r=>r.querySelector(".k").textContent+" / "+r.querySelector(".v").textContent),timerActs:$$("#timerList > div").map(r=>[...r.querySelectorAll("button")].map(b=>b.textContent).join("+")),timerClocks:$$("#timerList .clock").map(c=>c.textContent),timerEmpty:($("#timerEmpty")||{hidden:true}).hidden?"":text("#timerEmptyHead"),chip:($("#timerChip")||{hidden:true}).hidden?"":text("#timerName")+" "+text("#timerClock"),onair:$("#onair").textContent,stage:($("#miniStage")||{dataset:{}}).dataset.state||"",stageTail:($("#miniStage img")||{src:""}).src.slice(-48)}'
+usage="usage: scripts/verify/app-controls.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the show controls: a message and three kinds of timer are made in their sheets, Page a parent puts a stored message up with its blanks filled and takes it down, and the Timers sheet starts, stops and resets timers the header shows; the Stage picture beside the program is the engine's stage screen"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const open=(s)=>!!($(s)&&$(s).open);return {tag,link:$("#link").dataset.state||"",pageOpen:open("#sheetPage"),timersOpen:open("#sheetTimers"),kinds:$$("#msgKinds button").map(b=>b.textContent),picked:text("#msgKinds [aria-pressed=true]"),fields:$$("#msgFields label").map(l=>l.textContent),preview:text("#msgPrev .txt"),showDisabled:($("#pageShow")||{}).disabled,msgEmpty:($("#msgEmpty")||{hidden:true}).hidden?"":text("#msgEmptyHead"),pageErr:($("#pageErr")||{hidden:true}).hidden?"":text("#pageErr"),banner:($("#msgBanner")||{hidden:true}).hidden?"":text("#msgText"),timerRows:$$("#timerList > div").map(r=>r.querySelector(".k").textContent+" / "+r.querySelector(".v").textContent),timerActs:$$("#timerList > div").map(r=>[...r.querySelectorAll("button")].map(b=>b.textContent).join("+")),timerClocks:$$("#timerList .clock").map(c=>c.textContent),timerEmpty:($("#timerEmpty")||{hidden:true}).hidden?"":text("#timerEmptyHead"),chip:($("#timerChip")||{hidden:true}).hidden?"":text("#timerName")+" "+text("#timerClock"),onair:$("#onair").textContent,stage:($("#miniStage")||{dataset:{}}).dataset.state||"",stageTail:($("#miniStage img")||{src:""}).src.slice(-48),msgNew:!!$("#msgNew")&&!$("#msgNew").hidden,msgNewBtn:!!$("#msgNewBtn")&&!$("#msgNewBtn").hidden,msgSaveOff:!!($("#msgSave")||{}).disabled,msgNewErr:($("#msgNewErr")||{hidden:true}).hidden?"":text("#msgNewErr"),msgEmptyWhy:text("#msgEmptyWhy"),timerEmptyWhy:text("#timerEmptyWhy"),timKind:text("#timKinds [aria-pressed=true]"),timValueShown:!!$("#timNewValue")&&!$("#timNewValue").hidden,timAddOff:!!($("#timAdd")||{}).disabled,timNewErr:($("#timNewErr")||{hidden:true}).hidden?"":text("#timNewErr")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -25,11 +25,18 @@ px() { grep -m1 "\"tag\":\"$1-px\"" "$report" | python3 -I -c 'import json,sys; 
 press() { printf 'd.$$("#timerList > div").find(r=>r.dataset.timer==="%s").querySelector("[data-act=%s]").click();' "$1" "$2"; }
 
 ask page-empty 'await d.until(s=>s.link==="up");d.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.msgEmpty!=="Loading")'
-[ "$(ui page-empty msgEmpty)" = "No messages yet" ] && [ "$(ui page-empty showDisabled)" = True ] \
-  && ok "Page a parent with no stored messages says so, and how to add one" || fail "empty Page a parent: $(cat "$evidence/page-empty.json")"
+[ "$(ui page-empty msgEmpty)" = "No messages yet" ] && [[ "$(ui page-empty msgEmptyWhy)" == "Write one below"* ]] && [ "$(ui page-empty showDisabled)" = True ] && [ "$(ui page-empty msgNew)" = True ] && [ "$(ui page-empty msgSaveOff)" = True ] \
+  && ok "Messages with none stored says so, and shows the New message form" || fail "empty Messages: $(cat "$evidence/page-empty.json")"
+
+# A volunteer writes the nursery page in the app; a message the engine refuses says why and stores nothing.
+ask msg-bad 'd.type("#msgNewName","Broken");d.type("#msgNewText","Parent of {Child");d.$("#msgSave").click();await d.until(s=>s.msgNewErr!=="")'
+ask msg-new 'd.type("#msgNewName","Child page");d.type("#msgNewText","Parent of {Child}, please come to {Room}");d.$("#msgSave").click();await d.until(s=>s.kinds.length===1&&!s.msgNew)'
+messages() { "$cli" message list | python3 -I -c 'import json,sys; print(" | ".join(m["id"]+"="+m["text"] for m in json.load(sys.stdin)["messages"]))'; }
+[ -n "$(ui msg-bad msgNewErr)" ] && [ "$(messages)" = "child-page=Parent of {Child}, please come to {Room}" ] && [ "$(ui msg-new picked)" = "Child page" ] && [ "$(ui msg-new fields)" = '["Child", "Room"]' ] && [ "$(ui msg-new msgNewBtn)" = True ] \
+  && ok "Save message stores a new message from the sheet and picks it, ready to fill in; one with a broken blank says why: $(ui msg-bad msgNewErr)" \
+  || fail "making a message: engine $(messages), app $(cat "$evidence/msg-bad.json") $(cat "$evidence/msg-new.json")"
 ask page-closed "$(close)"
 
-"$cli" message add child-page "Child page" "Parent of {Child}, please come to {Room}" > /dev/null 2>> "$log"
 "$cli" message add fire "Fire drill" "A fire drill starts soon. Please stay seated" > /dev/null 2>> "$log"
 
 ask page 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===2)'
@@ -69,19 +76,28 @@ ask fire 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===
 ask fire-closed "$(close)"
 
 ask timers-empty 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerEmpty!=="Loading")'
-[ "$(ui timers-empty timerEmpty)" = "No timers yet" ] && [ "$(ui timers-empty chip)" = "" ] \
-  && ok "the Timers sheet with none stored says so, and the header shows no timer" || fail "empty Timers: $(cat "$evidence/timers-empty.json")"
+[ "$(ui timers-empty timerEmpty)" = "No timers yet" ] && [[ "$(ui timers-empty timerEmptyWhy)" == "Make one below"* ]] && [ "$(ui timers-empty chip)" = "" ] && [ "$(ui timers-empty timKind)" = "Counts down from" ] \
+  && ok "the Timers sheet with none stored says so and offers a new countdown, and the header shows no timer" || fail "empty Timers: $(cat "$evidence/timers-empty.json")"
+
+# A volunteer makes the timers in the app: a countdown, a count-up with no length, and a time of day.
+timers() { "$cli" timer list | python3 -I -c 'import json,sys; print(" | ".join(t["id"]+"="+json.dumps(t["kind"],sort_keys=True) for t in json.load(sys.stdin)["timers"]))'; }
+ask tim-bad 'd.type("#timNewName","Main");d.type("#timNewValue","five");d.$("#timAdd").click();await d.until(s=>s.timNewErr!=="")'
+ask tim-main 'd.type("#timNewValue","4:30");d.$("#timAdd").click();await d.until(s=>s.timerRows.length===1)'
+ask tim-up 'd.$("#timKinds [data-kind=count_up]").click();await d.until(s=>!s.timValueShown);d.type("#timNewName","Walk-in");d.$("#timAdd").click();await d.until(s=>s.timerRows.length===2)'
+ask tim-doors 'd.$("#timKinds [data-kind=time_of_day]").click();d.type("#timNewName","Doors");d.type("#timNewValue","6:15pm");d.$("#timAdd").click();await d.until(s=>s.timerRows.length===3)'
+[ "$(ui tim-bad timNewErr)" = "Write how long as minutes:seconds, like 5:00" ] && [ "$(ui tim-up timValueShown)" = False ] \
+  && [ "$(timers)" = 'doors={"at": "18:15", "type": "time_of_day"} | main={"seconds": 270, "type": "countdown"} | walk-in={"type": "count_up"}' ] \
+  && ok "Add timer makes a 4:30 countdown, a count-up and a 6:15pm time of day from the sheet; a length it can't read says how to write it" \
+  || fail "making timers: engine $(timers), app $(cat "$evidence/tim-bad.json") $(cat "$evidence/tim-doors.json")"
+"$cli" timer delete doors > /dev/null 2>> "$log"
 ask timers-closed "$(close)"
 
-"$cli" timer add main "Main" --countdown 5:00 > /dev/null 2>> "$log"
-"$cli" timer add up "Count up" --count-up > /dev/null 2>> "$log"
-
 ask timers 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerRows.length===2)'
-[ "$(ui timers timerRows)" = '["Main / Counts down from 5:00", "Count up / Counts up from zero"]' ] && [ "$(ui timers timerActs)" = '["Start", "Start"]' ] \
+[ "$(ui timers timerRows)" = '["Main / Counts down from 4:30", "Walk-in / Counts up from zero"]' ] && [ "$(ui timers timerActs)" = '["Start", "Start"]' ] \
   && ok "the Timers sheet lists each timer with what it counts" || fail "Timers: $(cat "$evidence/timers.json")"
 
 ask started "$(press main start_timer)"'await d.until(s=>s.chip.startsWith("Main ")&&s.timerActs[0]==="Stop+Reset")'
-[ "$(status '[t["timer"] for t in s.get("timers",[]) if t["running"]]')" = '["main"]' ] && [[ "$(ui started chip)" =~ ^Main\ 4:5[0-9]$|^Main\ 5:00$ ]] \
+[ "$(status '[t["timer"] for t in s.get("timers",[]) if t["running"]]')" = '["main"]' ] && [[ "$(ui started chip)" =~ ^Main\ 4:[23][0-9]$ ]] \
   && ok "Start runs the countdown in the engine, and the header shows it counting: $(ui started chip)" \
   || fail "starting a timer: engine $(status 's.get("timers")'), app $(cat "$evidence/started.json")"
 
