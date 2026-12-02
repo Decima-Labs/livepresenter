@@ -154,6 +154,7 @@
         <span class="small" id="edSaved" role="status"></span>
         <button class="btn primary sm" type="button" id="edDone">Done</button>
       </div>
+      <div class="banner" id="edLiveNote" role="status" hidden><span class="dot live"></span><span>This slide is on screen now. Your typing shows live.</span></div>
       <div class="canvas" id="canvas"></div>
     </section>
     <aside class="col insp" aria-label="Slide settings">
@@ -437,8 +438,10 @@
     <div><button class="btn sm" type="button" id="popSettings">Sync settings</button></div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="toastUndo" hidden>Undo <kbd>Z</kbd></button></div>
-  <footer class="status" aria-label="Engine">
+  <footer class="status" aria-label="Engine and outputs">
     <span><span class="dot off" id="footDot"></span> <span id="footText">Engine: not found yet</span></span>
+    <button class="out" type="button" data-goto-screens data-out="audience"><span class="dot off"></span><span data-text>Audience · unknown</span></button>
+    <button class="out" type="button" data-goto-screens data-out="stream"><span class="dot off"></span><span data-text>Words overlay · unknown</span></button>
     <span class="right" id="syncText">Library sync: unknown</span>
   </footer>
 </div>
