@@ -67,7 +67,7 @@
 ^crates/(engine|api|cli)/	bibles.sh
 ^Cargo\.(toml|lock)$	bibles.sh
 ^scripts/(verify/(bibles\.sh|make_bible\.py|png_stats\.py)|bundled-bibles\.sh)$	bibles.sh
-^crates/(engine|api|cli)/	media.sh
+^crates/(engine|api|cli|mcp)/	media.sh
 ^Cargo\.(toml|lock)$	media.sh
 ^scripts/(verify/media\.sh|lgpl-ffmpeg\.sh)$	media.sh
 ^crates/(engine|api|cli)/	media-pages.sh
@@ -85,7 +85,7 @@
 ^crates/(engine|api|cli|mcp)/	songselect.sh
 ^Cargo\.(toml|lock)$	songselect.sh
 ^scripts/verify/songselect\.sh$	songselect.sh
-^crates/(engine|api|cli)/	usage.sh
+^crates/(engine|api|cli|mcp)/	usage.sh
 ^Cargo\.(toml|lock)$	usage.sh
 ^scripts/verify/usage\.sh$	usage.sh
 ^crates/(engine|api|cli)/	propresenter.sh
