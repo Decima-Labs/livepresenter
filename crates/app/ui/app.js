@@ -10,7 +10,7 @@ const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" };
 const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
 const SHELF_EMPTY = {
-  playlists: ["No services yet", "Make one with livepresenter playlist create, then add songs, passages and media to it."],
+  playlists: ["No playlists yet", "Make one with livepresenter playlist create, then add songs, passages and media to it."],
   songs: ["No songs yet", "Add one with livepresenter song add."],
   bibles: ["No Bibles yet", "Put a translation in the engine's bibles folder and restart it."],
   media: ["No media yet", "Import a video, image or presentation with livepresenter media import."],
@@ -79,6 +79,8 @@ const app = {
   pane: "screens",
   msgPick: null,
   msgValues: {},
+  // The playlist place the live cue went up from: { playlist, at, key }, or null.
+  liveFrom: null,
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -231,12 +233,14 @@ function row(key, title, meta, { current, live, onPick }) {
   return button;
 }
 
-function cueRow(cue, meta) {
+// A row picked from a playlist remembers its place, so Next runs on into the playlist's next item.
+function cueRow(cue, meta, from = null) {
   const key = cueKey(cue);
+  const here = (place) => !from || (place?.playlist === from.playlist && place.at === from.at);
   return row(key, cueLabel(cue), meta, {
-    current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key,
-    live: cueKey(liveCue()?.cue) === key,
-    onPick: () => pickCue(cue),
+    current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
+    live: cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
+    onPick: () => pickCue(cue, from),
   });
 }
 
@@ -263,7 +267,7 @@ function matches(...texts) {
 
 function renderShelf() {
   const find = $("#find").value.trim();
-  if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), find)) return;
+  if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find)) return;
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
   const shelf = app.library[app.shelf];
@@ -273,12 +277,13 @@ function renderShelf() {
   else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf])];
   else if (app.shelf === "playlists") {
     rows = shelf.list.flatMap((playlist) => {
-      const items = matches(playlist.name) ? playlist.items : playlist.items.filter((cue) => matches(cueLabel(cue)));
+      const all = playlist.items.map((cue, at) => ({ cue, at }));
+      const items = matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
       if (!items.length && find) return [];
       return [
         el("div", { className: "seg" }, playlist.name),
         ...(items.length
-          ? items.map((cue) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media"))
+          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media", { playlist: playlist.id, at }))
           : [el("div", { className: "small seg" }, "Nothing in it yet")]),
       ];
     });
@@ -326,7 +331,7 @@ function renderPick() {
       slide(face.text, themeById(face.theme)),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), (face.text ?? "").split("\n")[0]));
     card.dataset.index = String(i);
-    card.addEventListener("click", () => send({ area: "live", type: "show_cue", cue, slide: i }));
+    card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
     return card;
   }));
   let empty = null;
@@ -362,8 +367,8 @@ async function loadSlides(cue) {
   renderPick();
 }
 
-function pickCue(cue) {
-  app.pick = { kind: "cue", cue };
+function pickCue(cue, from = null) {
+  app.pick = { kind: "cue", cue, from };
   renderShelf();
   loadSlides(cue);
 }
@@ -459,7 +464,7 @@ function renderLive() {
 
 function renderScreenControls() {
   const ready = app.link === "up" && !app.sending && app.live !== null;
-  $("#clearWords").textContent = wordsCleared() ? "Words back" : "Clear words";
+  $("#clearWordsText").textContent = wordsCleared() ? "Slide back" : "Clear slide";
   $("#clearWords").disabled = !ready;
   $("#freezeTog").setAttribute("aria-pressed", String(app.screens.frozen));
   $("#freezeTog").disabled = !ready;
@@ -1013,9 +1018,12 @@ function renderButtons() {
   const cue = liveCue();
   const count = app.liveSlides?.length;
   const last = count !== undefined && cue && cue.index >= count - 1;
-  $("#backBtn").disabled = !up || app.sending || !cue || cue.index === 0;
-  $("#nextBtn").disabled = !up || app.sending || !cue || last;
-  $("#nextUp").textContent = !cue || count === undefined ? "" : last ? "Last slide of this item" : `Next: ${(slideFace(app.liveSlides[cue.index + 1]).text ?? "").split("\n")[0]}`;
+  const after = last ? neighbour(1) : null;
+  $("#backBtn").disabled = !up || app.sending || !cue || (cue.index === 0 && !neighbour(-1));
+  $("#nextBtn").disabled = !up || app.sending || !cue || (last && !after);
+  $("#nextUp").textContent = !cue || count === undefined ? ""
+    : after ? `Next: ${cueLabel(after.cue)}, the next item in ${named("playlists", after.playlist)?.name ?? "the playlist"}`
+    : last ? "Last slide of this item" : `Next: ${(slideFace(app.liveSlides[cue.index + 1]).text ?? "").split("\n")[0]}`;
   renderPick();
 }
 
@@ -1212,10 +1220,52 @@ function followLive() {
   }
 }
 
-function step(delta) {
+// Puts a slide live, remembering the playlist place it came from, if any.
+function showSlide(cue, slide, from) {
+  app.liveFrom = from ? { ...from, key: cueKey(cue) } : null;
+  return send({ area: "live", type: "show_cue", cue, slide });
+}
+
+// The playlist item before or after the live one, when the live cue went up from a playlist and
+// that playlist still holds it there.
+function neighbour(delta) {
+  const from = app.liveFrom;
+  if (!from || from.key !== cueKey(liveCue()?.cue)) return null;
+  const items = named("playlists", from.playlist)?.items;
+  const at = from.at + delta;
+  if (!items || cueKey(items[from.at]) !== from.key || !items[at]) return null;
+  return { cue: items[at], playlist: from.playlist, at };
+}
+
+// Next past an item's last slide goes on to the first slide of the playlist's next item, and Back
+// before its first slide to the last slide of the one before, as a playlist runs in ProPresenter.
+async function step(delta) {
   const cue = liveCue();
   if (!cue || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
-  send({ area: "live", type: "show_cue", cue: cue.cue, slide: cue.index + delta });
+  const to = cue.index + delta;
+  if (to >= 0 && (app.liveSlides === null || to < app.liveSlides.length)) {
+    send({ area: "live", type: "show_cue", cue: cue.cue, slide: to });
+    return;
+  }
+  const item = neighbour(delta);
+  if (!item) return;
+  let slide = 0;
+  if (delta < 0) {
+    try {
+      slide = Math.max(0, (await invoke("slides", { cue: item.cue })).slides.length - 1);
+    } catch (fault) {
+      showError(faultText(fault));
+      return;
+    }
+  }
+  const from = { playlist: item.playlist, at: item.at };
+  if (!(await showSlide(item.cue, slide, from)) && app.pick.kind === "cue") pickCue(item.cue, from);
+}
+
+// F3 takes a video or picture off; words and Bible passages stay up.
+function clearMedia() {
+  const s = liveCue()?.slide;
+  if (s && s.kind !== "text") clearAll();
 }
 
 function showError(message) {
@@ -1914,11 +1964,14 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
-  if (event.key === "Escape") clearAll();
+  // ProPresenter's clear keys: F1 Clear All, F2 Clear Slide, F3 Clear Media, F6 Clear Message.
+  const clears = { Escape: clearAll, F1: clearAll, F2: toggleWords, F3: clearMedia, F6: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); } };
+  if (clears[event.key]) { event.preventDefault(); clears[event.key](); return; }
   const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || event.target.isContentEditable;
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
-  if (!typing && (event.key === "ArrowRight" || event.key === " ")) { event.preventDefault(); step(1); }
-  if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
+  // A presentation clicker sends Page Down and Page Up.
+  if (!typing && ["ArrowRight", " ", "PageDown"].includes(event.key)) { event.preventDefault(); step(1); }
+  if (!typing && ["ArrowLeft", "PageUp"].includes(event.key)) { event.preventDefault(); step(-1); }
   if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "z") { event.preventDefault(); undoClear(); }
 });
 $("#toastUndo").addEventListener("click", undoClear);
