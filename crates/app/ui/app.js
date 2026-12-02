@@ -1196,7 +1196,10 @@ function chooseAppearance(mode) {
 
 function setMode(mode) {
   app.mode = mode;
-  if (mode !== "setup") hideCode();
+  if (mode !== "setup") {
+    hideCode();
+    hideKey();
+  }
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
@@ -1344,7 +1347,7 @@ async function loadRemotes() {
   try {
     app.remote = { ...app.remote, ...(await invoke("remotes")), fault: null, error: null };
   } catch (fault) {
-    app.remote = { ...app.remote, fault };
+    app.remote = { fault };
   }
   renderRemotes();
 }

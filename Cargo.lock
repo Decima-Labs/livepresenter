@@ -2563,6 +2563,8 @@ dependencies = [
  "strum",
  "thiserror 2.0.21",
  "unicode-normalization",
+ "unicode-properties",
+ "unicode-security",
  "ureq",
 ]
 

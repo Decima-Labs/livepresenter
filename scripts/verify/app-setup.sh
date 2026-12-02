@@ -1,6 +1,6 @@
 #!/bin/bash
 loop=app-setup
-usage="usage: scripts/verify/app-setup.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Setup: Screens & outputs shows the audience, words overlay and stage screens with what each one shows and its picture, a layer switched off there and a new stage choice go to the engine, the engine's look shows back in the cards, Appearance switches the operator screen light and back to following the Mac, SongSelect & CCLI lists the songs shown live this quarter, Cloud sync fills its folder from Choose folder, refuses a file and its own home, starts a shared library, syncs, shows the code again, leaves, refuses an old-format library, refuses a wrong code and joins with the right one, Remote & Companion gives the address, adds a key that runs or only watches the screens, shows it once, refuses a bad name and revokes after asking, and Run comes back"
+usage="usage: scripts/verify/app-setup.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Setup: Screens & outputs shows the audience, words overlay and stage screens with what each one shows and its picture, a layer switched off there and a new stage choice go to the engine, the engine's look shows back in the cards, Appearance switches the operator screen light and back to following the Mac, SongSelect & CCLI lists the songs shown live this quarter, Cloud sync fills its folder from Choose folder, refuses a file and its own home, starts a shared library, syncs, shows the code again, leaves, refuses an old-format library, refuses a wrong code and joins with the right one, Remote & Companion gives the address, adds a key that runs or only watches the screens, shows it once, refuses a bad name or one that looks like another remote's, lists and revokes only remotes' keys after asking, hides the key on going to Run, drops the address once the engine is gone, and Run comes back"
 snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const cards=[...document.querySelectorAll("#screenCards .scard")];return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),run:v("#run"),setup:v("#setup"),screens:v("#pane-screens"),look:v("#pane-look"),cards:cards.map(c=>c.dataset.screen+":"+[...c.querySelectorAll(".check")].map(b=>b.dataset.layer+(b.getAttribute("aria-pressed")==="true"?"+":"-")).join("")+(c.querySelector("select")||{value:""}).value).join(" "),pictures:cards.filter(c=>c.querySelector("img.frame")).length,theme:document.documentElement.dataset.theme||"",stored:localStorage.getItem("appearance")||"",pressed:([...document.querySelectorAll("#lookSeg [aria-pressed=true]")].map(b=>b.dataset.appearance||"mac")).join(","),ccliPane:v("#pane-ccli"),ccli:($("#ccliCount")||{textContent:""}).textContent,usage:[...document.querySelectorAll("#usageList > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),usageEmpty:v("#usageEmpty")?$("#usageEmptyHead").textContent:"",cloud:[...document.querySelectorAll("#cloudFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),forms:v("#startForm")&&v("#joinForm"),code:v("#cloudCode")?$("#syncCode").textContent:"",pass:v("#cloudOn")?$("#syncPass").textContent:"",leaveAsk:v("#leaveAsk"),startFolder:($("#startFolder")||{value:""}).value,joinFolder:($("#joinFolder")||{value:""}).value,remote:v("#remoteFacts")?$("#remoteAddress").textContent:"",remotes:[...document.querySelectorAll("#remoteList > div")].map(r=>r.children[0].textContent+"="+(r.children[1]?.textContent??"")+(r.querySelector("button.danger")?" (asking)":"")).join("; "),key:v("#remoteNew")?$("#remoteKey").textContent.replace(/^(lp_[a-z]{3}_)[0-9a-f]{64}$/,"$1…"):"",remoteErr:v("#remoteErr")?$("#remoteErr").textContent:"",cloudErr:v("#cloudErr")?$("#cloudErr").textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -115,6 +115,27 @@ ask revoke 'const row=()=>[...document.querySelectorAll("#remoteList > div")].fi
 keys=$("$cli" tokens list 2>> "$log" < /dev/null)
 [[ "$keys" != *Companion* && "$keys" == *Lobby* ]] && [ "$(ui revoke remotes)" = "Lobby screen=A remote that only watches" ] \
   && ok "Revoke asks first, then takes back only that remote's key" || fail "revoking: engine $keys, app $(cat "$evidence/revoke.json")"
+
+person=$("$cli" tokens new "Worship leader" --kind human --scope live:control 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["info"]["id"])')
+ask people 'await loadRemotes()'
+[ "$(ui people remotes)" = "Lobby screen=A remote that only watches" ] && ok "a person's key is not a remote's, so the pane doesn't list it" || fail "the remotes beside a person's key: $(cat "$evidence/people.json")"
+ask ownkey 'try{await invoke("remote_revoke",{id:"'"$person"'"})}catch(f){throw new Error(JSON.stringify(f))}'
+[[ "$(ui ownkey error)" == *not_a_remote* ]] && [[ "$("$cli" tokens list 2>> "$log" < /dev/null)" == *"Worship leader"* ]] \
+  && ok "the pane's revoke refuses a key that isn't a remote's and leaves it working" || fail "revoking a person's key through the pane: $(cat "$evidence/ownkey.json")"
+
+ask lookalike 'd.$("#remoteName").value="l\u043Ebby screen";d.$("#remoteForm").requestSubmit();await d.until(s=>s.remoteErr!==""||s.key!=="",5000)'
+[[ "$(ui lookalike remoteErr)" == *"looks the same"* ]] && [ "$("$cli" tokens list 2>> "$log" < /dev/null | grep -c 'bby screen')" = 1 ] \
+  && ok "a name that only looks like another remote's is refused" || fail "a look-alike remote name: $(cat "$evidence/lookalike.json")"
+
+ask keyrun 'd.$("#remoteName").value="Pulpit iPad";d.$("#remoteForm").requestSubmit();await d.until(s=>s.key!=="",5000);d.$(".modes [data-mode=run]").click();await d.until(s=>s.run,3000)'
+[ -z "$(ui keyrun key)" ] && ok "a new key leaves the screen when the operator goes back to Run" || fail "the key after going to Run: $(cat "$evidence/keyrun.json")"
+
+d_setup='d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="",5000)'
+ask beforegone "$d_setup"
+stop "$engine_pid"
+ask enginegone 'await loadRemotes()'
+[ -n "$(ui beforegone remote)" ] && [ -z "$(ui enginegone remote)" ] \
+  && ok "when the engine can't be read the pane drops the old address and keys" || fail "the Remote pane with the engine gone: $(cat "$evidence/enginegone.json")"
 
 ask back 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&!s.setup,3000)'
 [ -z "$(ui back error)" ] && ok "Run brings the live view back" || fail "back to Run: $(cat "$evidence/back.json")"
