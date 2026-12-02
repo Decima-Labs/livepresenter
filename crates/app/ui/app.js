@@ -1127,10 +1127,12 @@ function renderEditor() {
     button.addEventListener("click", () => { e.theme = t.id; renderEditor(); saveEdit(); });
     return button;
   }));
-  const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
+  const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
   $("#edBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
     if (item.id) {
+      button.dataset.media = item.id;
+      if (item.kind === "video") button.title = "Plays on a loop behind the words";
       const picture = el("img", { alt: "" });
       mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
       button.prepend(picture);
