@@ -102,6 +102,7 @@ pub mod routes {
     pub const SYNC_CREATE: &str = "/v1/sync/create";
     pub const SYNC_JOIN: &str = "/v1/sync/join";
     pub const SYNC_NOW: &str = "/v1/sync/now";
+    pub const SYNC_CODE: &str = "/v1/sync/code";
 }
 
 pub mod home {

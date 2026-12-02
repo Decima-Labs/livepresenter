@@ -94,6 +94,13 @@ pub struct SyncCreated {
     pub code: String,
 }
 
+/// The code to join the library with, shown again for whoever lost it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncCode {
+    pub code: String,
+}
+
 /// What one sync pass did. Songs, playlists and imported themes sync; the usage log, tokens,
 /// Bibles and media stay on each Mac.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -168,6 +175,18 @@ pub(crate) fn add_paths(
             "x-cli": "sync join",
             "requestBody": body(generator.subschema_for::<SyncJoin>().to_value()),
             "responses": ok("Whether it syncs", status),
+        }}),
+    );
+    paths.insert(
+        routes::SYNC_CODE.into(),
+        json!({ "get": {
+            "operationId": "sync_code",
+            "summary": "Show the code other engines join this shared library with, for whoever lost it",
+            "description": people_only,
+            "x-scope": "admin",
+            "x-people-only": true,
+            "x-cli": "sync code",
+            "responses": ok("The library's code", generator.subschema_for::<SyncCode>().to_value()),
         }}),
     );
     paths.insert(

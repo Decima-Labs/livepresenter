@@ -3000,6 +3000,19 @@
         "description": "Stops the live video and shows its first frame again.",
         "type": "object"
       },
+      "SyncCode": {
+        "additionalProperties": false,
+        "description": "The code to join the library with, shown again for whoever lost it.",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
       "SyncConflict": {
         "additionalProperties": false,
         "description": "One item two engines changed before either saw the other's edit.",
@@ -7043,6 +7056,38 @@
         "summary": "Say whether this engine shares its library through a synced folder, and which",
         "x-cli": "sync status",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/sync/code": {
+      "get": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "sync_code",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncCode"
+                }
+              }
+            },
+            "description": "The library's code"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Show the code other engines join this shared library with, for whoever lost it",
+        "x-cli": "sync code",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     },
     "/v1/sync/create": {
