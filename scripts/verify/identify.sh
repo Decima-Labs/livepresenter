@@ -4,6 +4,9 @@
 # stream and stage frames and the card's frames show the name on a band across the middle, then go back as they were
 # five seconds on; a second identify keeps the names up past the first one's end; a `live:view` token and an unarmed
 # assistant are refused
+# Owns: ^crates/engine/src/server/identify_routes\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/identify.sh [--bin <dir>]: launches the built engine on a scratch home with a fake DeckLink card and a fake NDI runtime, runs screens identify and checks that the audience, stream and stage screens and the DeckLink output show their names in a band for five seconds and then go back as they were, that a second identify keeps the names up past the first one's end, that the reply lists every output by name, and that a live:view token and an unarmed assistant are refused"

@@ -7,6 +7,13 @@
 # The preview refuses a video (422), a missing picture or theme (404), bidi words and unknown fields without quoting
 # them (422), a body over the cap (413) and a live:view token (403), and takes a library:read one, which can fit a
 # long thin picture into a one-pixel frame without the engine exiting.
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Owns: ^crates/cli/src/layouts\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/layout-draw.sh [--bin <dir>]: launches the built engine on a scratch home, shows words live in a stored layout of shapes, pictures, fixed text and a words box, reads the colours where each sits in the audience frame and in a preview, and proves freezing, missing layouts, deleted pictures and preview scopes are handled"

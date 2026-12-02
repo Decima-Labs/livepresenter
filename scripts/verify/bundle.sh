@@ -9,6 +9,17 @@
 # change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
 # or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here or its source
 # isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Paths: ^crates/engine/src/(ffmpeg|decklink)\.rs$
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
+# Paths: ^(LICENSE|NOTICE)$
+# Paths: ^scripts/bundled-bibles\.sh$
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/release\.sh$
+# Paths: ^scripts/notarized\.sh$
+# Paths: ^scripts/assemble-app\.sh$
+# Paths: ^scripts/(decklink-shim\.sh|engine\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"

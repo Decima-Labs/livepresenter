@@ -4,6 +4,8 @@
 # packages whatever `CARGO_TARGET_DIR` says, and refuses a commit whose latest main run went red after an earlier
 # green. Checks `scripts/notarized.sh` refuses a path that spells out Gatekeeper's verdict and another team's
 # notarized app, and accepts Decima's
+# Paths: ^scripts/release\.sh$
+# Paths: ^scripts/notarized\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/signing.sh: proves scripts/release.sh locks the signing keychain again when it fails or is quit after unlocking it, builds into the folder it packages, and refuses a commit whose latest main run went red, and that scripts/notarized.sh accepts only Decima's notarized app, whatever its path says"

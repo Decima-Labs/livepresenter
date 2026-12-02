@@ -1,76 +1,51 @@
 #!/usr/bin/env python3
-"""Which verification loops a change needs, from scripts/verify/map.tsv.
+"""Which verification loops a change needs, from the headers each loop opens with.
 
   python3 -I scripts/check/loops.py select <base> <sha>   the loops for base..sha, one per line
 
-Each changed path takes the loops of the first map row whose regex it matches: loop names, `*` for every
-loop, or `-` for none. A path no row matches, a symlink or submodule, and a change to the selector itself run
-every loop. A change to the map runs the loops of the rows it adds or alters, and the planter, which checks the
-map; every other changed path then takes the loops of its row in the old map and the new one. `pre-pr.sh --all`
-diffs from the empty tree, so it runs every loop too.
-Everything is read from the commits, never the working tree."""
+Beside `# Proves:`, a loop names the paths it drives: `# Paths:` then regexes. A file that only some of the loops
+matching it need is claimed with `# Owns:` instead, by each loop that needs it. A changed path runs every loop that
+owns it, or, when none does, every loop whose `# Paths:` match it. A loop also runs when its own script changes, and
+when a helper in scripts/verify/ that it reads changes. SHARED paths run every loop and UNTESTED paths none. The
+selector itself, a path nothing matches, a symlink or submodule, and a name with a line break run every loop.
+Each changed path takes the loops of the headers at the base and at the commit, so a header narrowed beside a change
+still runs what it named before. `pre-pr.sh --all` diffs from the empty tree, so it runs every loop too. Everything
+is read from the commits, never the working tree."""
 
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 
-MAP = "scripts/verify/map.tsv"
 VERIFY = "scripts/verify/"
 HELPERS = {"app_drive.sh", "setup_step.sh"}
 # The planter names helpers as data to plant, not as files it reads.
 PLANTER = "repo-rules.sh"
 # The selector and the runner decide what runs, so a change to either can't narrow its own check.
 SELECTOR = {"scripts/check/loops.py", "scripts/pre-pr.sh"}
-EVERY = "*"
-NONE = "-"
+SHARED = re.compile(r"^scripts/pre-pr\.sh$|^scripts/check/loops\.py$|^scripts/verify/setup_step\.sh$"
+                    r"|^Cargo\.(toml|lock)$|^(rust-toolchain\.toml|\.tool-versions)$|^crates/(api|decklink-sys)/")
+# Docs and lint settings, which no loop drives; the lint and build steps still run in full.
+UNTESTED = re.compile(r"^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$|^docs/|^schema/"
+                      r"|^(\.gitignore|clippy\.toml|rustfmt\.toml|deny\.toml|\.cargo/audit\.toml)$"
+                      r"|^scripts/(apply-repo-settings|main-run|setup)\.sh$")
+GONE = "scripts/verify/map.tsv"
+HEADER = re.compile(r"^# (Paths|Owns):(.*)$")
 LINKS = {"120000", "160000"}
-# A file on a narrow row reaching every route would change what loops outside its row prove.
+EVERY = None
+# A file only some loops drive would change what the other loops prove if it reached every route.
 WHOLE_ROUTER = re.compile(r"\w+\s*:\s*(axum::)?Router\s*<|\.(fallback|fallback_service)\s*\(")
 
 
 @dataclass(frozen=True)
-class Row:
-    line: int
-    pattern: re.Pattern[str]
-    loops: tuple[str, ...]
+class Loop:
+    paths: tuple[re.Pattern[str], ...]
+    owns: tuple[re.Pattern[str], ...]
+    reads: frozenset[str]
 
 
-def parse_map(text: str, loops: list[str]) -> tuple[list[Row], list[str]]:
-    rows: list[Row] = []
-    problems: list[str] = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip() or line.startswith("#"):
-            continue
-        fields = line.split("\t")
-        if len(fields) != 2 or not fields[0] or not fields[1].strip():
-            problems.append(f"{MAP}:{number}: a row is a path regex, one tab, then loop names, `*` or `-`")
-            continue
-        try:
-            pattern = re.compile(fields[0])
-        except re.error as error:
-            problems.append(f"{MAP}:{number}: the regex doesn't compile ({error})")
-            continue
-        names = tuple(fields[1].split())
-        special = [n for n in names if n in (EVERY, NONE)]
-        if special and len(names) != 1:
-            problems.append(f"{MAP}:{number}: `{special[0]}` stands alone; name loops or use `*` or `-`, not both")
-        for name in names:
-            if name not in (EVERY, NONE) and name not in loops:
-                problems.append(f"{MAP}:{number}: no loop {VERIFY}{name}")
-        rows.append(Row(number, pattern, names))
-    return rows, problems
-
-
-def resolve(rows: list[Row], path: str) -> Row | None:
-    return next((row for row in rows if row.pattern.search(path)), None)
-
-
-def every_loop(rows: list[Row], loops: list[str]) -> list[str]:
-    ordered: list[str] = []
-    for row in rows:
-        ordered += [n for n in row.loops if n in loops and n not in ordered]
-    return ordered + sorted(n for n in loops if n not in ordered)
+Table = dict[str, Loop]
 
 
 def loops_in(files: list[str]) -> list[str]:
@@ -80,17 +55,64 @@ def loops_in(files: list[str]) -> list[str]:
     )
 
 
+def headers(name: str, text: str, problems: list[str]) -> dict[str, list[re.Pattern[str]]]:
+    found: dict[str, list[re.Pattern[str]]] = {"Paths": [], "Owns": []}
+    for number, line in enumerate(text.splitlines()[1:], 2):
+        if not line.startswith("#"):
+            break
+        header = HEADER.match(line)
+        if not header:
+            continue
+        for regex in header.group(2).split():
+            try:
+                found[header.group(1)].append(re.compile(regex))
+            except re.error as error:
+                problems.append(f"{VERIFY}{name}:{number}: the regex {regex} doesn't compile ({error})")
+    if not found["Paths"] and not found["Owns"]:
+        problems.append(f"{VERIFY}{name}: name the paths it drives in a `# Paths:` line among the comments under "
+                        "`# Proves:`, regexes a changed file must match for pre-pr to run it")
+    return found
+
+
+def table(files: list[str], read: Callable[[str], str]) -> tuple[Table, list[str]]:
+    problems: list[str] = []
+    names = loops_in(files)
+    helpers = [f for f in files if f.startswith(VERIFY) and f[len(VERIFY):] not in names]
+    text = {f: read(f) for f in helpers + [VERIFY + n for n in names]}
+    loops: Table = {}
+    for name in names:
+        reached = {VERIFY + name}
+        grew = name != PLANTER
+        while grew:
+            more = {h for h in helpers if h not in reached and any(h[len(VERIFY):] in text[r] for r in reached)}
+            reached |= more
+            grew = bool(more)
+        found = headers(name, text[VERIFY + name], problems)
+        loops[name] = Loop(tuple(found["Paths"]), tuple(found["Owns"]), frozenset(reached - {VERIFY + name}))
+    return loops, problems
+
+
+def loops_for(loops: Table, path: str) -> set[str] | None:
+    """The loops a changed path runs, EVERY for shared code, or an empty set when nothing names it but it is untested;
+    raises LookupError when nothing names it at all."""
+    if SHARED.search(path):
+        return EVERY
+    found = {name for name, loop in loops.items() if any(p.search(path) for p in loop.owns)}
+    if not found:
+        found = {name for name, loop in loops.items() if any(p.search(path) for p in loop.paths)}
+    found |= {name for name, loop in loops.items() if path in loop.reads or path == VERIFY + name}
+    if found or UNTESTED.search(path):
+        return found
+    raise LookupError(path)
+
+
 def git(*args: str) -> bytes:
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
-def at(sha: str) -> tuple[list[Row], list[str]]:
+def at(sha: str) -> tuple[Table, list[str]]:
     files = [f for f in git("ls-tree", "-r", "-z", "--name-only", sha).decode().split("\0") if f]
-    loops = loops_in(files)
-    rows, problems = parse_map(git("show", f"{sha}:{MAP}").decode(), loops)
-    if problems:
-        raise SystemExit("\n".join(f"loops: {p}" for p in problems))
-    return rows, loops
+    return table(files, lambda f: git("show", f"{sha}:{f}").decode(errors="replace"))
 
 
 def changes(base: str, sha: str) -> list[tuple[str, str, str]]:
@@ -103,111 +125,79 @@ def changes(base: str, sha: str) -> list[tuple[str, str, str]]:
     return found
 
 
-def map_rows(base: str, sha: str, rows: list[Row], loops: list[str]) -> tuple[list[Row], list[Row]] | None:
-    """The base map's rows, and the rows the change adds or alters; None if the base has no map to compare."""
-    try:
-        old, problems = parse_map(git("show", f"{base}:{MAP}").decode(), loops)
-    except subprocess.CalledProcessError:
-        return None
-    if problems:
-        return None
-    before = {(row.pattern.pattern, row.loops) for row in old}
-    return old, [row for row in rows if (row.pattern.pattern, row.loops) not in before]
-
-
 def select(base: str, sha: str) -> list[str]:
-    rows, loops = at(sha)
-    every = every_loop(rows, loops)
-    picked: list[str] = []
-    changed = changes(base, sha)
-    maps = [rows]
-    if any(path == MAP for path, _, _ in changed):
-        compared = map_rows(base, sha, rows, loops)
-        if compared is None:
-            print(f"loops: every loop, because {MAP} changed and the base has no map to compare", file=sys.stderr)
-            return every
-        old, altered = compared
-        maps.append(old)
-        picked.append(PLANTER)
-        for row in altered:
-            if row.loops == (EVERY,):
-                print(f"loops: every loop, because {MAP}:{row.line} is new or altered and marks its paths shared", file=sys.stderr)
-                return every
-            picked += [n for n in row.loops if n != NONE and n not in picked]
-    for path, old_mode, new_mode in changed:
-        if path == MAP:
-            continue
-        for table in maps:
-            why = pick(table, path, old_mode, new_mode, picked)
-            if why:
-                print(f"loops: every loop, because {path} changed and {why}", file=sys.stderr)
-                return every
-    return [n for n in every if n in picked]
-
-
-def pick(rows: list[Row], path: str, old_mode: str, new_mode: str, picked: list[str]) -> str | None:
-    """Adds the loops path's row names to picked, or says why path runs every loop."""
-    why = None
-    row = resolve(rows, path)
-    if path in SELECTOR:
-        why = "it decides which loops run"
-    elif "\n" in path or "\r" in path:
-        why = "its name holds a line break, which a regex's $ can match around"
-    elif LINKS & {old_mode, new_mode}:
-        why = "it is a symlink or submodule, which can stand for any file"
-    elif row is None:
-        why = f"no row of {MAP} matches it"
-    elif row.loops == (EVERY,):
-        why = f"{MAP}:{row.line} marks it shared"
-    if why:
-        return why
-    picked += [n for n in row.loops if n != NONE and n not in picked]
-    return None
-
-
-def check(files: list[str], read_map: str) -> list[str]:
-    """The repo rule: every file has a row, every loop runs when its own script changes, and a helper a loop
-    reads runs that loop when it changes."""
-    loops = loops_in(files)
-    rows, problems = parse_map(read_map, loops)
+    loops, problems = at(sha)
     if problems:
+        raise SystemExit("\n".join(f"loops: {p}" for p in problems))
+    tables = [loops]
+    try:
+        before, problems = at(base)
+        if not problems:
+            tables.append(before)
+    except subprocess.CalledProcessError:
+        pass
+    picked: set[str] = set()
+    for path, old_mode, new_mode in changes(base, sha):
+        why = None
+        if path in SELECTOR:
+            why = "it decides which loops run"
+        elif "\n" in path or "\r" in path:
+            why = "its name holds a line break, which a regex's $ can match around"
+        elif LINKS & {old_mode, new_mode}:
+            why = "it is a symlink or submodule, which can stand for any file"
+        elif SHARED.search(path):
+            why = "it is shared code every loop builds on"
+        else:
+            named = [found for found in (named_by(t, path) for t in tables) if found is not None]
+            if not named:
+                why = "no loop's header names it"
+            for found in named:
+                picked |= found
+        if why:
+            print(f"loops: every loop, because {path} changed and {why}", file=sys.stderr)
+            return sorted(loops)
+    return sorted(picked & set(loops))
+
+
+def named_by(loops: Table, path: str) -> set[str] | None:
+    try:
+        return loops_for(loops, path)
+    except LookupError:
+        return None
+
+
+def check(files: list[str], read: Callable[[str], str]) -> list[str]:
+    """The repo rule: no map file, every loop names its paths, every file runs a loop or is marked untested, and a
+    file only some loops drive never reaches the whole router."""
+    problems: list[str] = []
+    if GONE in files:
+        problems.append(f"{GONE}: each loop names its own paths in `# Paths:` and `# Owns:` lines under `# Proves:`, "
+                        "so pull requests don't collide in one file; move each row into the headers of the loops it "
+                        "names and delete the map")
+    loops, found = table(files, read)
+    problems += found
+    if found:
         return problems
     for path in files:
-        row = resolve(rows, path)
-        if row is None:
-            problems.append(f"{path}: no row in {MAP} matches it, so pre-pr runs every loop for it; add a row "
-                            "naming the loops that drive this code, `*` if it is shared, or `-` for docs")
-        elif row.loops == (NONE,) and path.startswith(("crates/", VERIFY)):
-            problems.append(f"{path}: {MAP}:{row.line} runs no loop for code; name the loops that drive it, or `*`")
-    for path in files:
-        row = resolve(rows, path)
+        try:
+            got = loops_for(loops, path)
+        except LookupError:
+            problems.append(f"{path}: no loop's `# Paths:` header matches it, so pre-pr runs every loop for it; add "
+                            "a regex for it to each loop that drives it, or to SHARED or UNTESTED in "
+                            "scripts/check/loops.py")
+            continue
+        if got == set() and path.startswith(("crates/", VERIFY)):
+            problems.append(f"{path}: it is code, so name it in the `# Paths:` of the loops that drive it")
         crate = re.match(r"crates/[^/]+/", path)
-        if row is None or not crate or not path.endswith(".rs") or row.loops == (EVERY,):
+        if got is EVERY or not crate or not path.endswith(".rs"):
             continue
-        if row in [resolve(rows, crate.group(0) + root) for root in ("src/main.rs", "src/lib.rs")]:
+        if got in [named_by(loops, crate.group(0) + root) for root in ("src/main.rs", "src/lib.rs")]:
             continue
-        for number, line in enumerate(open(path, encoding="utf-8", errors="replace").read().splitlines(), 1):
+        for number, line in enumerate(read(path).splitlines(), 1):
             if WHOLE_ROUTER.search(line):
-                problems.append(f"{path}:{number}: {MAP}:{row.line} runs only some loops for this file, so it can't "
-                                "touch the whole router; build its own with Router::new() and merge it in server.rs, "
-                                "with no fallback, or move the file under its crate's row")
-    for loop in loops:
-        row = resolve(rows, VERIFY + loop)
-        if row is None or (loop not in row.loops and row.loops != (EVERY,)):
-            problems.append(f"{VERIFY}{loop}: the first {MAP} row it matches must name {loop}, so a change to the loop runs it")
-    helpers = [f for f in files if f.startswith(VERIFY) and f != MAP and f[len(VERIFY):] not in loops]
-    text = {f: open(f, encoding="utf-8", errors="replace").read() for f in helpers + [VERIFY + n for n in loops]}
-    for loop in (n for n in loops if n != PLANTER):
-        reached = {VERIFY + loop}
-        grew = True
-        while grew:
-            more = {h for h in helpers if h not in reached and any(h[len(VERIFY):] in text[r] for r in reached)}
-            reached |= more
-            grew = bool(more)
-        for helper in sorted(reached - {VERIFY + loop}):
-            row = resolve(rows, helper)
-            if row is not None and loop not in row.loops and row.loops != (EVERY,):
-                problems.append(f"{helper}: {VERIFY}{loop} uses it, so {MAP}:{row.line} must name {loop}")
+                problems.append(f"{path}:{number}: only some of its crate's loops name this file, so it can't touch "
+                                "the whole router; build its own with Router::new() and merge it in server.rs, with "
+                                "no fallback, or name it in every loop its crate runs")
     return problems
 
 
