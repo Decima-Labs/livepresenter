@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Builds the release disk image from the build with `scripts/assemble-app.sh`, signed ad hoc as `release.sh`
+# signs, or takes a shipped one with `--dmg`, which must also pass Gatekeeper as notarized. It mounts the image,
+# copies the app to a scratch home as a user does, and checks the app starts the engine beside it with no window, the
+# API, CLI and MCP answer, the engine outlives the app and runs the bundled LGPL FFmpeg, the licences, FFmpeg source
+# offer, fonts and every bundled Bible are inside, the hardened engine loads the DeckLink shim and says Desktop Video
+# is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
+# once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
+# change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
+# or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here or its source
+# isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"

@@ -1,4 +1,12 @@
 #!/bin/bash
+# Proves: Sets the audience screen to dissolve, then push, with `live transition`, and the stream screen to cut, puts
+# a red and then a blue picture live, and checks that part way through the audience frame is the two mixed, or blue
+# going off to the left as red comes in, that the stream frame cut at once, and that each transition settles on the
+# new picture. It loops a clip that is red then blue: with `live loop on --soft` some frames read near the loop point
+# are blue and red mixed, and with a plain `live loop on` none are. It checks a transition over 5000 ms, or one for
+# the stage, is refused. Every other loop sets
+# `LIVEPRESENTER_CUT` through `setup_step.sh`, so the engine always cuts and a frame read just after a change shows
+# it; this loop unsets it
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/transitions.sh [--bin <dir>]: launches the built engine on a scratch home, sets the audience screen to dissolve and then push and the stream screen to cut, puts a red and a blue picture live in turn, and reads frames part way through and after each transition; it loops a red-then-blue clip softly and plainly and reads whether its loop point dissolves; it also proves a too-long transition is refused"
