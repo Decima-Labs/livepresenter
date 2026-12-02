@@ -8,7 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::SlideText;
-use crate::library::{Label, SongId, SongSummary};
+use crate::library::{Label, MediaId, SongId, SongSummary};
 use crate::theme::ThemeId;
 
 pub const SONGS_MAX: usize = 2000;
@@ -137,6 +137,9 @@ pub struct Song {
     /// The theme its words are shown in; the lyrics theme when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeId>,
+    /// A picture from the media library shown behind the words; the theme's colour when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<MediaId>,
     pub sections: Vec<Section>,
     /// The section ids in the order they are sung, repeats and all; the sections in their own
     /// order when left out.
@@ -158,6 +161,8 @@ pub(crate) struct SongFields {
     pub(crate) copyright: Option<Label>,
     #[serde(default)]
     pub(crate) theme: Option<ThemeId>,
+    #[serde(default)]
+    pub(crate) background: Option<MediaId>,
     pub(crate) sections: Vec<Section>,
     #[serde(default)]
     pub(crate) arrangement: Vec<SectionId>,
@@ -195,6 +200,7 @@ impl TryFrom<SongFields> for Song {
             author: fields.author,
             copyright: fields.copyright,
             theme: fields.theme,
+            background: fields.background,
             sections: fields.sections,
             arrangement: fields.arrangement,
         })

@@ -290,6 +290,9 @@ pub enum Slide {
     Text {
         text: SlideText,
         theme: ThemeId,
+        /// A picture from the media library behind the words, over the theme's colour.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<MediaId>,
     },
     /// A still page of media, such as one slide of an imported presentation.
     Page {
