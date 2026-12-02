@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
+use livepresenter_api::layouts::Layout;
 use livepresenter_api::library::{
     Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, Slide, SlideList,
 };
@@ -34,7 +35,7 @@ use crate::layouts::Layouts;
 use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
-use crate::render::Picture;
+use crate::render::{Picture, Placed, Scene};
 use crate::songs::Songs;
 use crate::sync::Sharing;
 use crate::themes::{DeleteError, ImportError, Themes};
@@ -219,6 +220,7 @@ async fn serve(
     tracing::info!(port, "API listening on 127.0.0.1");
 
     let media = Arc::clone(&shared.media);
+    let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -226,6 +228,7 @@ async fn serve(
             media.stop_imports();
         })
         .await;
+    passes.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -267,7 +270,7 @@ fn router(shared: Shared) -> Router {
             routes::THEME,
             guarded(Access::Scope(Scope::LibraryRead), get(theme)).merge(guarded(
                 Access::Scope(Scope::LibraryWrite),
-                axum::routing::delete(theme_delete),
+                axum::routing::delete(theme_delete).put(theme_update),
             )),
         )
         .route(
@@ -290,10 +293,7 @@ fn router(shared: Shared) -> Router {
         )
         .route(
             routes::DECKLINK_PROFILE,
-            guarded(
-                Access::Scope(Scope::OutputsAdmin),
-                post(decklink_profile),
-            ),
+            guarded(Access::Scope(Scope::OutputsAdmin), post(decklink_profile)),
         )
         .route(
             routes::TOKENS,
@@ -592,14 +592,43 @@ async fn theme_import(
         Ok(theme) => theme,
         Err(response) => return *response,
     };
-    match shared.themes.import(theme) {
+    theme_saved(&caller, "imported", shared.themes.import(theme))
+}
+
+async fn theme_update(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    let Ok(Path(id)) = id else {
+        return problem(ProblemCode::InvalidRequest, "the theme id isn't readable");
+    };
+    let id = match ThemeId::try_from(id) {
+        Ok(id) => id,
+        Err(error) => return problem(ProblemCode::InvalidRequest, &error.to_string()),
+    };
+    let theme: Theme = match object_body(body) {
+        Ok(theme) => theme,
+        Err(response) => return *response,
+    };
+    if theme.id != id {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the id in the body must be the one in the path",
+        );
+    }
+    theme_saved(&caller, "updated", shared.themes.update(theme))
+}
+
+fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>) -> Response {
+    match outcome {
         Ok(theme) => {
-            tracing::info!(
-                by = caller.id,
-                theme = theme.id.as_str(),
-                "imported a theme"
-            );
+            tracing::info!(by = caller.id, theme = theme.id.as_str(), "{what} a theme");
             Json(theme).into_response()
+        }
+        Err(error @ ImportError::Unknown(_)) => {
+            problem(ProblemCode::ThemeNotFound, &error.to_string())
         }
         Err(error @ ImportError::Starter(_)) => {
             problem(ProblemCode::ThemeReadOnly, &error.to_string())
@@ -741,6 +770,9 @@ async fn decklink_audience(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     let choice: livepresenter_api::DeckLinkAudienceChoice = match object_body(body) {
         Ok(choice) => choice,
         Err(response) => return *response,
@@ -758,6 +790,9 @@ async fn decklink_audience_off(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     tracing::info!(by = caller.id, "turning the DeckLink audience output off");
     decklink_answer(shared.decklink.choose(Role::Audience, None).await)
 }
@@ -767,6 +802,9 @@ async fn decklink_overlay(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     let choice: livepresenter_api::DeckLinkOverlayChoice = match object_body(body) {
         Ok(choice) => choice,
         Err(response) => return *response,
@@ -784,6 +822,9 @@ async fn decklink_overlay_off(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     tracing::info!(
         by = caller.id,
         "turning the DeckLink Words Overlay output off"
@@ -796,6 +837,9 @@ async fn decklink_profile(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
     let choice: livepresenter_api::DeckLinkProfileChoice = match object_body(body) {
         Ok(choice) => choice,
         Err(response) => return *response,
@@ -993,6 +1037,11 @@ fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Resp
     if !caller.grant.allows(scope) {
         return Some(scope_missing(caller, scope));
     }
+    unarmed_agent(shared, caller, scope)
+}
+
+/// Refuses an agent using a scope that needs a person's AI window while none is open.
+fn unarmed_agent(shared: &Shared, caller: &Caller, scope: Scope) -> Option<Response> {
     if caller.grant.kind() == TokenKind::Agent && scope.agents_need_arm() && !armed(shared) {
         tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
         return Some(problem(
@@ -1042,15 +1091,22 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         }
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
         Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
-        Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None)),
+        Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None, None)),
     };
-    let (live, look) = match shown {
+    let (live, look, layout) = match shown {
         Ok(shown) => shown,
         Err(response) => return *response,
     };
     let picture = match picture(&shared, &live).await {
         Ok(picture) => picture,
         Err(response) => return *response,
+    };
+    let placed = match layout {
+        Some(layout) => match place(&shared, layout).await {
+            Ok(placed) => Some(placed),
+            Err(response) => return *response,
+        },
+        None => None,
     };
     let song = match &live {
         Live::Cue {
@@ -1061,7 +1117,12 @@ async fn perform(shared: &Shared, command: Command) -> Response {
     };
     shared.player.stop();
     let ticket = Ticket::default();
-    let event = |reply| UserEvent::Show(live, look, picture, ticket.clone(), reply);
+    let scene = Scene {
+        look,
+        picture,
+        placed,
+    };
+    let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => {
             if let Some(song) = song {
@@ -1073,7 +1134,7 @@ async fn perform(shared: &Shared, command: Command) -> Response {
     }
 }
 
-type Shown = Result<(Live, Option<Theme>), Box<Response>>;
+type Shown = Result<(Live, Option<Theme>, Option<Layout>), Box<Response>>;
 
 /// A stored message over whatever is live, with its blanks filled in.
 async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
@@ -1119,11 +1180,16 @@ async fn message(shared: &Shared, shown: Option<ShownMessage>) -> Response {
 /// Words on the screens, with the theme they're shown in.
 fn show_text(shared: &Shared, show: ShowText) -> Shown {
     let theme = find_theme(shared, &show.theme.unwrap_or_else(ThemeId::plain))?;
+    let layout = show
+        .layout
+        .map(|id| layout_routes::find(shared, &id))
+        .transpose()?;
     let live = Live::Text {
         text: show.text,
         theme: theme.id.clone(),
+        layout: layout.as_ref().map(|layout| layout.id.clone()),
     };
-    Ok((live, Some(theme)))
+    Ok((live, Some(theme), layout))
 }
 
 /// A cue's slide on the screens, with the theme its words are shown in.
@@ -1147,7 +1213,7 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         index: show.slide,
         slide: slide.clone(),
     };
-    Ok((live, look))
+    Ok((live, look, None))
 }
 
 /// What is live, when it's a video.
@@ -1295,6 +1361,17 @@ async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Re
             )))
         }
     }
+}
+
+/// The layout with its stills read and its shapes drawn, off the async workers.
+async fn place(shared: &Shared, layout: Layout) -> Result<Placed, Box<Response>> {
+    let library = Arc::clone(&shared.media);
+    tokio::task::spawn_blocking(move || Placed::new(layout, |media| library.page(media, 0)))
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "placing a layout's pictures stopped");
+            Box::new(problem(ProblemCode::MediaStoreFailed, "see the engine log"))
+        })
 }
 
 fn armed(shared: &Shared) -> bool {

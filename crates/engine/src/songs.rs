@@ -124,6 +124,11 @@ impl Songs {
         )
     }
 
+    /// The shelves a shared library syncs; the usage log stays with the Mac that showed the songs.
+    pub fn synced(&self) -> (&Shelf<Song>, &Shelf<Playlist>) {
+        (&self.library, &self.playlists)
+    }
+
     pub fn usage(&self) -> UsageList {
         UsageList {
             uses: self.usage.all(),

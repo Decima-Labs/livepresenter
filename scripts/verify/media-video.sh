@@ -145,8 +145,15 @@ shot seek-on && status seek-on
   && ok "play after a seek carries on from that point" || fail "play after seek: red $(red seek-on), status $(cat "$evidence/status-seek-on.json")"
 
 "$cli" live seek 2500 > /dev/null 2> "$evidence/seek-playing.err"
-sleep 0.5
-shot seek-back && status seek-back
+# Waits on the engine rather than a fixed delay, so a busy Mac only slows the step: the frame and
+# the status must both land in the window that playing on from 2.5 s gives, before the playing
+# video would carry past it even without the seek.
+for _ in $(seq 40); do
+  shot seek-back && status seek-back
+  pos="$(video seek-back position_ms)"
+  [ "${pos:-0}" -ge 2500 ] && [ "$pos" -lt 3800 ] && [ "$(red seek-back)" -ge 75 ] && [ "$(red seek-back)" -le 120 ] && break
+  sleep 0.1
+done
 [ "$(video seek-back playing)" = True ] && [ "$(video seek-back position_ms)" -ge 2500 ] && [ "$(video seek-back position_ms)" -lt 3800 ] && [ "$(red seek-back)" -ge 75 ] && [ "$(red seek-back)" -le 120 ] \
   && ok "seek on a playing video plays on from the new point (red $(red seek-back))" || fail "seek while playing: red $(red seek-back), status $(cat "$evidence/status-seek-back.json") $(head -c 300 "$evidence/seek-playing.err")"
 

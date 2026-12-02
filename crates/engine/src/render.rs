@@ -1,3 +1,5 @@
+mod placed;
+
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
@@ -7,13 +9,15 @@ use glyphon::{
 };
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
+use livepresenter_api::layouts::Content;
 use livepresenter_api::library::Slide;
 use livepresenter_api::screens::{Layers, NoteText, StageShows};
 use livepresenter_api::stage::StageView;
-use livepresenter_api::theme::{
-    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, LINE_SPACING, Position, Rgb, TextStyle, Theme,
-};
+use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Rgb, TextStyle, Theme};
 use winit::window::Window;
+
+pub use placed::Placed;
+use placed::TextBox;
 
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -58,13 +62,16 @@ pub struct Renderer {
     viewport: Viewport,
     atlas: TextAtlas,
     glyphs: TextRenderer,
-    words: Buffer,
+    words: TextBox,
+    /// A layout's fixed text, drawn with the words.
+    boxes: Vec<TextBox>,
     background: Rgb,
-    style: TextStyle,
-    keyed: Buffer,
-    keyed_style: TextStyle,
     pages: PageDrawing,
     page: Option<Page>,
+    /// A layout's shapes and pictures, drawn in order under the words.
+    extras: Vec<Page>,
+    keyed: TextBox,
+    keyed_style: TextStyle,
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
@@ -84,6 +91,15 @@ pub enum Draw<'a> {
     /// background, so their alpha can key them over other video.
     Keyed(Layers),
     Stage(&'a StageView),
+}
+
+/// What a live slide is drawn with besides itself: the theme its words are shown in, the media
+/// page it shows, and the layout that places its words.
+#[derive(Debug, Default)]
+pub struct Scene {
+    pub look: Option<Theme>,
+    pub picture: Option<Picture>,
+    pub placed: Option<Placed>,
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
@@ -179,11 +195,11 @@ impl Renderer {
         let mut atlas = TextAtlas::new(&device, &queue, &cache, format);
         let glyphs =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
-        let words = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        let words = TextBox::new(&mut font_system);
         let overlay =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let message = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
-        let keyed = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        let keyed = TextBox::new(&mut font_system);
         let keyed_style = livepresenter_api::theme::starter_pack()
             .into_iter()
             .find(|theme| theme.id.as_str() == OVERLAY_THEME)
@@ -201,12 +217,13 @@ impl Renderer {
             atlas,
             glyphs,
             words,
+            boxes: Vec::new(),
             background: BLANK,
-            style: keyed_style.clone(),
-            keyed,
-            keyed_style,
             pages,
             page: None,
+            extras: Vec::new(),
+            keyed,
+            keyed_style,
             overlay,
             message,
             band: None,
@@ -253,10 +270,15 @@ impl Renderer {
             );
     }
 
-    /// Lays out what is live in its theme, or `picture` fitted to the screen on black. With
-    /// nothing live, or no theme, the screen is black.
-    pub fn set_live(&mut self, live: &Live, look: Option<&Theme>, picture: Option<&Picture>) {
-        self.page = picture.map(|picture| self.pages.upload(&self.device, &self.queue, picture));
+    /// Lays out what is live in its theme and layout, or the scene's picture fitted to the screen
+    /// on black. With nothing live, or no theme, the screen is black.
+    pub fn set_live(&mut self, live: &Live, scene: &Scene) {
+        self.page = scene
+            .picture
+            .as_ref()
+            .map(|picture| self.pages.upload(&self.device, &self.queue, picture));
+        self.extras.clear();
+        self.boxes.clear();
         let text = match live {
             Live::Text { text, .. }
             | Live::Cue {
@@ -265,18 +287,43 @@ impl Renderer {
             } => Some(text),
             Live::Cue { .. } | Live::Nothing => None,
         };
-        let (Some(text), Some(look)) = (text, look) else {
+        let (Some(text), Some(look)) = (text, scene.look.as_ref()) else {
             self.background = BLANK;
-            for buffer in [&mut self.words, &mut self.keyed] {
-                buffer.set_text("", &Attrs::new(), Shaping::Advanced, None);
-            }
+            self.words.clear();
+            self.keyed.clear();
             return;
         };
+        let style = &look.text;
         self.background = look.background;
-        self.style = look.text.clone();
         let fs = &mut self.font_system;
-        lay_out(&mut self.words, fs, text.as_str(), &self.style);
-        lay_out(&mut self.keyed, fs, text.as_str(), &self.keyed_style);
+        self.keyed.fill(fs, text.as_str(), &self.keyed_style);
+        let Some(placed) = &scene.placed else {
+            self.words.fill(fs, text.as_str(), style);
+            return;
+        };
+        self.words.clear();
+        for item in placed.layout.items.items() {
+            let rect = placed::rect(item.frame);
+            match &item.content {
+                Content::Words { style: over } => {
+                    self.words.lay_out(fs, text.as_str(), style, over, rect);
+                }
+                Content::Text { text, style: over } => {
+                    let mut fixed = TextBox::new(fs);
+                    fixed.lay_out(fs, text.as_str(), style, over, rect);
+                    self.boxes.push(fixed);
+                }
+                Content::Shape { .. } | Content::Media { .. } => {}
+            }
+        }
+        self.extras = placed
+            .drawn
+            .iter()
+            .map(|(picture, place)| {
+                self.pages
+                    .upload_at(&self.device, &self.queue, picture, *place)
+            })
+            .collect();
     }
 
     /// Swaps the picture on screen for `picture`, such as a video's next frame, leaving the rest.
@@ -436,19 +483,7 @@ impl Renderer {
         keyed: bool,
     ) -> Result<()> {
         let scale = f32_from(width) / canvas_width();
-        let (words, style) = if keyed {
-            (&self.keyed, &self.keyed_style)
-        } else {
-            (&self.words, &self.style)
-        };
-        let margin = f32::from(style.margin.get());
-        let text_height = text_height(words);
-        let top = match style.position {
-            Position::Top => margin,
-            Position::Middle => (canvas_height() - text_height) / 2.0,
-            Position::Bottom => canvas_height() - margin - text_height,
-        };
-        let Rgb([red, green, blue]) = style.color;
+        let boxes: &[TextBox] = if keyed { &[] } else { &self.boxes };
         self.viewport
             .update(&self.queue, Resolution { width, height });
         self.glyphs
@@ -458,20 +493,9 @@ impl Renderer {
                 &mut self.font_system,
                 &mut self.atlas,
                 &self.viewport,
-                [TextArea {
-                    buffer: words,
-                    left: margin * scale,
-                    top: top * scale,
-                    scale,
-                    bounds: TextBounds {
-                        left: 0,
-                        top: 0,
-                        right: i32::try_from(width).unwrap_or(i32::MAX),
-                        bottom: i32::try_from(height).unwrap_or(i32::MAX),
-                    },
-                    default_color: Color::rgb(red, green, blue),
-                    custom_glyphs: &[],
-                }],
+                std::iter::once(if keyed { &self.keyed } else { &self.words })
+                    .chain(boxes)
+                    .map(|words| words.area(scale, width, height)),
                 &mut self.swash_cache,
             )
             .context("preparing the slide text")?;
@@ -510,6 +534,11 @@ impl Renderer {
                 pass.draw(0..4, 0..1);
             }
             if layers.slide {
+                for extra in self.extras.iter().filter(|_| !keyed) {
+                    pass.set_pipeline(&self.pages.pipeline);
+                    pass.set_bind_group(0, &extra.bind, &[]);
+                    pass.draw(0..4, 0..1);
+                }
                 self.glyphs
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the slide text")?;
@@ -928,34 +957,6 @@ fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
         b: decode(blue),
         a: 1.0,
     }
-}
-
-/// Lays out `text` in `style`'s font, size, alignment and margin on the canvas.
-fn lay_out(buffer: &mut Buffer, fs: &mut FontSystem, text: &str, style: &TextStyle) {
-    let size = f32::from(style.size.get());
-    let margin = f32::from(style.margin.get());
-    buffer.set_metrics(Metrics::new(size, size * LINE_SPACING));
-    buffer.set_size(
-        Some((canvas_width() - 2.0 * margin).max(size)),
-        Some((canvas_height() - 2.0 * margin).max(size * LINE_SPACING)),
-    );
-    let family = Family::Name(match style.font {
-        FontFamily::Sans => SANS,
-        FontFamily::Serif => SERIF,
-        FontFamily::Monospace => MONOSPACE,
-    });
-    let align = match style.align {
-        Align::Left => glyphon::cosmic_text::Align::Left,
-        Align::Center => glyphon::cosmic_text::Align::Center,
-        Align::Right => glyphon::cosmic_text::Align::Right,
-    };
-    buffer.set_text(
-        text,
-        &Attrs::new().family(family),
-        Shaping::Advanced,
-        Some(align),
-    );
-    buffer.shape_until_scroll(fs, false);
 }
 
 fn canvas_width() -> f32 {

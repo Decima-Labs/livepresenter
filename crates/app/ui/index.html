@@ -6,11 +6,13 @@
 <title>LivePresenter</title>
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
+<script src="layouts.js" defer></script>
 </head>
 <body>
 <div class="app">
   <header class="top">
     <div class="brand"><span class="sr">Up2Live LivePresenter</span><svg class="u2l" viewBox="0 0 157.9 26.74" focusable="false" aria-hidden="true" > <polygon fill="var(--brand)" points="61.86 .04 58.1 .04 55.43 .04 52.76 .04 52.76 9.14 57.06 9.14 57.06 4.34 61.86 4.34 61.86 .04" /> <path fill="var(--brand)" d="M65.29,.04h-.07V11.01c0,.82-.45,1.26-1.26,1.26h-5.86s-.74,.03-1.06,.09c-2.5,.39-4.17,2.3-4.27,4.94h-.01v4.16c0,3.11,2.15,5.27,5.27,5.27h.07v-8.14c0-.82,.45-1.26,1.26-1.26h5.93c3.11,0,5.27-2.16,5.27-5.28V5.3c0-3.11-2.15-5.27-5.27-5.27Z" /> <circle fill="var(--brand)" cx="67.61" cy="23.5" r="3.19" /> <g> <path fill="currentColor" d="M91.45,19.85c1.3,0,2.19,0,2.92,.53,.73,.49,1.1,1.34,1.1,2.8s-.37,2.31-1.1,2.8c-.73,.53-1.62,.53-2.92,.53h-9.62c-2.52,0-3.45-.93-3.45-3.45V4.02c0-1.3,0-2.19,.57-2.92,.57-.73,1.5-1.1,3.12-1.1s2.56,.37,3.13,1.1c.57,.73,.57,1.62,.57,2.92v15.83h5.68Z" /> <path fill="currentColor" d="M106.59,22.69c0,1.3,0,2.19-.57,2.92-.57,.73-1.5,1.1-3.13,1.1s-2.56-.37-3.12-1.1c-.57-.73-.57-1.62-.57-2.92V4.02c0-1.3,0-2.19,.57-2.92,.57-.73,1.5-1.1,3.12-1.1s2.56,.37,3.13,1.1c.57,.73,.57,1.62,.57,2.92V22.69Z" /> <path fill="currentColor" d="M128.72,3.61c.77-2.11,1.46-3.61,4.75-3.61,2.35,0,3.49,.77,3.49,2.27,0,.69-.24,1.34-.61,2.23l-8.08,18.75c-1.01,2.35-1.67,3.45-4.67,3.45-3.33,0-3.9-1.34-4.79-3.45l-7.71-18.67c-.32-.73-.61-1.42-.61-2.19,0-1.66,1.3-2.39,3.65-2.39,2.92,0,3.77,1.14,4.71,3.69l4.95,13.48,4.91-13.56Z" /> <path fill="currentColor" d="M147.8,9.74h3.82c1.3,0,2.19,0,2.92,.49,.73,.49,1.1,1.26,1.1,2.64s-.36,2.11-1.1,2.6c-.73,.49-1.62,.49-2.92,.49h-3.82v4.34h6.09c1.3,0,2.19,0,2.92,.49s1.1,1.26,1.1,2.64-.37,2.11-1.1,2.6-1.62,.49-2.92,.49h-9.66c-2.52,0-3.45-.93-3.45-3.45V3.73c0-2.52,.93-3.45,3.45-3.45h8.93c1.3,0,2.19,0,2.92,.49,.73,.49,1.1,1.26,1.1,2.64s-.36,2.11-1.1,2.6-1.62,.49-2.92,.49h-5.36v3.25Z" /> </g> <g> <path fill="currentColor" d="M17.24,21.98c1.68-2.08,1.68-4.72,1.68-6.68V1.47c0-.4,0-.76,.2-1.04,.2-.28,.56-.4,1.08-.4s.88,.12,1.08,.4c.2,.28,.2,.64,.2,1.04V15.22c0,2.32,0,5.8-2.4,8.44-1.84,2.04-4.68,3.08-8.36,3.08-4.08,0-6.6-1.24-8.32-3.12C0,20.98,0,18.06,0,15.22V1.47C0,1.07,0,.71,.2,.43,.4,.15,.76,.03,1.28,.03s.88,.12,1.08,.4c.2,.28,.2,.64,.2,1.04V15.3c0,1.96,0,4.6,1.68,6.68,1.36,1.68,3.6,2.52,6.52,2.52s5.12-.84,6.48-2.52Z" /> <path fill="currentColor" d="M42.76,1.83C40.88,.51,38.44,.03,35.68,.03c-1.56,0-2.96,.16-3.76,.36-1.16,.32-1.16,.84-1.16,1.8V24.98c0,.4,0,.76,.2,1.04,.2,.28,.56,.4,1.08,.4s.88-.12,1.08-.4c.2-.28,.2-.64,.2-1.04V2.39s1.04-.2,2.36-.2c4.28,0,7.52,1.88,7.52,5.92,0,4.48-3.83,5.77-7.52,5.91v2.16c5.13-.14,10.2-2.24,10.2-8.1,0-2.88-1.24-4.92-3.12-6.24Z" /> </g> </svg><span class="prod" aria-hidden="true">Presenter</span></div>
+    <div class="modes" role="group" aria-label="Mode"><button type="button" data-mode="run" aria-pressed="true">Run</button><button type="button" data-mode="setup" aria-pressed="false">Setup</button></div>
     <div class="spacer"></div>
     <button class="chip" type="button" id="timerChip" hidden title="Timers"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><span id="timerName"></span><span class="clock" id="timerClock"></span></button>
     <span class="chip" id="link" role="status"><span class="dot off" id="linkDot"></span><span id="linkText">Looking for the engine</span></span>
@@ -79,6 +81,10 @@
           <div class="themes" id="themes" role="group" aria-label="Theme"></div>
           <div class="empty-state" id="themesEmpty" hidden><b>No themes yet</b><span id="themesWhy">They appear once the engine answers.</span></div>
         </div>
+        <div class="field">
+          <label for="layoutPick">Layout</label>
+          <select class="input" id="layoutPick"><option value="">None: words fill the theme's margins</option></select>
+        </div>
       </div>
       <div class="dock">
         <span class="err" id="sendErr" role="alert" hidden></span>
@@ -117,8 +123,68 @@
         <button class="btn" type="button" id="pageBtn"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16v10H8l-4 4z"/></svg>Page a parent</button>
         <button class="btn" type="button" id="timersBtn"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>Timers</button>
         <button class="btn" type="button" id="macrosBtn"><svg class="i" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>Macros</button>
+        <button class="btn" type="button" id="layoutsBtn"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M7 9h6M7 13h10"/></svg>Layouts</button>
       </div>
     </aside>
+  </main>
+
+  <main class="view setup" id="setup" aria-label="Setup" hidden>
+    <nav class="col snav" aria-label="Setup sections">
+      <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
+      <div class="sep"></div>
+      <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
+      <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
+      <div class="sep"></div>
+      <button type="button" data-pane="look" aria-current="false">Appearance</button>
+    </nav>
+    <div class="scroll">
+      <section class="spane" id="pane-screens">
+        <h1>Screens &amp; outputs</h1>
+        <p class="lead">Choose what each screen shows. Changes go out live, and nothing goes black while you change them.</p>
+        <div class="screens" id="screenCards"></div>
+      </section>
+      <section class="spane" id="pane-ccli" hidden>
+        <h1>SongSelect &amp; CCLI</h1>
+        <p class="lead">Import songs from SongSelect files. Every song that goes live is logged with its CCLI number for reporting.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Import</span><span class="v">A .usr or .txt file from SongSelect<button type="button" class="btn sm" id="ccliImport">Import a SongSelect file</button></span></div>
+          <div><span class="k grow">Usage this quarter</span><span class="v" id="ccliCount"></span></div>
+          <div><span class="k grow">Report</span><span class="v"><code>livepresenter usage export --from <span id="ccliFrom"></span></code></span></div>
+        </div>
+        <div class="empty-state" id="usageEmpty" hidden><b id="usageEmptyHead"></b><span id="usageEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="usageList"></div>
+      </section>
+      <section class="spane" id="pane-cloud" hidden>
+        <h1>Cloud sync</h1>
+        <p class="lead">Sync is a convenience, never a dependency. The show runs entirely from this Mac.</p>
+        <div class="empty-state" id="cloudEmpty" hidden><b id="cloudEmptyHead"></b><span id="cloudEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="cloudFacts"></div>
+        <div class="kvlist boxed" id="cloudCode" hidden>
+          <div><span class="k grow">Pairing code</span><code class="code-big" id="syncCode"></code></div>
+          <div><span class="v grow">Type it on each other Mac to join. Anyone with it and the folder can change the whole library, and it isn't shown again.</span><button class="btn sm" type="button" id="codeDone">I've saved it</button></div>
+        </div>
+        <div class="kvlist boxed" id="cloudOn" hidden>
+          <div><span class="v grow" id="syncPass">Syncs on its own while the engine runs.</span><button class="btn sm" type="button" id="syncNow">Sync now</button><button class="btn sm danger" type="button" id="syncLeave">Leave</button></div>
+          <div id="leaveAsk" hidden><span class="v grow">This Mac stops syncing and keeps its library as it is now. Joining again needs the pairing code.</span><button class="btn sm danger" type="button" id="leaveYes">Leave</button><button class="btn sm" type="button" id="leaveNo">Stay</button></div>
+        </div>
+        <form class="kvlist boxed" id="startForm" hidden>
+          <div><span class="k grow">Start a shared library</span></div>
+          <div><input class="input grow" id="startFolder" autocomplete="off" spellcheck="false" placeholder="A folder this Mac syncs, such as /Users/you/Dropbox/Church" aria-label="Folder to start the library in"><button class="btn sm primary" type="submit" id="syncStart">Start</button></div>
+        </form>
+        <form class="kvlist boxed" id="joinForm" hidden>
+          <div><span class="k grow">Join one another Mac started</span></div>
+          <div><input class="input grow" id="joinFolder" autocomplete="off" spellcheck="false" placeholder="The same folder, as this Mac sees it" aria-label="Folder the library is in"></div>
+          <div><input class="input grow" id="joinCode" autocomplete="off" spellcheck="false" placeholder="Pairing code" aria-label="Pairing code"><button class="btn sm primary" type="submit" id="syncJoin">Join</button></div>
+        </form>
+        <span class="err" id="cloudErr" role="alert" hidden></span>
+      </section>
+      <section class="spane" id="pane-look" hidden>
+        <h1>Appearance</h1>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Operator screen</span><span class="v"><span class="seg-ctl" role="group" aria-label="Appearance" id="lookSeg"><button type="button" data-appearance="">Match the Mac</button><button type="button" data-appearance="dark">Dark</button><button type="button" data-appearance="light">Light</button></span></span></div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <dialog class="sheet" id="sheetPage" aria-labelledby="pageH">
@@ -140,6 +206,31 @@
       <p class="small">Started timers show on the stage screen.</p>
     </div>
     <footer><span class="err" id="timerErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet wide" id="sheetLayouts" aria-labelledby="layH">
+    <header><h2 id="layH">Layouts</h2><span class="small">Where words, text, shapes and pictures sit on a slide</span><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body laybody">
+      <nav class="laylist" aria-label="Stored layouts">
+        <div id="layList"></div>
+        <div class="empty-state" id="layEmpty" hidden><b id="layEmptyHead"></b><span id="layEmptyWhy"></span></div>
+        <button class="btn sm" type="button" id="layNew">New layout</button>
+      </nav>
+      <div class="layedit" id="layEditor" hidden>
+        <div class="row"><label class="field grow"><span class="lab">Name</span><input class="input" id="layName" maxlength="100" autocomplete="off" placeholder="Welcome card"></label>
+          <label class="field"><span class="lab">Words in</span><select class="input" id="layTheme"></select></label></div>
+        <div class="row" role="group" aria-label="Add a box">
+          <button class="btn sm" type="button" id="layAddWords">+ Slide words</button><button class="btn sm" type="button" id="layAddText">+ Text</button>
+          <button class="btn sm" type="button" id="layAddShape">+ Shape</button><button class="btn sm" type="button" id="layAddMedia">+ Picture</button>
+        </div>
+        <div class="laycanvas" id="layCanvas" aria-label="The slide: drag a box to move it, its corner to size it"></div>
+        <div class="laypanel" id="layPanel"></div>
+        <div class="lab">As the audience will see it</div>
+        <img class="laypreview" id="layPreview" alt="The engine's drawing of this layout">
+        <span class="err" id="layPrevErr" role="alert" hidden></span>
+      </div>
+    </div>
+    <footer><span class="err" id="layErr" role="alert" hidden></span><span class="spacer"></span><button class="btn danger" type="button" id="layDelete" hidden>Delete</button><button class="btn" type="button" data-close>Done</button><button class="btn primary" type="button" id="laySave" disabled>Save layout</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetMacros" aria-labelledby="macH">

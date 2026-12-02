@@ -27,6 +27,40 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         )
         .route(routes::SYNC_CREATE, admin(post(create)))
         .route(routes::SYNC_JOIN, admin(post(join)))
+        .route(
+            routes::SYNC_NOW,
+            guarded(Access::Scope(Scope::LibraryWrite), post(now)),
+        )
+}
+
+async fn now(State(shared): State<Shared>, body: Body) -> Response {
+    if let Err(response) = object_body::<serde_json::Map<String, serde_json::Value>>(body) {
+        return *response;
+    }
+    let (songs, themes) = (shared.songs.clone(), shared.themes.clone());
+    off_thread(shared.sync.clone(), move |sync| sync.pass(&songs, &themes)).await
+}
+
+/// Passes every 30 seconds while the library is shared; a pass that fails is logged and tried
+/// again at the next.
+pub(super) async fn every_pass(shared: Shared) {
+    let mut ticks = tokio::time::interval(std::time::Duration::from_secs(30));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticks.tick().await;
+        let (sync, songs, themes) = (
+            shared.sync.clone(),
+            shared.songs.clone(),
+            shared.themes.clone(),
+        );
+        match tokio::task::spawn_blocking(move || sync.pass(&songs, &themes)).await {
+            Ok(Ok(_) | Err(Refusal::Off)) => {}
+            Ok(Err(refusal)) => {
+                tracing::warn!(error = format!("{refusal:#}"), "a sync pass failed");
+            }
+            Err(error) => tracing::error!(%error, "a sync pass stopped before it finished"),
+        }
+    }
 }
 
 async fn status(State(shared): State<Shared>) -> Response {

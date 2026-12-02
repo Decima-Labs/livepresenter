@@ -9,15 +9,19 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+mod pass;
+
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
-use livepresenter_api::sync::{LIBRARY_FOLDER, SyncCreated, SyncStatus};
-use rustix::fs::{AtFlags, Mode, OFlags};
+use livepresenter_api::sync::{LIBRARY_FOLDER, SyncCreated, SyncPass, SyncStatus};
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use crate::home::{parse_own_file, replace_own_file};
+use crate::songs::Songs;
+use crate::themes::Themes;
 use crate::tokens::{digest_bytes, read_if_present};
 
 const HEADER_FILE: &str = "library.json";
@@ -32,6 +36,9 @@ const CHECK_LABEL: &[u8] = b"livepresenter sync v1 check";
 pub struct Sharing {
     path: PathBuf,
     state: Mutex<State>,
+    /// Held for a whole pass, so two never interleave.
+    memory: Mutex<pass::Memory>,
+    memory_path: PathBuf,
 }
 
 /// Never prints the key.
@@ -82,7 +89,7 @@ pub enum Refusal {
 impl Sharing {
     /// # Errors
     /// `sync.json` can't be read, or isn't one this engine wrote.
-    pub fn open(path: PathBuf) -> Result<Self> {
+    pub fn open(path: PathBuf, memory_path: PathBuf) -> Result<Self> {
         let move_aside = || {
             format!(
                 "{} isn't a valid sync file; move it aside to stop sharing the library",
@@ -98,13 +105,28 @@ impl Sharing {
             ),
             None => None,
         };
+        let memory = pass::Memory::load(&memory_path).with_context(|| {
+            format!(
+                "{} isn't a valid sync state file; move it aside and the next pass rebuilds it",
+                memory_path.display()
+            )
+        })?;
         Ok(Self {
             path,
             state: Mutex::new(State {
                 joined,
                 on_disk: on_disk.as_deref().map(digest_bytes),
             }),
+            memory: Mutex::new(memory),
+            memory_path,
         })
+    }
+
+    /// Takes the other engines' changes from the folder, then writes this engine's.
+    pub fn pass(&self, songs: &Songs, themes: &Themes) -> Result<SyncPass, Refusal> {
+        let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        let joined = self.lock().joined.clone().ok_or(Refusal::Off)?;
+        pass::run(&joined, &mut memory, &self.memory_path, songs, themes)
     }
 
     pub fn status(&self) -> SyncStatus {
@@ -155,7 +177,10 @@ impl Sharing {
                 return Err(refusal);
             }
         };
-        if let Err(error) = write_header(&library, &header) {
+        let written = serde_json::to_vec_pretty(&header)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| write_new(&library, HEADER_FILE, &bytes));
+        if let Err(error) = written {
             undo_create(&parent, None);
             return Err(Refusal::Folder(format!("{error:#}")));
         }
@@ -178,17 +203,11 @@ impl Sharing {
         let key = key_from_code(typed)?;
         let (folder, parent) = open_folder(folder)?;
         let header = read_header(&open_library(&parent)?)?;
-        let mut mac = keyed(&key);
-        mac.update(CHECK_LABEL);
-        mac.update(header.library.as_bytes());
-        let expected = unhex::<32>(&header.check).ok_or_else(|| {
-            Refusal::Folder(format!("{HEADER_FILE} isn't one LivePresenter wrote"))
-        })?;
-        mac.verify_slice(&expected).map_err(|_| {
-            Refusal::WrongCode(
+        if !holds_key(&key, &header) {
+            return Err(Refusal::WrongCode(
                 "that code isn't this library's; check it against the one create showed",
-            )
-        })?;
+            ));
+        }
         let joined = Joined {
             library: header.library,
             device: hex(&random::<8>().map_err(Refusal::Store)?),
@@ -315,13 +334,13 @@ fn undo_create(parent: &OwnedFd, library: Option<&OwnedFd>) {
     let _ = rustix::fs::unlinkat(parent, LIBRARY_FOLDER, AtFlags::REMOVEDIR);
 }
 
-/// Written whole to a hidden name and then renamed, so a folder service never uploads half of it;
-/// the dot keeps the services from syncing the unfinished file.
-fn write_header(library: &OwnedFd, header: &Header) -> Result<()> {
-    let unfinished = format!(".{HEADER_FILE}.{}.partial", hex(&random::<8>()?));
-    let bytes = serde_json::to_vec_pretty(header)?;
+/// Written whole to a hidden name and then moved to `name` only if nothing is there, so a folder
+/// service never uploads half a file and nothing already in the folder is replaced; the dot keeps
+/// the services from syncing the unfinished file.
+fn write_new(folder: &OwnedFd, name: &str, bytes: &[u8]) -> Result<()> {
+    let unfinished = format!(".{name}.{}.partial", hex(&random::<8>()?));
     let written = rustix::fs::openat(
-        library,
+        folder,
         unfinished.as_str(),
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::from_raw_mode(0o644),
@@ -329,17 +348,27 @@ fn write_header(library: &OwnedFd, header: &Header) -> Result<()> {
     .map_err(std::io::Error::from)
     .and_then(|fd| {
         let mut file = fs::File::from(fd);
-        file.write_all(&bytes).and_then(|()| file.sync_all())
+        file.write_all(bytes).and_then(|()| file.sync_all())
     })
     .and_then(|()| {
-        rustix::fs::renameat(library, unfinished.as_str(), library, HEADER_FILE)
-            .map_err(std::io::Error::from)
+        let moved = rustix::fs::renameat_with(
+            folder,
+            unfinished.as_str(),
+            folder,
+            name,
+            RenameFlags::NOREPLACE,
+        );
+        match moved {
+            // Some network volumes can't rename without replacing; a link still refuses to.
+            Err(Errno::NOTSUP | Errno::INVAL) => {
+                rustix::fs::linkat(folder, unfinished.as_str(), folder, name, AtFlags::empty())
+            }
+            moved => moved,
+        }
+        .map_err(std::io::Error::from)
     });
-    if let Err(error) = written {
-        let _ = rustix::fs::unlinkat(library, unfinished.as_str(), AtFlags::empty());
-        return Err(anyhow::Error::from(error).context(format!("writing {HEADER_FILE}")));
-    }
-    Ok(())
+    let _ = rustix::fs::unlinkat(folder, unfinished.as_str(), AtFlags::empty());
+    written.with_context(|| format!("writing {name}"))
 }
 
 fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
@@ -391,6 +420,13 @@ fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
         return Err(foreign());
     }
     Ok(header)
+}
+
+fn holds_key(key: &[u8; KEY_BYTES], header: &Header) -> bool {
+    let mut mac = keyed(key);
+    mac.update(CHECK_LABEL);
+    mac.update(header.library.as_bytes());
+    unhex::<32>(&header.check).is_some_and(|expected| mac.verify_slice(&expected).is_ok())
 }
 
 fn keyed(key: &[u8; KEY_BYTES]) -> Hmac<Sha256> {

@@ -159,7 +159,7 @@ sys.exit(0 if c["type"] == "image" and c["mimeType"] == "image/png" else 1)' "$o
   && python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame.png" > "$evidence/frame.json" 2>>"$log" \
   && python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["lit_pixels"] > 0 else 1)' "$evidence/frame.json" \
   && ok "audience_frame returns the screen as a PNG with the words lit: $(cat "$evidence/frame.json")" || fail "audience_frame didn't return a lit PNG: $(head -c 300 "$evidence/frame.json" 2>/dev/null)"
-check "a show with the wrong field is refused as a tool error" "$out" 4 'r["result"].get("isError") is True and "unknown field, expected `text` or `theme`" in r["result"]["content"][0]["text"] and "words" not in r["result"]["content"][0]["text"]'
+check "a show with the wrong field is refused as a tool error" "$out" 4 'r["result"].get("isError") is True and "unknown field, expected one of `text`, `theme`, `layout`" in r["result"]["content"][0]["text"] and "words" not in r["result"]["content"][0]["text"]'
 check "slide text rules hold through MCP (a right-to-left override is refused)" "$out" 5 'r["result"].get("isError") is True'
 check "the assistant clears the screens" "$out" 6 'json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "nothing"}'
 check "nothing is live after the clear" "$out" 7 'json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "nothing"}'

@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use livepresenter_api::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
-    DeckLinkOutput,
-    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice, DeckLinkReport,
-    DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference, VideoConnection,
+    DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference,
+    VideoConnection,
 };
 use livepresenter_decklink_sys::{
     CardProfile, Connection, Endpoint, EnumerateError, LoadError, Mode, OutputError, Shim,
@@ -365,10 +365,7 @@ impl DeckLink {
     /// # Errors
     /// The card isn't there or doesn't offer that profile, the audience screen or the Words
     /// Overlay goes out on it, or the card wouldn't change.
-    pub async fn profile(
-        &self,
-        choice: DeckLinkProfileChoice,
-    ) -> Result<DeckLinkReport, Refusal> {
+    pub async fn profile(&self, choice: DeckLinkProfileChoice) -> Result<DeckLinkReport, Refusal> {
         self.ask(|waiting, answer| {
             let room = waiting.changes.len() + waiting.profiles.len() < MOST_CHANGES;
             if room {
@@ -959,7 +956,10 @@ impl Worker {
             .ok_or_else(|| refused("no DeckLink card has that group id now"))?;
         for role in Role::ALL {
             let slot = self.slots.get(role);
-            let chosen = slot.chosen.as_ref().and_then(|chosen| output_id(&chosen.output));
+            let chosen = slot
+                .chosen
+                .as_ref()
+                .and_then(|chosen| output_id(&chosen.output));
             let running = slot.running.as_ref().map(|running| running.output);
             if [chosen, running]
                 .into_iter()

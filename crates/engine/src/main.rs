@@ -19,6 +19,7 @@ mod themes;
 mod timers;
 mod tokens;
 mod video;
+mod xml;
 mod zip;
 
 use std::io::IsTerminal;
@@ -103,7 +104,10 @@ fn main() -> Result<()> {
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
             layouts: shelf::Shelf::open(home.dir().join(livepresenter_api::home::LAYOUTS_FILE))?,
-            sync: sync::Sharing::open(home.dir().join(livepresenter_api::home::SYNC_FILE))?,
+            sync: sync::Sharing::open(
+                home.dir().join(livepresenter_api::home::SYNC_FILE),
+                home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
+            )?,
             engine_file: home.engine_file(),
             decklink,
             player,

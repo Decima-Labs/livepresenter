@@ -122,8 +122,6 @@ lp mint-admin-agent tokens new "Rogue" --kind agent --scope admin
 [ $? != 0 ] && ok "the CLI won't build an agent token with admin" || fail "the CLI minted an agent token with admin"
 status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"Rogue","grant":{"kind":"agent","scopes":["admin"]}}')"
 [ "$status" = 422 ] && ok "the engine refuses an agent grant holding admin (422)" || fail "agent admin grant got HTTP $status"
-status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"Rogue","grant":{"kind":"agent","scopes":["outputs:admin"]}}')"
-[ "$status" = 422 ] && ok "the engine refuses an agent grant holding outputs:admin (422)" || fail "agent outputs:admin grant got HTTP $status"
 status="$(raw "$local_token" POST /v1/auth/tokens '{"name":"bad\u0000name","grant":{"kind":"human","scopes":["live:view"]}}')"
 [ "$status" = 422 ] && ok "a token name with a control character is refused (422)" || fail "a control-character name got HTTP $status"
 

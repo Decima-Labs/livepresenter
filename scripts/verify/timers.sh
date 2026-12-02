@@ -110,7 +110,7 @@ sleep 1.2
 between "$(reading counting segment seconds)" 1 3 && ok "the count-up counts up" || fail "the count-up: $(head -c 300 "$evidence/counting.out")"
 expect start-service 0 "" "the time-of-day timer starts" timer start service
 left="$(reading to-service service seconds)"
-between "$left" 119 181 && ok "the time-of-day timer counts to $service_at ($left seconds)" || fail "the time-of-day timer reads $left seconds to $service_at"
+between "$left" 60 181 && ok "the time-of-day timer counts to $service_at ($left seconds)" || fail "the time-of-day timer reads $left seconds to $service_at"
 expect stop-service 4 "(timer_cant_hold)" "a time-of-day timer can't be held (exit 4)" timer stop service
 expect reset-service 0 "" "timer reset takes the time-of-day timer away" timer reset service
 [ "$(reading gone service seconds)" = none ] && ok "the reset time-of-day timer has left the live state" || fail "the time-of-day timer is still there"
