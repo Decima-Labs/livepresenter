@@ -756,6 +756,7 @@ function openEditor() {
   app.edit = {
     song,
     theme: song.theme ?? app.slides.list[0]?.theme ?? null,
+    background: song.background ?? null,
     sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
     arrangement: song.arrangement ?? null,
     at: [0, 0],
@@ -779,7 +780,7 @@ function editedSong() {
     .map((s) => ({ id: s.id, text: s.slides.map((t) => t.trim().replace(/\n\s*\n/g, "\n")).filter(Boolean).join("\n\n") }))
     .filter((s) => s.text);
   const kept = new Set(sections.map((s) => s.id));
-  const song = { ...e.song, sections, theme: e.theme ?? undefined };
+  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
   return song;
 }
@@ -886,6 +887,12 @@ function renderEditor() {
     const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === e.theme) }, slide(here?.text || t.name, t), t.name);
     button.dataset.theme = t.id;
     button.addEventListener("click", () => { e.theme = t.id; renderEditor(); saveEdit(); });
+    return button;
+  }));
+  const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
+  $("#edBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
+    const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
+    button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
     return button;
   }));
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
