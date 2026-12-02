@@ -1228,6 +1228,17 @@ function syncJoin(event) {
   });
 }
 
+async function pickFolder(field) {
+  try {
+    // A loop drives the app headless, so the debug-only drive harness may stand in for the picker.
+    const folder = await (window.__drive?.pickFolder ?? (() => invoke("pick_folder")))();
+    if (folder) $(`#${field}`).value = folder;
+  } catch (fault) {
+    app.sync.error = fault;
+    renderSync();
+  }
+}
+
 function syncNow() {
   syncDo(async () => ({ pass: await invoke("sync_now") }));
 }
@@ -1322,6 +1333,7 @@ $("#clearAll").addEventListener("click", clearAll);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
+$$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
 $("#leaveYes").addEventListener("click", syncLeave);

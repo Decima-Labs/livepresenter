@@ -106,6 +106,10 @@ pub enum Fault {
     Unreadable {
         detail: String,
     },
+    /// The folder picker couldn't open or gave a path the engine can't take.
+    NoPicker {
+        detail: &'static str,
+    },
 }
 
 fn unreadable(detail: impl ToString) -> Fault {
@@ -214,6 +218,32 @@ pub fn sync_create(
     create: SyncCreate,
 ) -> Result<SyncCreated, Fault> {
     Ok(engine.client()?.sync_create(&create)?)
+}
+
+/// The Mac's own folder picker, for the folder sync goes through. A headless run never opens it,
+/// since nothing a loop starts may put a window on screen.
+#[tauri::command]
+pub async fn pick_folder() -> Result<Option<String>, Fault> {
+    let headless = std::env::var_os(livepresenter_api::HEADLESS_ENV)
+        .is_some_and(|value| !value.is_empty() && value != "0");
+    if headless {
+        return Err(Fault::NoPicker {
+            detail: "the folder picker doesn't open in a headless run",
+        });
+    }
+    let Some(picked) = rfd::AsyncFileDialog::new()
+        .set_title("Choose the folder to sync through")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    match picked.path().to_str() {
+        Some(path) => Ok(Some(path.to_owned())),
+        None => Err(Fault::NoPicker {
+            detail: "that folder's path isn't valid text; rename it or pick another",
+        }),
+    }
 }
 
 #[tauri::command(async)]
