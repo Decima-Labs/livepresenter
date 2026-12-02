@@ -1,4 +1,9 @@
 #!/bin/bash
+# Proves: Runs `scripts/release.sh` against a scratch keychain until it fails after unlocking it, and again quit with
+# Ctrl-\ mid-build, and checks the keychain is locked again each time; checks it builds into the target folder it
+# packages whatever `CARGO_TARGET_DIR` says, and refuses a commit whose latest main run went red after an earlier
+# green. Checks `scripts/notarized.sh` refuses a path that spells out Gatekeeper's verdict and another team's
+# notarized app, and accepts Decima's
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/signing.sh: proves scripts/release.sh locks the signing keychain again when it fails or is quit after unlocking it, builds into the folder it packages, and refuses a commit whose latest main run went red, and that scripts/notarized.sh accepts only Decima's notarized app, whatever its path says"

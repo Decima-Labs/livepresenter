@@ -1,4 +1,7 @@
 #!/bin/bash
+# Proves: Launches the engine on a scratch home, then uses the CLI to show text. It reads the audience frame back as a
+# PNG and checks the words are lit and centred, and that clear blanks it. It checks that unauthenticated, cross-site,
+# oversize and malformed requests are refused, and that shutdown cleans up
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/text-slide.sh [--bin <dir>]: launches the built engine on a scratch home, shows a text slide through the CLI and proves it reached the audience frame"
