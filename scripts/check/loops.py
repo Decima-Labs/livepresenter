@@ -23,6 +23,8 @@ SELECTOR = {MAP, "scripts/check/loops.py", "scripts/pre-pr.sh"}
 EVERY = "*"
 NONE = "-"
 LINKS = {"120000", "160000"}
+# A file on a narrow row reaching every route would change what loops outside its row prove.
+WHOLE_ROUTER = re.compile(r"\w+\s*:\s*(axum::)?Router\s*<|\.(fallback|fallback_service)\s*\(")
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,8 @@ def select(base: str, sha: str) -> list[str]:
         row = resolve(rows, path)
         if path in SELECTOR:
             why = "it decides which loops run"
+        elif "\n" in path or "\r" in path:
+            why = "its name holds a line break, which a regex's $ can match around"
         elif LINKS & {old_mode, new_mode}:
             why = "it is a symlink or submodule, which can stand for any file"
         elif row is None:
@@ -135,6 +139,18 @@ def check(files: list[str], read_map: str) -> list[str]:
                             "naming the loops that drive this code, `*` if it is shared, or `-` for docs")
         elif row.loops == (NONE,) and path.startswith(("crates/", VERIFY)):
             problems.append(f"{path}: {MAP}:{row.line} runs no loop for code; name the loops that drive it, or `*`")
+    for path in files:
+        row = resolve(rows, path)
+        crate = re.match(r"crates/[^/]+/", path)
+        if row is None or not crate or not path.endswith(".rs") or row.loops == (EVERY,):
+            continue
+        if row in [resolve(rows, crate.group(0) + root) for root in ("src/main.rs", "src/lib.rs")]:
+            continue
+        for number, line in enumerate(open(path, encoding="utf-8", errors="replace").read().splitlines(), 1):
+            if WHOLE_ROUTER.search(line):
+                problems.append(f"{path}:{number}: {MAP}:{row.line} runs only some loops for this file, so it can't "
+                                "touch the whole router; build its own with Router::new() and merge it in server.rs, "
+                                "with no fallback, or move the file under its crate's row")
     for loop in loops:
         row = resolve(rows, VERIFY + loop)
         if row is None or (loop not in row.loops and row.loops != (EVERY,)):

@@ -71,6 +71,8 @@ plant "log file" "scratch or generated output" "crates/engine/debug.log" "plante
 plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000 /dev/zero | tr '\0' 'x')"
 plant "crate with no map row" "no row in scripts/verify/map.tsv matches it" "crates/planted/src/lib.rs" '#![forbid(unsafe_code)]'
 plant "loop with no map row" "must name planted-loop.sh" "scripts/verify/planted-loop.sh" $'#!/bin/bash\nexit 0'
+plant "narrow route file given the whole router" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'pub(super) fn planted(router: Router<Shared>) -> Router<Shared> { router }'
+plant "narrow route file with a fallback" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'fn planted() -> Router<Shared> { Router::new().fallback(|| async {}) }'
 plant "helper read by a loop its row misses" "layouts.sh uses it" "scripts/verify/layouts.sh" '# reads scripts/verify/png_stats.py'
 
 subject() {
@@ -193,6 +195,7 @@ picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
 picks "the map narrowed beside a change" every 'grep -v "^\^crates/engine/	" scripts/verify/map.tsv > map.new && mv map.new scripts/verify/map.tsv && echo "// planted" >> crates/engine/src/render.rs'
 picks "an engine file renamed onto the layouts row" "$(grep '^\^crates/engine/	' "$scratch/scripts/verify/map.tsv" | cut -f2 | tr ' ' '\n' | cat - <(tr ' ' '\n' <<<"$layouts_only") | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 picks "a symlink on the layouts row" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
+picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 
 if grep -rqF "$token" "$evidence"; then note "FAIL the planted secret appears in the evidence"; failures=$((failures + 1)); fi
 if [ "$failures" -eq 0 ]; then note "repo-rules: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
