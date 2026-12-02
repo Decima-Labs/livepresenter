@@ -73,6 +73,8 @@ async fn play(
                 media: id,
                 source,
                 length,
+                from: Duration::ZERO,
+                video: false,
             }),
             Err(error) => return problem(ProblemCode::MediaUnreadable, &error.to_string()),
         }
@@ -85,12 +87,9 @@ async fn play(
     };
     let crossfade = Duration::from_millis(u32::from(request.crossfade_ms).into());
     let audio = shared.audio.clone();
-    let chosen = shared.sound.get().chosen;
+    let kept = shared.sound.get();
     let started = tokio::task::spawn_blocking(move || {
-        let device = match chosen {
-            Some(chosen) => Some(device_index(&tools, &chosen)?),
-            None => None,
-        };
+        let device = sound_outputs::index(&tools, &kept)?;
         audio.play(&tools, tracks, crossfade, request.repeat, device)
     })
     .await;
@@ -128,19 +127,6 @@ async fn stop(
         }
         Err(_) => problem(ProblemCode::AudioFailed, "the music player stopped"),
     }
-}
-
-/// Where the chosen output sits in FFmpeg's list now, which changes as devices come and go.
-fn device_index(tools: &crate::ffmpeg::Tools, chosen: &KeptOutput) -> anyhow::Result<u32> {
-    let devices = sound_outputs::list(tools)?;
-    let Some(found) = devices.iter().find(|d| d.output.device == chosen.device) else {
-        anyhow::bail!(
-            "the chosen sound output, {}, isn't connected; connect it or choose another",
-            chosen.name
-        );
-    };
-    tracing::info!(device = found.index, name = %found.output.name, "walk-in music plays through the chosen output");
-    Ok(found.index)
 }
 
 async fn outputs(State(shared): State<Shared>) -> Response {

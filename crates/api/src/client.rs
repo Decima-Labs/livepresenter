@@ -216,7 +216,8 @@ impl Client {
         self.get_json(routes::AUDIO_OUTPUT)
     }
 
-    /// Chooses the output walk-in music plays through, or the Mac's default for none.
+    /// Chooses the output walk-in music and video sound play through, or the Mac's default for
+    /// none.
     pub fn audio_output_choose(
         &self,
         choice: &crate::audio::AudioOutputChoice,

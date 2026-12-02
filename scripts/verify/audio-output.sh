@@ -88,7 +88,7 @@ devices() {
 desk="AppleUSBAudioEngine:Behringer:X32:0002:1"
 outputs() { "$cli" audio outputs > "$evidence/outputs-$1.json" 2>> "$log" && holds "$evidence/outputs-$1.json" "$2"; }
 # chosen_lines: how many times the engine has said it plays through a chosen output, and at which place
-chosen_lines() { grep -c "walk-in music plays through the chosen output" "$evidence/engine.log"; }
+chosen_lines() { grep -c "sound plays through the chosen output" "$evidence/engine.log"; }
 play_once() {
   "$cli" audio play tone --once > "$evidence/play-$1.json" 2> "$evidence/play-$1.err"
   local code=$?
@@ -111,7 +111,7 @@ play_once default && [ "$(chosen_lines)" = 0 ] && ok "with no choice the music p
 "$cli" audio output "$desk" > "$evidence/choose.json" 2> "$evidence/choose.err"
 holds "$evidence/choose.json" "r['chosen'] == {'device': '$desk', 'name': 'Desk, Booth Mixer', 'connected': True}" && ok "the desk is chosen" \
   || fail "audio output $desk: $(head -c 300 "$evidence/choose.json") $(head -c 300 "$evidence/choose.err")"
-play_once chosen && grep -q 'device=2 .*walk-in music plays through the chosen output\|walk-in music plays through the chosen output.*device=2' "$evidence/engine.log" \
+play_once chosen && grep -q 'device=2 .*sound plays through the chosen output\|sound plays through the chosen output.*device=2' "$evidence/engine.log" \
   && ok "the music plays through the desk, at place 2 in FFmpeg's list" || fail "playing through the desk: $(head -c 300 "$evidence/play-chosen.err") $(grep 'chosen output' "$evidence/engine.log" | tail -n 2)"
 
 stop_engine

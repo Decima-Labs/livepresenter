@@ -1363,11 +1363,11 @@ fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
     video.then(|| media.clone())
 }
 
-/// Starts a song's video background looping behind its words. One that won't start leaves its
-/// first frame there, as a picture background would be.
+/// Starts a song's video background looping, silent, behind its words. One that won't start
+/// leaves its first frame there, as a picture background would be.
 async fn play_backdrop(shared: &Shared, media: MediaId) {
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, false);
     let started = tokio::task::spawn_blocking(move || player.play_backdrop(&media, start)).await;
     match started {
         Ok(Ok(_)) => {}
@@ -1495,7 +1495,7 @@ async fn play_now(shared: &Shared) -> Response {
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, true);
     let started = tokio::task::spawn_blocking(move || player.play(&media, start))
         .await
         .unwrap_or_else(|error| {
@@ -1527,7 +1527,7 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, true);
     let at = Duration::from_millis(at_ms);
     let started = tokio::task::spawn_blocking(move || player.seek(&media, at, start))
         .await
@@ -1542,10 +1542,29 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
     }
 }
 
-fn starter(shared: &Shared, media: &MediaId) -> crate::video::Starter {
+/// Starts the video `media` from a point in it, with its sound through the chosen output when
+/// `with_sound`. A chosen output that isn't connected leaves the picture playing without it.
+fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::Starter {
     let library = Arc::clone(&shared.media);
+    let kept = Arc::clone(&shared.sound);
     let media = media.clone();
-    Arc::new(move |from| library.playback(&media, from))
+    Arc::new(move |from| {
+        let mut stream = library.playback(&media, from)?;
+        let sound = stream.sound.take().filter(|_| with_sound);
+        stream.sound = sound.and_then(|mut sound| {
+            match crate::sound_outputs::index(&sound.tools, &kept.get()) {
+                Ok(device) => {
+                    sound.device = device;
+                    Some(sound)
+                }
+                Err(error) => {
+                    tracing::warn!(%media, "the video plays without its sound: {error:#}");
+                    None
+                }
+            }
+        });
+        Ok(stream)
+    })
 }
 
 async fn pause(shared: &Shared) -> Response {

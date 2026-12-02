@@ -133,7 +133,7 @@ pub struct ChosenOutput {
     pub connected: bool,
 }
 
-/// The Mac's sound outputs and the one walk-in music plays through.
+/// The Mac's sound outputs and the one walk-in music and video sound play through.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioOutputs {
@@ -207,14 +207,14 @@ pub(crate) fn add_paths(
         json!({
             "get": {
                 "operationId": "audio_outputs",
-                "summary": "List the Mac's sound outputs and the one walk-in music plays through",
+                "summary": "List the Mac's sound outputs and the one walk-in music and video sound play through",
                 "x-scope": "live:view",
                 "x-cli": "audio outputs",
                 "responses": listed("The outputs"),
             },
             "put": {
                 "operationId": "audio_output_choose",
-                "summary": "Choose the sound output walk-in music plays through from its next start; kept across restarts",
+                "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
                 "x-scope": "outputs:admin",
                 "x-cli": "audio output",
                 "requestBody": body(generator.subschema_for::<AudioOutputChoice>().to_value()),

@@ -29,9 +29,9 @@ pub enum AudioAction {
         #[arg(long, default_value_t = FADE_DEFAULT_MS, value_parser = clap::value_parser!(u32).range(..=i64::from(FADE_MAX_MS)))]
         fade_ms: u32,
     },
-    /// List the Mac's sound outputs and the one walk-in music plays through, as JSON
+    /// List the Mac's sound outputs and the one walk-in music and video sound play through, as JSON
     Outputs,
-    /// Choose the sound output walk-in music plays through from its next start
+    /// Choose the sound output walk-in music and video sound play through from its next start
     Output {
         /// A `device` from `livepresenter audio outputs`
         #[arg(required_unless_present = "default", conflicts_with = "default")]
