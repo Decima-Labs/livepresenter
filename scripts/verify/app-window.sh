@@ -1,4 +1,5 @@
 #!/bin/bash
+# Proves: Launches the operator app and checks it stays up, puts a window on screen and logs no errors
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/app-window.sh [--bin <dir>]: launches the built operator app headless and proves it makes its window, keeps it off screen and out of the Dock, and stays up without errors"
@@ -23,7 +24,7 @@ shasum -a 256 "$app" > "$evidence/revision.txt"
 RUST_BACKTRACE=1 "$app" > "$evidence/app.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null' EXIT
-sleep 4
+hold 4
 failures=0
 if kill -0 "$pid" 2>/dev/null; then note "ok   the app is still running 4 s after launch"; else note "FAIL the app exited: $(tail -3 "$evidence/app.log")"; failures=$((failures + 1)); fi
 swift "$root/scripts/verify/windows.swift" "$pid" > "$evidence/windows.json" 2>>"$log"

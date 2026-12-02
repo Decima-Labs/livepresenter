@@ -1,4 +1,7 @@
 #!/bin/bash
+# Proves: Launches the engine on a scratch home, then uses the CLI to show text. It reads the audience frame back as a
+# PNG and checks the words are lit and centred, and that clear blanks it. It checks that unauthenticated, cross-site,
+# oversize and malformed requests are refused, and that shutdown cleans up
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/text-slide.sh [--bin <dir>]: launches the built engine on a scratch home, shows a text slide through the CLI and proves it reached the audience frame"
@@ -49,12 +52,7 @@ trap cleanup EXIT
 
 wait_for_engine() {
   local i
-  for i in $(seq 1 150); do
-    [ -f "$home/engine.json" ] && [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$home/engine.json" 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || return 1
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 port_of() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json"; }
@@ -238,8 +236,7 @@ else
 fi
 
 kill -TERM "$engine_pid"
-for _ in $(seq 1 50); do kill -0 "$engine_pid" 2>/dev/null || break; sleep 0.1; done
-if kill -0 "$engine_pid" 2>/dev/null; then fail "engine still running 5 s after SIGTERM"; else ok "engine stopped on SIGTERM"; fi
+if ! wait_gone "$engine_pid"; then fail "engine still running 30 s after SIGTERM"; else ok "engine stopped on SIGTERM"; fi
 if [ -e "$home/engine.json" ]; then fail "engine.json left behind after a clean stop"; else ok "engine.json removed on stop"; fi
 engine_pid=""
 
@@ -261,7 +258,7 @@ while True:
     c.sendall(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 34\r\n\r\n{\"live\":{\"type\":\"text\",\"text\":\"x\"}}"); c.close()
 ' "$stale_port" "$evidence/squatter.bin" 2>>"$log" &
 squatter_pid=$!
-sleep 0.5
+wait_for "the squatter to listen" 'lsof -a -p "$squatter_pid" -iTCP -sTCP:LISTEN > /dev/null 2>&1'
 if "$cli" --home "$home" live status > /dev/null 2> "$evidence/stale-cli.log"; then
   fail "the CLI trusted engine.json left by a killed engine"
 elif grep -q "left by an engine that stopped" "$evidence/stale-cli.log"; then

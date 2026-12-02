@@ -1,4 +1,11 @@
 #!/bin/bash
+# Proves: Exports a starter theme to a file, imports a theme of the church's own and shows words in it, then checks
+# that duplicate, starter-id, starter-named, starter-lookalike, mark-stacked, unreadably named, margin-bound,
+# malformed, unknown-format and oversized files are refused with the library untouched and without quoting the file,
+# that a body repeating a key is refused, that `library:read` alone can't import or delete, that imports survive a
+# restart, that a hand edit to the library file, even one landing mid-save, or a symlink in its place is never
+# overwritten, that starter themes can't be deleted, that delete returns only the deleted theme, and that a broken,
+# starter-lookalike, FIFO or symlinked library file stops the engine at once with a fix that quotes nothing from it
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/theme-files.sh [--bin <dir>]: launches the built engine on a scratch home, exports a starter theme to a file, imports a theme of its own and shows words in it, then proves bad, oversized, duplicate, starter-named, starter-lookalike, mark-stacked, unreadably named and margin-bound files, repeated keys, a read-only token and a hand-edited (even mid-save), symlinked or FIFO library are refused without quoting the file, and that imports survive a restart and delete returns only the theme deleted"
@@ -55,12 +62,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -287,10 +289,7 @@ expect show-deleted 3 "theme_not_found" "words can't be shown in a deleted theme
 refused_start() {
   "$engine" --home "$home" > "$evidence/engine-$1.log" 2>&1 &
   local pid=$!
-  for i in $(seq 1 100); do
-    kill -0 "$pid" 2>/dev/null || { wait "$pid"; return $?; }
-    sleep 0.1
-  done
+  wait_gone "$pid" && { wait "$pid"; return $?; }
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   return 0
 }

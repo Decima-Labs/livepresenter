@@ -1,4 +1,7 @@
 #!/bin/bash
+# Proves: Mints human, device and agent tokens through the CLI. It checks each scope is enforced, that only a person
+# can arm AI, that an agent needs the arm to run the screens, and that the arm expires and ends on disarm. It also
+# checks that tokens are stored hashed, survive a restart, and stop working the moment they are revoked
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/scopes.sh [--bin <dir>]: launches the built engine on a scratch home, mints human, device and agent tokens through the CLI, and proves every scope, the people-only routes, the AI arm and the token file hold"
@@ -48,12 +51,7 @@ start_engine() {
   "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   local i
-  for i in $(seq 1 150); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || return 1
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 stop_engine() {
@@ -172,7 +170,7 @@ lp status-armed live status
 [ "$(field "$evidence/status-armed.out" live text)" = "Assistant slide" ] && ok "the agent's words are live" || fail "live reads $(cat "$evidence/status-armed.out")"
 expect_refusal scope_missing cue-armed "arming doesn't lend live:control to an agent without it" --token "$cue_token" live clear
 
-sleep 3.5
+hold 3.5
 expect_refusal ai_not_armed live-expired "the arm ends by itself after its window" --token "$live_token" live clear
 lp expired-status mcp arm-status
 [ "$(field "$evidence/expired-status.out" armed)" = False ] && ok "arm-status reads disarmed after the window" || fail "arm-status reads $(cat "$evidence/expired-status.out")"
@@ -238,9 +236,8 @@ refuse_file() {
   local name="$1" what="$2" script="$3"
   python3 -I -c "$script" "$evidence/tokens-before-hand-edit.json" "$home/tokens.json"
   "$engine" --home "$home" >> "$evidence/engine.log" 2> "$evidence/$name.err" &
-  local pid=$! i
-  for i in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then
+  local pid=$!
+  if ! wait_gone "$pid"; then
     kill "$pid"; wait "$pid" 2>/dev/null
     fail "$what: the engine started on it"
     return

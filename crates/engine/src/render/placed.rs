@@ -5,7 +5,9 @@ use anyhow::Result;
 use glyphon::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, TextArea, TextBounds};
 use livepresenter_api::layouts::{BoxStyle, Content, Fit, Frame, Layout, ShapeKind};
 use livepresenter_api::library::MediaId;
-use livepresenter_api::theme::{Align, FontFamily, LINE_SPACING, Position, Rgb, TextStyle};
+use livepresenter_api::theme::{
+    Align, FontFamily, LINE_SPACING, Position, Rgb, TextEffects, TextStyle,
+};
 
 use super::{MONOSPACE, Picture, SANS, SERIF, canvas_height, canvas_width, f32_from, text_height};
 
@@ -60,7 +62,14 @@ pub(super) struct TextBox {
     rect: [f32; 4],
     color: Rgb,
     position: Position,
+    effects: TextEffects,
 }
+
+/// Directions round a letter that the outline and glow copies sit in, enough that their edges look round.
+const AROUND: u16 = 16;
+/// Rings of copies a glow fades out over, and how strongly each copy lights the background.
+const GLOW_RINGS: u16 = 3;
+const GLOW_ALPHA: u8 = 40;
 
 impl std::fmt::Debug for TextBox {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -77,6 +86,7 @@ impl TextBox {
             rect: [0.0; 4],
             color: Rgb([0, 0, 0]),
             position: Position::Middle,
+            effects: TextEffects::default(),
         }
     }
 
@@ -106,6 +116,7 @@ impl TextBox {
         self.rect = rect;
         self.color = over.color.unwrap_or(theme.color);
         self.position = over.position.unwrap_or(theme.position);
+        self.effects = theme.effects;
         self.buffer
             .set_metrics(Metrics::new(size, size * LINE_SPACING));
         self.buffer
@@ -129,7 +140,46 @@ impl TextBox {
         self.buffer.shape_until_scroll(fs, false);
     }
 
-    pub(super) fn area(&self, scale: f32, width: u32, height: u32) -> TextArea<'_> {
+    /// The words, with the theme's glow, shadow and outline drawn behind them as copies of the words.
+    pub(super) fn areas(&self, scale: f32, width: u32, height: u32) -> Vec<TextArea<'_>> {
+        let mut copies = Vec::new();
+        let rgba = |Rgb([red, green, blue]): Rgb, alpha| Color::rgba(red, green, blue, alpha);
+        let ring = |radius: f32, color: Color, copies: &mut Vec<_>| {
+            for step in 0..AROUND {
+                let angle = std::f32::consts::TAU * f32::from(step) / f32::from(AROUND);
+                let at = [radius * angle.cos(), radius * angle.sin()];
+                copies.push(self.area_at(scale, width, height, at, color));
+            }
+        };
+        if let Some(glow) = self.effects.glow {
+            for ring_at in 1..=GLOW_RINGS {
+                let radius =
+                    f32::from(glow.radius.get()) * f32::from(ring_at) / f32::from(GLOW_RINGS);
+                ring(radius, rgba(glow.color, GLOW_ALPHA), &mut copies);
+            }
+        }
+        if let Some(shadow) = self.effects.shadow {
+            let at = [f32::from(shadow.x.get()), f32::from(shadow.y.get())];
+            copies.push(self.area_at(scale, width, height, at, rgba(shadow.color, 255)));
+        }
+        if let Some(outline) = self.effects.outline {
+            let width_px = outline.width.get();
+            for radius in (1..=width_px).rev().step_by(2) {
+                ring(f32::from(radius), rgba(outline.color, 255), &mut copies);
+            }
+        }
+        copies.push(self.area_at(scale, width, height, [0.0, 0.0], rgba(self.color, 255)));
+        copies
+    }
+
+    fn area_at(
+        &self,
+        scale: f32,
+        width: u32,
+        height: u32,
+        [dx, dy]: [f32; 2],
+        color: Color,
+    ) -> TextArea<'_> {
         let [left, top, _, room] = self.rect;
         let shown = text_height(&self.buffer);
         let top = match self.position {
@@ -137,11 +187,10 @@ impl TextBox {
             Position::Middle => top + (room - shown) / 2.0,
             Position::Bottom => top + room - shown,
         };
-        let Rgb([red, green, blue]) = self.color;
         TextArea {
             buffer: &self.buffer,
-            left: left * scale,
-            top: top * scale,
+            left: (left + dx) * scale,
+            top: (top + dy) * scale,
             scale,
             bounds: TextBounds {
                 left: 0,
@@ -149,7 +198,7 @@ impl TextBox {
                 right: i32::try_from(width).unwrap_or(i32::MAX),
                 bottom: i32::try_from(height).unwrap_or(i32::MAX),
             },
-            default_color: Color::rgb(red, green, blue),
+            default_color: color,
             custom_glyphs: &[],
         }
     }

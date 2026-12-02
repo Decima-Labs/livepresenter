@@ -1,6 +1,8 @@
+mod fade;
 mod placed;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
 use glyphon::{
@@ -11,11 +13,18 @@ use livepresenter_api::Live;
 use livepresenter_api::SlideText;
 use livepresenter_api::layouts::Content;
 use livepresenter_api::library::Slide;
-use livepresenter_api::screens::{Layers, NoteText, StageShows};
+use livepresenter_api::screens::{
+    Layers, Look, MovingScreen, NoteText, Screens, StageShows, Transition, TransitionKind,
+    TransitionMs,
+};
+
+/// How long a soft loop dissolves into the video's first frame.
+const SOFT_LOOP_MS: u16 = 400;
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Rgb, TextStyle, Theme};
 use winit::window::Window;
 
+use fade::{FULL, Fade};
 pub use placed::Placed;
 use placed::TextBox;
 
@@ -32,6 +41,9 @@ const MESSAGE_PAD: f32 = 28.0;
 /// A long message shrinks to this size before it loses lines, so the live words stay readable
 /// above a band that never takes more than a quarter of the screen.
 const MESSAGE_MIN_SIZE: f32 = 28.0;
+/// Identify puts an output's name in a band across the middle, over whatever it shows.
+const NAME_SIZE: f32 = 80.0;
+const NAME_BAND: [f32; 4] = [-1.0, 0.2, 1.0, -0.2];
 const STAGE_MARGIN: f32 = 60.0;
 const STAGE_CORNER: f32 = 72.0;
 const STAGE_WORDS: f32 = 80.0;
@@ -75,18 +87,26 @@ pub struct Renderer {
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
+    naming: TextRenderer,
+    name: Buffer,
+    name_band: Page,
+    /// The audience and stream screens still moving to what went live last.
+    fades: Vec<Fade>,
 }
 
 /// The picture on screen, kept so a video's next frame of the same size reuses its texture.
 struct Page {
     bind: wgpu::BindGroup,
     texture: wgpu::Texture,
+    place: wgpu::Buffer,
 }
 
 /// What a capture draws: a feed showing some layers of what is live, or the stage's own view.
 #[derive(Debug, Clone, Copy)]
 pub enum Draw<'a> {
-    Feed(Layers),
+    /// Some layers of what is live, as the moving screen named, if any, shows them part way
+    /// through its transition.
+    Feed(Layers, Option<MovingScreen>),
     /// The Words Overlay: the slide's words alone in the lower-third style over a clear
     /// background, so their alpha can key them over other video.
     Keyed(Layers),
@@ -162,32 +182,7 @@ impl Renderer {
             .request_device(&wgpu::DeviceDescriptor::default())
             .await
             .context("opening the GPU device")?;
-        let (format, window) = match surface {
-            Some((surface, size)) => {
-                let capabilities = surface.get_capabilities(&adapter);
-                let format = capabilities
-                    .formats
-                    .iter()
-                    .copied()
-                    .find(wgpu::TextureFormat::is_srgb)
-                    .or_else(|| capabilities.formats.first().copied())
-                    .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
-                let config = wgpu::SurfaceConfiguration {
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    format,
-                    color_space: wgpu::SurfaceColorSpace::Auto,
-                    width: size.width.max(1),
-                    height: size.height.max(1),
-                    present_mode: wgpu::PresentMode::AutoVsync,
-                    desired_maximum_frame_latency: 2,
-                    alpha_mode: wgpu::CompositeAlphaMode::Auto,
-                    view_formats: vec![],
-                };
-                surface.configure(&device, &config);
-                (format, Some(WindowTarget { surface, config }))
-            }
-            None => (OFFSCREEN_FORMAT, None),
-        };
+        let (format, window) = target(surface, &adapter, &device)?;
 
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
@@ -206,6 +201,22 @@ impl Renderer {
             .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
             .text;
         let pages = PageDrawing::new(&device, format);
+        let naming =
+            TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
+        let name = Buffer::new(
+            &mut font_system,
+            Metrics::new(NAME_SIZE, NAME_SIZE * LINE_SPACING),
+        );
+        let name_band = pages.upload_at(
+            &device,
+            &queue,
+            &Picture {
+                width: 1,
+                height: 1,
+                rgba: BAND.to_vec(),
+            },
+            NAME_BAND,
+        );
         Ok(Self {
             device,
             queue,
@@ -227,6 +238,10 @@ impl Renderer {
             overlay,
             message,
             band: None,
+            naming,
+            name,
+            name_band,
+            fades: Vec::new(),
         })
     }
 
@@ -271,8 +286,12 @@ impl Renderer {
     }
 
     /// Lays out what is live in its theme and layout, or the scene's picture fitted to the screen
-    /// on black. With nothing live, or no theme, the screen is black.
-    pub fn set_live(&mut self, live: &Live, scene: &Scene) {
+    /// on black. With nothing live, or no theme, the screen is black. Given the screens, each
+    /// moving screen that doesn't cut keeps what it showed to move from.
+    pub fn set_live(&mut self, live: &Live, scene: &Scene, screens: Option<&Screens>) {
+        self.fades = screens.map_or_else(Vec::new, |screens| {
+            self.leaving(screens.look, |screen| screens.transitions.of(screen))
+        });
         self.page = scene
             .picture
             .as_ref()
@@ -326,6 +345,85 @@ impl Renderer {
             .collect();
     }
 
+    /// Each moving screen that doesn't cut, drawn as it looks now for its transition to start from.
+    /// Dissolves the audience and stream screens from what they show now into a looping video's
+    /// first frame, which comes next.
+    pub fn soften(&mut self, look: Look) {
+        let soft = Transition {
+            kind: TransitionKind::Dissolve,
+            ms: TransitionMs::try_from(SOFT_LOOP_MS).unwrap_or_default(),
+        };
+        let fades = self.leaving(look, |_| soft);
+        self.fades
+            .retain(|fade| fades.iter().all(|soft| soft.screen != fade.screen));
+        self.fades.extend(fades);
+    }
+
+    fn leaving(
+        &mut self,
+        look: Look,
+        transition: impl Fn(MovingScreen) -> Transition,
+    ) -> Vec<Fade> {
+        let now = Instant::now();
+        let mut fades = Vec::new();
+        for (screen, layers) in [
+            (MovingScreen::Audience, look.audience),
+            (MovingScreen::Stream, look.stream),
+        ] {
+            let transition = transition(screen);
+            if transition.cuts() {
+                continue;
+            }
+            let texture = self.layer_texture(CANVAS_WIDTH, CANVAS_HEIGHT, "last slide");
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let without_message = Layers {
+                message: false,
+                ..layers
+            };
+            match self.draw(
+                &view,
+                CANVAS_WIDTH,
+                CANVAS_HEIGHT,
+                without_message,
+                Some(screen),
+                None,
+            ) {
+                Ok(()) => {
+                    let page = self.pages.page(&self.device, &self.queue, texture, FULL);
+                    fades.push(Fade::new(screen, page, now, transition));
+                }
+                Err(error) => tracing::warn!(%error, "couldn't keep the last slide to move from"),
+            }
+        }
+        fades
+    }
+
+    /// Whether a screen was still moving to the next slide, so it wants drawing again soon. It
+    /// answers yes once more after the last transition ends, for the frame that finishes it.
+    pub fn moving(&mut self) -> bool {
+        let was = !self.fades.is_empty();
+        let now = Instant::now();
+        self.fades.retain(|fade| fade.progress(now).is_some());
+        was
+    }
+
+    fn layer_texture(&self, width: u32, height: u32, label: &str) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    }
+
     /// Swaps the picture on screen for `picture`, such as a video's next frame, leaving the rest.
     pub fn show_picture(&mut self, picture: &Picture) {
         match &self.page {
@@ -351,7 +449,7 @@ impl Renderer {
         }
     }
 
-    pub fn present(&mut self, layers: Layers) -> Result<()> {
+    pub fn present(&mut self, layers: Layers, name: Option<&str>) -> Result<()> {
         let Some(target) = &self.window else {
             return Ok(());
         };
@@ -367,26 +465,47 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = (target.config.width, target.config.height);
-        self.draw(&view, width, height, layers, false)?;
+        self.draw(
+            &view,
+            width,
+            height,
+            layers,
+            Some(MovingScreen::Audience),
+            name,
+        )?;
         self.queue.present(frame);
         Ok(())
     }
 
-    pub fn capture(&mut self, what: Draw<'_>) -> Result<Capture> {
-        let (pixels, bgra) = self.render_offscreen(CANVAS_WIDTH, CANVAS_HEIGHT, what)?;
+    pub fn capture(&mut self, what: Draw<'_>, name: Option<&str>) -> Result<Capture> {
+        let (pixels, bgra) = self.render_offscreen(CANVAS_WIDTH, CANVAS_HEIGHT, what, name)?;
         Ok(Capture { pixels, bgra })
     }
 
     /// The audience screen drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
-    pub fn capture_bgra(&mut self, width: u32, height: u32, layers: Layers) -> Result<Vec<u8>> {
-        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Feed(layers))?;
+    pub fn capture_bgra(
+        &mut self,
+        width: u32,
+        height: u32,
+        layers: Layers,
+        screen: MovingScreen,
+        name: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        let (pixels, bgra) =
+            self.render_offscreen(width, height, Draw::Feed(layers, Some(screen)), name)?;
         Ok(if bgra { pixels } else { swap_red_blue(pixels) })
     }
 
     /// The Words Overlay drawn at `width` by `height`, as 8-bit BGRA rows with no padding whose
     /// alpha is the key: clear where there are no words.
-    pub fn capture_overlay(&mut self, width: u32, height: u32, layers: Layers) -> Result<Vec<u8>> {
-        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Keyed(layers))?;
+    pub fn capture_overlay(
+        &mut self,
+        width: u32,
+        height: u32,
+        layers: Layers,
+        name: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Keyed(layers), name)?;
         Ok(if bgra { pixels } else { swap_red_blue(pixels) })
     }
 
@@ -397,6 +516,7 @@ impl Renderer {
         width: u32,
         height: u32,
         what: Draw<'_>,
+        name: Option<&str>,
     ) -> Result<(Vec<u8>, bool)> {
         let format = self.format;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -415,9 +535,9 @@ impl Renderer {
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         match what {
-            Draw::Stage(stage) => self.draw_stage(&view, stage)?,
-            Draw::Feed(layers) => self.draw(&view, width, height, layers, false)?,
-            Draw::Keyed(layers) => self.draw(&view, width, height, layers, true)?,
+            Draw::Stage(stage) => self.draw_stage(&view, stage, name)?,
+            Draw::Feed(layers, screen) => self.draw(&view, width, height, layers, screen, name)?,
+            Draw::Keyed(layers) => self.draw_layers(&view, width, height, layers, true, name)?,
         }
 
         let row_bytes = width * 4;
@@ -473,13 +593,100 @@ impl Renderer {
         Ok((pixels, bgra))
     }
 
+    /// Draws a feed, part way from the last slide to the next while `screen` is moving.
     fn draw(
         &mut self,
         view: &wgpu::TextureView,
         width: u32,
         height: u32,
         layers: Layers,
+        screen: Option<MovingScreen>,
+        name: Option<&str>,
+    ) -> Result<()> {
+        let now = Instant::now();
+        let moving = screen.and_then(|screen| {
+            let at = self.fades.iter().position(|fade| fade.screen == screen)?;
+            Some((at, self.fades.get(at)?.progress(now)?))
+        });
+        let Some((at, progress)) = moving else {
+            return self.draw_layers(view, width, height, layers, false, name);
+        };
+        let next = self.layer_texture(width, height, "next slide");
+        let next_view = next.create_view(&wgpu::TextureViewDescriptor::default());
+        self.draw_layers(
+            &next_view,
+            width,
+            height,
+            Layers {
+                message: false,
+                ..layers
+            },
+            false,
+            None,
+        )?;
+        let message = layers.message && self.band.is_some();
+        let scale = f32_from(width) / canvas_width();
+        if message {
+            self.prepare_message(scale, width, height)?;
+        }
+        if let Some(name) = name {
+            self.prepare_name(name, scale, width, height)?;
+        }
+        let Some(fade) = self.fades.get(at) else {
+            return Ok(());
+        };
+        let step = fade.step(progress);
+        let next = self.pages.page(&self.device, &self.queue, next, step.next);
+        self.queue.write_buffer(
+            &fade.from.place,
+            0,
+            &place_bytes(step.from, step.from_opacity),
+        );
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("transition"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_color(BLANK, self.format)),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pages.pipeline);
+            for page in [&next, &fade.from] {
+                pass.set_bind_group(0, &page.bind, &[]);
+                pass.draw(0..4, 0..1);
+            }
+            if let Some(band) = self.band.as_ref().filter(|_| message) {
+                pass.set_bind_group(0, &band.bind, &[]);
+                pass.draw(0..4, 0..1);
+                self.overlay
+                    .render(&self.atlas, &self.viewport, &mut pass)
+                    .context("drawing the message")?;
+            }
+            if name.is_some() {
+                self.draw_name(&mut pass)?;
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+        Ok(())
+    }
+
+    fn draw_layers(
+        &mut self,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        layers: Layers,
         keyed: bool,
+        name: Option<&str>,
     ) -> Result<()> {
         let scale = f32_from(width) / canvas_width();
         let boxes: &[TextBox] = if keyed { &[] } else { &self.boxes };
@@ -494,13 +701,16 @@ impl Renderer {
                 &self.viewport,
                 std::iter::once(if keyed { &self.keyed } else { &self.words })
                     .chain(boxes)
-                    .map(|words| words.area(scale, width, height)),
+                    .flat_map(|words| words.areas(scale, width, height)),
                 &mut self.swash_cache,
             )
             .context("preparing the slide text")?;
         let message = layers.message && !keyed;
         if message {
             self.prepare_message(scale, width, height)?;
+        }
+        if let Some(name) = name {
+            self.prepare_name(name, scale, width, height)?;
         }
         let clear = if keyed {
             wgpu::Color::TRANSPARENT
@@ -550,6 +760,9 @@ impl Renderer {
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the message")?;
             }
+            if name.is_some() {
+                self.draw_name(&mut pass)?;
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.atlas.trim();
@@ -558,6 +771,54 @@ impl Renderer {
 }
 
 impl Renderer {
+    /// Lays out an output's name to sit centred in its band.
+    fn prepare_name(&mut self, name: &str, scale: f32, width: u32, height: u32) -> Result<()> {
+        let fs = &mut self.font_system;
+        self.name
+            .set_size(Some(canvas_width() - 2.0 * MESSAGE_PAD), None);
+        self.name.set_text(
+            name,
+            &Attrs::new().family(Family::Name(SANS)),
+            Shaping::Advanced,
+            Some(glyphon::cosmic_text::Align::Center),
+        );
+        self.name.shape_until_scroll(fs, false);
+        let top = (canvas_height() - text_height(&self.name)) / 2.0;
+        self.naming
+            .prepare(
+                &self.device,
+                &self.queue,
+                &mut self.font_system,
+                &mut self.atlas,
+                &self.viewport,
+                [TextArea {
+                    buffer: &self.name,
+                    left: MESSAGE_PAD * scale,
+                    top: top * scale,
+                    scale,
+                    bounds: TextBounds {
+                        left: 0,
+                        top: 0,
+                        right: i32::try_from(width).unwrap_or(i32::MAX),
+                        bottom: i32::try_from(height).unwrap_or(i32::MAX),
+                    },
+                    default_color: Color::rgb(255, 255, 255),
+                    custom_glyphs: &[],
+                }],
+                &mut self.swash_cache,
+            )
+            .context("preparing the output's name")
+    }
+
+    fn draw_name(&self, pass: &mut wgpu::RenderPass<'_>) -> Result<()> {
+        pass.set_pipeline(&self.pages.pipeline);
+        pass.set_bind_group(0, &self.name_band.bind, &[]);
+        pass.draw(0..4, 0..1);
+        self.naming
+            .render(&self.atlas, &self.viewport, pass)
+            .context("drawing the output's name")
+    }
+
     fn prepare_message(&mut self, scale: f32, width: u32, height: u32) -> Result<()> {
         if self.band.is_none() {
             return Ok(());
@@ -595,7 +856,12 @@ impl Renderer {
 impl Renderer {
     /// Draws the stage screen: the clock and a timer along the top, the live words large under
     /// them, and the next slide's words dimmed along the foot.
-    fn draw_stage(&mut self, target: &wgpu::TextureView, stage: &StageView) -> Result<()> {
+    fn draw_stage(
+        &mut self,
+        target: &wgpu::TextureView,
+        stage: &StageView,
+        name: Option<&str>,
+    ) -> Result<()> {
         let width = canvas_width() - 2.0 * STAGE_MARGIN;
         let fs = &mut self.font_system;
         let laid: Vec<(Buffer, f32, f32, [u8; 3])> = stage_parts(stage)
@@ -651,6 +917,9 @@ impl Renderer {
                 &mut self.swash_cache,
             )
             .context("preparing the stage text")?;
+        if let Some(name) = name {
+            self.prepare_name(name, 1.0, CANVAS_WIDTH, CANVAS_HEIGHT)?;
+        }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -671,6 +940,9 @@ impl Renderer {
             self.glyphs
                 .render(&self.atlas, &self.viewport, &mut pass)
                 .context("drawing the stage text")?;
+            if name.is_some() {
+                self.draw_name(&mut pass)?;
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.atlas.trim();
@@ -770,7 +1042,7 @@ impl PageDrawing {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -872,14 +1144,24 @@ impl PageDrawing {
             view_formats: &[],
         });
         write_picture(queue, &texture, picture);
-        let edges: Vec<u8> = place.iter().flat_map(|edge| edge.to_ne_bytes()).collect();
-        let place = device.create_buffer(&wgpu::BufferDescriptor {
+        self.page(device, queue, texture, place)
+    }
+
+    /// Binds `texture` to draw stretched over `place`, fully opaque.
+    fn page(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: wgpu::Texture,
+        place: [f32; 4],
+    ) -> Page {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("page place"),
             size: PLACE_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&place, 0, &edges);
+        queue.write_buffer(&buffer, 0, &place_bytes(place, 1.0));
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("page"),
@@ -887,7 +1169,7 @@ impl PageDrawing {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: place.as_entire_binding(),
+                    resource: buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -899,8 +1181,21 @@ impl PageDrawing {
                 },
             ],
         });
-        Page { bind, texture }
+        Page {
+            bind,
+            texture,
+            place: buffer,
+        }
     }
+}
+
+/// A page's place and opacity as its uniform holds them.
+fn place_bytes(place: [f32; 4], opacity: f32) -> Vec<u8> {
+    place
+        .iter()
+        .chain(&[opacity, 0.0, 0.0, 0.0])
+        .flat_map(|value| value.to_ne_bytes())
+        .collect()
 }
 
 fn write_picture(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: &Picture) {
@@ -916,7 +1211,7 @@ fn write_picture(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: &Picture
     );
 }
 
-const PLACE_BYTES: u64 = 16;
+const PLACE_BYTES: u64 = 32;
 
 /// The left, top, right and bottom edges, in clip space, of a picture as large as the canvas
 /// holds it with its shape kept.
@@ -1012,4 +1307,38 @@ fn swap_red_blue(mut pixels: Vec<u8>) -> Vec<u8> {
         pixel.swap(0, 2);
     }
     pixels
+}
+
+/// The window's surface, set up in a format it offers, or the offscreen format without one.
+fn target(
+    surface: Option<(wgpu::Surface<'static>, winit::dpi::PhysicalSize<u32>)>,
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+) -> Result<(wgpu::TextureFormat, Option<WindowTarget>)> {
+    Ok(match surface {
+        Some((surface, size)) => {
+            let capabilities = surface.get_capabilities(adapter);
+            let format = capabilities
+                .formats
+                .iter()
+                .copied()
+                .find(wgpu::TextureFormat::is_srgb)
+                .or_else(|| capabilities.formats.first().copied())
+                .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
+            let config = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                width: size.width.max(1),
+                height: size.height.max(1),
+                present_mode: wgpu::PresentMode::AutoVsync,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                view_formats: vec![],
+            };
+            surface.configure(device, &config);
+            (format, Some(WindowTarget { surface, config }))
+        }
+        None => (OFFSCREEN_FORMAT, None),
+    })
 }

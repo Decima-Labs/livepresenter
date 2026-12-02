@@ -1,4 +1,11 @@
 #!/bin/bash
+# Proves: Creates a playlist through the CLI, puts a song, a passage and a media item in it, one at a chosen place,
+# moves cues down and up and takes one out, checking the running order after each, cues its first item live, then
+# checks that places past the end, a missing playlist, unknown or repeated keys, bad ids, bidi names, unknown cue
+# kinds, negative or non-numeric places and a 301st item are refused with the playlist untouched, that `library:read`
+# alone can read but not change one, that an assistant can build, reorder and delete one through MCP, that playlists
+# survive a restart, that a hand-edited playlists file is never overwritten, that a broken, symlinked or over-long
+# playlists file stops the engine quoting nothing from it, and that deleting a playlist keeps the songs it named
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/playlists.sh [--bin <dir>]: launches the built engine on a scratch home, builds a service's running order through the CLI, reorders it, cues from it and deletes it, and proves malformed, oversized, unscoped and out-of-range requests, a hand-edited or symlinked playlists file and a restart are handled"
@@ -53,12 +60,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.

@@ -1,4 +1,23 @@
 #!/bin/bash
+# Proves: Builds the LGPL FFmpeg once (`scripts/lgpl-ffmpeg.sh`, cached), generates a PNG, a 5000x3000 JPEG and an
+# H.264 MP4 with it, and imports them through the CLI. It checks each picture is kept as a private page PNG of the
+# right colour, scaled into 4K UHD, that a video keeps its bytes, and that an AVI, an HLS playlist naming
+# `/etc/passwd`, a text file, a repeated or climbing id, a missing name, an empty body and one declared over 4 GiB are
+# refused with nothing left behind. It checks that a picture's thumbnail is its page shrunk inside 640x360 with its
+# shape and colour kept, that a video's is its picture a second in past a black opening, that a missing item has none,
+# list, slides, delete, `library:read` reading thumbnails but refused import and delete, a restart, that `media
+# missing` names a deleted item with the playlist cue, layout picture and macro step still naming it, and that `media
+# relink` points them all at another item while refusing an id the library holds, an item it lacks, a video for a
+# layout's picture and a `library:read` token, and that a GPL-configured or missing FFmpeg leaves the engine up and
+# refuses imports as `media_tools_missing`. It also checks that a three-page presentation opens as three pages, that a
+# half-done import is swept at start, and that a media file with an unknown key, a repeated id, the wrong page count,
+# a missing folder, a climbing id or no JSON stops the engine with a fix that quotes nothing from it. After the
+# security pass it also checks that a page comes from the stream that was checked, that a phone video or photo turned
+# a quarter is kept upright, that a blank name is refused, that four crawling uploads neither block an import nor let
+# a fifth in (`media_busy`), that a GPL ffprobe beside an LGPL ffmpeg is refused, a relative
+# `LIVEPRESENTER_FFMPEG_DIR` is refused before anything in the working folder runs, that an HFS+ home saves, and that
+# a media file claiming four billion pages or sizeless pages stops the engine. It also checks that on a disk full to
+# the last block, deleting a video frees its space and saves the library
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, thumbnails, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
@@ -56,11 +75,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   LIVEPRESENTER_FFMPEG_DIR="$2" "$engine" --home "$1" > "$evidence/$3.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$1/engine.json" ] && [ "$(field "$1/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ok "engine ready (pid $engine_pid, $3)"; return 0; }
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
+  wait_engine "$engine_pid" "$1" && { ok "engine ready (pid $engine_pid, $3)"; return 0; }
   fail "the engine never started; $(tail -c 300 "$evidence/$3.log")"
   exit 1
 }
@@ -82,6 +97,7 @@ make -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 make -f lavfi -i color=c=0x0000FF:s=5000x3000 -frames:v 1 -c:v mjpeg -q:v 3 "$files/wide.jpg"
 make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
 make -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.avi"
+make -f lavfi -i "color=c=black:s=1280x720:r=30:d=2[a];color=c=0x0000FF:s=1280x720:r=30:d=2[b];[a][b]overlay=enable='gte(t,0.5)'" -c:v h264_videotoolbox -b:v 2M "$files/dusk.mp4"
 setup_to "$files/list.m3u8" printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'
 setup_to "$files/notes.txt" printf 'not a picture\n'
 setup cp "$files/green.mp4" "$files/green-no-extension"
@@ -187,12 +203,15 @@ code2=$?
 "$cli" media thumbnail red --out "$evidence/thumb-red.png" > /dev/null 2> "$evidence/thumb-red.err" \
   && [ "$(size "$evidence/thumb-red.png")" = 640x360 ] && near "$(centre "$evidence/thumb-red.png")" ff0000 \
   && ok "a picture already inside 640x360 comes back at its own size" || fail "the small picture's thumbnail: $(head -c 300 "$evidence/thumb-red.err") size $(size "$evidence/thumb-red.png" 2>&1)"
-"$cli" media thumbnail green --out "$evidence/thumb-green.png" > /dev/null 2> "$evidence/thumb-green.err"
-code=$?
+import dusk.mp4 dusk
+"$cli" --token "$reader" media thumbnail dusk --out "$evidence/thumb-dusk.png" > /dev/null 2> "$evidence/thumb-dusk.err" \
+  && [ "$(size "$evidence/thumb-dusk.png")" = 640x360 ] && near "$(centre "$evidence/thumb-dusk.png")" 0000ff \
+  && ok "a video's thumbnail is its picture a second in, past a black opening, at 640x360" || fail "the video's thumbnail: $(head -c 300 "$evidence/thumb-dusk.err") size $(size "$evidence/thumb-dusk.png" 2>&1) centre $(centre "$evidence/thumb-dusk.png" 2>&1)"
+"$cli" media delete dusk > /dev/null 2>> "$log"
 "$cli" media thumbnail nothing-here --out "$evidence/thumb-none.png" > /dev/null 2> "$evidence/thumb-none.err"
-code2=$?
-[ "$code" = 1 ] && grep -qF "(media_unreadable)" "$evidence/thumb-green.err" && [ "$code2" = 3 ] && grep -qF "(media_not_found)" "$evidence/thumb-none.err" \
-  && ok "a video has no thumbnail (media_unreadable) and a missing item is media_not_found (exit 3)" || fail "thumbnails refused: video exit $code $(head -c 200 "$evidence/thumb-green.err"), missing exit $code2 $(head -c 200 "$evidence/thumb-none.err")"
+code=$?
+[ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/thumb-none.err" \
+  && ok "a missing item has no thumbnail (media_not_found, exit 3)" || fail "a missing item's thumbnail: exit $code $(head -c 200 "$evidence/thumb-none.err")"
 
 "$cli" playlist create service "Service" > /dev/null 2>> "$log"
 "$cli" playlist add service '{"kind":"media","media":"green"}' > /dev/null 2>> "$log"
@@ -267,11 +286,13 @@ for n in 1 2 3 4; do
   curl -s -o /dev/null --limit-rate 100 -H "Authorization: Bearer $token" -H 'Content-Type: application/octet-stream' -H 'Transfer-Encoding: chunked' --data-binary @"$files/noise" "http://127.0.0.1:$port/v1/library/media/slow$n?name=Slow" &
   slow+=($!)
 done
-sleep 1
+wait_for "four slow uploads to connect" '[ "$(lsof -a -p "$(IFS=,; echo "${slow[*]}")" -iTCP -sTCP:ESTABLISHED 2> /dev/null | grep -c ESTABLISHED)" -ge 4 ]'
+hold 1
 code="$(post busy --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/busy?name=Busy")"
 [ "$code" = 503 ] && grep -qF media_busy "$evidence/post-busy.json" && ok "a fifth upload while four crawl in is refused at once: 503 media_busy" || fail "a fifth upload: $code $(head -c 300 "$evidence/post-busy.json")"
-kill "${slow[0]}"; wait "${slow[0]}" 2>/dev/null; sleep 0.5
-code="$(post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast")"
+kill "${slow[0]}"; wait "${slow[0]}" 2>/dev/null
+wait_for "the engine to free the slow upload's place" 'post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast" > "$scratch/fast.code"; [ "$(cat "$scratch/fast.code")" != 503 ]' 'cat "$scratch/fast.code"'
+code="$(cat "$scratch/fast.code")"
 [ "$code" = 200 ] && [ -f "$home/media/fast/page-0.png" ] && ok "an import goes through while slow uploads are still arriving" || fail "an import beside slow uploads: $code $(head -c 300 "$evidence/post-fast.json")"
 kill "${slow[@]:1}" 2>/dev/null; wait "${slow[@]:1}" 2>/dev/null
 stop_engine
@@ -298,6 +319,21 @@ start_engine "$scratch/mixed-home" "$mixed" engine-mixed
 code=$?
 grep -qF "(media_tools_missing)" "$evidence/mixed.err" && grep -qF "ffprobe isn't licensed under the LGPL" "$evidence/mixed.err" && [ ! -e "$scratch/mixed-home/media/red" ] \
   && ok "the LGPL ffmpeg beside a GPL ffprobe is refused: media_tools_missing, naming ffprobe" || fail "a GPL ffprobe: exit $code $(head -c 300 "$evidence/mixed.err")"
+stop_engine
+relative="$scratch/relative-run"
+setup mkdir -p "$relative"
+for tool in ffmpeg ffprobe; do
+  setup_to "$relative/$tool" printf '#!/bin/sh\ntouch "%s/ran"\ncase "$2" in -L) echo "GNU Lesser General Public License";; esac\n' "$relative"
+  setup chmod +x "$relative/$tool"
+done
+here="$PWD"
+cd "$relative" || exit 1
+start_engine "$scratch/relative-home" "." engine-relative
+cd "$here" || exit 1
+"$cli" --home "$scratch/relative-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/relative.err"
+code=$?
+grep -qF "(media_tools_missing)" "$evidence/relative.err" && grep -qF "not a full path" "$evidence/relative.err" && [ ! -e "$relative/ran" ] \
+  && ok "a relative LIVEPRESENTER_FFMPEG_DIR is refused and nothing in the engine's working folder runs" || fail "a relative FFmpeg folder: exit $code, ran: $([ -e "$relative/ran" ] && echo yes || echo no) $(head -c 300 "$evidence/relative.err")"
 stop_engine
 start_engine "$scratch/bare-home" "$scratch/nowhere" engine-bare
 "$cli" --home "$scratch/bare-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/bare.err"
@@ -366,8 +402,7 @@ broken() {
   [ -n "${4:-}" ] && rm -rf "${bad:?}/media/${4:?}"
   "$engine" --home "$bad" > "$evidence/broken-$name.log" 2>&1 &
   local pid=$!
-  for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then
+  if ! wait_gone "$pid"; then
     kill "$pid"; wait "$pid" 2>/dev/null
     fail "$what: the engine started"
   else

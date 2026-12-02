@@ -64,6 +64,9 @@ enum Action {
     /// The outputs the engine can drive
     #[command(subcommand)]
     Output(decklink::OutputAction),
+    /// The screens and every output, together
+    #[command(subcommand)]
+    Screens(screens::ScreensAction),
     /// How words look on the screens
     #[command(subcommand)]
     Theme(ThemeAction),
@@ -206,6 +209,8 @@ enum LiveAction {
     Unfreeze,
     /// Choose what the audience, stream and stage screens show
     Look(screens::LookArgs),
+    /// Choose how the audience or stream screen goes from one slide to the next
+    Transition(screens::TransitionArgs),
     /// Move the video on the audience screens to a point in it
     Seek {
         /// How far into the video, in milliseconds
@@ -215,6 +220,9 @@ enum LiveAction {
     Loop {
         #[arg(value_enum)]
         switch: Switch,
+        /// Dissolve from the last frame into the first, for a video that wasn't made to loop
+        #[arg(long)]
+        soft: bool,
     },
     /// Print what is live
     Status,
@@ -579,8 +587,9 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
                 LiveAction::Pause => LiveCmd::Pause(Pause {}),
                 LiveAction::Stop => LiveCmd::Stop(Stop {}),
                 LiveAction::Seek { position_ms } => LiveCmd::Seek(Seek { position_ms }),
-                LiveAction::Loop { switch } => LiveCmd::SetLoop(SetLoop {
+                LiveAction::Loop { switch, soft } => LiveCmd::SetLoop(SetLoop {
                     on: matches!(switch, Switch::On),
+                    soft,
                 }),
                 LiveAction::Freeze => LiveCmd::Freeze(Freeze {}),
                 LiveAction::Unfreeze => LiveCmd::Unfreeze(Unfreeze {}),
@@ -596,6 +605,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Look(args) => screens::look(&args, client)?,
+        LiveAction::Transition(args) => screens::transition(&args, client)?,
     })
 }
 
@@ -631,6 +641,9 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Macro(action) => macros::run(action, client)?,
         Action::Layout(action) => layouts::run(action, client)?,
         Action::Stage(action) => stage::run(action, client)?,
+        Action::Screens(screens::ScreensAction::Identify) => {
+            serde_json::to_string(&client.screens_identify()?)?
+        }
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,

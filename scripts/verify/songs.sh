@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Adds a made-up song through `song add`, lists and shows it, checks `library slides` opens it as one slide
+# per blank-line-split chunk of each section in its arrangement and the lyrics theme, cues it live and reads the
+# frame, gives it a background picture and sees it behind the words, deletes the picture and sees the song still go
+# live on the theme's colour, updates its theme and arrangement, then checks that an unknown arrangement section,
+# repeated or badly formed section ids, an empty section, CCLI 0, too many sections, bidi characters in a title or
+# words, unknown or repeated keys, an id differing from the path and a body over 64 KiB are refused without quoting
+# the input, that `library:read` alone can't add or delete, that an assistant reads, adds and deletes songs over MCP
+# and a bad song is an error, that songs survive a restart, that a hand-edited songs file is never overwritten, that a
+# broken or symlinked songs file stops the engine with a fix that quotes nothing from it, and that delete returns the
+# song and a second delete exits 3
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, with and without a background picture, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"
@@ -54,12 +64,7 @@ start_engine() {
   local name="$1"
   LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.

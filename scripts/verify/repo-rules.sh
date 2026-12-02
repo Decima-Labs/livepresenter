@@ -1,6 +1,15 @@
 #!/bin/bash
+# Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret, a workflow
+# and the old brand's name in a file and in a path. Each must be refused by the commit hook. It also commits, then
+# edits a file, while `pre-pr.sh` runs there; each time `pre-pr.sh` must refuse, pushing and marking nothing. It runs
+# failing writes through `setup_step.sh` (into a missing folder, past a file size limit, from a helper function, an
+# append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
+# outlasts a step that takes 6 s, longer than the fixed 5 s waits it replaced, and that one which runs out fails
+# naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the layouts loops for a layouts change, none
+# for docs, and every loop for an unmapped path, a shared crate, a narrowed map, a rename off a broad row and a
+# symlink
 set -uo pipefail
-usage="usage: scripts/verify/repo-rules.sh: copies the repo to a scratch folder, plants one broken rule at a time and proves the commit hook refuses each, and that a loop's setup write that fails stops it with \"setup failed: <error>\""
+usage="usage: scripts/verify/repo-rules.sh: copies the repo to a scratch folder, plants one broken rule at a time and proves the commit hook refuses each, and that a loop's setup write that fails stops it with \"setup failed: <error>\", and that wait_for outlasts a slow step"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)" || exit 2
 evidence="$root/evidence/repo-rules/$(date +%Y%m%d-%H%M%S)-$$"
@@ -79,7 +88,12 @@ plant "helper read by a loop its row misses" "layouts.sh uses it" "scripts/verif
 plant "unchecked setup write in a loop" "a setup write that fails" "scripts/verify/text-slide.sh" 'printf x > "$files/planted.json"'
 plant "unchecked setup write in a loop's helper" "a setup write that fails" "scripts/verify/sync-records.sh" $'planted_as() { python3 -I -c \'import sys; open(sys.argv[1], "w")\' "$files/x"; }'
 plant "unchecked mktemp in a loop" "a mktemp that fails" "scripts/verify/text-slide.sh" 'planted="$(mktemp -d)"'
+plant "loop that doesn't say what it proves" "comment under its #! line saying what it drives" "scripts/verify/planted-proves.sh" $'#!/bin/bash\nexit 0'
+plant "loop listed in CONTRIBUTING" "edits its own file, not a list" "CONTRIBUTING.md" '| `songs.sh` | Adds a made-up song |'
 plant "setup step with no helper sourced" "source scripts/verify/setup_step.sh" "scripts/verify/planted-setup.sh" $'#!/bin/bash\nsetup mkdir -p planted'
+plant "fixed sleep in a loop" "a fixed sleep is too short" "scripts/verify/text-slide.sh" 'for _ in $(seq 1 50); do [ -f "$home/engine.json" ] && break; sleep 0.1; done'
+plant "until with its own deadline" "d.until takes no deadline" "scripts/verify/app-live.sh" "ask planted 'await d.until(s=>s.rows.map(r=>r.t).includes(\"x\"),5000)'"
+plant "timer of a loop's own in the app" "not a timer of its own" "scripts/verify/app-library.sh" "ask planted 'await new Promise(z=>setTimeout(z,300))'"
 
 # A loop whose setup write fails stops there, naming the error, rather than checking what isn't there.
 stops() {
@@ -101,6 +115,19 @@ stops "a write past what the disk holds" "File too large" setup python3 -I -c 'o
 stops "a helper's write past what the disk holds" "File too large" eval 'as() { setup python3 -I -c "open(\"big.json\", \"w\").write(\"x\" * 100000)"; }; as'
 stops "an append past what the disk holds" "killed by SIGXFSZ" setup_append big.json head -c 100000 /dev/zero
 stops "a mktemp in a missing folder" "mkdtemp failed" setup_into made mktemp -d missing/home.XXXXXX
+
+# A wait outlasts a slow step on a loaded Mac, and one that runs out says what it last saw.
+waits() {
+  local label="$1" expect="$2" status="$3" out="$evidence/waits-${1// /-}.log"
+  shift 3
+  (cd "$evidence" && log="$out.steps" bash -c 'source "$0/scripts/verify/setup_step.sh"; ready=$((SECONDS + 6)); "$@"' "$scratch" "$@") > "$out" 2>&1
+  local got=$?
+  [ "$got" = "$status" ] && grep -q -- "$expect" "$out" && { note "ok   $label: $(grep -m1 -- "$expect" "$out" | cut -c1-200)"; return; }
+  note "FAIL $label: exit $got, $(tail -c 300 "$out")"
+  failures=$((failures + 1))
+}
+waits "a step slower than a fixed 5 s" "ready after" 0 eval 'wait_for "the slow step" "[ \$SECONDS -ge \$ready ]" && echo "ready after $SECONDS s"'
+waits "a step that never comes" "waited 2s for the missing step; last saw: still loading" 1 wait_for --within 2 "the missing step" 'echo still loading; false'
 
 subject() {
   local label="$1" message="$2"
@@ -220,6 +247,8 @@ picks "a docs-only change" "" 'echo planted >> README.md'
 picks "a path no row matches" every 'mkdir -p planted && echo planted > planted/notes.txt'
 picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
 picks "the map narrowed beside a change" every 'grep -v "^\^crates/engine/	" scripts/verify/map.tsv > map.new && mv map.new scripts/verify/map.tsv && echo "// planted" >> crates/engine/src/render.rs'
+picks "one map row changed" "app-layouts.sh layout-draw.sh layouts.sh repo-rules.sh themes.sh " 'sed -i "" "/^\^crates\/cli\/src\/layouts/s/\$/ themes.sh/" scripts/verify/map.tsv'
+picks "a map row made shared" every 'sed -i "" "/^\^crates\/cli\/src\/layouts/s/	.*/	*/" scripts/verify/map.tsv'
 picks "an engine file renamed onto the layouts row" "$(grep '^\^crates/engine/	' "$scratch/scripts/verify/map.tsv" | cut -f2 | tr ' ' '\n' | cat - <(tr ' ' '\n' <<<"$layouts_only") | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 picks "a symlink on the layouts row" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"

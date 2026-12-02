@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Builds the release disk image from the build with `scripts/assemble-app.sh`, signed ad hoc as `release.sh`
+# signs, or takes a shipped one with `--dmg`, which must also pass Gatekeeper as notarized. It mounts the image,
+# copies the app to a scratch home as a user does, and checks the app starts the engine beside it with no window, the
+# API, CLI and MCP answer, the engine outlives the app and runs the bundled LGPL FFmpeg, the licences, FFmpeg source
+# offer, fonts and every bundled Bible are inside, the hardened engine loads the DeckLink shim and says Desktop Video
+# is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
+# once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
+# change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
+# or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here or its source
+# isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
@@ -95,19 +105,17 @@ cli="$macos/livepresenter"
 
 HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app.log" 2>&1 &
 app_pid=$!
-for _ in $(seq 1 200); do
-  [ -f "$home/engine.json" ] && engine_pid="$(field "$home/engine.json" pid 2>/dev/null)" && [ -n "$engine_pid" ] && break
-  sleep 0.1
-done
+wait_for --within 60 "the app to start an engine" '[ -n "$(field "$home/engine.json" pid 2>/dev/null)" ]' 'ls "$home"'
+engine_pid="$(field "$home/engine.json" pid 2>/dev/null)"
 started="$(ps -o comm= -p "${engine_pid:-0}" 2>/dev/null)"
-[ "$started" = "$macos/livepresenterd" ] && ok "opening the app with no engine running starts the engine beside it on the default home (pid $engine_pid)" || fail "no engine from the bundle answered on $home within 20 s: engine.json $(cat "$home/engine.json" 2>/dev/null), process '$started'"
+[ "$started" = "$macos/livepresenterd" ] && ok "opening the app with no engine running starts the engine beside it on the default home (pid $engine_pid)" || fail "no engine from the bundle answered on $home within 60 s: engine.json $(cat "$home/engine.json" 2>/dev/null), process '$started'"
 if [ -z "$started" ]; then
   HOME="$user" "$macos/livepresenterd" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 150); do [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break; sleep 0.1; done
+  wait_engine "$engine_pid" "$home"
   note "the loop started the engine itself (pid $engine_pid) so the steps after this one still run"
 fi
-sleep 2
+hold 2
 no_windows "$app_pid" app && no_windows "$engine_pid" engine && ok "headless, neither the app nor the engine puts a window on screen" || fail "a window is on screen: app $(cat "$evidence/windows-app.json") engine $(cat "$evidence/windows-engine.json")"
 
 port="$(field "$home/engine.json" port)"
@@ -173,7 +181,7 @@ shim_said() {
   mkdir -p "$own"
   HOME="$user" "$swapped/livepresenterd" --home "$own" > "$evidence/engine-$name.log" 2>&1 &
   pid=$!
-  for _ in $(seq 1 150); do [ "$(field "$own/engine.json" pid 2>/dev/null)" = "$pid" ] && break; sleep 0.1; done
+  wait_engine "$pid" "$own"
   HOME="$user" LIVEPRESENTER_HOME="$own" "$cli" output decklink list > "$evidence/decklink-$name.json" 2>> "$log"
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   field "$evidence/decklink-$name.json" unavailable 2>/dev/null
@@ -190,11 +198,11 @@ if [ -n "$team" ] && [ "$team" != "not set" ]; then
 fi
 
 kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
-sleep 1
+hold 1
 as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running after the app quits, so the screens never blank" || fail "the engine stopped with the app"
 HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app-again.log" 2>&1 &
 app_pid=$!
-sleep 4
+hold 4
 count="$(pgrep -f "^$macos/livepresenterd( |$)" | while read -r pid; do ps -o command= -p "$pid"; done | grep -vc -- " --decklink-host")"
 [ "$count" = 1 ] && [ "$(field "$home/engine.json" pid)" = "$engine_pid" ] && ok "opening the app again uses the running engine and starts no second one" || fail "$count engines run after reopening the app"
 kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
@@ -216,6 +224,41 @@ done
 setup mkdir -p "$scratch/bin-ro"
 "$mounted/LivePresenter.app/Contents/MacOS/livepresenter" install --dir "$scratch/bin-ro" > /dev/null 2> "$evidence/install-ro.err"
 [ $? -ne 0 ] && grep -q "drag LivePresenter to Applications" "$evidence/install-ro.err" && [ -z "$(ls -A "$scratch/bin-ro")" ] && ok "install from a read-only disk image says to drag the app to Applications, and links nothing" || fail "install from a disk image: $(cat "$evidence/install-ro.err")"
+setup mkdir -p "$scratch/shared-acl"
+setup chmod +a "everyone allow add_file,delete_child" "$scratch/shared-acl"
+"$cli" install --dir "$scratch/shared-acl" > /dev/null 2> "$evidence/install-acl.err"
+[ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/install-acl.err" && [ -z "$(ls -A "$scratch/shared-acl")" ] && ok "install refuses a folder whose access list lets anyone add to it" || fail "install into a folder with an open access list: $(cat "$evidence/install-acl.err")"
+setup mkdir -p "$scratch/bin-taken"
+setup_to "$scratch/bin-taken/lp" printf '#!/bin/sh\n'
+"$cli" install --dir "$scratch/bin-taken" > /dev/null 2> "$evidence/install-taken.err"
+[ $? -ne 0 ] && [ "$(ls -A "$scratch/bin-taken")" = lp ] && ok "install that finds lp taken links nothing, not livepresenter alone" || fail "install with lp taken left: $(ls -A "$scratch/bin-taken" | tr '\n' ' ') $(cat "$evidence/install-taken.err")"
+loose="$scratch/loose"
+setup mkdir -p "$loose" "$scratch/bin-loose"
+setup cp "$macos/livepresenter" "$macos/lp" "$loose/"
+setup chmod 777 "$loose"
+"$loose/livepresenter" install --dir "$scratch/bin-loose" > /dev/null 2> "$evidence/install-loose.err"
+[ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/install-loose.err" && [ -z "$(ls -A "$scratch/bin-loose")" ] && ok "install refuses to link to a copy in a folder anyone can change" || fail "install from a folder anyone can change: $(cat "$evidence/install-loose.err")"
+
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh")
+planted_home="$scratch/planted-home"
+planted="$planted_home${ffmpeg_cache#"$HOME"}"
+setup mkdir -p "$planted/bin"
+setup cp "$ffmpeg_cache"/*.tar.xz "$planted/"
+for tool in ffmpeg ffprobe; do
+  setup_to "$planted/bin/$tool" printf '#!/bin/sh\necho "GNU Lesser General Public License"\n'
+  setup chmod +x "$planted/bin/$tool"
+done
+HOME="$planted_home" "$root/scripts/lgpl-ffmpeg.sh" > "$evidence/planted-ffmpeg.out" 2> "$evidence/planted-ffmpeg.err"
+[ $? -ne 0 ] && grep -qF "isn't the one built here" "$evidence/planted-ffmpeg.err" && ok "a cached ffmpeg that wasn't built here from the pinned source is refused, though it claims the LGPL" || fail "a planted cached ffmpeg: $(cat "$evidence/planted-ffmpeg.out" "$evidence/planted-ffmpeg.err")"
+setup rm -rf "${planted:?}"
+setup mkdir -p "$planted"
+setup ditto "$ffmpeg_cache/bin" "$planted/bin"
+cp "$ffmpeg_cache/built.sha256" "$planted/" 2>/dev/null || true
+setup_to "$planted/$(basename "$ffmpeg_cache"/*.tar.xz)" printf 'not the source'
+HOME="$planted_home" "$root/scripts/lgpl-ffmpeg.sh" > "$evidence/planted-source.out" 2> "$evidence/planted-source.err"
+[ $? -ne 0 ] && grep -qF "source doesn't match its pinned SHA-256" "$evidence/planted-source.err" && ok "a cached FFmpeg source that isn't the pinned tarball is refused, so a release can't attach it" || fail "a swapped cached source: $(cat "$evidence/planted-source.out" "$evidence/planted-source.err")"
+(cd "$root/crates" && "$root/scripts/assemble-app.sh" --bin relative-bin --version 0.0.0 --out relative-out) > /dev/null 2> "$evidence/assemble-relative.err"
+grep -qF "$root/crates/relative-bin/livepresenter-app is missing" "$evidence/assemble-relative.err" && [ ! -e "$root/crates/relative-out" ] && ok "assemble-app reads a relative --bin and --out from the folder it was run in" || fail "assemble-app with relative paths: $(cat "$evidence/assemble-relative.err")"
 
 if [ "$failures" -eq 0 ]; then note "bundle: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
 note "bundle: $failures step(s) failed; evidence in ${evidence#"$root"/}"

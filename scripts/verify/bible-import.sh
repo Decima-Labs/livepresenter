@@ -1,4 +1,23 @@
 #!/bin/bash
+# Proves: Imports made-up USFM, OSIS and Zefania translations (written by `make_usfm.py` and `make_xml.py`) through
+# `bible import` into a scratch home: its verses open as their words alone, without headings, introductions,
+# footnotes, cross references or Strong's numbers, and with bidi, zero-width and control characters gone; books
+# outside the canon are counted and skipped. A repeated id exits 4, `bible_exists`. Thirteen hostile files are refused
+# with `bible_file_rejected` naming the line, quoting none of the file: not UTF-8, no markers, verse 201, a 20-digit
+# verse, chapter 0, an unclosed footnote, a verse before a chapter, a chapter before a book, a repeated verse, a verse
+# over 1500 characters, no canon book, a stray backslash, and a book over 2 MiB. Twenty hostile XML files are refused
+# the same way, among them a billion-laughs or external-entity DOCTYPE, an OSIS and a Zefania verse that is an
+# external entity naming a local file (whose words must reach neither the library nor the evidence), an undeclared
+# entity, 100,000 nested elements, a 20-digit verse, mismatched tags, a second root, words after the root, a Zefania
+# verse after its chapter or book closes, 66 books of empty chapters a restart would count past 40,000 verses, and 300
+# books outside the canon, and 400,000 verses of a skipped book stream past in seconds. OSIS poetry lines, `!a`/`!b`
+# parts and milestones left open read right, a fault after blank lines names its real line, a 30 MB verse is refused
+# without the engine passing 250 MB, and the CLI joins only USFM files and sends a file of exactly 32 MiB. Over raw
+# HTTP, a missing licence, unknown field, capital or path-climbing id, or bidi name answers 422, a body over 32 MiB
+# answers 413, and a second import while one uploads slowly answers 503, `bible_busy`, at once. A `library:read` token
+# exits 5. Two imports of one id at once leave one file. The import survives a restart, and the 51st translation exits
+# 4, `bible_library_full`. `bible delete` removes a translation and its file, a second delete exits 3,
+# `bible_not_found`, a malformed or path-climbing id answers 422, and the freed place takes a new import
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports made-up USFM, OSIS and Zefania translations through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them, and deletes one"
@@ -55,12 +74,7 @@ start_engine() {
   rm -f "$home/engine.json"
   "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || return 1
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 start_engine && ok "engine ready on an empty home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
@@ -252,7 +266,8 @@ rm -f "${files:?}/big.usfm"
 
 python3 -I "$make" "$files/slow.usfm" headings-line
 curl -s -o "$evidence/raw-slow.json" --max-time 60 --limit-rate 20k -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/octet-stream" --data-binary "@$files/slow.usfm" "http://127.0.0.1:$port/v1/library/bibles?id=slow&name=Slow&license=x" & slow=$!
-sleep 1
+wait_for "the slow upload to connect" 'lsof -a -p "$slow" -iTCP -sTCP:ESTABLISHED > /dev/null 2>&1'
+hold 1
 start="$(python3 -I -c 'import time; print(time.time())')"
 code="$(raw busy "id=busy&name=Busy&license=x" "$files/good.usfm")"
 took="$(python3 -I -c 'import sys, time; print(round(time.time() - float(sys.argv[1]), 1))' "$start")"

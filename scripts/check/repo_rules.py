@@ -313,6 +313,50 @@ def loops_stop_on_setup(files: list[pathlib.Path], problems: list[str]) -> None:
                 break
 
 
+NESTED = r"(?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*"
+UNTIL_DEADLINE = re.compile(r"\bd\.until\(" + NESTED + r",\s*\d+\s*\)")
+JS_TIMER = re.compile(r"\bsetTimeout\(")
+
+
+def loops_wait_for_conditions(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or not name.startswith("scripts/verify/") or name in (SETUP_HELPER, PLANTER):
+            continue
+        text = path.read_text()
+        for number, masked, _ in shell_commands(text):
+            if any(found.group("cmd") == "sleep" for line in masked.split("\n") for found in STATEMENT.finditer(line)):
+                problems.append(f"{name}:{number}: a fixed sleep is too short on a loaded Mac and too long on an idle "
+                                "one; wait for what the step needs with `wait_for '<what>' '<condition>'`, or let "
+                                f"time pass on purpose with `hold <seconds>`, from {SETUP_HELPER}")
+        for found in UNTIL_DEADLINE.finditer(text):
+            problems.append(f"{name}:{text.count(chr(10), 0, found.start()) + 1}: d.until takes no deadline: it "
+                            "waits 30 s, long enough for a loaded Mac, and fails the step with what it last saw")
+        if name != DRIVER:
+            for found in JS_TIMER.finditer(text):
+                problems.append(f"{name}:{text.count(chr(10), 0, found.start()) + 1}: in the app, wait with "
+                                "`await d.until(s => ...)` or `await d.hold(ms)`, not a timer of its own")
+
+
+PROVES = re.compile(r"\A#![^\n]*\n# Proves: \S")
+LOOP_ROW = re.compile(r"(?m)^\|\s*`?(?:scripts/verify/)?[\w-]+\.sh\b")
+LOOP_HELPERS = {"app_drive.sh", SETUP_HELPER.rsplit("/", 1)[1]}
+
+
+def loops_say_what_they_prove(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if name == "CONTRIBUTING.md":
+            for found in LOOP_ROW.finditer(path.read_text()):
+                number = path.read_text().count("\n", 0, found.start()) + 1
+                problems.append(f"{name}:{number}: say what a loop proves in the `# Proves:` comment under its #! line, "
+                                "so a change to a loop edits its own file, not a list every change conflicts on")
+        elif name.startswith("scripts/verify/") and name.endswith(".sh") and name.count("/") == 2 \
+                and path.name not in LOOP_HELPERS and not PROVES.match(path.read_text()):
+            problems.append(f"{name}: open the loop with a `# Proves:` comment under its #! line saying what it drives "
+                            "and what it checks; CONTRIBUTING.md points there instead of listing the loops")
+
+
 OLD_BRAND = re.compile("up" + "2" + "live", re.IGNORECASE)
 
 
@@ -334,7 +378,8 @@ def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_name_their_build,
-                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup,
+                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions,
+                  loops_say_what_they_prove,
                   every_path_mapped, from_decima_labs):
         check(files, problems)
     for problem in problems:

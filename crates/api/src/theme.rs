@@ -10,6 +10,8 @@ pub const THEME_NAME_MAX_MARKS: usize = 2;
 pub const FONT_SIZE_MIN: u16 = 16;
 pub const FONT_SIZE_MAX: u16 = 240;
 pub const MARGIN_MAX: u16 = 480;
+pub const EFFECT_SIZE_MAX: u16 = 40;
+pub const EFFECT_OFFSET_MAX: i16 = 40;
 pub const THEME_FILE_MAX_BYTES: u64 = 64 * 1024;
 pub const USER_THEMES_MAX: usize = 200;
 
@@ -33,6 +35,54 @@ pub struct TextStyle {
     pub align: Align,
     pub position: Position,
     pub margin: Margin,
+    #[serde(skip_serializing_if = "TextEffects::is_none")]
+    pub effects: TextEffects,
+}
+
+/// What sets the words apart from a busy background, such as a moving video: a drop shadow, an
+/// outline round each letter and a soft glow behind them. Each is optional, and a theme without
+/// any leaves `effects` out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextEffects {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Outline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow: Option<Glow>,
+}
+
+impl TextEffects {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A copy of the words in `color`, moved `x` pixels right and `y` pixels down, behind them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Shadow {
+    pub color: Rgb,
+    pub x: EffectOffset,
+    pub y: EffectOffset,
+}
+
+/// A line `width` pixels wide in `color` round each letter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Outline {
+    pub color: Rgb,
+    pub width: EffectSize,
+}
+
+/// A soft light in `color` behind the words, fading out over `radius` pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Glow {
+    pub color: Rgb,
+    pub radius: EffectSize,
 }
 
 pub const CANVAS_WIDTH: u32 = 1920;
@@ -49,6 +99,8 @@ struct TextStyleFields {
     align: Align,
     position: Position,
     margin: Margin,
+    #[serde(default)]
+    effects: TextEffects,
 }
 
 impl TryFrom<TextStyleFields> for TextStyle {
@@ -68,6 +120,7 @@ impl TryFrom<TextStyleFields> for TextStyle {
             align: fields.align,
             position: fields.position,
             margin: fields.margin,
+            effects: fields.effects,
         })
     }
 }
@@ -140,6 +193,10 @@ pub enum ThemeError {
     FontSize,
     #[error("a margin is 0 to {MARGIN_MAX} pixels")]
     Margin,
+    #[error("an outline's width or a glow's radius is 1 to {EFFECT_SIZE_MAX} pixels")]
+    EffectSize,
+    #[error("a shadow moves the words at most {EFFECT_OFFSET_MAX} pixels each way")]
+    EffectOffset,
     #[error(
         "a margin of {margin} leaves no room for one line of size {size}: twice the margin plus {LINE_SPACING} times the size must fit in {CANVAS_HEIGHT} pixels"
     )]
@@ -156,6 +213,8 @@ impl ThemeError {
             Self::Color,
             Self::FontSize,
             Self::Margin,
+            Self::EffectSize,
+            Self::EffectOffset,
         ]
         .iter()
         .map(ToString::to_string)
@@ -409,6 +468,94 @@ impl JsonSchema for Margin {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct EffectSize(u16);
+
+impl EffectSize {
+    #[must_use]
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u16> for EffectSize {
+    type Error = ThemeError;
+
+    fn try_from(size: u16) -> Result<Self, Self::Error> {
+        if (1..=EFFECT_SIZE_MAX).contains(&size) {
+            Ok(Self(size))
+        } else {
+            Err(ThemeError::EffectSize)
+        }
+    }
+}
+
+impl From<EffectSize> for u16 {
+    fn from(size: EffectSize) -> Self {
+        size.0
+    }
+}
+
+impl JsonSchema for EffectSize {
+    fn schema_name() -> Cow<'static, str> {
+        "EffectSize".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": EFFECT_SIZE_MAX,
+            "description": "Pixels on a 1920 by 1080 canvas",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "i16", into = "i16")]
+pub struct EffectOffset(i16);
+
+impl EffectOffset {
+    #[must_use]
+    pub fn get(self) -> i16 {
+        self.0
+    }
+}
+
+impl TryFrom<i16> for EffectOffset {
+    type Error = ThemeError;
+
+    fn try_from(offset: i16) -> Result<Self, Self::Error> {
+        if (-EFFECT_OFFSET_MAX..=EFFECT_OFFSET_MAX).contains(&offset) {
+            Ok(Self(offset))
+        } else {
+            Err(ThemeError::EffectOffset)
+        }
+    }
+}
+
+impl From<EffectOffset> for i16 {
+    fn from(offset: EffectOffset) -> Self {
+        offset.0
+    }
+}
+
+impl JsonSchema for EffectOffset {
+    fn schema_name() -> Cow<'static, str> {
+        "EffectOffset".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": -EFFECT_OFFSET_MAX,
+            "maximum": EFFECT_OFFSET_MAX,
+            "description": "Pixels on a 1920 by 1080 canvas: right or down when positive",
+        })
+    }
+}
+
 /// Says what's wrong with a theme, themes or token file without quoting it: serde's messages repeat
 /// the file's text, which may be a secret or a terminal escape when the path was a mistake.
 #[must_use]
@@ -437,8 +584,7 @@ const DEFAULT_THEME: &str = "plain";
 pub fn starter_pack() -> Vec<Theme> {
     let theme = |id: &str,
                  name: &str,
-                 background: [u8; 3],
-                 color: [u8; 3],
+                 [background, color]: [[u8; 3]; 2],
                  font,
                  size,
                  align,
@@ -454,14 +600,14 @@ pub fn starter_pack() -> Vec<Theme> {
             align,
             position,
             margin: Margin(margin),
+            effects: TextEffects::default(),
         },
     };
     vec![
         theme(
             DEFAULT_THEME,
             "Plain",
-            [0, 0, 0],
-            [255, 255, 255],
+            [[0, 0, 0], [255, 255, 255]],
             FontFamily::Sans,
             88,
             Align::Center,
@@ -471,8 +617,7 @@ pub fn starter_pack() -> Vec<Theme> {
         theme(
             "lyrics",
             "Lyrics",
-            [11, 29, 58],
-            [255, 255, 255],
+            [[11, 29, 58], [255, 255, 255]],
             FontFamily::Sans,
             96,
             Align::Center,
@@ -482,8 +627,7 @@ pub fn starter_pack() -> Vec<Theme> {
         theme(
             "bible-verse",
             "Bible verse",
-            [28, 25, 23],
-            [245, 239, 230],
+            [[28, 25, 23], [245, 239, 230]],
             FontFamily::Serif,
             72,
             Align::Left,
@@ -493,8 +637,7 @@ pub fn starter_pack() -> Vec<Theme> {
         theme(
             "bible-large",
             "Bible large",
-            [28, 25, 23],
-            [245, 239, 230],
+            [[28, 25, 23], [245, 239, 230]],
             FontFamily::Serif,
             96,
             Align::Left,
@@ -504,8 +647,7 @@ pub fn starter_pack() -> Vec<Theme> {
         theme(
             "lower-third",
             "Stream lower third",
-            [0, 0, 0],
-            [255, 255, 255],
+            [[0, 0, 0], [255, 255, 255]],
             FontFamily::Sans,
             64,
             Align::Center,
@@ -515,8 +657,7 @@ pub fn starter_pack() -> Vec<Theme> {
         theme(
             "announcements",
             "Announcements",
-            [235, 29, 36],
-            [255, 255, 255],
+            [[235, 29, 36], [255, 255, 255]],
             FontFamily::Sans,
             80,
             Align::Center,
@@ -526,8 +667,7 @@ pub fn starter_pack() -> Vec<Theme> {
         theme(
             "stage-display",
             "Stage display",
-            [0, 0, 0],
-            [255, 214, 10],
+            [[0, 0, 0], [255, 214, 10]],
             FontFamily::Sans,
             120,
             Align::Left,

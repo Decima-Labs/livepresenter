@@ -1,4 +1,12 @@
 #!/bin/bash
+# Proves: Stores macros through `macro add` that show words, start and reset a timer and put up and clear a message,
+# runs each with `macro run` and reads the live state after. A step that is refused stops the macro, answering with
+# that step's own problem and its number while the steps before it stay done; a macro that isn't stored or was deleted
+# exits 3. A macro that runs a macro, has no commands or more than 32, a bidi or invisible name, a repeated key, an
+# unknown field or command, or another id in an update is refused with 422, quoting nothing it was sent.
+# `library:read` lists but can't add, `live:cue` can't run, an unarmed assistant runs no step, and an armed one lists
+# and runs macros over MCP. Macros survive a restart, a hand edit to the file makes a change fail rather than lose it,
+# and a hand-written macro that runs a macro keeps the engine from starting
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/macros.sh [--bin <dir>]: launches the built engine on a scratch home, stores macros through the CLI that show words, start and reset a timer and put up and clear a message, runs them and reads the live state, and proves a refused step stops the rest, bad macros, unscoped tokens, an unarmed and an armed assistant over MCP, a deleted macro, a hand-written macros file and a restart are handled"
@@ -53,12 +61,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.

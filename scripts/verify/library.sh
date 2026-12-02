@@ -1,4 +1,10 @@
 #!/bin/bash
+# Proves: Drives the shared library contract the lanes build on: `song list`, `playlist list` and `media list` answer
+# on an empty library and `bible list` with only the seven bundled translations, `library slides` and `live cue` of a
+# missing song, translation or media item exit 3 with the matching code and leave the screens as they were, malformed
+# cues (a passage ending before it starts, a book outside the canon, chapter 0, a bad id, an unknown or repeated key,
+# a negative slide) are refused with 422, the lists need `library:read`, cueing needs more, and an assistant sees
+# `live_show_cue`
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/library.sh [--bin <dir>]: launches the built engine on a scratch home and drives the shared library contract: the song, playlist, Bible and media lists, the slides a cue opens as, live cue, their scopes, and the cue rules a request must meet"
@@ -48,11 +54,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 ready=""
-for i in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ready=1; break; }
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home" && ready=1
 [ -n "$ready" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 for area in song:songs playlist:playlists media:media; do

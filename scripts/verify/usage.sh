@@ -1,4 +1,10 @@
 #!/bin/bash
+# Proves: Cues made-up songs live and reads the CCLI usage log through the CLI. It shows a song is logged once a day
+# with its CCLI number, title, author and copyright however often it is cued, and that words and a failed cue aren't
+# logged. `usage export` prints CSV with every cell quoted and a `'` before a cell a spreadsheet would run as a
+# formula; `--from` and `--to` filter by day. A `library:read` token can read the log and a `live:view` one can't. The
+# log survives a restart; a hand-edited log leaves the song showing and logs a warning, and a broken one stops the
+# engine without quoting it
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/usage.sh [--bin <dir>]: launches the built engine on a scratch home, cues made-up songs live, and proves the CCLI usage log keeps each song once a day with its CCLI number, skips words and missing songs, exports CSV a spreadsheet can't run as formulas, filters by day, checks scopes, survives a restart and never stops a song showing when the log can't save"
@@ -53,12 +59,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.

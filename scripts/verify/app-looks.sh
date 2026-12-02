@@ -1,7 +1,13 @@
 #!/bin/bash
+# Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`, and
+# drives Setup's Themes and Bibles panes. Changing a starter theme saves a new one and leaves the starter alone,
+# its Outline and Glow switches save those effects with their sizes and show them in the preview, changing your own
+# theme updates it in place, a theme file imports and then replaces, and a file that isn't a theme says why. USFM
+# books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a
+# translation can be is refused unread.
 loop=app-looks
-usage="usage: scripts/verify/app-looks.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives Setup's Themes and Bibles panes: changing a starter theme saves a new one and leaves the starter alone, changing your own theme updates it in place, a theme file imports and then replaces, a file that isn't a theme says why, USFM books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const btn=(s)=>{const e=$(s);return e?(e.disabled?"off:":"on:")+e.textContent:""};return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,grid:$$("#themeGrid .theme").map(b=>b.dataset.theme+"="+b.lastChild.textContent).join("; "),theme:!!($("#sheetTheme")||{}).open,themeH:text("#themeH"),themeFile:shown("#themeFrom"),themeSave:btn("#themeSave"),themeNote:text("#themeNote"),themeEmpty:shown("#themeEmpty"),themeErr:shown("#themeErr"),biblesPane:!!$("#pane-bibles")&&!$("#pane-bibles").hidden,bibles:$$("#bibleList > div").map(r=>r.textContent).join("; "),bibleEmptyPane:shown("#biblePaneEmpty"),bible:!!($("#sheetBible")||{}).open,bibleKind:text("#bibleFileKind"),bibleImport:btn("#bibleImport"),bibleEmpty:shown("#bibleEmpty"),bibleErr:shown("#bibleErr"),toast:text("#toastText")}'
+usage="usage: scripts/verify/app-looks.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives Setup's Themes and Bibles panes: changing a starter theme saves a new one and leaves the starter alone, its Outline and Glow switches save those effects and show them in the preview, changing your own theme updates it in place, a theme file imports and then replaces, a file that isn't a theme says why, USFM books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const btn=(s)=>{const e=$(s);return e?(e.disabled?"off:":"on:")+e.textContent:""};return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,grid:$$("#themeGrid .theme").map(b=>b.dataset.theme+"="+b.lastChild.textContent).join("; "),theme:!!($("#sheetTheme")||{}).open,themeH:text("#themeH"),themeFile:shown("#themeFrom"),themeSave:btn("#themeSave"),themeNote:text("#themeNote"),themeEmpty:shown("#themeEmpty"),themeErr:shown("#themeErr"),themeFx:(($("#themePrev .txt")||{style:{}}).style.textShadow||"")+"|"+(($("#themePrev .txt")||{style:{}}).style.webkitTextStroke||""),biblesPane:!!$("#pane-bibles")&&!$("#pane-bibles").hidden,bibles:$$("#bibleList > div").map(r=>r.textContent).join("; "),bibleEmptyPane:shown("#biblePaneEmpty"),bible:!!($("#sheetBible")||{}).open,bibleKind:text("#bibleFileKind"),bibleImport:btn("#bibleImport"),bibleEmpty:shown("#bibleEmpty"),bibleErr:shown("#bibleErr"),toast:text("#toastText")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 files="$scratch/files"
@@ -29,20 +35,23 @@ set_field() { printf 'd.type("%s","%s");' "$1" "$2"; }
 starter="$(themes 'list(t)[0]' | tr -d '"')"
 count="$(themes 'len(t)')"
 
-ask pane 'await d.until(s=>s.link==="up",8000);d.$("[data-mode=setup]").click();d.$("[data-pane=themes]").click();await d.until(s=>s.themesPane&&s.grid.split("; ").length==='"$count"'&&s.grid.includes("· starter"),8000)'
+ask pane 'await d.until(s=>s.link==="up");d.$("[data-mode=setup]").click();d.$("[data-pane=themes]").click();await d.until(s=>s.themesPane&&s.grid.split("; ").length==='"$count"'&&s.grid.includes("· starter"))'
 [[ "$(ui pane grid)" == "$starter="*" · starter"* ]] && [ "$(ui pane grid | tr ';' '\n' | grep -c ' · starter$')" = "$count" ] \
   && ok "Setup's Themes pane shows every theme the engine has, each starter marked" || fail "the Themes pane: $(cat "$evidence/pane.json")"
 
-ask copy 'd.$("#themeGrid [data-theme=\"'"$starter"'\"]").click();await d.until(s=>s.theme,5000);'"$(set_field "#thName" "Loop Evening")$(set_field "#thSize" "120")$(set_field "#thBg" "#102030")"'d.$("#thAlign [data-v=left]").click();d.$("#thPosition [data-v=bottom]").click();await d.until(s=>s.themeSave==="on:Save as a new theme",3000);d.report(d.snap("copy-form"));d.$("#themeSave").click();await d.until(s=>!s.theme&&s.grid.includes("Loop Evening"),8000)'
+ask copy 'd.$("#themeGrid [data-theme=\"'"$starter"'\"]").click();await d.until(s=>s.theme);'"$(set_field "#thName" "Loop Evening")$(set_field "#thSize" "120")$(set_field "#thBg" "#102030")"'d.$("#thAlign [data-v=left]").click();d.$("#thPosition [data-v=bottom]").click();d.$("#thOutlineOn").click();'"$(set_field "#thOutline" "6")"'d.$("#thGlowOn").click();await d.until(s=>s.themeSave==="on:Save as a new theme"&&s.themeFx.includes("rgb(0, 0, 0)"));d.report(d.snap("copy-form"));d.$("#themeSave").click();await d.until(s=>!s.theme&&s.grid.includes("Loop Evening"))'
 before="$(themes "t[\"$starter\"]")"
 kept copy-form
 [ "$(ui copy-form themeH)" = "Change a starter theme" ] && [[ "$(ui copy-form themeNote)" == "Starter themes stay as they are"* ]] \
   && [ "$(themes '[[x["name"], x["background"], x["text"]["size"], x["text"]["align"], x["text"]["position"]] for x in t.values() if x["name"]=="Loop Evening"]')" = '[["Loop Evening", "#102030", 120, "left", "bottom"]]' ] \
   && [ "$(themes 'len(t)')" = "$((count + 1))" ] && [ "$(themes "t[\"$starter\"][\"name\"]")" != '"Loop Evening"' ] \
   && ok "changing a starter saves a new theme with the changes and leaves the starter as it was" || fail "changing a starter: engine $(themes 'list(t)'), app $(cat "$evidence/copy-form.json") $(cat "$evidence/copy.json")"
+[ "$(themes '[x["text"].get("effects") for x in t.values() if x["name"]=="Loop Evening"]')" = '[{"glow": {"color": "#000000", "radius": 12}, "outline": {"color": "#000000", "width": 6}}]' ] \
+  && [[ "$(ui copy-form themeFx)" == *"0px 0px "*"|"*" rgb(0, 0, 0)" ]] \
+  && ok "turning on Outline at 6 and Glow saves both effects with those sizes, and the preview draws them" || fail "the effect switches: engine $(themes '[x["text"].get("effects") for x in t.values()]'), app $(cat "$evidence/copy-form.json") $(cat "$evidence/copy.json")"
 mine="$(themes '[k for k,x in t.items() if x["name"]=="Loop Evening"][0]' | tr -d '"')"
 
-ask edit 'd.$("#themeGrid [data-theme=\"'"$mine"'\"]").click();await d.until(s=>s.theme&&s.themeSave==="on:Save theme",5000);'"$(set_field "#thSize" "96")"'d.$("#themeSave").click();await d.until(s=>!s.theme,8000)'
+ask edit 'd.$("#themeGrid [data-theme=\"'"$mine"'\"]").click();await d.until(s=>s.theme&&s.themeSave==="on:Save theme");'"$(set_field "#thSize" "96")"'d.$("#themeSave").click();await d.until(s=>!s.theme)'
 [ "$(themes "[t[\"$mine\"][\"text\"][\"size\"], len(t)]")" = "[96, $((count + 1))]" ] && [ "$(themes "t[\"$starter\"]")" = "$before" ] \
   && ok "changing your own theme updates it in place" || fail "editing a stored theme: engine $(themes "t.get(\"$mine\")"), app $(cat "$evidence/edit.json")"
 
@@ -56,34 +65,34 @@ json.dump(f, open(os.path.join(d, "new.json"), "w"))
 f["theme"]["background"] = "#405060"
 json.dump(f, open(os.path.join(d, "again.json"), "w"))
 PY
-ask file "$(pick "#themeFile" x "$files/new.json")"'await d.until(s=>s.theme&&s.themeSave==="on:Import theme",5000);d.report(d.snap("file-form"));d.$("#themeSave").click();await d.until(s=>!s.theme,8000)'
+ask file "$(pick "#themeFile" x "$files/new.json")"'await d.until(s=>s.theme&&s.themeSave==="on:Import theme");d.report(d.snap("file-form"));d.$("#themeSave").click();await d.until(s=>!s.theme)'
 kept file-form
 [[ "$(ui file-form themeFile)" == "new.json"*"from-a-file"* ]] && [ "$(themes 't["from-a-file"]["background"]')" = '"#203040"' ] \
   && ok "a picked theme file shows its name and id, and Import theme adds it" || fail "importing a theme file: engine $(themes 'list(t)'), app $(cat "$evidence/file-form.json") $(cat "$evidence/file.json")"
 
-ask replace "$(pick "#themeFile" x "$files/again.json")"'await d.until(s=>s.theme&&s.themeSave==="on:Replace theme",5000);d.$("#themeSave").click();await d.until(s=>!s.theme,8000)'
+ask replace "$(pick "#themeFile" x "$files/again.json")"'await d.until(s=>s.theme&&s.themeSave==="on:Replace theme");d.$("#themeSave").click();await d.until(s=>!s.theme)'
 [ "$(themes '[t["from-a-file"]["background"], len(t)]')" = "[\"#405060\", $((count + 2))]" ] \
   && ok "picking a file for a theme already here offers Replace theme, which replaces it" || fail "replacing from a file: engine $(themes 't.get("from-a-file")'), app $(cat "$evidence/replace.json")"
 
-ask wrong "$(pick "#themeFile" x "$files/wrong.json")"'await d.until(s=>s.theme&&s.themeEmpty.includes("import it"),5000)'
+ask wrong "$(pick "#themeFile" x "$files/wrong.json")"'await d.until(s=>s.theme&&s.themeEmpty.includes("import it"))'
 [[ "$(ui wrong themeEmpty)" == "Can't import it"*"isn't a LivePresenter theme file"* ]] && [[ "$(ui wrong themeSave)" == off:* ]] && [ "$(themes 'len(t)')" = "$((count + 2))" ] \
   && ok "a file that isn't a theme says why and can't be imported" || fail "the wrong file: $(cat "$evidence/wrong.json")"
 
-ask bibles 'd.$("#sheetTheme").close();d.$("[data-pane=bibles]").click();await d.until(s=>s.biblesPane&&s.bibleEmptyPane!=="",5000)'
+ask bibles 'd.$("#sheetTheme").close();d.$("[data-pane=bibles]").click();await d.until(s=>s.biblesPane&&s.bibleEmptyPane!=="")'
 [[ "$(ui bibles bibleEmptyPane)" == "No Bibles yet"* ]] && ok "Setup's Bibles pane says when there are no Bibles yet" || fail "the empty Bibles pane: $(cat "$evidence/bibles.json")"
 
-ask books "$(pick "#bibleFile" x "$files/jhn.usfm" "$files/mrk.usfm")"'await d.until(s=>s.bible&&s.bibleKind.startsWith("USFM"),5000);'"$(set_field "#bibleName" "Loop Translation")$(set_field "#bibleAbbr" "LOOP")$(set_field "#bibleLicense" "Made up for the loop")"'await d.until(s=>s.bibleImport==="on:Import",3000);d.report(d.snap("books-form"));d.$("#bibleImport").click();await d.until(s=>!s.bible&&s.bibles!=="",12000)'
+ask books "$(pick "#bibleFile" x "$files/jhn.usfm" "$files/mrk.usfm")"'await d.until(s=>s.bible&&s.bibleKind.startsWith("USFM"));'"$(set_field "#bibleName" "Loop Translation")$(set_field "#bibleAbbr" "LOOP")$(set_field "#bibleLicense" "Made up for the loop")"'await d.until(s=>s.bibleImport==="on:Import");d.report(d.snap("books-form"));d.$("#bibleImport").click();await d.until(s=>!s.bible&&s.bibles!=="")'
 kept books-form
 [[ "$(ui books-form bibleKind)" == "USFM · 2 book files · "* ]] && [ "$(ui books toast)" = "Loop Translation: 2 books, 3 verses" ] \
   && [ "$("$cli" bible list | python3 -I -c 'import json,sys; print(" ".join(f"{b["id"]}:{b["name"]}:{b["license"]}" for b in json.load(sys.stdin)["bibles"]))')" = "loop:Loop Translation:Made up for the loop" ] \
   && [ "$(ui books bibles)" = "Loop TranslationLOOP · Made up for the loop" ] \
   && ok "two USFM books picked together import as one translation, listed with its abbreviation and licence" || fail "importing the books: engine $("$cli" bible list), app $(cat "$evidence/books-form.json") $(cat "$evidence/books.json")"
 
-ask mixed "$(pick "#bibleFile" x "$files/jhn.usfm" "$files/other.xml")"'await d.until(s=>s.bible&&s.bibleEmpty.includes("import it"),5000)'
+ask mixed "$(pick "#bibleFile" x "$files/jhn.usfm" "$files/other.xml")"'await d.until(s=>s.bible&&s.bibleEmpty.includes("import it"))'
 [[ "$(ui mixed bibleEmpty)" == "Can't import it"*"Only USFM books"* ]] && [[ "$(ui mixed bibleImport)" == off:* ]] \
   && ok "an XML file picked with USFM books is refused before anything is sent" || fail "the mixed pick: $(cat "$evidence/mixed.json")"
 
-ask big 'd.$("#sheetBible").close();const f=new File([new Uint8Array(8)],"huge.usfm");Object.defineProperty(f,"size",{value:40*1024*1024});f.arrayBuffer=()=>{throw new Error("read")};const t=new DataTransfer();t.items.add(f);const i=d.$("#bibleFile");Object.defineProperty(i,"files",{value:[f],configurable:true});i.dispatchEvent(new Event("change"));await d.until(s=>s.bible&&s.bibleEmpty.includes("import it"),5000)'
+ask big 'd.$("#sheetBible").close();const f=new File([new Uint8Array(8)],"huge.usfm");Object.defineProperty(f,"size",{value:40*1024*1024});f.arrayBuffer=()=>{throw new Error("read")};const t=new DataTransfer();t.items.add(f);const i=d.$("#bibleFile");Object.defineProperty(i,"files",{value:[f],configurable:true});i.dispatchEvent(new Event("change"));await d.until(s=>s.bible&&s.bibleEmpty.includes("import it"))'
 [[ "$(ui big bibleEmpty)" == *"the most a translation can be is"* ]] && [[ "$(ui big bibleImport)" == off:* ]] \
   && ok "a file bigger than a translation can be is refused before it is read" || fail "the oversized file: $(cat "$evidence/big.json")"
 

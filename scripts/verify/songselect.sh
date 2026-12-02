@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Imports made-up SongSelect files through the CLI: a lyrics .txt, one with a byte-order mark and CRLF, a
+# UTF-16 one and a Windows-1252 .usr. It checks each one's title, CCLI number, authors, copyright, sections and
+# repeated chorus, refuses a second import of the same id, and cues one live. It then proves that files with no
+# headings, bidi or zero-width characters, a NUL, an over-long section, 41 sections, a CCLI number out of range or no
+# usable title are refused, as are files over 32 KiB or 2000 lines, folders and FIFOs, over the CLI and over HTTP,
+# each without quoting the file. It refuses titles and words hiding bidi marks, tag characters, soft hyphens or
+# nothing but invisible characters, an unknown section heading, and a `.usr` whose Fields and Words don't match. It
+# imports a Post-Chorus, a "Chorus (x2)", bare CR line ends and a Windows-1252 file that grows past 32 KiB as UTF-8.
+# It shows a file's name with escape codes escaped, and 150 imports of a file swapped for a FIFO never block. Last, it
+# shows that a `library:read` token can't import and that an assistant can import through MCP
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/songselect.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up SongSelect .txt and .usr files through the CLI, HTTP and MCP, cues one, and proves oversized, malformed and hostile files are refused without their words echoed back"
@@ -53,12 +63,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -283,8 +288,7 @@ hung=0
 for n in $(seq 1 150); do
   "$cli" song import "$files/race.txt" --id "race-$n" > /dev/null 2>&1 &
   pid=$!
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then hung=$((hung + 1)); kill "$pid" 2>/dev/null; fi
+  if ! wait_gone "$pid"; then hung=$((hung + 1)); kill "$pid" 2>/dev/null; fi
   wait "$pid" 2>/dev/null
 done
 setup touch "$files/race.done"; wait "$flipper" 2>/dev/null

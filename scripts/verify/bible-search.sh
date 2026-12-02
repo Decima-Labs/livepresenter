@@ -1,4 +1,18 @@
 #!/bin/bash
+# Proves: Finds verses in a made-up translation by reference and by words. `bible lookup` reads John 3:16-18 as three
+# verses with the passage that cues them, and reads `jn 3.16 – 18`, `JOHN 3:16-3:18`, `Psalms 23`, `1 John 1`, `Jude
+# 3` (verse 3 of a one-chapter book) and `2nd Cor 4`; a whole chapter leaves out a verse the translation lacks, and
+# the passage cues those verses as slides. `bible show loop jn 3.16-18 --slide 1` puts the passage's second slide live
+# in the bible-verse theme, labelled `John 3:18 LOOP`; a missing passage exits 3 and leaves the screens as they were,
+# and an unknown book is refused. A missing passage or translation exits 3, naming the passage written out. An unknown
+# book, a range across chapters or backwards, chapter 0, verse 999999, no chapter or `3::16` are refused with a fixed
+# message quoting none of it. `bible search` finds verses with every word, in any case or order, each matching words
+# that start with it, in canon order, with `more` past the limit, and `lord's` matches `LORD’S` and `Lords`;
+# punctuation alone, nine words, limit 0 or 201, unknown or repeated keys, a bidi control, words over 200 characters,
+# or a path-climbing id answer 422; a token without `library:read` answers 403. Over MCP, `bibles`, `bible_lookup` and
+# `bible_search` are read-only tools with inline schemas that answer the same and refuse an unknown book or argument.
+# `bible_show` changes the screens: it is refused until a person lets AI run them, leaving them clear, and once armed
+# puts Ps 23:1-2 up labelled `Psalm 23:1-2 LOOP`, refusing an unknown book or a slide past the last
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bible-search.sh [--bin <dir>]: puts a made-up translation in a scratch engine and finds verses in it by reference and by words, through the CLI, raw HTTP and MCP, refusing references and searches it can't read with problem JSON that quotes none of them"
@@ -49,12 +63,7 @@ setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
-for _ in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
-[ -f "$home/engine.json" ] && ok "engine ready with a made-up translation (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+wait_engine "$engine_pid" "$home" && ok "engine ready with a made-up translation (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 setup_to "$home/marks.usfm" printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n'
 "$cli" bible import --id marks --name "Loop marks" --license "Made up for this loop" "$home/marks.usfm" > /dev/null 2>> "$log"
 

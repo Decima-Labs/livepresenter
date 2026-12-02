@@ -1,13 +1,15 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use livepresenter_api::NdiFeed;
 use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
-use livepresenter_api::screens::{Layers, Look, NoteText, SetLook, StageShows};
+use livepresenter_api::screens::{
+    Layers, Look, MovingScreen, NoteText, SetLook, SetTransition, StageShows, Transition,
+};
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use livepresenter_api::timers::Timer;
@@ -16,13 +18,14 @@ use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
 use crate::ndi::Ndi;
 use crate::render::{Capture, Draw, Picture, Renderer, Scene};
 use crate::timers::{Clocks, Outcome};
+use crate::video::Looping;
 
 #[derive(Debug)]
 pub enum UserEvent {
@@ -45,10 +48,15 @@ pub enum UserEvent {
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64),
     VideoEnded(u64),
+    /// A soft-looping video session went back to its first frame.
+    VideoLooped(u64),
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
     Screens(ScreenOp, Ticket, oneshot::Sender<State>),
     /// Captures a screen as its look has it now.
     Frame(Shot, oneshot::Sender<Result<Capture, String>>),
+    /// Puts each output's name on it, or takes the names of that identify off; a later one's
+    /// names stay up.
+    Identify(Option<Names>, u64, oneshot::Sender<()>),
     /// A DeckLink output started or changed size and wants a frame now.
     DeckLinkStarted,
     /// The screens sent over NDI changed and want a frame now.
@@ -62,8 +70,12 @@ pub enum ScreenOp {
     Freeze,
     Unfreeze,
     Look(SetLook),
+    Transition(SetTransition),
     Note(Option<NoteText>),
 }
+
+/// How often a moving screen is drawn while it goes from one slide to the next.
+const TRANSITION_FRAME: Duration = Duration::from_millis(33);
 
 /// The screen to capture; the stage's comes with what it would show on its slides or notes.
 #[derive(Debug)]
@@ -71,6 +83,55 @@ pub enum Shot {
     Audience,
     Stream,
     Stage(StageView),
+}
+
+/// What each output that goes out to other gear is called, for identify to put on it.
+#[derive(Debug, Clone, Default)]
+pub struct Names {
+    pub decklink_audience: Option<String>,
+    pub decklink_overlay: Option<String>,
+    pub ndi: Vec<(NdiFeed, String)>,
+}
+
+const AUDIENCE: &str = "Audience";
+const STREAM: &str = "Stream";
+const STAGE: &str = "Stage";
+const OVERLAY: &str = "Words overlay";
+
+impl Names {
+    fn decklink(&self, role: Role) -> Option<String> {
+        match role {
+            Role::Audience => self
+                .decklink_audience
+                .as_ref()
+                .map(|card| format!("{AUDIENCE} · DeckLink {card}")),
+            Role::Overlay => self
+                .decklink_overlay
+                .as_ref()
+                .map(|card| format!("{OVERLAY} · DeckLink {card}")),
+        }
+    }
+
+    fn ndi(&self, feed: NdiFeed) -> Option<String> {
+        let (_, name) = self.ndi.iter().find(|(sent, _)| *sent == feed)?;
+        let screen = match feed {
+            NdiFeed::Audience => AUDIENCE,
+            NdiFeed::Stream => STREAM,
+            NdiFeed::Overlay => OVERLAY,
+        };
+        Some(format!("{screen} · NDI {name}"))
+    }
+
+    /// Every name shown: the three screens', then each DeckLink output's and NDI sender's.
+    #[must_use]
+    pub fn all(&self) -> Vec<String> {
+        [AUDIENCE, STREAM, STAGE]
+            .map(str::to_owned)
+            .into_iter()
+            .chain(Role::ALL.into_iter().filter_map(|role| self.decklink(role)))
+            .chain(NdiFeed::ALL.into_iter().filter_map(|feed| self.ndi(feed)))
+            .collect()
+    }
 }
 
 #[derive(Debug)]
@@ -117,6 +178,8 @@ impl Ticket {
 pub struct App {
     ready: Option<oneshot::Sender<()>>,
     audience_window: bool,
+    /// Cuts between slides whatever each screen's transition says.
+    cut: bool,
     screen: Option<Screen>,
     state: State,
     clocks: Clocks,
@@ -124,11 +187,13 @@ pub struct App {
     video: Arc<AtomicU64>,
     decklink: Arc<Feed>,
     ndi: Ndi,
-    looping: Arc<AtomicBool>,
+    looping: Arc<Looping>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
     /// Draws previews, made the first time one is asked for, so they never touch the screens.
     preview: Option<Renderer>,
+    /// The latest identify's number and names, while they are up.
+    naming: Option<(u64, Names)>,
 }
 
 #[derive(Debug, Default)]
@@ -150,11 +215,13 @@ impl App {
         video: Arc<AtomicU64>,
         decklink: Arc<Feed>,
         ndi: Ndi,
-        looping: Arc<AtomicBool>,
+        looping: Arc<Looping>,
+        cut: bool,
     ) -> Self {
         Self {
             ready: Some(ready),
             audience_window,
+            cut,
             screen: None,
             state: State::default(),
             clocks: Clocks::default(),
@@ -162,6 +229,7 @@ impl App {
             video,
             held: None,
             preview: None,
+            naming: None,
             decklink,
             ndi,
             looping,
@@ -202,8 +270,17 @@ impl App {
             return;
         }
         if let Some(screen) = &mut self.screen {
-            screen.renderer.set_live(&self.state.live, &scene);
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.renderer.set_live(
+                &self.state.live,
+                &scene,
+                (!self.cut).then_some(&self.state.screens),
+            );
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
         }
     }
 
@@ -215,13 +292,19 @@ impl App {
         let Some(renderer) = &mut self.preview else {
             return Err("the preview renderer isn't there".to_owned());
         };
-        renderer.set_live(live, scene);
+        renderer.set_live(live, scene, None);
         renderer
-            .capture(Draw::Feed(Layers {
-                slide: true,
-                media: true,
-                message: false,
-            }))
+            .capture(
+                Draw::Feed(
+                    Layers {
+                        slide: true,
+                        media: true,
+                        message: false,
+                    },
+                    None,
+                ),
+                None,
+            )
             .map_err(|e| format!("{e:#}"))
     }
 
@@ -236,7 +319,11 @@ impl App {
                     && let Some(screen) = &mut self.screen
                 {
                     if let Some(scene) = held.shown {
-                        screen.renderer.set_live(&self.state.live, &scene);
+                        screen.renderer.set_live(
+                            &self.state.live,
+                            &scene,
+                            (!self.cut).then_some(&*screens),
+                        );
                     }
                     if let Some(frame) = held.frame {
                         screen.renderer.show_picture(&frame);
@@ -244,33 +331,56 @@ impl App {
                 }
             }
             ScreenOp::Look(change) => screens.look = screens.look.with(change),
+            ScreenOp::Transition(change) => {
+                let transition = Transition {
+                    kind: change.kind,
+                    ms: change.ms.unwrap_or_default(),
+                };
+                screens.transitions = screens.transitions.with(change.screen, transition);
+            }
             ScreenOp::Note(note) => screens.note = note,
         }
         self.state.screens.frozen = self.held.is_some();
         if let Some(screen) = &mut self.screen {
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
         }
     }
 
     fn capture(&mut self, shot: &Shot) -> Result<Capture, String> {
         let look = self.state.screens.look;
+        let named = self.naming.is_some().then_some(match shot {
+            Shot::Audience => AUDIENCE,
+            Shot::Stream => STREAM,
+            Shot::Stage(_) => STAGE,
+        });
         let Some(screen) = &mut self.screen else {
             return Err("the audience screen isn't open".to_owned());
         };
         let draw = match shot {
-            Shot::Audience => Draw::Feed(look.audience),
-            Shot::Stream => Draw::Feed(look.stream),
+            Shot::Audience => Draw::Feed(look.audience, Some(MovingScreen::Audience)),
+            Shot::Stream => Draw::Feed(look.stream, Some(MovingScreen::Stream)),
             Shot::Stage(view) => match look.stage {
                 StageShows::Slides | StageShows::Notes => Draw::Stage(view),
-                StageShows::Audience => Draw::Feed(look.audience),
-                StageShows::Blank => Draw::Feed(Layers {
-                    slide: false,
-                    media: false,
-                    message: false,
-                }),
+                StageShows::Audience => Draw::Feed(look.audience, None),
+                StageShows::Blank => Draw::Feed(
+                    Layers {
+                        slide: false,
+                        media: false,
+                        message: false,
+                    },
+                    None,
+                ),
             },
         };
-        screen.renderer.capture(draw).map_err(|e| format!("{e:#}"))
+        screen
+            .renderer
+            .capture(draw, named)
+            .map_err(|e| format!("{e:#}"))
     }
 
     fn set_message(&mut self, shown: Option<ShownMessage>) {
@@ -278,7 +388,12 @@ impl App {
         if let Some(screen) = &mut self.screen {
             let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
             screen.renderer.set_message(text);
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
         }
     }
 
@@ -289,7 +404,12 @@ impl App {
         }
         if let Some(screen) = &mut self.screen {
             screen.renderer.show_picture(&picture);
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
         }
     }
 
@@ -300,7 +420,8 @@ impl App {
                 .clocks
                 .readings(Instant::now(), &jiff::ZonedDateTime::now()),
             video: self.state.video.map(|video| Playback {
-                looping: self.looping.load(Ordering::Acquire),
+                looping: self.looping.on.load(Ordering::Acquire),
+                soft_loop: self.looping.soft.load(Ordering::Acquire),
                 ..video
             }),
             ..self.state.clone()
@@ -310,12 +431,50 @@ impl App {
     fn on_screen(&self, session: u64) -> bool {
         self.state.video.is_some() && self.video.load(Ordering::Acquire) == session
     }
+
+    fn playback(&mut self, playing: Option<bool>, rewind: Rewind, reply: oneshot::Sender<State>) {
+        if let Some(video) = &mut self.state.video {
+            if let Some(playing) = playing {
+                video.playing = playing;
+            }
+            match rewind {
+                Rewind::Hold => {}
+                Rewind::To(position_ms) => video.position_ms = position_ms,
+                Rewind::ToStart(first) => {
+                    video.position_ms = 0;
+                    if let Some(first) = first {
+                        self.show_picture(first);
+                    }
+                }
+            }
+        }
+        let _ = reply.send(self.snapshot());
+    }
+
+    fn identify(&mut self, names: Option<Names>, number: u64, reply: oneshot::Sender<()>) {
+        match names {
+            Some(names) => self.naming = Some((number, names)),
+            None if self.naming.as_ref().is_some_and(|(up, _)| *up == number) => {
+                self.naming = None;
+            }
+            None => return,
+        }
+        if let Some(screen) = &mut self.screen {
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
+        }
+        let _ = reply.send(());
+    }
 }
 
 impl Screen {
     /// Draws the change in the window, if there is one, and on each DeckLink output that runs:
     /// the audience screen, and the Words Overlay keyed from the stream screen's words.
-    fn redraw(&mut self, decklink: &Feed, ndi: &Ndi, look: Look) {
+    fn redraw(&mut self, decklink: &Feed, ndi: &Ndi, look: Look, naming: Option<&Names>) {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -323,9 +482,19 @@ impl Screen {
             let Some((width, height)) = decklink.size(role) else {
                 continue;
             };
+            let label = naming.and_then(|it| it.decklink(role));
+            let named = label.as_deref();
             let drawn = match role {
-                Role::Audience => self.renderer.capture_bgra(width, height, look.audience),
-                Role::Overlay => self.renderer.capture_overlay(width, height, look.stream),
+                Role::Audience => self.renderer.capture_bgra(
+                    width,
+                    height,
+                    look.audience,
+                    MovingScreen::Audience,
+                    named,
+                ),
+                Role::Overlay => self
+                    .renderer
+                    .capture_overlay(width, height, look.stream, named),
             };
             match drawn {
                 Ok(bgra) => decklink.send(
@@ -341,10 +510,27 @@ impl Screen {
         }
         for feed in ndi.wanted() {
             let (width, height) = (CANVAS_WIDTH, CANVAS_HEIGHT);
+            let label = naming.and_then(|it| it.ndi(feed));
+            let named = label.as_deref();
             let drawn = match feed {
-                NdiFeed::Audience => self.renderer.capture_bgra(width, height, look.audience),
-                NdiFeed::Stream => self.renderer.capture_bgra(width, height, look.stream),
-                NdiFeed::Overlay => self.renderer.capture_overlay(width, height, look.stream),
+                NdiFeed::Audience => self.renderer.capture_bgra(
+                    width,
+                    height,
+                    look.audience,
+                    MovingScreen::Audience,
+                    named,
+                ),
+                NdiFeed::Stream => self.renderer.capture_bgra(
+                    width,
+                    height,
+                    look.stream,
+                    MovingScreen::Stream,
+                    named,
+                ),
+                NdiFeed::Overlay => {
+                    self.renderer
+                        .capture_overlay(width, height, look.stream, named)
+                }
             };
             match drawn {
                 Ok(bgra) => ndi.send(
@@ -362,6 +548,23 @@ impl Screen {
 }
 
 impl ApplicationHandler<UserEvent> for App {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        if screen.renderer.moving() {
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + TRANSITION_FRAME));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.screen.is_some() {
             return;
@@ -374,7 +577,12 @@ impl ApplicationHandler<UserEvent> for App {
         }
         tracing::info!(window = self.audience_window, "audience screen ready");
         if let Some(screen) = &mut self.screen {
-            screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
         }
         if let Some(ready) = self.ready.take() {
             let _ = ready.send(());
@@ -394,7 +602,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = screen.renderer.present(self.state.screens.look.audience) {
+                let named = self.naming.is_some().then_some(AUDIENCE);
+                if let Err(error) = screen
+                    .renderer
+                    .present(self.state.screens.look.audience, named)
+                {
                     tracing::warn!(%error, "couldn't present a frame");
                 }
             }
@@ -441,30 +653,22 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::State(reply) => {
                 let _ = reply.send(self.snapshot());
             }
-            UserEvent::Playback(playing, rewind, reply) => {
-                if let Some(video) = &mut self.state.video {
-                    if let Some(playing) = playing {
-                        video.playing = playing;
-                    }
-                    match rewind {
-                        Rewind::Hold => {}
-                        Rewind::To(position_ms) => video.position_ms = position_ms,
-                        Rewind::ToStart(first) => {
-                            video.position_ms = 0;
-                            if let Some(first) = first {
-                                self.show_picture(first);
-                            }
-                        }
-                    }
-                }
-                let _ = reply.send(self.snapshot());
-            }
+            UserEvent::Playback(playing, rewind, reply) => self.playback(playing, rewind, reply),
             UserEvent::VideoFrame(session, picture, position_ms) => {
                 if self.on_screen(session) {
                     if let Some(video) = &mut self.state.video {
                         video.position_ms = position_ms;
                     }
                     self.show_picture(picture);
+                }
+            }
+            UserEvent::VideoLooped(session) => {
+                if self.on_screen(session)
+                    && self.held.is_none()
+                    && !self.cut
+                    && let Some(screen) = &mut self.screen
+                {
+                    screen.renderer.soften(self.state.screens.look);
                 }
             }
             UserEvent::VideoEnded(session) => {
@@ -482,9 +686,15 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Frame(shot, reply) => {
                 let _ = reply.send(self.capture(&shot));
             }
+            UserEvent::Identify(names, number, reply) => self.identify(names, number, reply),
             UserEvent::DeckLinkStarted | UserEvent::NdiChosen => {
                 if let Some(screen) = &mut self.screen {
-                    screen.redraw(&self.decklink, &self.ndi, self.state.screens.look);
+                    screen.redraw(
+                        &self.decklink,
+                        &self.ndi,
+                        self.state.screens.look,
+                        self.naming.as_ref().map(|(_, names)| names),
+                    );
                 }
             }
             UserEvent::Shutdown => event_loop.exit(),

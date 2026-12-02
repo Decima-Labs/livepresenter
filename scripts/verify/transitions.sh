@@ -1,0 +1,165 @@
+#!/bin/bash
+# Proves: Sets the audience screen to dissolve, then push, with `live transition`, and the stream screen to cut, puts
+# a red and then a blue picture live, and checks that part way through the audience frame is the two mixed, or blue
+# going off to the left as red comes in, that the stream frame cut at once, and that each transition settles on the
+# new picture. It loops a clip that is red then blue: with `live loop on --soft` some frames read near the loop point
+# are blue and red mixed, and with a plain `live loop on` none are. It checks a transition over 5000 ms, or one for
+# the stage, is refused. Every other loop sets
+# `LIVEPRESENTER_CUT` through `setup_step.sh`, so the engine always cuts and a frame read just after a change shows
+# it; this loop unsets it
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/transitions.sh [--bin <dir>]: launches the built engine on a scratch home, sets the audience screen to dissolve and then push and the stream screen to cut, puts a red and a blue picture live in turn, and reads frames part way through and after each transition; it loops a red-then-blue clip softly and plainly and reads whether its loop point dissolves; it also proves a too-long transition is refused"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+unset LIVEPRESENTER_CUT
+bin="$(cd "$bin" && pwd)" || { echo "transitions: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "transitions: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "transitions: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+
+evidence="$root/evidence/transitions/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/transitions-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/transitions-files.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+stop_engine() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  engine_pid=""
+}
+cleanup() {
+  stop_engine
+  rm -rf "${home:?}" "${files:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[int(k) if isinstance(v, list) else k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+start_engine() {
+  LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home"
+}
+
+expect() {
+  local name="$1" want="$2" grep_for="$3" what="$4"
+  shift 4
+  "$cli" "$@" > "$evidence/$name.out" 2> "$evidence/$name.err" < /dev/null
+  local code=$?
+  if [ "$code" = "$want" ] && { [ -z "$grep_for" ] || grep -qF -- "$grep_for" "$evidence/$name.out" "$evidence/$name.err"; }; then
+    ok "$what"
+  else
+    fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
+  fi
+}
+quiet() { "$cli" "$@" > /dev/null 2>> "$log" < /dev/null || note "     ($* exited $?)"; }
+
+# Saves screen $2 as step $1 and prints the colour, red, blue, mixed or other, at a twentieth,
+# the middle and nineteen twentieths of the way across its middle row.
+shot() {
+  local out="$evidence/frame-$1.png"
+  "$cli" frame --screen "$2" --out "$out" > /dev/null 2>> "$log"
+  python3 -I -B - "$root/scripts/verify" "$out" 2>> "$log" <<'PY' || echo none
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+width, height, rows = decode(open(sys.argv[2], "rb").read())
+def colour(x):
+    r, g, b = rows[height // 2][x * 4:x * 4 + 3]
+    if r > 200 and b < 40:
+        return "red"
+    if b > 200 and r < 40:
+        return "blue"
+    if r > 30 and b > 30 and g < 60:
+        return "mixed"
+    return f"other({r},{g},{b})"
+print(*(colour(width * part // 20) for part in (1, 10, 19)))
+PY
+}
+middle() { cut -d' ' -f2 <<< "$1"; }
+
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0x0000FF:s=640x360 -frames:v 1 "$files/blue.png"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360:r=30:d=1 -f lavfi -i color=c=0x0000FF:s=640x360:r=30:d=1 -filter_complex concat=n=2:v=1 -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4"
+
+start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+quiet media import "$files/red.png" --id red
+quiet media import "$files/blue.png" --id blue
+quiet media import "$files/clip.mp4" --id clip
+red='{"kind":"media","media":"red"}'
+blue='{"kind":"media","media":"blue"}'
+
+quiet live cue "$red"
+wait_for "the first picture to settle" '[ "$(shot first audience)" = "red red red" ]' && ok "the first picture settles on the audience screen" || fail "the first picture: $(shot first audience)"
+
+expect dissolve 0 '"audience":{"kind":"dissolve","ms":3000}' "live transition sets the audience screen to a 3 s dissolve" live transition audience dissolve --ms 3000
+expect cut 0 '"stream":{"kind":"cut","ms":500}' "and the stream screen to cut" live transition stream cut
+quiet live cue "$blue"
+hold 0.6
+mid="$(shot dissolving audience)"
+stream="$(shot cut stream)"
+[ "$mid" = "mixed mixed mixed" ] && ok "part way through, the audience screen shows red and blue mixed" || fail "the audience screen part way through a dissolve: $mid"
+[ "$stream" = "blue blue blue" ] && ok "the stream screen cut straight to blue" || fail "the stream screen on cut: $stream"
+wait_for "the dissolve to end" '[ "$(shot dissolved audience)" = "blue blue blue" ]' && ok "once the dissolve is over the audience screen is blue" || fail "after the dissolve: $(shot dissolved audience)"
+
+expect push 0 '"audience":{"kind":"push","ms":3000}' "live transition sets the audience screen to a 3 s push" live transition audience push --ms 3000
+quiet live cue "$red"
+hold 0.6
+pushing="$(shot pushing audience)"
+[ "$(cut -d' ' -f1,3 <<< "$pushing")" = "blue red" ] && ok "part way through a push, the blue picture is going off to the left as red comes in from the right" || fail "the audience screen part way through a push: $pushing"
+wait_for "the push to end" '[ "$(shot pushed audience)" = "red red red" ]' && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
+
+# Prints the middle colour of the audience screen for each of 30 frames read back to back, about
+# four seconds that cross the clip's loop point at least once.
+watch_loop() {
+  local i
+  for i in $(seq 1 30); do middle "$(shot "$1-$i" audience)"; done | sort | uniq -c | tr -s ' \n' ' '
+}
+quiet live cue '{"kind":"media","media":"clip"}'
+expect soft 0 '"soft_loop":true' "live loop on --soft turns on a loop that dissolves into the first frame" live loop on --soft
+quiet live play
+soft="$(watch_loop soft)"
+[[ "$soft" == *mixed* ]] && ok "a soft loop dissolves from the clip's blue end into its red start ($soft)" || fail "the soft loop never mixed blue into red: $soft"
+expect hard 0 '"looping":true' "live loop on turns the soft loop off" live loop on
+hard="$(watch_loop hard)"
+[[ "$hard" == *blue* && "$hard" == *red* && "$hard" != *mixed* ]] && ok "a plain loop cuts from blue straight to red ($hard)" || fail "the plain loop: $hard"
+quiet live stop
+
+expect too-long 2 "" "the CLI refuses a transition over 5000 ms" live transition audience dissolve --ms 5001
+port="$(field "$home/engine.json" port)"
+token="$(cat "$home/api-token")"
+code="$(curl -s -o "$evidence/api-too-long.json" -w '%{http_code}' --max-time 10 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary '{"screen":"audience","kind":"dissolve","ms":5001}' "http://127.0.0.1:$port/v1/live/set-transition")"
+[ "$code" = 422 ] && ok "the API refuses a transition over 5000 ms: 422" || fail "a 5001 ms transition over the API: $code $(head -c 300 "$evidence/api-too-long.json")"
+code="$(curl -s -o "$evidence/api-stage.json" -w '%{http_code}' --max-time 10 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary '{"screen":"stage","kind":"dissolve"}' "http://127.0.0.1:$port/v1/live/set-transition")"
+[ "$code" = 422 ] && ok "the stage always cuts, so the API refuses a transition for it: 422" || fail "a stage transition over the API: $code $(head -c 300 "$evidence/api-stage.json")"
+
+if [ "$failures" -eq 0 ]; then
+  note "transitions: passed; evidence in ${evidence#"$root"/}"
+else
+  note "transitions: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi

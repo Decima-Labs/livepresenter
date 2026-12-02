@@ -1,4 +1,16 @@
 #!/bin/bash
+# Proves: Freezes the screens with `live freeze` and checks the audience and stream frames hold while the stage
+# follows the new words, a message still shows over the held frame, and a picture cued while frozen waits until `live
+# unfreeze`. Sets each screen's look with `live look` and reads the frames: an audience screen showing only messages,
+# a stream showing only slides that a picture doesn't reach until it shows media, an audience showing none that is
+# dark. Puts a note on the stage with `stage note`, which waits while the stage shows slides, replaces the live words
+# under notes, and goes with `stage clear-note`; a stage on audience mirrors the audience frame and a blank one is
+# dark. An empty note, one with a bidi override or zero-width space, one over 2000 characters, a repeated or unknown
+# key, an unknown stage look, a look missing or adding a layer and a freeze with a field are refused with 422, quoting
+# nothing and changing nothing. `live:view` can capture the stream but not freeze or note, `library:read` can't
+# capture it, an unarmed assistant can't freeze, and an armed one sees the stream frame, freezes, notes the stage,
+# sets its look and unfreezes over MCP. Builds and runs the Freeze, All Screens and Stage Notes macros and checks what
+# each leaves on the screens, and refuses a macro whose note holds a bidi override
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/screens.sh [--bin <dir>]: launches the built engine on a scratch home, freezes the audience and stream screens while the stage follows, sets what the audience, stream and stage screens each show and reads their frames, puts a note on the stage, builds and runs the Freeze, All Screens and Stage Notes macros, and proves bad notes and looks, unscoped tokens and an assistant over MCP are handled"
@@ -53,12 +65,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.

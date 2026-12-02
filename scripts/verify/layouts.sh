@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Stores a layout of a shape, a picture, fixed text and the slide's words through `layout add`, reads it back
+# in order with each box's own style, replaces it with `layout update` and deletes another with `layout delete`.
+# Refuses with 422, quoting nothing sent: no items or 33, two words boxes, a box off the canvas or with no width, an
+# opacity over 100, an unknown kind, a bidi or zero-width character in text or a name, a bad colour or font size, a
+# repeated key, an unknown field, a video placed as a picture, and an update naming another layout; a picture the
+# library doesn't hold gets 404 and a body over the cap 413. A library:read token reads but can't add or delete, and a
+# flood of its previews gets one drawn at a time and the rest refused with 503 while the audience screen keeps
+# answering; a live:view token can't read, and an assistant reads layouts through MCP. Layouts survive a restart, a
+# hand-edited file makes a change fail rather than lose it, and a hand-written file with two words boxes or a
+# symlinked file keeps the engine from starting.
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/layouts.sh [--bin <dir>]: launches the built engine on a scratch home, stores a layout of a shape, a picture, fixed text and the words through the CLI, reads, updates and deletes it, and proves bad layouts, videos and missing pictures, unscoped tokens, a preview flood, MCP, a restart and hand-written layouts files are handled"
@@ -53,12 +63,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine-$1.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -169,7 +174,7 @@ for n in $(seq 30); do
   curl -s -o "$evidence/flood-$n.json" -w '%{http_code}\n' --max-time 120 -X POST -H "Authorization: Bearer $reader" -H 'Content-Type: application/json' --data-binary "$preview_body" "http://127.0.0.1:$port/v1/library/layout-preview" > "$evidence/flood-$n.code" &
   flood_pids+=("$!")
 done
-sleep 0.5
+hold 0.5
 frame_code="$(curl -s -o "$evidence/flood-frame.png" -w '%{http_code} %{time_total}' --max-time 30 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/screens/audience/frame.png")"
 wait "${flood_pids[@]}"
 drawn="$(cat "$evidence"/flood-*.code | grep -c '^200$')"

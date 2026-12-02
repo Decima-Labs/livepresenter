@@ -1,4 +1,9 @@
 #!/bin/bash
+# Proves: Lists and shows the starter themes through the CLI and the MCP `themes` tool, then shows words in each and
+# reads the audience frame. It checks the background, the text colour, where the words sit (centred, from the left
+# margin, at the bottom or from the top left) and that they are set in the bundled font, measured by their width, that
+# an unknown theme exits 3 and leaves the screens as they were, that a malformed id is refused, and that listing needs
+# `library:read`
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/themes.sh [--bin <dir>]: launches the built engine on a scratch home, lists the starter themes through the CLI and MCP, shows words in each and proves from the audience frame that the background, text colour, placement and bundled font follow the theme"
@@ -47,11 +52,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 ready=""
-for i in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ready=1; break; }
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home" && ready=1
 [ -n "$ready" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" theme list > "$evidence/list.json" 2> "$evidence/list.err"

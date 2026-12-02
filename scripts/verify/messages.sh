@@ -1,4 +1,14 @@
 #!/bin/bash
+# Proves: Stores a kids-page message with `{Child}` and `{Room}` blanks through `message add`, renames it, shows it
+# over live words with `message show --value` and reads the audience frame for the band at its foot, proves a message
+# of 480 wide glyphs keeps to the bottom quarter, then checks that `live clear` leaves the message up and `message
+# clear` takes it down to the frame before it, that missing, unknown, repeated, empty, multi-line, over-long,
+# invisible and bidi values and nine values are refused quoting none of them, that a value holding braces is shown as
+# written, that unclosed, unopened and badly named blanks, nine blanks and over-long or invisible words are refused,
+# that `library:read` can list but not change or show one and `live:cue` can't show or clear one, that an assistant
+# lists, shows and clears one over MCP, that a deleted message on the screens stays up until cleared, that messages
+# survive a restart with none up, that a hand-edited messages file is never overwritten, and that a broken, symlinked
+# or bad-blank messages file stops the engine quoting nothing from it
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/messages.sh [--bin <dir>]: launches the built engine on a scratch home, stores a kids-page message with {Child} and {Room} blanks through the CLI, shows it over live words and reads the audience frame, keeps a very long message to the bottom quarter, clears it, and proves missing, unknown, repeated, oversized and invisible values, bad blanks, unscoped tokens, an assistant over MCP, a hand-edited or symlinked messages file and a restart are handled"
@@ -53,12 +63,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.

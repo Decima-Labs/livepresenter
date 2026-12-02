@@ -1,4 +1,18 @@
 #!/bin/bash
+# Proves: Imports made-up ProPresenter 7 `.pro` files, written field by field in python, through the CLI. It checks
+# the title, CCLI number, author and copyright, that each group becomes a section in the chosen arrangement's order,
+# that slides and text boxes keep their breaks and RTF quotes and Unicode escapes are read, and that fonts, slide
+# notes and unused groups are left out. A file with no arrangement keeps its groups' order and one with no groups
+# imports each slide as a part. It refuses truncated files, lengths past the end, wrong or deprecated wire types, long
+# varints, RTF nested 100 deep, bidi and zero-width characters, a name that isn't UTF-8, ProPresenter 6 XML, an
+# arrangement naming a missing group, 1001 slides, empty slides, no title, twin slide ids, broken hex escapes, a CCLI
+# number out of range, an over-long section, noise and files over 4 MiB, folders and FIFOs, each without quoting the
+# file, and over HTTP a body over 4 MiB, a bad id and an unknown query field. From its security pass: a small file
+# naming one big slide 1000 times is refused without the engine growing, 200 groups naming missing slides are refused
+# fast, hidden RTF text (`\v`, headers, footnotes, revision tables, `\bin`, objects, index entries) stays out of the
+# words, 33 more invisible format characters, U+FFFC and runs of variation selectors are refused in slides, titles and
+# songs added as JSON while one selector still imports, and a query field holding escape codes isn't quoted back.
+# Last, a `library:read` token can't import
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/propresenter.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up ProPresenter 7 .pro files through the CLI and HTTP, cues one, and proves oversized, malformed and hostile files are refused without their words echoed back"
@@ -53,12 +67,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.

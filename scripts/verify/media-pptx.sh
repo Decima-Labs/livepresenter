@@ -1,4 +1,15 @@
 #!/bin/bash
+# Proves: Imports a generated PowerPoint deck and cues each slide live: a slide's own background fills the screen,
+# filled shapes land where the deck puts them, a placeholder takes its layout's place, words are drawn in their
+# colour, centred in their box, a group's shapes take its scale, a picture is stretched over its frame and one that is
+# really an HLS playlist is left out, links percent-encoded or in other capitals are followed; 2000 placeholders over
+# a 5000-shape layout import within 8 s, and a deck still drawing stops within 5 s when its caller hangs up and when
+# the engine gets SIGTERM; then links climbing out through encoded dots or slashes, a slide of too many words, a slide
+# covered 100 times over, 10001 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after
+# its deflated end, groups nested nine deep, a zip bomb, a name or link climbing out of the file, an external link, an
+# oversized part, a lying size, encryption, XML entities, words that are an external entity naming a local file (whose
+# words must reach nothing) and a zip that isn't a deck are each refused as `media_unreadable`, keeping nothing,
+# quoting nothing and leaving the engine up
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that links percent-encoded or in other capitals are followed as PowerPoint does; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (links whose encoded dots or slashes climb out, a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, an external entity naming a local file, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
@@ -73,12 +84,7 @@ done
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
-for _ in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
-[ -f "$home/engine.json" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" media import "$files/good.pptx" --id deck > "$evidence/import-deck.json" 2> "$evidence/import-deck.err"
 [ "$(field "$evidence/import-deck.json" kind 2>/dev/null)" = presentation ] && [ -f "$home/media/deck/page-4.png" ] && [ ! -e "$home/media/deck/page-5.png" ] && [ ! -e "$home/media/deck/.picture" ] && [ ! -e "$home/media/deck/source" ] \
@@ -126,21 +132,14 @@ took=$((SECONDS - started))
 
 # drawing <seconds>: whether an import is still being drawn after that many seconds
 drawing() {
-  local _
-  for _ in $(seq 1 $(($1 * 10))); do
-    [ -z "$(find "$home/media" -maxdepth 1 -name '.import-*')" ] && return 1
-    sleep 0.1
-  done
+  ! wait_for --within "$1" "the import to stop drawing" '[ -z "$(find "$home/media" -maxdepth 1 -name ".import-*")" ]' 'find "$home/media" -maxdepth 1 -name ".import-*"' 2> /dev/null
 }
 # started_drawing <id>: starts importing the slow deck as id and prints the CLI's pid once it has been drawing for 2s
 started_drawing() {
   "$cli" media import "$files/pictures.pptx" --id "$1" > "$evidence/import-$1.json" 2> "$evidence/import-$1.err" &
   local caller=$!
-  for _ in $(seq 1 100); do
-    ls -d "$home"/media/.import-*/source > /dev/null 2>&1 && break
-    sleep 0.1
-  done
-  sleep 2
+  wait_for "the import to start drawing" 'ls -d "$home"/media/.import-*/source > /dev/null 2>&1'
+  hold 2
   echo "$caller"
 }
 caller="$(started_drawing hung-up)"
@@ -196,7 +195,7 @@ leftovers="$(find "$home/media" -maxdepth 1 -name '.import-*' | wc -l | tr -d ' 
 caller="$(started_drawing stopping)"
 kill -TERM "$engine_pid"
 stopped=""
-for _ in $(seq 1 50); do kill -0 "$engine_pid" 2>/dev/null || { stopped=yes; break; }; sleep 0.1; done
+wait_for --within 5 "the engine to stop" '! kill -0 "$engine_pid" 2>/dev/null' && stopped=yes
 wait "$caller" 2>/dev/null
 [ -n "$stopped" ] && [ ! -e "$home/media/stopping" ] \
   && ok "the engine stops within 5s of SIGTERM while a deck is being drawn, keeping none of it" || fail "the engine was still running 5s after SIGTERM mid-import"

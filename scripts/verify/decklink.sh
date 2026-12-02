@@ -1,4 +1,51 @@
 #!/bin/bash
+# Proves: Builds the real DeckLink shim with `scripts/decklink-shim.sh` and checks that an engine signed as the
+# release signs it, hardened with `scripts/engine.entitlements`, loads it and reports no Desktop Video on a Mac
+# without it. Builds the fake DeckLink shim (`crates/decklink-sys/shim/fake.c`) with `cc`, starts the engine with it
+# and lists the cards through the CLI and the MCP tool. It sends the audience screen to a chosen output, connection,
+# mode and format and reads the frames the fake card writes: their size, mode, connection and pixel format, that words
+# put live reach them, that a change the card is slow to make answers that it hasn't finished, that 64 readers can't
+# block a change, that an output refusing frames is stopped, reported and restarted on its own, that a card that won't
+# stop and a hand-edited decklink.json refuse a change without interrupting the output, that a switch to 4K and to a
+# YUV-only card (which gets its 10-bit YUV) follows, that the choice survives a restart and waits, saying why, while
+# its card is gone, and that off stops it. It sends the Words Overlay to a second output with external keying and
+# checks its frames are marked keyed, clear with nothing live and opaque lit words in the lower half with words live,
+# beside an unkeyed audience screen; that it follows the stream look and freezing; that it can't share the audience
+# screen's output (nor the audience its), that a card that can't key or can't key that way is refused, that it
+# survives a restart and that overlay off leaves the audience running, and that a `decklink.json` keying the audience,
+# keying in YUV or sharing an output stops the engine. It switches the Duo to one full duplex output and back, keeping
+# its output ids and the choice across a restart, and checks a profile change is refused while the audience screen or
+# the Words Overlay goes out on that card, for an unknown or non-hex card, for a profile the card doesn't offer, with
+# an unknown field, and from a `live:view` token. Through MCP, an agent token from `mcp install --allow-outputs`
+# switches the Duo back with `decklink_profile`, then sends the audience screen and the Words Overlay to its two
+# outputs with `decklink_audience` and `decklink_overlay` and stops them with the two off tools, which refuse
+# arguments; like that token's API calls, each is refused until a person lets AI run the screens, and the profile
+# change is still refused while the audience screen goes out on the card. It reads each running output's health: no
+# reference on an SDI card, locked with the reference's mode, unlocked, unsupported on an HDMI-only card, the frames
+# the card dropped, late and dropped counts the card can't give as unknown and never 0, and no health, with the output
+# carrying on, for a reference value outside the ABI; the MCP tool shows the same. Against a card or engine that
+# misbehaves, it checks that an overlay that couldn't be saved or stopped is shown as running and keeps its output
+# from the audience screen; that a flood of reads past the queue is told the engine is busy, never to restart it; that
+# an upper-case id in decklink.json is the same choice; that a slow health reading can't fail a change, that 200 reads
+# read health at most once a second, and that a failing reading warns once; that impossible or backwards frame counts
+# show no health; that a profile change is refused while a role is kept for an output the card hides; that a card
+# whose active profile disagrees with its outputs is malformed; and that a card saying yes to a profile it didn't make
+# is a failure. Unknown ids, modes, connections and formats, a mode that isn't 16:9 and unknown fields are refused
+# with the output left running; a `live:view` token and the MCP read tools can only read the choice, and a
+# `decklink.json` naming a bad id stops the engine. It checks that cards group their outputs by device group, that
+# each output lists how it can key and the 16:9 display modes it can send with their rates, connections and pixel
+# formats, that the list needs `live:view`, and that a missing, wrong-version, partial, non-library, writable or badly
+# placed shim, a machine without Desktop Video, and a shim returning a huge count, an unterminated name, an unknown
+# value or keying bit, too many modes, or a mode with no width, an impossible rate, a code that isn't four letters, a
+# connection its output lacks or a repeated code, or a profile outside the ABI each leave the engine up with the
+# reason in the list. The card follows the audience screen's look, going dark when it shows none, and holds its frame
+# while the screens are frozen. An assistant's change queued behind a slow card is refused if the AI window closes or
+# its token is revoked before its turn, and `mcp install` and `tokens new` mint nothing when stdout is closed. The
+# fake shim writes its frames readable only by their owner. The shim runs in a child DeckLink host: a shim that
+# crashes leaves the engine answering and rendering, the status counts the crash, a shim that always crashes is
+# restarted after a doubling wait, the host quits when the engine is killed, and it refuses any socket but its
+# parent's. An engine signed ad hoc loads a self-built shim signed ad hoc, refuses one changed after signing, unsigned
+# or signed by another team, and refuses to start a host program swapped in beside it.
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"
@@ -75,12 +122,7 @@ start_engine() {
   env "$@" "$engine" --home "$home" >> "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
   local i
-  for i in $(seq 1 150); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || return 1
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 stop_engine() {
@@ -222,9 +264,8 @@ if start_engine stuck LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESEN
   "$cli" health > /dev/null 2>&1 && ok "the engine answers health while the shim is stuck" || fail "health fails while the shim is stuck"
   pid="$engine_pid"
   kill "$pid"
-  for i in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then
-    fail "the engine is still running 10s after SIGTERM with the shim stuck"
+  if ! wait_gone "$pid"; then
+    fail "the engine is still running 30s after SIGTERM with the shim stuck"
     kill -9 "$pid" 2>/dev/null
   else
     ok "the engine stops on SIGTERM while the shim is stuck"
@@ -340,15 +381,12 @@ else:
 print(w, h, mode, connection, fmt, count, keying, alpha, "lit" if lit else "dark", "whole" if len(pixels) == int(w) * int(h) * 4 else "short")
 ' "$frames/$1.frame" 2>/dev/null; }
 wait_frame() {
-  local id="$1" want="$2" i got=""
-  for i in $(seq 1 50); do
-    got="$(frame_stats "$id")"
-    # shellcheck disable=SC2053
-    [[ "$got" == $want ]] && { echo "$got"; return 0; }
-    sleep 0.1
-  done
+  local id="$1" want="$2" got
+  wait_for "output $id to show $want" '[[ "$(frame_stats "$id")" == $want ]]' 'frame_stats "$id"' 2> /dev/null
+  got="$(frame_stats "$id")"
   echo "${got:-no frame file}"
-  return 1
+  # shellcheck disable=SC2053
+  [[ "$got" == $want ]]
 }
 status_is() { python3 -I -c '
 import json, sys
@@ -390,7 +428,7 @@ if start_engine audience "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards
   wait_frame "$eight" "1920 1080 Hp59 1 4 * lit whole" > /dev/null
   "$cli" live freeze > /dev/null 2>> "$log"
   "$cli" live clear > /dev/null 2>> "$log"
-  sleep 0.5
+  hold 0.5
   got="$(frame_stats "$eight")"
   [[ "$got" == "1920 1080 Hp59 1 4 "*" lit whole" ]] && ok "frozen, the card keeps the words after they are cleared ($got)" || fail "the frozen card: $got"
   "$cli" live unfreeze > /dev/null 2>> "$log"
@@ -523,7 +561,7 @@ if start_engine overlay "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"
   wait_frame "$second" "1920 1080 Hp59 1 4 * 2 low-keyed lit whole" > /dev/null || fail "the overlay with the stream look back: $(frame_stats "$second")"
   "$cli" live freeze > /dev/null 2>> "$log"
   "$cli" live clear > /dev/null 2>> "$log"
-  sleep 0.5
+  hold 0.5
   got="$(frame_stats "$second")"
   [[ "$got" == "1920 1080 Hp59 1 4 "*" 2 low-keyed lit whole" ]] && ok "frozen, the overlay keeps the words after they are cleared ($got)" || fail "the frozen overlay: $got"
   "$cli" live unfreeze > /dev/null 2>> "$log"
@@ -695,7 +733,7 @@ show_until_dropped() {
   local i
   for i in $(seq 1 40); do
     "$cli" live show "Health check $i" > /dev/null 2>> "$log"
-    sleep 0.2
+    hold 0.2
     audience health-show show
     got="$(health_is health-show)"
     read -r reference mode completed late dropped running <<< "$got"
@@ -809,7 +847,7 @@ if start_engine health-quiet "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$c
   wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
   for i in 1 2 3; do
     audience "health-quiet-$i" show
-    sleep 1.1
+    hold 1.1
   done
   warned="$(grep -c "no DeckLink health" "$evidence/engine-health-quiet.log")"
   [ "$warned" = 1 ] && ok "a card that keeps failing its health reading is warned about once, not on every read" || fail "a failing health reading warned $warned times in three reads"
@@ -829,7 +867,7 @@ fi
 if start_engine health-backwards "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_LIE=backwards; then
   wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
   audience health-backwards-1 show
-  sleep 1.1
+  hold 1.1
   audience health-backwards-2 show
   first="$(health_is health-backwards-1)"
   second_read="$(health_is health-backwards-2)"
@@ -887,14 +925,10 @@ done
 rm -f "${home:?}/decklink.json"
 
 await_status() {
-  local name="$1" test="$2" tries="$3" each="${4:-}" i
-  for i in $(seq 1 "$tries"); do
-    [ -n "$each" ] && "$cli" live show "$each $i" > /dev/null 2>> "$log"
+  local name="$1" test="$2" each="${3:-}"
+  wait_for "the audience output to pass $test" '[ -z "$each" ] || { printf x >> "$evidence/$name.tries"; "$cli" live show "$each $(wc -c < "$evidence/$name.tries")" > /dev/null 2>> "$log"; }
     audience "$name" show
-    python3 -I -c 'import json, sys; a = json.load(open(sys.argv[1]))["audience"]; sys.exit(0 if eval(sys.argv[2]) else 1)' "$evidence/$name.out" "$test" 2>/dev/null && return 0
-    sleep 0.1
-  done
-  return 1
+    python3 -I -c '"'"'import json, sys; a = json.load(open(sys.argv[1]))["audience"]; sys.exit(0 if eval(sys.argv[2]) else 1)'"'"' "$evidence/$name.out" "$test"' 'cat "$evidence/$name.out"'
 }
 hd_running="a is not None and a['running'] and a['output'] == '$eight' and a['mode'] == 'Hp59' and a['problem'] is None"
 
@@ -903,7 +937,7 @@ if start_engine slow "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LI
   audience slow-set set --output "$eight" --connection sdi --mode Hp59
   code=$?
   grep -qF "(decklink_unfinished)" "$evidence/slow-set.err" && ok "a change the card takes 7s over answers that it hasn't finished, not that nothing changed (exit $code)" || fail "a slow change: exit $code $(head -c 300 "$evidence/slow-set.err")"
-  await_status slow-after "$hd_running" 80 && ok "the slow change then shows as running" || fail "after the slow change: $(head -c 300 "$evidence/slow-after.out") $(head -c 300 "$evidence/slow-after.err")"
+  await_status slow-after "$hd_running" && ok "the slow change then shows as running" || fail "after the slow change: $(head -c 300 "$evidence/slow-after.out") $(head -c 300 "$evidence/slow-after.err")"
   stop_engine
 else
   fail "the engine didn't start with a slow card"
@@ -952,7 +986,7 @@ for refusal in -4:unsupported -2:gone; do
   rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
   if start_engine "lost-$why" "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR="$code"; then
     audience "lost-$why-set" set --output "$eight" --connection sdi --mode Hp59
-    await_status "lost-$why" "a['running'] is False and bool(a['problem'])" 50 "Words" && [ ! -e "$frames/$eight.frame" ] && ok "an output that refuses frames ($why) is stopped and shown as not running, with why" || fail "frames refused ($why): $(head -c 300 "$evidence/lost-$why.out") frame $(frame_stats "$eight")"
+    await_status "lost-$why" "a['running'] is False and bool(a['problem'])" "Words" && [ ! -e "$frames/$eight.frame" ] && ok "an output that refuses frames ($why) is stopped and shown as not running, with why" || fail "frames refused ($why): $(head -c 300 "$evidence/lost-$why.out") frame $(frame_stats "$eight")"
     got="$(wait_frame "$eight" "1920 1080 Hp59 1 4 *")" && ok "it is started again on its own, with nothing reading its status ($got)" || fail "frames refused ($why) never restarted: $got"
     stop_engine
   else
@@ -993,7 +1027,7 @@ rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
 if start_engine busy "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS=3; then
   audience busy-set set --output "$eight" --connection sdi --mode Hp59 > /dev/null 2>&1 &
   setting=$!
-  sleep 0.5
+  hold 0.5
   python3 -I -c '
 import json, sys, threading, urllib.request, urllib.error
 port, token = sys.argv[1], sys.argv[2]
@@ -1031,12 +1065,8 @@ if start_engine withdrawn "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$card
   # On a busy Mac a request can take over a second to reach the engine, so each waits for the
   # engine to log the one before it, or the assistant's would come after the change it races.
   entered() {
-    local i
-    for i in $(seq 1 100); do
-      [ "$(choosing "$1")" -gt "$2" ] && return 0
-      sleep 0.1
-    done
-    return 1
+    local by="$1" past="$2"
+    wait_for "the engine to log a choice by $by" '[ "$(choosing "$by")" -gt "$past" ]' 'choosing "$by"'
   }
   went_out() { grep -c "goes out on a DeckLink output role=\"the audience screen\" output=\"$eight\"" "$evidence/engine-withdrawn.log"; }
   # The step proves a request that waited behind the card is checked again at its turn. If the
@@ -1143,7 +1173,7 @@ if start_engine crash LIVEPRESENTER_DECKLINK_SHIM="$shims/crash.dylib"; then
     fail "a crashing driver: engine $(kill -0 "$engine_pid" 2>/dev/null && echo up || echo down), said $(head -c 300 "$evidence/crash.out") $(head -c 300 "$evidence/crash.err"), crashes $(crashes)"
   fi
   started=$(date +%s)
-  until [ $(( $(date +%s) - started )) -ge 12 ]; do list crash-again; sleep 0.1; done
+  until [ $(( $(date +%s) - started )) -ge 12 ]; do list crash-again; hold 0.1; done
   count="$(crashes)"
   cpu="$(ps -o cputime= -p "$engine_pid" | tr -d ' ')"
   [ -n "$count" ] && [ "$count" -ge 3 ] && [ "$count" -le 5 ] && ok "a driver that crashes every time is restarted with a doubling wait: $count crashes in 12s of lists every 0.1s, engine CPU time $cpu" || fail "a driver that crashes every time crashed $count times in 12s of lists every 0.1s"
@@ -1154,10 +1184,11 @@ fi
 
 if start_engine orphan LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=stuck; then
   list orphan &
-  sleep 1
+  wait_for "the DeckLink host to start" '[ -n "$(pgrep -P "$engine_pid" -f -- --decklink-host)" ]'
+  hold 1
   host="$(pgrep -P "$engine_pid" -f -- --decklink-host)"
   kill -9 "$engine_pid"; wait "$engine_pid" 2>/dev/null; engine_pid=""
-  for _ in $(seq 1 40); do kill -0 "$host" 2>/dev/null || break; sleep 0.1; done
+  wait_gone "$host"
   [ -n "$host" ] && ! kill -0 "$host" 2>/dev/null && ok "a DeckLink host stuck in a driver call quits when the engine is killed outright" || fail "the DeckLink host outlived a killed engine: host ${host:-none}$(kill -0 "$host" 2>/dev/null && echo ' still running')"
   [ -n "$host" ] && kill "$host" 2>/dev/null
   rm -f "${home:?}/engine.json"
@@ -1210,7 +1241,7 @@ if codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entit
     list swapped
     printf '#!/bin/sh\ntouch "%s"\n' "$evidence/swapped-ran" > "$shims/impostor" && chmod 755 "$shims/impostor"
     mv -f "$shims/impostor" "$engine"
-    sleep 1.5
+    hold 1.5
     list swapped-again
     grep -q "can't start its program, as" "$evidence/engine-swapped.log" && [ ! -e "$evidence/swapped-ran" ] && "$cli" health > /dev/null 2>&1 && ok "after a crash, a program swapped in beside the engine is checked and refused before it runs as the DeckLink host" || fail "a swapped host program: ran $([ -e "$evidence/swapped-ran" ] && echo yes || echo no), log $(grep 'DeckLink output' "$evidence/engine-swapped.log" | tail -c 300)"
     stop_engine

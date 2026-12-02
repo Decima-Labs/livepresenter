@@ -550,6 +550,10 @@
                   "on": {
                     "type": "boolean"
                   },
+                  "soft": {
+                    "description": "Dissolves from the last frame into the first at the loop point, for a video that wasn't\nmade to loop; a video that was loops best without it.",
+                    "type": "boolean"
+                  },
                   "type": {
                     "const": "set_loop",
                     "type": "string"
@@ -729,6 +733,38 @@
                 },
                 "required": [
                   "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Sets how one screen goes from slide to slide.",
+                "properties": {
+                  "kind": {
+                    "$ref": "#/components/schemas/TransitionKind"
+                  },
+                  "ms": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/TransitionMs"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "How long it takes, in milliseconds; 500 when left out, and ignored by a cut."
+                  },
+                  "screen": {
+                    "$ref": "#/components/schemas/MovingScreen"
+                  },
+                  "type": {
+                    "const": "set_transition",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "screen",
+                  "kind"
                 ],
                 "type": "object"
               },
@@ -1410,6 +1446,18 @@
         ],
         "type": "string"
       },
+      "EffectOffset": {
+        "description": "Pixels on a 1920 by 1080 canvas: right or down when positive",
+        "maximum": 40,
+        "minimum": -40,
+        "type": "integer"
+      },
+      "EffectSize": {
+        "description": "Pixels on a 1920 by 1080 canvas",
+        "maximum": 40,
+        "minimum": 1,
+        "type": "integer"
+      },
       "Fit": {
         "oneOf": [
           {
@@ -1490,6 +1538,23 @@
       "Freeze": {
         "additionalProperties": false,
         "description": "Holds the audience and stream screens on the frame they show now.",
+        "type": "object"
+      },
+      "Glow": {
+        "additionalProperties": false,
+        "description": "A soft light in `color` behind the words, fading out over `radius` pixels.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "radius": {
+            "$ref": "#/components/schemas/EffectSize"
+          }
+        },
+        "required": [
+          "color",
+          "radius"
+        ],
         "type": "object"
       },
       "Grant": {
@@ -1574,6 +1639,30 @@
         "required": [
           "product",
           "api_version"
+        ],
+        "type": "object"
+      },
+      "Identified": {
+        "additionalProperties": false,
+        "description": "The outputs now showing their own names, and when the names come off.",
+        "properties": {
+          "outputs": {
+            "description": "The name each output shows, such as Audience, Stage or Audience · NDI Sanctuary.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "When the names come off, in milliseconds since the Unix epoch on the engine's clock.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "until",
+          "outputs"
         ],
         "type": "object"
       },
@@ -2183,6 +2272,14 @@
         ],
         "type": "object"
       },
+      "MovingScreen": {
+        "description": "The screens that move between slides; the stage always cuts, so the people on stage read\nthe next words at once.",
+        "enum": [
+          "audience",
+          "stream"
+        ],
+        "type": "string"
+      },
       "NdiChoice": {
         "additionalProperties": false,
         "description": "Which screens go out over NDI and the source name each has on the network; a screen left out\nisn't sent.",
@@ -2344,6 +2441,23 @@
         "minimum": 0,
         "type": "integer"
       },
+      "Outline": {
+        "additionalProperties": false,
+        "description": "A line `width` pixels wide in `color` round each letter.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "width": {
+            "$ref": "#/components/schemas/EffectSize"
+          }
+        },
+        "required": [
+          "color",
+          "width"
+        ],
+        "type": "object"
+      },
       "Passage": {
         "additionalProperties": false,
         "description": "Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.",
@@ -2407,6 +2521,10 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "soft_loop": {
+            "description": "The loop dissolves from the last frame into the first.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2699,6 +2817,20 @@
               }
             ],
             "description": "The note for the stage; absent when there is none."
+          },
+          "transitions": {
+            "$ref": "#/components/schemas/Transitions",
+            "default": {
+              "audience": {
+                "kind": "dissolve",
+                "ms": 500
+              },
+              "stream": {
+                "kind": "dissolve",
+                "ms": 500
+              }
+            },
+            "description": "How the audience and stream screens go from one slide to the next."
           }
         },
         "required": [
@@ -2786,10 +2918,42 @@
         "properties": {
           "on": {
             "type": "boolean"
+          },
+          "soft": {
+            "description": "Dissolves from the last frame into the first at the loop point, for a video that wasn't\nmade to loop; a video that was loops best without it.",
+            "type": "boolean"
           }
         },
         "required": [
           "on"
+        ],
+        "type": "object"
+      },
+      "SetTransition": {
+        "additionalProperties": false,
+        "description": "Sets how one screen goes from slide to slide.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TransitionKind"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransitionMs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long it takes, in milliseconds; 500 when left out, and ignored by a cut."
+          },
+          "screen": {
+            "$ref": "#/components/schemas/MovingScreen"
+          }
+        },
+        "required": [
+          "screen",
+          "kind"
         ],
         "type": "object"
       },
@@ -2808,6 +2972,27 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Shadow": {
+        "additionalProperties": false,
+        "description": "A copy of the words in `color`, moved `x` pixels right and `y` pixels down, behind them.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "x": {
+            "$ref": "#/components/schemas/EffectOffset"
+          },
+          "y": {
+            "$ref": "#/components/schemas/EffectOffset"
+          }
+        },
+        "required": [
+          "color",
+          "x",
+          "y"
+        ],
         "type": "object"
       },
       "ShapeKind": {
@@ -3219,6 +3404,46 @@
         ],
         "type": "object"
       },
+      "StagePreview": {
+        "additionalProperties": false,
+        "description": "Words to draw on the stage screen as the people on stage would see them, for any slide and\nnot only the live one. The look, the note, the timer and the clock are the live ones.",
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slide's words; left out, the stage shows no words."
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next slide's words; left out, there is no next slide."
+          },
+          "timer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimerId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timer to show; left out, the first started one."
+          }
+        },
+        "type": "object"
+      },
       "StageShows": {
         "description": "What the stage screen shows.",
         "oneOf": [
@@ -3594,6 +3819,43 @@
           }
         ]
       },
+      "TextEffects": {
+        "additionalProperties": false,
+        "description": "What sets the words apart from a busy background, such as a moving video: a drop shadow, an\noutline round each letter and a soft glow behind them. Each is optional, and a theme without\nany leaves `effects` out.",
+        "properties": {
+          "glow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Glow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shadow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Shadow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "TextStyle": {
         "additionalProperties": false,
         "properties": {
@@ -3602,6 +3864,10 @@
           },
           "color": {
             "$ref": "#/components/schemas/Rgb"
+          },
+          "effects": {
+            "$ref": "#/components/schemas/TextEffects",
+            "default": {}
           },
           "font": {
             "$ref": "#/components/schemas/FontFamily"
@@ -3865,6 +4131,65 @@
         "minLength": 1,
         "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N}._' -]+(?<! )$",
         "type": "string"
+      },
+      "Transition": {
+        "additionalProperties": false,
+        "description": "A screen's transition and how long it takes.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TransitionKind"
+          },
+          "ms": {
+            "$ref": "#/components/schemas/TransitionMs"
+          }
+        },
+        "required": [
+          "kind",
+          "ms"
+        ],
+        "type": "object"
+      },
+      "TransitionKind": {
+        "description": "How a screen goes from one slide or picture to the next.",
+        "oneOf": [
+          {
+            "const": "cut",
+            "description": "Straight to the next.",
+            "type": "string"
+          },
+          {
+            "const": "dissolve",
+            "description": "The next fades in over the last.",
+            "type": "string"
+          },
+          {
+            "const": "push",
+            "description": "The next slides in from the right, pushing the last off to the left.",
+            "type": "string"
+          }
+        ]
+      },
+      "TransitionMs": {
+        "maximum": 5000,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "Transitions": {
+        "additionalProperties": false,
+        "description": "Each screen's transition.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/Transition"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/Transition"
+          }
+        },
+        "required": [
+          "audience",
+          "stream"
+        ],
+        "type": "object"
       },
       "Unfreeze": {
         "additionalProperties": false,
@@ -4767,7 +5092,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
+        "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
         "x-cli": "song import",
         "x-scope": "library:write"
       }
@@ -5370,7 +5695,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "A picture's or presentation's first page, fitted inside 640 by 360 with its shape kept; a video has none",
+        "summary": "A picture's or presentation's first page, or a video's picture about a second in, fitted inside 640 by 360 with its shape kept",
         "x-cli": "media thumbnail",
         "x-scope": "library:read"
       }
@@ -7041,6 +7366,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/set-transition": {
+      "post": {
+        "operationId": "live_set_transition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTransition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose how the audience or stream screen goes from one slide or picture to the next: cut, dissolve or push",
+        "x-cli": "live transition",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/show-cue": {
       "post": {
         "operationId": "live_show_cue",
@@ -7421,6 +7786,36 @@
         "x-scope": "live:view"
       }
     },
+    "/v1/screens/identify": {
+      "post": {
+        "operationId": "screens_identify",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Identified"
+                }
+              }
+            },
+            "description": "The names are up"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put each output's name on it for 5 seconds, so the booth can see which screen, DeckLink output and NDI sender is which",
+        "x-cli": "screens identify",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/screens/stage": {
       "get": {
         "operationId": "stage",
@@ -7501,6 +7896,47 @@
         },
         "summary": "Capture the stage screen as it looks now",
         "x-cli": "stage frame",
+        "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/stage/preview.png": {
+      "post": {
+        "operationId": "stage_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagePreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The drawn stage screen"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Draw the stage screen for any slide's words, without changing what is live",
+        "x-cli": "stage preview",
         "x-scope": "live:view"
       }
     },

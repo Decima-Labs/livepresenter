@@ -1,4 +1,10 @@
 #!/bin/bash
+# Proves: Installs an assistant through the CLI, then drives `livepresenter mcp serve` the way an MCP client does. It
+# checks that the server refuses any token that isn't an agent's, that there is a tool for every live command, and
+# that live tools are refused until a person arms AI and work once they have. It also checks that bad, batched,
+# oversized and repeated-key messages get JSON-RPC errors and a 1 MiB message ending in CRLF doesn't. It checks that a
+# proxy in the environment never sees a token, that a hung engine is reported as an unknown outcome, that a session
+# finds a restarted engine, that install revokes a token it couldn't print, and that no token reaches the evidence
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/mcp.sh [--bin <dir>]: launches the built engine on a scratch home, installs an assistant through the CLI and drives livepresenter mcp serve as an MCP client would, proving the tools, the agent-only rule and the AI arm"
@@ -75,11 +81,7 @@ call() {
 
 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
 engine_pid=$!
-for _ in $(seq 1 150); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  sleep 0.1
-done
-if [ -f "$home/engine.json" ]; then ok "engine ready (pid $engine_pid)"; else fail "engine never wrote engine.json; see engine.log"; exit 1; fi
+if wait_engine "$engine_pid" "$home"; then ok "engine ready (pid $engine_pid)"; else fail "engine never wrote engine.json; see engine.log"; exit 1; fi
 
 if "$cli" mcp install --name "Booth assistant" --allow-live > "$home/install-live.json" 2> "$evidence/install-live.err"; then ok "mcp install --allow-live"; else fail "mcp install --allow-live exited non-zero: $(cat "$evidence/install-live.err")"; fi
 live_token="$(field "$home/install-live.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
@@ -241,7 +243,7 @@ while True:
         seen.write(c.recv(200).decode(errors="replace").splitlines()[0] + "\n")
     c.close()' "$home/proxy.port" "$evidence/proxy-seen.txt" 2>/dev/null &
 proxy_pid=$!
-for _ in $(seq 1 50); do [ -f "$home/proxy.port" ] && break; sleep 0.1; done
+wait_for "the proxy to start" '[ -f "$home/proxy.port" ]'
 proxy="http://127.0.0.1:$(cat "$home/proxy.port")"
 HTTP_PROXY="$proxy" http_proxy="$proxy" ALL_PROXY="$proxy" all_proxy="$proxy" "$cli" live status > /dev/null 2>>"$log"
 code=$?
@@ -265,7 +267,7 @@ held = []
 while True:
     held.append(s.accept()[0])' "$fake" 2>/dev/null &
 hung_pid=$!
-for _ in $(seq 1 50); do [ -f "$fake/engine.json" ] && break; sleep 0.1; done
+wait_for "the hung engine to start" '[ -f "$fake/engine.json" ]'
 "$cli" --home "$fake" --token lp_loop live clear > /dev/null 2> "$evidence/hung.err"
 code=$?
 kill "$hung_pid" 2>/dev/null; wait "$hung_pid" 2>/dev/null
@@ -278,7 +280,7 @@ mkfifo "$home/restart.in"
 serve_pid=$!
 exec 3> "$home/restart.in"
 replies() { python3 -I -c 'import sys; print(sum(1 for l in open(sys.argv[1]) if l.strip()))' "$evidence/restart.out"; }
-await_replies() { for _ in $(seq 1 100); do [ "$(replies)" -ge "$1" ] && return; sleep 0.1; done; }
+await_replies() { local want="$1"; wait_for "$want replies" '[ "$(replies)" -ge "$want" ]' replies; }
 call 1 live_status >&3; echo >&3
 await_replies 1
 old_port="$(field "$home/engine.json" port)"
@@ -287,10 +289,7 @@ call 2 live_status >&3; echo >&3
 await_replies 2
 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 3>&- &
 engine_pid=$!
-for _ in $(seq 1 150); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home"
 call 3 live_status >&3; echo >&3
 exec 3>&-
 wait "$serve_pid"

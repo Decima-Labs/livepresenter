@@ -1,4 +1,20 @@
 #!/bin/bash
+# Proves: Puts a made-up translation (written by `make_bible.py`) in a scratch home beside the seven bundled ones
+# (built by `scripts/bundled-bibles.sh`, which refuses a cached source zip changed to say something else in John 3:16,
+# and a cached folder holding a link or an extra file, and an engine that dies at start fails with status 1 and leaves
+# no work folder; the release notes count the bundled translations; with `--out`, as `release.sh` runs it, it builds
+# byte for byte the same files into a new folder of its own, refusing one that exists and never answering with a
+# cached one) and opens it: `bible list` names each with its licence, each bundled one reads John 3:16 as published
+# and can't be deleted or replaced (exit 4, `bible_bundled`), each has its source and licence beside it, an engine
+# inside the app finds them in its Resources, a single verse opens as one unnumbered `bible-verse` slide labelled like
+# `John 3:16 LOOP`, a whole chapter opens as numbered slides whose words are the chapter's in order with each label
+# naming its verses and a long verse split across slides, Psalms label as `Psalm`, `verses_per_slide` puts at most
+# that many verses on each slide (one verse alone, unnumbered), `settings set --verses-per-slide` keeps a default that
+# survives an engine restart and refuses 0, verses or chapters or books the translation lacks exit 3 with
+# `passage_not_found`, the fullest slide's frame stays inside the theme's margins, `theme: bible-large` sets the same
+# words over more slides inside its own margins and a missing theme exits 3 with `theme_not_found`, a garbage,
+# misnamed, inflating or control-character Bible file, or one with a bundled translation's id, stops the engine with a
+# move-it-aside message that quotes none of it, and a broken bundled file stops it with one to reinstall
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bibles.sh [--bin <dir>]: puts a made-up translation in a scratch home, launches the built engine and opens passages from it and from the bundled translations: the slides, their labels and splits, the frame of the fullest one, missing passages, and broken Bible files that must stop the engine"
@@ -112,8 +128,21 @@ for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" 
 [ "$code" = 0 ] && [ "$(cat "$evidence/out.out")" = "$home/out" ] && [ "$same" = yes ] && [ "$(ls "$home/out")" = "$(ls "$bundled_dir")" ] \
   && ok "--out builds the seven translations and their notes from the checked zips, byte for byte what the loops use" \
   || fail "--out: exit $code same=$same $(head -c 200 "$evidence/out.out") $(tail -c 300 "$evidence/out.err")"
+crashing="$home/crashing-bin"
+setup mkdir -p "$crashing" "$home/crash-tmp"
+setup cp "$bin/livepresenter" "$crashing/livepresenter"
+setup_to "$crashing/livepresenterd" printf '#!/bin/sh\necho crashed >&2\nexit 1\n'
+setup chmod +x "$crashing/livepresenterd"
+TMPDIR="$home/crash-tmp/" LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$crashing" --out "$home/out-crash" > /dev/null 2> "$evidence/crash.err"
+code=$?
+[ "$code" = 1 ] && grep -qF "the engine didn't start" "$evidence/crash.err" && [ -z "$(ls -A "$home/crash-tmp")" ] \
+  && ok "an engine that dies at start fails the build with status 1 and leaves no work folder behind" || fail "a dying engine: exit $code, left: $(ls -A "$home/crash-tmp") $(tail -c 300 "$evidence/crash.err")"
 grep -qF 'bundled-bibles.sh --bin "$bin" --out "$out/bibles")' "$root/scripts/assemble-app.sh" && grep -qE 'assemble-app\.sh .*--fresh\)' "$root/scripts/release.sh" \
   && ok "release.sh builds the bundled translations into its own folder" || fail "release.sh ships cached bundled translations"
+count="$(sed -n '/^translations="/,/"$/p' "$root/scripts/bundled-bibles.sh" | grep -c '|')"
+words=(none one two three four five six seven eight nine ten eleven twelve)
+grep -qF "${words[$count]} Bible translations" "$root/scripts/release.sh" \
+  && ok "the release notes count the $count bundled translations" || fail "the release notes don't say ${words[$count]} Bible translations"
 
 setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
@@ -122,11 +151,7 @@ setup cp "$home/bibles/loop.lpb" "$evidence/loop.lpb"
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 ready=""
-for i in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ready=1; break; }
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home" && ready=1
 [ -n "$ready" ] && ok "engine ready with a made-up translation in its home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" bible list > "$evidence/bible-list.json" 2>> "$log"
@@ -278,10 +303,7 @@ broken() {
   "$engine" --home "$home" > "$evidence/broken-$kind.log" 2>&1 &
   engine_pid=$!
   local exited=""
-  for i in $(seq 1 100); do
-    kill -0 "$engine_pid" 2>/dev/null || { exited=1; break; }
-    sleep 0.1
-  done
+  wait_gone "$engine_pid" && exited=1
   local code=running
   if [ -n "$exited" ]; then
     wait "$engine_pid" 2>/dev/null
@@ -305,10 +327,7 @@ cp "$engine" "$app/MacOS/livepresenterd"
 cp -R "$bundled_dir" "$app/Resources/bibles"
 env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/in-app.log" 2>&1 &
 engine_pid=$!
-for i in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home"
 [ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web webbe ylt" ] \
   && ok "an engine inside the app finds the bundled translations in its Resources" || fail "the engine inside the app: $(tail -c 300 "$evidence/in-app.log")"
 [ "$("$cli" settings show 2>> "$log")" = '{"verses_per_slide":2}' ] && ok "a restarted engine still has 2 verses per slide in its settings" || fail "after a restart the settings are $("$cli" settings show 2>&1)"
@@ -316,7 +335,7 @@ stop_engine
 printf 'LPBIBLE1 not really' > "$app/Resources/bibles/kjv.lpb"
 env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/broken-bundled.log" 2>&1 &
 engine_pid=$!
-for i in $(seq 1 100); do kill -0 "$engine_pid" 2>/dev/null || break; sleep 0.1; done
+wait_gone "$engine_pid"
 kill -0 "$engine_pid" 2>/dev/null && { stop_engine; code=running; } || { wait "$engine_pid"; code=$?; engine_pid=""; }
 [ "$code" != running ] && [ "$code" != 0 ] && grep -qF "reinstall LivePresenter" "$evidence/broken-bundled.log" \
   && ok "a broken bundled translation stops the engine and says to reinstall" || fail "a broken bundled translation: exit $code $(tail -c 300 "$evidence/broken-bundled.log")"

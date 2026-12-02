@@ -1,4 +1,13 @@
 #!/bin/bash
+# Proves: Launches the engine on a scratch home and the operator app headless against it, then drives the app's UI
+# through a debug-only script hook. It checks the app connects with the engine's token and lists its themes, that the
+# top bar names LivePresenter in words to the eye and to a screen reader, that typing words, picking a theme and
+# pressing Show puts them on the engine, that Esc clears it and says so with an Undo, that Z puts it back in its theme
+# but leaves anything shown since, that it follows changes another client makes and themes imported after it
+# connected, that a live read answered late (through `slow_engine.py`) never puts LIVE back after a Clear, that a
+# token without `library:read` still runs the screens, that a token that isn't valid UTF-8 or carries a newline is
+# called invalid rather than swapped for the engine's own, that no token reaches the evidence, that it says so when
+# the engine stops, and that no window ever reaches the screen
 loop=app-live
 usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, puts them back on Z until something else goes live, follows changes made elsewhere, and says so when the engine stops"
 snap='return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
@@ -9,7 +18,7 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 
 "$cli" theme list > "$evidence/engine-themes.json" 2>> "$log"
 want_themes="$(python3 -I -c 'import json,sys; print(json.dumps([t["id"] for t in json.load(open(sys.argv[1]))["themes"]]))' "$evidence/engine-themes.json")"
-ask connected 'await d.until(s=>s.link==="up"&&s.themes.length>0&&s.whatson==="clear",8000)'
+ask connected 'await d.until(s=>s.link==="up"&&s.themes.length>0&&s.whatson==="clear")'
 [ "$(ui connected link)" = up ] && [ "$(ui connected onair)" = CLEAR ] && [ "$(ui connected themes)" = "$want_themes" ] && [ "$(ui connected showDisabled)" = True ] \
   && ok "it finds the engine with its token, shows the screens clear and lists the engine's themes in order: $want_themes" \
   || fail "on connect: want link up, CLEAR, themes $want_themes and Show disabled; got $(cat "$evidence/connected.json")"
@@ -18,7 +27,7 @@ ask connected 'await d.until(s=>s.link==="up"&&s.themes.length>0&&s.whatson==="c
   || fail "the top bar's brand: want read:LivePresenter shown:LivePresenter; got $(ui connected brand)"
 
 words="Grace upon grace"
-ask shown "d.type(\"#words\",\"$words\");d.\$('#themes [data-theme=lyrics]').click();d.\$('#showBtn').click();await d.until(s=>s.onair===\"LIVE\",5000)"
+ask shown "d.type(\"#words\",\"$words\");d.\$('#themes [data-theme=lyrics]').click();d.\$('#showBtn').click();await d.until(s=>s.onair===\"LIVE\")"
 "$cli" live status > "$evidence/after-show.json" 2>> "$log"
 [ "$(field "$evidence/after-show.json" live type)" = text ] && [ "$(field "$evidence/after-show.json" live text)" = "$words" ] && [ "$(field "$evidence/after-show.json" live theme)" = lyrics ] \
   && ok "typing words, picking Lyrics and pressing Show sent live show: the engine shows '$words' in lyrics" \
@@ -31,7 +40,7 @@ python3 -I -c 'import sys; h=sys.argv[2].lstrip("#"); want="rgb(%d, %d, %d)"%tup
   && ok "its picture uses the theme's text colour $lyrics_color" || fail "picture text colour $(ui shown programColor), want $lyrics_color"
 
 "$cli" live show "Sent from elsewhere" --theme bible-verse > /dev/null 2>> "$log"
-ask followed 'await d.until(s=>s.program==="Sent from elsewhere",5000)'
+ask followed 'await d.until(s=>s.program==="Sent from elsewhere")'
 [ "$(ui followed program)" = "Sent from elsewhere" ] && [ "$(ui followed onair)" = LIVE ] \
   && ok "it follows what another client put on the screens within a few seconds" \
   || fail "after the CLI showed other words the app shows $(cat "$evidence/followed.json")"
@@ -40,26 +49,26 @@ ask followed 'await d.until(s=>s.program==="Sent from elsewhere",5000)'
 setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="late-theme", name="Late Theme", background="#a01010"); json.dump(v, open(sys.argv[1],"w"))' "$scratch/late.json"
 "$cli" theme import "$scratch/late.json" > /dev/null 2>> "$log"
 "$cli" live show "In a theme added later" --theme late-theme > /dev/null 2>> "$log"
-ask late 'await d.until(s=>s.themes.includes("late-theme")&&s.whatsonText.includes("Late Theme"),5000)'
+ask late 'await d.until(s=>s.themes.includes("late-theme")&&s.whatsonText.includes("Late Theme"))'
 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if "late-theme" in s["themes"] and "Late Theme" in s["whatsonText"] else 1)' "$evidence/late.json" \
   && ok "a theme imported after the app connected joins its list, and words shown in it say so" \
   || fail "after importing a theme and showing words in it the app shows $(cat "$evidence/late.json")"
 
-ask cleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR",5000)'
+ask cleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR")'
 "$cli" live status > "$evidence/after-clear.json" 2>> "$log"
 [ "$(field "$evidence/after-clear.json" live type)" = nothing ] && [ "$(ui cleared onair)" = CLEAR ] && [ "$(ui cleared clearDisabled)" = True ] \
   && ok "Esc sent live clear: the engine shows nothing and the app says CLEAR" \
   || fail "after Esc the engine shows $(field "$evidence/after-clear.json" live) and the app $(cat "$evidence/cleared.json")"
 [ "$(ui cleared toast)" = "Every screen cleared +undo" ] && ok "clearing says so with an Undo" || fail "the toast after clearing: $(cat "$evidence/cleared.json")"
 
-ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.until(s=>s.onair==="LIVE",5000)'
+ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.until(s=>s.onair==="LIVE")'
 "$cli" live status > "$evidence/after-undo.json" 2>> "$log"
 [ "$(field "$evidence/after-undo.json" live text)" = "In a theme added later" ] && [ "$(field "$evidence/after-undo.json" live theme)" = late-theme ] && [ -z "$(ui undone toast)" ] \
   && ok "Z puts the cleared words back in their theme and the toast goes" || fail "after Z the engine shows $(field "$evidence/after-undo.json" live) and the app $(cat "$evidence/undone.json")"
 
-ask recleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR",5000)'
+ask recleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR")'
 "$cli" live show "Shown after the clear" > /dev/null 2>> "$log"
-ask moved 'await d.until(s=>s.program==="Shown after the clear",5000);document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await new Promise(z=>setTimeout(z,600))'
+ask moved 'await d.until(s=>s.program==="Shown after the clear");document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.hold(600)'
 [ "$("$cli" live status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("text"))')" = "Shown after the clear" ] && [ -z "$(ui moved toast)" ] \
   && ok "once something else goes live, Z leaves it there" || fail "Z after something else went live: $("$cli" live status), app $(cat "$evidence/moved.json")"
 
@@ -69,12 +78,12 @@ ask moved 'await d.until(s=>s.program==="Shown after the clear",5000);document.b
 slow="$scratch/slow-home"
 python3 -I "$root/scripts/verify/slow_engine.py" "$home" "$slow" 1.5 2>> "$log" &
 proxy_pid=$!
-for _ in $(seq 1 50); do [ -f "$slow/engine.json" ] && break; sleep 0.1; done
+wait_for "the slow proxy to start" '[ -f "$slow/engine.json" ]'
 start_app slow "LIVEPRESENTER_HOME=$slow"
-ask slowready 'await d.until(s=>s.program==="Words before a slow read",8000)'
+ask slowready 'await d.until(s=>s.program==="Words before a slow read")'
 setup touch "$slow/slow"
-for _ in $(seq 1 50); do [ -f "$slow/reading" ] && break; sleep 0.1; done
-ask slowpoll 'const badge=d.$("#onair"),seen=[badge.textContent];const watch=new MutationObserver(()=>{if(seen.at(-1)!==badge.textContent)seen[seen.length]=badge.textContent});watch.observe(badge,{childList:true,characterData:true,subtree:true});d.$("#clearAll").click();await new Promise(z=>setTimeout(z,3000));watch.disconnect();const at=seen.indexOf("CLEAR");d.report({tag:"slowpoll-seen",seen,cleared:at>=0,relapsed:at>=0&&seen.slice(at).includes("LIVE")})'
+wait_for "the app to start a slow read" '[ -f "$slow/reading" ]'
+ask slowpoll 'const badge=d.$("#onair"),seen=[badge.textContent];const watch=new MutationObserver(()=>{if(seen.at(-1)!==badge.textContent)seen[seen.length]=badge.textContent});watch.observe(badge,{childList:true,characterData:true,subtree:true});d.$("#clearAll").click();await d.hold(3000);watch.disconnect();const at=seen.indexOf("CLEAR");d.report({tag:"slowpoll-seen",seen,cleared:at>=0,relapsed:at>=0&&seen.slice(at).includes("LIVE")})'
 grep -m1 '"tag":"slowpoll-seen"' "$report" > "$evidence/slowpoll-seen.json"
 "$cli" live status > "$evidence/after-slowpoll.json" 2>> "$log"
 [ "$(ui slowready program)" = "Words before a slow read" ] && [ "$(ui slowpoll-seen cleared)" = True ] && [ "$(ui slowpoll-seen relapsed)" = False ] && [ "$(field "$evidence/after-slowpoll.json" live type)" = nothing ] \
@@ -86,7 +95,7 @@ token_for() { "$cli" tokens new "$1" --kind human "${@:2}" | python3 -I -c 'impo
 "$cli" live show "Words for a narrow token" > /dev/null 2>> "$log"
 control="$(token_for operator --scope live:view --scope live:control)"
 start_app control "LIVEPRESENTER_TOKEN=$control"
-ask control 'await d.until(s=>s.link==="up"&&s.onair==="LIVE",8000);d.$("#clearAll").click();await d.until(s=>s.onair==="CLEAR",5000)'
+ask control 'await d.until(s=>s.link==="up"&&s.onair==="LIVE");d.$("#clearAll").click();await d.until(s=>s.onair==="CLEAR")'
 "$cli" live status > "$evidence/after-control.json" 2>> "$log"
 [ "$(ui control link)" = up ] && [ "$(ui control onair)" = CLEAR ] && [ "$(field "$evidence/after-control.json" live type)" = nothing ] \
   && ok "a token that runs the screens but can't read the library still connects, shows what's on and clears" \
@@ -95,14 +104,14 @@ ask control 'await d.until(s=>s.link==="up"&&s.onair==="LIVE",8000);d.$("#clearA
 "$cli" live show "Words a bad token must not clear" > /dev/null 2>> "$log"
 viewer="$(token_for viewer --scope live:view --scope library:read)"
 start_app badbyte "LIVEPRESENTER_TOKEN=$viewer"$'\377'
-ask badbyte 'await d.until(s=>s.link==="badToken",5000);d.$("#clearAll").click();await new Promise(z=>setTimeout(z,800))'
+ask badbyte 'await d.until(s=>s.link==="badToken");d.$("#clearAll").click();await d.hold(800)'
 "$cli" live status > "$evidence/after-badbyte.json" 2>> "$log"
 [ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte onair)" = UNKNOWN ] && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
   && ok "a LIVEPRESENTER_TOKEN that isn't UTF-8 is called invalid, never swapped for the engine's own token" \
   || fail "with a non-UTF-8 token the app shows $(cat "$evidence/badbyte.json") and the engine $(field "$evidence/after-badbyte.json" live)"
 
 start_app newline "LIVEPRESENTER_TOKEN=$viewer"$'\n'
-ask newline 'await d.until(s=>s.link==="badToken",5000)'
+ask newline 'await d.until(s=>s.link==="badToken")'
 [ "$(ui newline link)" = badToken ] \
   && ok "a token with a stray newline is called invalid, not an engine it can't reach" \
   || fail "with a newline in the token the app shows $(cat "$evidence/newline.json")"
@@ -110,7 +119,7 @@ grep -qF "$viewer" "$report" "$evidence/app.log" && fail "a token reached the ev
 
 start_app last
 stop "$engine_pid"; engine_pid=""
-ask stopped 'await d.until(s=>s.link==="down",5000)'
+ask stopped 'await d.until(s=>s.link==="down")'
 [ "$(ui stopped link)" = down ] && [ "$(ui stopped onair)" = UNKNOWN ] && [ "$(ui stopped showDisabled)" = True ] \
   && ok "when the engine stops the app says it isn't running, stops claiming what's on screen and won't send" \
   || fail "after the engine stopped the app shows $(cat "$evidence/stopped.json")"
