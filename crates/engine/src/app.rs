@@ -428,6 +428,25 @@ impl App {
         }
     }
 
+    fn playback(&mut self, playing: Option<bool>, rewind: Rewind) {
+        let Some(video) = &mut self.state.video else {
+            return;
+        };
+        if let Some(playing) = playing {
+            video.playing = playing;
+        }
+        match rewind {
+            Rewind::Hold => {}
+            Rewind::To(position_ms) => video.position_ms = position_ms,
+            Rewind::ToStart(first) => {
+                video.position_ms = 0;
+                if let Some(first) = first {
+                    self.show_picture(first);
+                }
+            }
+        }
+    }
+
     fn on_screen(&self, session: u64) -> bool {
         self.state.video.is_some() && self.video.load(Ordering::Acquire) == session
     }
@@ -635,21 +654,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.send(self.snapshot());
             }
             UserEvent::Playback(playing, rewind, reply) => {
-                if let Some(video) = &mut self.state.video {
-                    if let Some(playing) = playing {
-                        video.playing = playing;
-                    }
-                    match rewind {
-                        Rewind::Hold => {}
-                        Rewind::To(position_ms) => video.position_ms = position_ms,
-                        Rewind::ToStart(first) => {
-                            video.position_ms = 0;
-                            if let Some(first) = first {
-                                self.show_picture(first);
-                            }
-                        }
-                    }
-                }
+                self.playback(playing, rewind);
                 let _ = reply.send(self.snapshot());
             }
             UserEvent::VideoFrame(session, picture, position_ms) => {
