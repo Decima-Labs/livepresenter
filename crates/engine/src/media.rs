@@ -33,6 +33,7 @@ pub const PAGE_MAX_HEIGHT: u32 = 2160;
 /// A page's PNG is never larger than its pixels stored with no compression at all.
 const PAGE_FILE_MAX_BYTES: u64 = 40 * 1024 * 1024;
 const SOURCE: &str = "source";
+const POSTER_AT: Duration = Duration::from_secs(1);
 const STAGING_PREFIX: &str = ".import-";
 
 #[derive(Debug)]
@@ -194,9 +195,12 @@ impl Media {
             .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
     }
 
-    /// The item's first page shrunk to fit inside the thumbnail box, each pixel the average of the
-    /// ones it covers so fine lines and words don't break up.
+    /// The item's first page, or a video's poster, shrunk to fit inside the thumbnail box, each
+    /// pixel of a page the average of the ones it covers so fine lines and words don't break up.
     pub fn thumbnail(&self, id: &MediaId) -> Result<Picture> {
+        if self.lock().items.get(id).map(|item| item.kind) == Some(MediaKind::Video) {
+            return self.poster(id);
+        }
         let page = self.page(id, 0)?;
         let (width, height) = fit(
             page.width,
@@ -205,6 +209,35 @@ impl Media {
             MEDIA_THUMBNAIL_HEIGHT,
         );
         Ok(shrink(&page, width, height))
+    }
+
+    /// A video's picture a second in, past the black many clips open on, or halfway through a
+    /// shorter one, fitted inside the thumbnail box.
+    fn poster(&self, id: &MediaId) -> Result<Picture> {
+        let tools = self.tools()?;
+        let source = self.folder(id).join(SOURCE);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            bail!("{id}'s original isn't the file LivePresenter kept");
+        }
+        let probe = tools.probe(&source)?;
+        let at = probe
+            .seconds
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map_or(POSTER_AT, |seconds| {
+                POSTER_AT.min(Duration::from_secs_f64(seconds / 2.0))
+            });
+        let (width, height) = fit(
+            probe.width,
+            probe.height,
+            MEDIA_THUMBNAIL_WIDTH,
+            MEDIA_THUMBNAIL_HEIGHT,
+        );
+        let rgba = tools.still(&source, at, width, height)?;
+        Ok(Picture {
+            width,
+            height,
+            rgba,
+        })
     }
 
     /// Starts decoding a video item for the screens at no more than the canvas's size, `from` a
