@@ -196,7 +196,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
 }
 
 function liveCue() {
@@ -1748,12 +1748,13 @@ document.addEventListener("keydown", (event) => {
 function pickPassage() {
   const passage = parsePassage($("#ref").value);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
-  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}) } : null;
+  const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
+  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
-$$("#perSlide button").forEach((button) => button.addEventListener("click", () => {
-  $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
+  $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
 }));
 $("#clearAll").addEventListener("click", clearAll);

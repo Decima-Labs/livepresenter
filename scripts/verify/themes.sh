@@ -58,11 +58,11 @@ listed="$(python3 -I - "$evidence/list.json" <<'PY'
 import json, sys
 themes = {t["id"]: t for t in json.load(open(sys.argv[1]))["themes"]}
 plain = {"id": "plain", "name": "Plain", "background": "#000000", "text": {"color": "#ffffff", "font": "sans", "size": 88, "align": "center", "position": "middle", "margin": 120}}
-fine = list(themes) == ["plain", "lyrics", "bible-verse", "lower-third", "announcements", "stage-display"] and themes["plain"] == plain
+fine = list(themes) == ["plain", "lyrics", "bible-verse", "bible-large", "lower-third", "announcements", "stage-display"] and themes["plain"] == plain
 print("same" if fine else json.dumps(list(themes.values())))
 PY
 )"
-[ "$listed" = same ] && ok "theme list gives the starter pack: plain first and matching the old look, then lyrics, Bible verse, lower third, announcements and stage display" || fail "theme list: $listed $(head -c 300 "$evidence/list.err")"
+[ "$listed" = same ] && ok "theme list gives the starter pack: plain first and matching the old look, then lyrics, Bible verse, Bible large, lower third, announcements and stage display" || fail "theme list: $listed $(head -c 300 "$evidence/list.err")"
 
 "$cli" theme show bible-verse > "$evidence/show.json" 2> "$evidence/show.err"
 [ "$(field "$evidence/show.json" text font 2>/dev/null)" = serif ] && [ "$(field "$evidence/show.json" background 2>/dev/null)" = "#1c1917" ] && ok "theme show bible-verse prints one theme" || fail "theme show bible-verse: $(head -c 300 "$evidence/show.json") $(head -c 300 "$evidence/show.err")"
@@ -158,7 +158,7 @@ tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
 show = tools["live_show_text"]["inputSchema"]["properties"]
 call = replies[2]["result"]
 listed = json.loads(call["content"][0]["text"])
-fine = tools["themes"]["annotations"]["readOnlyHint"] and "theme" in show and not call.get("isError") and len(listed["themes"]) == 6
+fine = tools["themes"]["annotations"]["readOnlyHint"] and "theme" in show and not call.get("isError") and len(listed["themes"]) == 7
 print("same" if fine else json.dumps(replies))
 PY
 )"

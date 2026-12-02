@@ -274,6 +274,9 @@ pub enum Cue {
         /// At most this many verses on a slide; without it, as many as fit.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         verses_per_slide: Option<std::num::NonZeroU8>,
+        /// The theme the slides are set in, and fitted to; bible-verse unless given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        theme: Option<ThemeId>,
     },
     Media {
         media: MediaId,
