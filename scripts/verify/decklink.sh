@@ -1093,8 +1093,8 @@ fi
 rm -f "${home:?}/decklink.json"
 
 # The shim runs in a child process; a crash there must leave the engine and its slides up.
-printf '#include "livepresenter_decklink.h"\nint32_t lp_dl_endpoint_count(void) { *(volatile int *)0 = 1; return 0; }\n' > "$shims/crash.c"
-sed 's/^int32_t lp_dl_endpoint_count(/static int32_t unused_endpoint_count(/' "$shim_src/fake.c" > "$shims/crash-base.c"
+setup_to "$shims/crash.c" printf '#include "livepresenter_decklink.h"\nint32_t lp_dl_endpoint_count(void) { *(volatile int *)0 = 1; return 0; }\n'
+setup_to "$shims/crash-base.c" sed 's/^int32_t lp_dl_endpoint_count(/static int32_t unused_endpoint_count(/' "$shim_src/fake.c"
 build "$shims/crash.dylib" -Wno-unused-function "$shims/crash-base.c" "$shims/crash.c" || fail "the crashing shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"
 crashes() { "$cli" output decklink audience show 2> /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["driver_crashes"])' 2> /dev/null; }
 if start_engine crash LIVEPRESENTER_DECKLINK_SHIM="$shims/crash.dylib"; then

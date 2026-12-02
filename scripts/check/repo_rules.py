@@ -219,7 +219,7 @@ def fakes_stay_in_loops(files: list[pathlib.Path], problems: list[str]) -> None:
 SETUP_HELPER = "scripts/verify/setup_step.sh"
 STATEMENT = re.compile(r'(?:^|[{;]\s*|(?<!\$)\(\s*|\b(?:then|do|else)\s+)(?P<cmd>"?\$?[\w.-]+"?)(?=(?P<rest>.*))')
 WRITERS = {"mkdir", "cp", "mv", "ln", "touch", "dd", "tar", "unzip", "ditto", "cc", "clang", "swiftc", "ffmpeg",
-           '"$ffmpeg"', "sips", "hdiutil", "zip", "openssl", "base64", "printf", "echo", "cat", "head", "python3",
+           '"$ffmpeg"', "sips", "hdiutil", "zip", "openssl", "base64", "printf", "echo", "cat", "head", "sed", "tr", "awk", "sort", "cut", "python3",
            '"$python"'}
 TO_FILE = re.compile(r'(?<![2&])>{1,2}\s*"?(?!&|/dev/null|"?\$(?:evidence|log)\b|"?\$\{?log\b)[^\s;|)]+')
 PY_WRITES = re.compile(r'open\([^)]*["\'][wa]b?["\']|\.write(_text|_bytes)?\(|json\.dump\(|make_\w+\.py|\.save\(')
@@ -301,7 +301,7 @@ def loops_stop_on_setup(files: list[pathlib.Path], problems: list[str]) -> None:
                 cmd, rest = found.group("cmd"), found.group("rest")
                 if cmd not in WRITERS or rest.startswith("="):
                     continue
-                if cmd in {"printf", "echo", "cat", "head", "base64"} and not TO_FILE.search(rest):
+                if cmd in {"printf", "echo", "cat", "head", "base64", "sed", "tr", "awk", "sort", "cut"} and not TO_FILE.search(rest):
                     continue
                 if cmd in {"python3", '"$python"'} and (CHECK_OUTPUT.search(rest) or not (PY_WRITES.search(command)
                                                                                          or TO_FILE.search(rest))):

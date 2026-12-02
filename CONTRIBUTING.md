@@ -34,7 +34,7 @@ scripts/setup.sh        # turns on the commit and push hooks
 - Scratch and generated output: logs, `.orig` and `.rej` files, `.env` files, editor backups, `evidence/`, `target/`.
 - Markdown outside `docs/` other than the README, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT files. Plans and notes stay out of the repo; decisions go in the commit message.
 - A build, release or crate file that names the DeckLink or NDI fakes in `crates/decklink-sys/shim`. They are built only by the loops in `scripts/verify`, so a release can't ship one.
-- A loop in `scripts/verify` that builds its inputs with a write whose failure it doesn't handle: `mkdir`, `cp`, `ln`, `mv`, `touch`, `dd`, a compiler, `ffmpeg`, a `printf` or `cat` into a file, Python that writes, or a bare `mktemp`. Run each through `scripts/verify/setup_step.sh` as `setup`, `setup_to <file>`, `setup_append <file>` or `setup_into <var>`, so a write that fails, such as on a full disk, stops the loop with `setup failed: <error>` instead of leaving it to blame the product.
+- A loop in `scripts/verify` that builds its inputs with a write whose failure it doesn't handle: `mkdir`, `cp`, `ln`, `mv`, `touch`, `dd`, a compiler, `ffmpeg`, a `printf`, `cat` or `sed` into a file, Python that writes, or a bare `mktemp`. Run each through `scripts/verify/setup_step.sh` as `setup`, `setup_to <file>`, `setup_append <file>` or `setup_into <var>`, so a write that fails, such as on a full disk, stops the loop with `setup failed: <error>` instead of leaving it to blame the product.
 - The old brand's name, in any file or path. LivePresenter is from Decima Labs.
 - Files over 1 MiB. Large binaries such as FFmpeg and the bundled Bible translations are fetched by `scripts/release.sh`, never committed.
 

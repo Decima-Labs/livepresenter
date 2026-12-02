@@ -151,7 +151,7 @@ got="$(logged "$evidence/after-restart.out")"
 
 setup_append "$home/usage.json" printf '\n'
 before="$(shasum -a 256 < "$home/usage.json")"
-sed 's/"harbour-lights"/"quiet-sails"/' "$files/harbour.json" > "$files/quiet.json"
+setup_to "$files/quiet.json" sed 's/"harbour-lights"/"quiet-sails"/' "$files/harbour.json"
 expect add-third 0 "" "a third made-up song is in the library" song add "$files/quiet.json"
 expect cue-hand-edited 0 "Lanterns" "a song still goes live when the log can't save" live cue '{"kind":"song","song":"quiet-sails"}'
 [ "$(shasum -a 256 < "$home/usage.json")" = "$before" ] && ok "the hand-edited usage file is untouched" || fail "the hand-edited usage file was overwritten"
