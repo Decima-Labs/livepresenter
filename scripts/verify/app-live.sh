@@ -1,7 +1,7 @@
 #!/bin/bash
 loop=app-live
-usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, follows changes made elsewhere, and says so when the engine stops"
-snap='return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,err:$("#sendErr").hidden?"":$("#sendErr").textContent}'
+usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, puts them back on Z until something else goes live, follows changes made elsewhere, and says so when the engine stops"
+snap='return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 start_engine
 
@@ -47,6 +47,18 @@ ask cleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escap
 [ "$(field "$evidence/after-clear.json" live type)" = nothing ] && [ "$(ui cleared onair)" = CLEAR ] && [ "$(ui cleared clearDisabled)" = True ] \
   && ok "Esc sent live clear: the engine shows nothing and the app says CLEAR" \
   || fail "after Esc the engine shows $(field "$evidence/after-clear.json" live) and the app $(cat "$evidence/cleared.json")"
+[ "$(ui cleared toast)" = "Every screen cleared +undo" ] && ok "clearing says so with an Undo" || fail "the toast after clearing: $(cat "$evidence/cleared.json")"
+
+ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.until(s=>s.onair==="LIVE",5000)'
+"$cli" live status > "$evidence/after-undo.json" 2>> "$log"
+[ "$(field "$evidence/after-undo.json" live text)" = "In a theme added later" ] && [ "$(field "$evidence/after-undo.json" live theme)" = late-theme ] && [ -z "$(ui undone toast)" ] \
+  && ok "Z puts the cleared words back in their theme and the toast goes" || fail "after Z the engine shows $(field "$evidence/after-undo.json" live) and the app $(cat "$evidence/undone.json")"
+
+ask recleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR",5000)'
+"$cli" live show "Shown after the clear" > /dev/null 2>> "$log"
+ask moved 'await d.until(s=>s.program==="Shown after the clear",5000);document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await new Promise(z=>setTimeout(z,600))'
+[ "$("$cli" live status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("text"))')" = "Shown after the clear" ] && [ -z "$(ui moved toast)" ] \
+  && ok "once something else goes live, Z leaves it there" || fail "Z after something else went live: $("$cli" live status), app $(cat "$evidence/moved.json")"
 
 # A live read slower than a send must not overwrite the send's answer: point the app at a proxy
 # that answers reads late, clear while one is held, and watch it never claim LIVE again.

@@ -114,7 +114,7 @@
       <div class="small" id="nextUp"></div>
       <div class="clears">
         <button class="btn" type="button" id="clearWords" disabled title="Take the words off, keep the background">Clear words</button>
-        <button class="btn danger" type="button" id="clearAll" disabled title="Every screen to its blank look">Clear all <kbd>Esc</kbd></button>
+        <button class="btn danger" type="button" id="clearAll" disabled title="Every screen to its blank look; Z puts it back">Clear all <kbd>Esc</kbd></button>
       </div>
       <div class="toggles">
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled><span class="tt">Freeze<span class="switch" aria-hidden="true"></span></span><span class="ts">Screens hold; click around safely</span></button>
@@ -291,6 +291,7 @@
     <ul id="popConflicts"></ul>
     <div><button class="btn sm" type="button" id="popSettings">Sync settings</button></div>
   </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="toastUndo" hidden>Undo <kbd>Z</kbd></button></div>
   <footer class="status" aria-label="Engine">
     <span><span class="dot off" id="footDot"></span> <span id="footText">Engine: not found yet</span></span>
     <span class="right" id="syncText">Library sync: unknown</span>
