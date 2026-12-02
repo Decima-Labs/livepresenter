@@ -57,6 +57,7 @@ macro_rules! handler {
             engine::media,
             engine::slides,
             engine::frame,
+            engine::media_thumbnail,
             engine::stage_frame,
             engine::stream_frame,
             engine::song_file,

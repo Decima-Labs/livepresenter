@@ -698,6 +698,18 @@ pub fn frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, F
     ))
 }
 
+/// A picture or presentation in Media, shrunk to the engine's thumbnail size, as PNG bytes like
+/// `frame`.
+#[tauri::command(async)]
+pub fn media_thumbnail(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+) -> Result<tauri::ipc::Response, Fault> {
+    Ok(tauri::ipc::Response::new(
+        engine.client()?.media_thumbnail(&id)?,
+    ))
+}
+
 /// The stage screen with the first started timer, as PNG bytes like `frame`.
 #[tauri::command(async)]
 pub fn stage_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
