@@ -447,6 +447,14 @@ fn exit_code(error: &anyhow::Error) -> u8 {
 }
 
 fn read_theme_file(path: &Path) -> Result<ThemeFile> {
+    // Opening a FIFO or a device would wait on its writer, so anything but a plain file is refused first.
+    let kind = std::fs::metadata(path).with_context(|| format!("opening {}", path.display()))?;
+    if !kind.is_file() {
+        bail!(
+            "{} isn't a plain file, so it can't be a theme file",
+            path.display()
+        );
+    }
     let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut bytes = Vec::new();
     file.take(THEME_FILE_MAX_BYTES + 1)

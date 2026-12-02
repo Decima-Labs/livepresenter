@@ -1,6 +1,6 @@
 #!/bin/bash
 loop=app-layouts
-usage="usage: scripts/verify/app-layouts.sh [--bin <dir>]: starts the engine on a scratch home with a picture in its media and the operator app headless against it, then drives the Layouts sheet: it builds a layout of the slide's words, a shape and the picture, drags and sizes boxes, reads the colour where the shape sits in the engine's preview, saves it, shows words live in it from the words pane, changes and saves it again, refuses a hostile name without quoting it, and deletes it"
+usage="usage: scripts/verify/app-layouts.sh [--bin <dir>]: starts the engine on a scratch home with a picture in its media and the operator app headless against it, then drives the Layouts sheet: it builds a layout of the slide's words, a shape and the picture, drags and sizes boxes, reads the colour where the shape sits in the engine's preview, saves it, shows words live in it from the words pane, changes and saves it again, refuses a hostile name without quoting it, and deletes it; then it checks a new layout never replaces one whose id its name gives, that Save refuses a layout changed or deleted elsewhere since it was opened, and that a layout too big to send or hostile text in a preview is refused with its reason alone"
 snap='const i=$("#layPreview");let px="";if(i&&i.naturalWidth&&window.__probe){const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const k=i.naturalWidth/1920;px=[...g.getImageData(Math.round(window.__probe[0]*k),Math.round(window.__probe[1]*k),1,1).data.slice(0,3)].map(v=>v.toString(16).padStart(2,"0")).join("")}const err=$("#layErr"),perr=$("#layPrevErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,open:!!($("#sheetLayouts")||{}).open,ids:$$("#layList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#layCanvas .lbox").length,draft:typeof lay!=="undefined"&&lay.draft?JSON.stringify(lay.draft):"",drawn:(i&&i.dataset.drawn)||"",px,err:err&&!err.hidden?err.textContent:"",prevErr:perr&&!perr.hidden?perr.textContent:"",pick:$("#layoutPick")?[...$("#layoutPick").options].map(o=>o.value).join(","):"missing"}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -84,5 +84,43 @@ ask hostile 'd.$("#layNew").click();d.type("#layName","Bad‮SENTINEL");await d.
 ask deleted 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden,3000);d.$("#layDelete").click();await d.until(s=>s.ids==="",5000)'
 [ "$("$cli" layout list 2>> "$log")" = '{"layouts":[]}' ] && [ "$(ui deleted pick)" = "" ] \
   && ok "Delete removes the layout from the engine and from the words pane's list" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $("$cli" layout list 2>&1 | head -c 300)"
+
+words_card='{"id":"welcome-card","name":"Welcome card","items":[{"frame":{"x":0,"y":0,"width":960,"height":540},"content":{"kind":"words"}}]}'
+echo "$words_card" | "$cli" layout add > /dev/null 2>> "$log" || fail "adding a layout from the command line"
+names() { "$cli" layout list 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(sorted((l["id"], l["name"]) for l in json.load(sys.stdin)["layouts"]), ensure_ascii=False))'; }
+save_new='d.$("#layNew").click();d.type("#layName",NAME);await d.until(s=>!d.$("#laySave").disabled,3000);const n=d.snap("").ids.split(",").filter(Boolean).length;d.$("#laySave").click();await d.until(s=>s.ids.split(",").filter(Boolean).length===n+1,5000)'
+ask alike "${save_new/NAME/\"Welcome Card!\"}"
+ask nonlatin-sunday "${save_new/NAME/\"日曜日\"}"
+ask nonlatin-worship "${save_new/NAME/\"礼拝\"}"
+[ "$(names)" = '[["layout", "日曜日"], ["layout-2", "礼拝"], ["welcome-card", "Welcome card"], ["welcome-card-2", "Welcome Card!"]]' ] \
+  && ok "a new layout whose name gives a stored layout's id, or no Latin id at all, is added beside it rather than replacing it" || fail "names that give one id: engine $(names), app $(cat "$evidence/alike.json" "$evidence/nonlatin-worship.json")"
+
+open_one='d.$(`#layList [data-layout="${ID}"]`).click();await d.until(s=>s.draft&&JSON.parse(s.draft).id===ID,3000)'
+rename='d.type("#layName","Changed in the app");await d.until(s=>!d.$("#laySave").disabled,3000);d.$("#laySave").click();await d.until(s=>s.err!=="",5000)'
+ask opened-card "const ID=\"welcome-card\";$open_one"
+"$cli" layout show welcome-card 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin); l["name"]="Changed by the CLI"; print(json.dumps(l))' | "$cli" layout update > /dev/null 2>> "$log" || fail "changing the layout from the command line"
+ask stale "$rename"
+[[ "$(ui stale err)" == *"changed elsewhere"* ]] && [ "$(stored welcome-card 'l["name"]')" = '"Changed by the CLI"' ] \
+  && ok "Save on a layout changed elsewhere since it was opened is refused and keeps the other change: $(ui stale err)" || fail "saving over a change made elsewhere: engine $(stored welcome-card 'l["name"]'), app $(cat "$evidence/stale.json")"
+
+ask opened-copy "const ID=\"welcome-card-2\";$open_one"
+"$cli" layout delete welcome-card-2 > /dev/null 2>> "$log" || fail "deleting the layout from the command line"
+ask gone "$rename"
+[[ "$(ui gone err)" == *"deleted elsewhere"* ]] && ! "$cli" layout show welcome-card-2 > /dev/null 2>&1 \
+  && ok "Save on a layout deleted elsewhere since it was opened is refused and doesn't bring it back: $(ui gone err)" || fail "saving a layout deleted elsewhere: engine $(names), app $(cat "$evidence/gone.json")"
+
+# said <command> <args>: what the app says when the command is refused, as the ask's error.
+said() { printf 'let m="";try{await invoke("%s",%s)}catch(f){m=faultText(f)}throw "said: "+m' "$1" "$2"; }
+big='{id:"long",name:"Long",items:Array.from({length:32},()=>({frame:{x:0,y:0,width:100,height:100},content:{kind:"text",text:"é".repeat(2000),style:{size:16}}}))}'
+save_args="{layout:$big,opened:null}"
+preview_args="{preview:{layout:$big}}"
+ask oversize "$(said layout_save "$save_args")"
+ask oversize-preview "$(said layout_preview "$preview_args")"
+[[ "$(ui oversize error)" == *"shorten its text boxes"* ]] && [[ "$(ui oversize-preview error)" == *"shorten its text boxes"* ]] \
+  && ok "a layout too big for the engine is refused on save and preview saying what to shorten: $(ui oversize error)" || fail "the oversize layout: $(ui oversize error) / $(ui oversize-preview error)"
+hostile_text='{preview:{layout:{id:"x",name:"X",items:[{frame:{x:0,y:0,width:100,height:100},content:{kind:"text",text:"a‮SENTINEL",style:{size:16}}}]}}}'
+ask preview-hostile "$(said layout_preview "$hostile_text")"
+[ "$(ui preview-hostile error)" != "said: " ] && [[ "$(ui preview-hostile error)" != *"invalid args"* ]] && [[ "$(ui preview-hostile error)" != *SENTINEL* ]] \
+  && ok "the preview refuses hostile text with its reason alone: $(ui preview-hostile error)" || fail "the hostile preview: $(ui preview-hostile error)"
 
 finish
