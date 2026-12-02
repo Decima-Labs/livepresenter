@@ -790,6 +790,35 @@ fn consistent(endpoints: &[Endpoint]) -> Result<(), EnumerateError> {
     Ok(())
 }
 
+/// Whether this process runs under the hardened runtime. A release does, with library validation
+/// off so Blackmagic's framework loads, so only the shim signed into its own bundle may load. A
+/// failed query counts as hardened.
+#[must_use]
+#[allow(unsafe_code)]
+pub fn hardened_runtime() -> bool {
+    const CS_OPS_STATUS: libc::c_uint = 0;
+    const CS_RUNTIME: u32 = 0x0001_0000;
+    unsafe extern "C" {
+        fn csops(
+            pid: libc::pid_t,
+            ops: libc::c_uint,
+            useraddr: *mut libc::c_void,
+            usersize: libc::size_t,
+        ) -> libc::c_int;
+    }
+    let mut status: u32 = 0;
+    // SAFETY: pid 0 is this process, and CS_OPS_STATUS writes one u32 to a buffer of that size.
+    let result = unsafe {
+        csops(
+            0,
+            CS_OPS_STATUS,
+            std::ptr::from_mut(&mut status).cast(),
+            size_of::<u32>(),
+        )
+    };
+    result != 0 || status & CS_RUNTIME != 0
+}
+
 #[allow(unsafe_code)]
 fn effective_user() -> u32 {
     // SAFETY: geteuid takes nothing, can't fail and touches no memory.

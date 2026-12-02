@@ -17,7 +17,7 @@ use livepresenter_api::auth::{
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleList, Cue, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList, MediaSummary, PlaylistList,
-    SlideList, SongList,
+    SlideList, SongId, SongList,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::MacroList;
@@ -27,7 +27,7 @@ use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
-use livepresenter_api::usage::UsageList;
+use livepresenter_api::usage::{UsageList, csv};
 use livepresenter_api::{Command, Scope, State, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
@@ -111,7 +111,7 @@ pub enum Fault {
     Unreadable {
         detail: String,
     },
-    /// The folder picker couldn't open or gave a path the engine can't take.
+    /// The folder picker or save dialog couldn't open, or gave a path that can't be used.
     NoPicker {
         detail: &'static str,
     },
@@ -293,6 +293,43 @@ pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
     Ok(engine.client()?.usage()?)
 }
 
+/// The CCLI report of every song shown live from `from`, a YYYY-MM-DD day, on.
+#[tauri::command(async)]
+pub fn usage_csv(engine: tauri::State<'_, Engine>, from: String) -> Result<String, Fault> {
+    let mut uses = engine.client()?.usage()?.uses;
+    uses.retain(|used| used.day.as_str() >= from.as_str());
+    Ok(csv(&uses))
+}
+
+/// The Mac's own save dialog for a report. The page only hands over the words; where they go is
+/// the operator's pick, so a page script can't write anywhere else.
+#[tauri::command]
+pub async fn save_csv(name: String, csv: String) -> Result<bool, Fault> {
+    if headless() {
+        return Err(Fault::NoPicker {
+            detail: "the save dialog doesn't open in a headless run",
+        });
+    }
+    let Some(picked) = rfd::AsyncFileDialog::new()
+        .set_title("Save the CCLI report")
+        .set_file_name(name)
+        .add_filter("CSV", &["csv"])
+        .save_file()
+        .await
+    else {
+        return Ok(false);
+    };
+    std::fs::write(picked.path(), csv).map_err(|_| Fault::NoPicker {
+        detail: "the report couldn't be written there; pick another folder",
+    })?;
+    Ok(true)
+}
+
+fn headless() -> bool {
+    std::env::var_os(livepresenter_api::HEADLESS_ENV)
+        .is_some_and(|value| !value.is_empty() && value != "0")
+}
+
 #[tauri::command(async)]
 pub fn sync_status(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
     Ok(engine.client()?.sync_status()?)
@@ -310,9 +347,7 @@ pub fn sync_create(
 /// since nothing a loop starts may put a window on screen.
 #[tauri::command]
 pub async fn pick_folder() -> Result<Option<String>, Fault> {
-    let headless = std::env::var_os(livepresenter_api::HEADLESS_ENV)
-        .is_some_and(|value| !value.is_empty() && value != "0");
-    if headless {
+    if headless() {
         return Err(Fault::NoPicker {
             detail: "the folder picker doesn't open in a headless run",
         });
@@ -355,6 +390,12 @@ pub fn sync_leave(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault>
 #[tauri::command(async)]
 pub fn songs(engine: tauri::State<'_, Engine>) -> Result<SongList, Fault> {
     Ok(engine.client()?.songs()?)
+}
+
+/// One song with its sections and arrangement, so the slides can be labelled by group.
+#[tauri::command(async)]
+pub fn song(engine: tauri::State<'_, Engine>, id: SongId) -> Result<Song, Fault> {
+    Ok(engine.client()?.song(&id)?)
 }
 
 #[tauri::command(async)]
