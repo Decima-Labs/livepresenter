@@ -5,11 +5,11 @@ snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{con
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 files="$scratch/files"
-mkdir -p "$files"
-printf '\\id JHN\n\\c 1\n\\v 1 A made-up first verse.\n\\v 2 A made-up second verse.\n' > "$files/jhn.usfm"
-printf '\\id MRK\n\\c 1\n\\v 1 The made-up start of another book.\n' > "$files/mrk.usfm"
-printf '<?xml version="1.0"?>\n<XMLBIBLE></XMLBIBLE>\n' > "$files/other.xml"
-printf '{"theme":"not one"}' > "$files/wrong.json"
+setup mkdir -p "$files"
+setup_to "$files/jhn.usfm" printf '\\id JHN\n\\c 1\n\\v 1 A made-up first verse.\n\\v 2 A made-up second verse.\n'
+setup_to "$files/mrk.usfm" printf '\\id MRK\n\\c 1\n\\v 1 The made-up start of another book.\n'
+setup_to "$files/other.xml" printf '<?xml version="1.0"?>\n<XMLBIBLE></XMLBIBLE>\n'
+setup_to "$files/wrong.json" printf '{"theme":"not one"}'
 
 start_engine
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
