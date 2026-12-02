@@ -54,12 +54,15 @@ const app = {
   liveSlidesFor: "",
   liveSlides: null,
   frameFor: "",
+  frameLoading: false,
   frame: null,
   stageFor: "",
   stage: null,
   wordsFor: "",
+  wordsLoading: false,
   words: null,
   video: null,
+  videoAt: 0,
   screens: PLAIN_SCREENS,
   // The message over the screens and the started timers, as the last state read them.
   message: null,
@@ -865,6 +868,13 @@ function renderPlayer() {
 
 let scrubbing = null;
 
+// A busy Mac can leave the last poll seconds old, so a jump counts from where a playing video
+// has got to since then, not from where that poll found it.
+function videoNow() {
+  const at = app.video?.position_ms ?? 0;
+  return app.video?.playing ? at + performance.now() - app.videoAt : at;
+}
+
 function videoLength() {
   const id = app.pick.cue?.media;
   return app.library.media?.list?.find((item) => item.id === id)?.duration_ms ?? null;
@@ -899,14 +909,18 @@ async function pngUrl(command) {
   return `data:image/png;base64,${btoa(binary)}`;
 }
 
-async function loadFrame(key, shows) {
+// A playing video moves on while its picture is drawn, so any picture of what is still live will do.
+async function loadFrame(shows) {
   let url;
+  app.frameLoading = true;
   try {
     url = await pngUrl("frame");
   } catch {
     return;
+  } finally {
+    app.frameLoading = false;
   }
-  if (app.frameFor !== key) return;
+  if (liveKey() !== shows) return;
   app.frame = { key: shows, url };
   renderLive();
 }
@@ -929,15 +943,18 @@ async function loadStage(key) {
   renderStage();
 }
 
-async function loadWords(key) {
+async function loadWords(key, shows) {
   let url;
+  app.wordsLoading = true;
   try {
     url = await pngUrl("stream_frame");
   } catch {
     if (app.wordsFor === key) app.wordsFor = "";
     return;
+  } finally {
+    app.wordsLoading = false;
   }
-  if (app.wordsFor !== key) return;
+  if (liveKey() !== shows) return;
   app.words = url;
   renderWordsMini();
 }
@@ -981,14 +998,16 @@ function followLive() {
     app.stageFor = stageKey();
     loadStage(app.stageFor);
   }
-  if (app.wordsFor !== frameKey()) {
+  // A playing video asks for a new picture every poll, so each waits for the last; on a busy Mac
+  // a picture can take longer than a poll, and asking again would only queue more.
+  if (app.wordsFor !== frameKey() && !app.wordsLoading) {
     app.wordsFor = frameKey();
-    loadWords(app.wordsFor);
+    loadWords(app.wordsFor, liveKey());
   }
   const key = frameKey();
-  if (describeLive(app.live) && app.frameFor !== key) {
+  if (describeLive(app.live) && app.frameFor !== key && !app.frameLoading) {
     app.frameFor = key;
-    loadFrame(key, liveKey());
+    loadFrame(liveKey());
   }
   const cue = liveCue()?.cue;
   if (app.liveSlidesFor !== cueKey(cue)) {
@@ -1052,6 +1071,7 @@ function took(state) {
   app.message = state?.message ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
+  app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
 }
 
@@ -1536,7 +1556,7 @@ $("#allTog").addEventListener("click", () => {
 });
 $("#ppBtn").addEventListener("click", playPause);
 $("#rewindBtn").addEventListener("click", () => {
-  if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, (app.video?.position_ms ?? 0) - 10000) });
+  if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, Math.round(videoNow() - 10000)) });
 });
 $("#scrub").addEventListener("pointerdown", (event) => {
   if ($("#scrub").getAttribute("aria-disabled") === "true") return;
@@ -1559,7 +1579,7 @@ $("#scrub").addEventListener("keydown", (event) => {
   if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
   event.preventDefault();
   event.stopPropagation();
-  seekTo((app.video?.position_ms ?? 0) + (event.key === "ArrowRight" ? 5000 : -5000));
+  seekTo(videoNow() + (event.key === "ArrowRight" ? 5000 : -5000));
 });
 $$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
   if (!button.disabled) send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
