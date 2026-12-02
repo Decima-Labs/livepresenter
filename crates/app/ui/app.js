@@ -726,6 +726,38 @@ function renderEditor() {
   $("#edSaved").textContent = e.saved;
 }
 
+// A file's slides join the group of the same name, skipping words that group already has, so
+// importing the same lyrics twice adds nothing.
+async function importIntoSong(file) {
+  const e = app.edit;
+  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
+  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  $("#edImportErr").hidden = true;
+  try {
+    if (kind === "pptx") throw { detail: "A PowerPoint goes into Media; this takes a SongSelect or ProPresenter song file" };
+    app.importLimits ??= await invoke("import_limits");
+    if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
+    const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
+    if (app.edit !== e) return;
+    for (const from of song.sections) {
+      let into = e.sections.find((s) => s.id === from.id);
+      if (!into) {
+        into = { id: from.id, slides: [] };
+        e.sections.push(into);
+        if (e.arrangement?.length) e.arrangement = [...e.arrangement, from.id];
+      }
+      for (const text of from.text.split("\n\n").filter((chunk) => chunk.trim())) {
+        if (!into.slides.includes(text)) into.slides.push(text);
+      }
+    }
+    renderEditor();
+    saveEdit();
+  } catch (fault) {
+    $("#edImportErr").textContent = faultText(fault);
+    $("#edImportErr").hidden = false;
+  }
+}
+
 function addSlide(copy) {
   const e = app.edit;
   const [si, i] = e.at;
@@ -1820,6 +1852,12 @@ document.addEventListener("keydown", (event) => {
 });
 $("#toastUndo").addEventListener("click", undoClear);
 $("#editBtn").addEventListener("click", openEditor);
+$("#edImport").addEventListener("click", () => $("#edFile").click());
+$("#edFile").addEventListener("change", () => {
+  const [file] = $("#edFile").files;
+  $("#edFile").value = "";
+  if (file) importIntoSong(file);
+});
 $("#edDone").addEventListener("click", closeEditor);
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
