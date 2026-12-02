@@ -1,6 +1,6 @@
 #!/bin/bash
 loop=app-video
-usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the program picture moves while it plays, the scrubber and Back 10 seconds move it, the remaining time counts down, and Loop or Stop at end sets what happens at its end"
+usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the program picture moves while it plays, the scrubber and Back 10 seconds move it, the remaining time counts down, Loop or Stop at end sets what happens at its end, and Undo after Clear all puts the video back where it was"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item .t").map(t=>t.textContent),cueEmpty:($("#cueEmpty")||{hidden:true}).hidden?"":text("#cueEmptyHead"),meta:text("#cueMeta"),player:!($("#player")||{hidden:true}).hidden,cards:!($("#cueSlides")||{hidden:true}).hidden,pp:($("#ppBtn")||{getAttribute:()=>""}).getAttribute("aria-label"),ppDisabled:($("#ppBtn")||{}).disabled,rewindDisabled:($("#rewindBtn")||{}).disabled,tc:text("#tcE"),state:text("#vidState"),rem:text("#tcR"),scrubOff:($("#scrub")||{getAttribute:()=>""}).getAttribute("aria-disabled"),loop:($("#player [data-loop=\"1\"]")||{getAttribute:()=>""}).getAttribute("aria-pressed"),whatson:$("#whatson").textContent,program:($("#program img.frame")||{src:""}).src.slice(-48)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -19,7 +19,7 @@ position() { status 's.get("video",{}).get("position_ms",-1)'; }
 now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
 # jumped <before> <since> <after> <by>: whether a playing video went back <by> ms from <before>,
 # allowing for the time it kept playing since <since>, however long a busy Mac took, and for the
-# app counting back from the position it last polled, up to a poll behind.
+# app's count of where the video has got to since its last poll, which trails by that poll's trip.
 jumped() { local ran=$(($(now_ms) - $2)); [ "$3" -ge $(($1 - $4 - 2500)) ] && [ "$3" -le $(($1 - $4 + ran + 1000)) ]; }
 
 ask picked 'await d.until(s=>s.link==="up",8000);d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Harbour clip"),8000);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour clip").click();await d.until(s=>s.player,5000)'
@@ -77,8 +77,14 @@ ask unlooped 'd.$("#player [data-loop=\"0\"]").click();await d.until(s=>s.loop==
 [ "$(status 's["video"].get("looping", False)')" = false ] \
   && ok "Stop at end turns looping off again" || fail "stop at end: engine $(status 's.get("video")'), app $(cat "$evidence/unlooped.json")"
 
+was=$(status 's["video"]')
 ask cleared 'd.$("#clearAll").click();await d.until(s=>s.state.startsWith("Not on screen"),5000)'
 [ "$(status 's["live"]["type"]')" = '"nothing"' ] && [ "$(ui cleared rewindDisabled)" = True ] && [ "$(ui cleared pp)" = Play ] && [ "$(ui cleared scrubOff)" = true ] \
   && ok "after Clear all the player shows the video is off screen again" || fail "after clearing: $(cat "$evidence/cleared.json")"
+
+ask undone 'd.$("#toastUndo").click();await d.until(s=>!s.state.startsWith("Not on screen")&&s.pp==="Pause",8000)'
+back=$(status 's.get("video")')
+python3 -I -c 'import json,sys; w,b=(json.loads(a) for a in sys.argv[1:]); sys.exit(0 if b and b["playing"]==w["playing"] and abs(b["position_ms"]-w["position_ms"])<=1000 else 1)' "$was" "$back" \
+  && ok "Undo puts the cleared video back within a second of where it was, playing or held as it was" || fail "after Undo: was $was, now $back, app $(cat "$evidence/undone.json")"
 
 finish

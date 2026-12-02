@@ -372,10 +372,9 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn capture_png(&mut self, what: Draw<'_>) -> Result<Vec<u8>> {
+    pub fn capture(&mut self, what: Draw<'_>) -> Result<Capture> {
         let (pixels, bgra) = self.render_offscreen(CANVAS_WIDTH, CANVAS_HEIGHT, what)?;
-        let rgba = if bgra { swap_red_blue(pixels) } else { pixels };
-        encode_png(&rgba, CANVAS_WIDTH, CANVAS_HEIGHT)
+        Ok(Capture { pixels, bgra })
     }
 
     /// The audience screen drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
@@ -970,6 +969,30 @@ fn canvas_height() -> f32 {
 #[allow(clippy::cast_precision_loss)]
 fn f32_from(pixels: u32) -> f32 {
     pixels as f32
+}
+
+/// A canvas read back from the GPU. It is made a PNG away from the event loop: on a busy Mac that
+/// takes seconds, and every other request to the screens would wait behind it and time out.
+pub struct Capture {
+    pixels: Vec<u8>,
+    bgra: bool,
+}
+
+impl std::fmt::Debug for Capture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Capture({} bytes)", self.pixels.len())
+    }
+}
+
+impl Capture {
+    pub fn png(self) -> Result<Vec<u8>> {
+        let rgba = if self.bgra {
+            swap_red_blue(self.pixels)
+        } else {
+            self.pixels
+        };
+        encode_png(&rgba, CANVAS_WIDTH, CANVAS_HEIGHT)
+    }
 }
 
 pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {

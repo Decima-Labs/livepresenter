@@ -25,6 +25,8 @@ macro_rules! handler {
             engine::macros,
             engine::usage,
             engine::decklink,
+            engine::usage_csv,
+            engine::save_csv,
             engine::sync_status,
             engine::sync_create,
             engine::pick_folder,

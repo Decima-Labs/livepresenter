@@ -54,12 +54,15 @@ const app = {
   liveSlidesFor: "",
   liveSlides: null,
   frameFor: "",
+  frameLoading: false,
   frame: null,
   stageFor: "",
   stage: null,
   wordsFor: "",
+  wordsLoading: false,
   words: null,
   video: null,
+  videoAt: 0,
   screens: PLAIN_SCREENS,
   // The message over the screens and the started timers, as the last state read them.
   message: null,
@@ -865,6 +868,13 @@ function renderPlayer() {
 
 let scrubbing = null;
 
+// A busy Mac can leave the last poll seconds old, so a jump counts from where a playing video
+// has got to since then, not from where that poll found it.
+function videoNow() {
+  const at = app.video?.position_ms ?? 0;
+  return app.video?.playing ? at + performance.now() - app.videoAt : at;
+}
+
 function videoLength() {
   const id = app.pick.cue?.media;
   return app.library.media?.list?.find((item) => item.id === id)?.duration_ms ?? null;
@@ -899,14 +909,18 @@ async function pngUrl(command) {
   return `data:image/png;base64,${btoa(binary)}`;
 }
 
-async function loadFrame(key, shows) {
+// A playing video moves on while its picture is drawn, so any picture of what is still live will do.
+async function loadFrame(shows) {
   let url;
+  app.frameLoading = true;
   try {
     url = await pngUrl("frame");
   } catch {
     return;
+  } finally {
+    app.frameLoading = false;
   }
-  if (app.frameFor !== key) return;
+  if (liveKey() !== shows) return;
   app.frame = { key: shows, url };
   renderLive();
 }
@@ -929,15 +943,18 @@ async function loadStage(key) {
   renderStage();
 }
 
-async function loadWords(key) {
+async function loadWords(key, shows) {
   let url;
+  app.wordsLoading = true;
   try {
     url = await pngUrl("stream_frame");
   } catch {
     if (app.wordsFor === key) app.wordsFor = "";
     return;
+  } finally {
+    app.wordsLoading = false;
   }
-  if (app.wordsFor !== key) return;
+  if (liveKey() !== shows) return;
   app.words = url;
   renderWordsMini();
 }
@@ -981,14 +998,16 @@ function followLive() {
     app.stageFor = stageKey();
     loadStage(app.stageFor);
   }
-  if (app.wordsFor !== frameKey()) {
+  // A playing video asks for a new picture every poll, so each waits for the last; on a busy Mac
+  // a picture can take longer than a poll, and asking again would only queue more.
+  if (app.wordsFor !== frameKey() && !app.wordsLoading) {
     app.wordsFor = frameKey();
-    loadWords(app.wordsFor);
+    loadWords(app.wordsFor, liveKey());
   }
   const key = frameKey();
-  if (describeLive(app.live) && app.frameFor !== key) {
+  if (describeLive(app.live) && app.frameFor !== key && !app.frameLoading) {
     app.frameFor = key;
-    loadFrame(key, liveKey());
+    loadFrame(liveKey());
   }
   const cue = liveCue()?.cue;
   if (app.liveSlidesFor !== cueKey(cue)) {
@@ -1052,7 +1071,12 @@ function took(state) {
   app.message = state?.message ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
+  app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
+  if (app.cleared && app.live?.type !== "nothing") {
+    app.cleared = null;
+    hideToast();
+  }
 }
 
 async function poll() {
@@ -1177,9 +1201,40 @@ function showWords() {
   send({ area: "live", type: "show_text", text, ...(app.themeId ? { theme: app.themeId } : {}), ...(layout ? { layout } : {}) });
 }
 
-function clearAll() {
+// Clear all keeps what it took off, so Undo or Z can put it back until something else goes live.
+async function clearAll() {
   if ($("#clearAll").disabled) return;
-  send({ area: "live", type: "clear" });
+  const was = { live: app.live, video: app.video };
+  if (await send({ area: "live", type: "clear" }) || !was.live || was.live.type === "nothing") return;
+  app.cleared = was;
+  toast("Every screen cleared", true);
+}
+
+async function undoClear() {
+  const was = app.cleared;
+  if (!was || app.sending) return;
+  app.cleared = null;
+  hideToast();
+  const live = was.live;
+  const shown = live.type === "text"
+    ? { area: "live", type: "show_text", text: live.text, theme: live.theme, ...(live.layout ? { layout: live.layout } : {}) }
+    : { area: "live", type: "show_cue", cue: live.cue, slide: live.index };
+  if (await send(shown) || !was.video) return;
+  if (await send({ area: "live", type: "seek", position_ms: was.video.position_ms })) return;
+  send({ area: "live", type: was.video.playing ? "play" : "pause" });
+}
+
+let toastTimer;
+function toast(text, undo) {
+  $("#toastText").textContent = text;
+  $("#toastUndo").hidden = !undo;
+  $("#toast").classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, undo ? 8000 : 2600);
+}
+
+function hideToast() {
+  $("#toast").classList.remove("on");
 }
 
 function setAppearance(mode) {
@@ -1196,7 +1251,10 @@ function chooseAppearance(mode) {
 
 function setMode(mode) {
   app.mode = mode;
-  if (mode !== "setup") hideCode();
+  if (mode !== "setup") {
+    hideCode();
+    hideKey();
+  }
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
@@ -1278,6 +1336,7 @@ function renderUsage() {
     songs.set(use.song, song);
   }
   $("#ccliFrom").textContent = from;
+  $("#ccliExport").disabled = !songs.size;
   $("#ccliCount").textContent = !app.usage ? "Reading the log" : app.usage.fault ? "Unknown"
     : `${songs.size} song${songs.size === 1 ? "" : "s"} shown since ${from}`;
   emptyInto("usage", !app.usage ? null : app.usage.fault ? ["Can't read the usage log", faultText(app.usage.fault)]
@@ -1286,6 +1345,19 @@ function renderUsage() {
   $("#usageList").replaceChildren(...[...songs.values()].sort((a, b) => b.days - a.days || a.title.localeCompare(b.title)).map((song) =>
     el("div", {}, el("span", { className: "k grow" }, song.title),
       el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
+}
+
+async function exportUsage() {
+  const from = quarterStart();
+  $("#exportNote").textContent = "";
+  try {
+    const csv = await invoke("usage_csv", { from });
+    // A loop drives the app headless, so the debug-only drive harness may stand in for the save dialog.
+    const save = window.__drive?.saveCsv ?? ((name, text) => invoke("save_csv", { name, csv: text }));
+    if (await save(`ccli-report-${from}.csv`, csv)) $("#exportNote").textContent = "Saved";
+  } catch (fault) {
+    $("#exportNote").textContent = faultText(fault);
+  }
 }
 
 // A request in flight answers for itself, so a refresh landing meanwhile is dropped rather than
@@ -1376,7 +1448,7 @@ async function loadRemotes() {
   try {
     app.remote = { ...app.remote, ...(await invoke("remotes")), fault: null, error: null };
   } catch (fault) {
-    app.remote = { ...app.remote, fault };
+    app.remote = { fault };
   }
   renderRemotes();
 }
@@ -1568,7 +1640,7 @@ $("#allTog").addEventListener("click", () => {
 });
 $("#ppBtn").addEventListener("click", playPause);
 $("#rewindBtn").addEventListener("click", () => {
-  if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, (app.video?.position_ms ?? 0) - 10000) });
+  if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, Math.round(videoNow() - 10000)) });
 });
 $("#scrub").addEventListener("pointerdown", (event) => {
   if ($("#scrub").getAttribute("aria-disabled") === "true") return;
@@ -1591,7 +1663,7 @@ $("#scrub").addEventListener("keydown", (event) => {
   if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
   event.preventDefault();
   event.stopPropagation();
-  seekTo((app.video?.position_ms ?? 0) + (event.key === "ArrowRight" ? 5000 : -5000));
+  seekTo(videoNow() + (event.key === "ArrowRight" ? 5000 : -5000));
 });
 $$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
   if (!button.disabled) send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
@@ -1605,7 +1677,9 @@ document.addEventListener("keydown", (event) => {
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
   if (!typing && (event.key === "ArrowRight" || event.key === " ")) { event.preventDefault(); step(1); }
   if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
+  if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "z") { event.preventDefault(); undoClear(); }
 });
+$("#toastUndo").addEventListener("click", undoClear);
 $("#nextBtn").addEventListener("click", () => step(1));
 $$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
 $("#pageBtn").addEventListener("click", openPage);
@@ -1640,6 +1714,7 @@ for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) bu
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
 for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
 $("#ccliImport").addEventListener("click", () => $("#importFile").click());
+$("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 renderLink();

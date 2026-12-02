@@ -114,7 +114,7 @@
       <div class="small" id="nextUp"></div>
       <div class="clears">
         <button class="btn" type="button" id="clearWords" disabled title="Take the words off, keep the background">Clear words</button>
-        <button class="btn danger" type="button" id="clearAll" disabled title="Every screen to its blank look">Clear all <kbd>Esc</kbd></button>
+        <button class="btn danger" type="button" id="clearAll" disabled title="Every screen to its blank look; Z puts it back">Clear all <kbd>Esc</kbd></button>
       </div>
       <div class="toggles">
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled><span class="tt">Freeze<span class="switch" aria-hidden="true"></span></span><span class="ts">Screens hold; click around safely</span></button>
@@ -153,7 +153,7 @@
         <div class="kvlist boxed">
           <div><span class="k grow">Import</span><span class="v">A .usr or .txt file from SongSelect<button type="button" class="btn sm" id="ccliImport">Import a SongSelect file</button></span></div>
           <div><span class="k grow">Usage this quarter</span><span class="v" id="ccliCount"></span></div>
-          <div><span class="k grow">Report</span><span class="v"><code>livepresenter usage export --from <span id="ccliFrom"></span></code></span></div>
+          <div><span class="k grow">Report</span><span class="v">Every song since <span id="ccliFrom"></span>, as CSV<span class="small" id="exportNote" role="status"></span><button type="button" class="btn sm" id="ccliExport">Export report</button></span></div>
         </div>
         <div class="empty-state" id="usageEmpty" hidden><b id="usageEmptyHead"></b><span id="usageEmptyWhy"></span></div>
         <div class="kvlist boxed" id="usageList"></div>
@@ -292,6 +292,7 @@
     <ul id="popConflicts"></ul>
     <div><button class="btn sm" type="button" id="popSettings">Sync settings</button></div>
   </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="toastUndo" hidden>Undo <kbd>Z</kbd></button></div>
   <footer class="status" aria-label="Engine">
     <span><span class="dot off" id="footDot"></span> <span id="footText">Engine: not found yet</span></span>
     <span class="right" id="syncText">Library sync: unknown</span>

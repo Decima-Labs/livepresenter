@@ -987,13 +987,27 @@ if start_engine withdrawn "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$card
   agent_audience() {
     curl -s -o "$evidence/$1.out" -w '%{http_code}' -H "Authorization: Bearer $2" -H 'Content-Type: application/json' -d "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}" "http://127.0.0.1:$(field "$home/engine.json" port)/v1/devices/decklink/audience" > "$evidence/$1.code"
   }
+  choosing() { grep -c "choosing the DeckLink audience output by=\"$1\"" "$evidence/engine-withdrawn.log"; }
+  # On a busy Mac a request can take over a second to reach the engine, so each waits for the
+  # engine to log the one before it, or the assistant's would come after the change it races.
+  entered() {
+    local i
+    for i in $(seq 1 100); do
+      [ "$(choosing "$1")" -gt "$2" ] && return 0
+      sleep 0.1
+    done
+    return 1
+  }
   queue_behind() {
+    local id first queued mine theirs
+    id="$(field "$evidence/withdrawn-mint.out" info id 2>/dev/null)"
+    mine="$(choosing local)" theirs="$(choosing "$id")"
     audience "$1-first" set --output "$eight" --connection sdi --mode Hp59 &
-    local first=$! queued
-    sleep 0.5
+    first=$!
+    entered local "$mine"
     agent_audience "$1" "$2" &
     queued=$!
-    sleep 0.5
+    entered "$id" "$theirs"
     "${@:3}" > /dev/null 2>&1 < /dev/null
     wait "$first" "$queued"
     audience "$1-after" show
