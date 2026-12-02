@@ -670,6 +670,7 @@ impl Worker {
                     health: overlay_health,
                 })
             }),
+            driver_crashes: self.shim.as_ref().map_or(0, Shim::crashes),
         }
     }
 
@@ -1126,7 +1127,7 @@ fn load_shim() -> Result<Shim, String> {
     let path = named
         .or_else(Shim::bundled_path)
         .ok_or("no folder to look for the DeckLink shim in")?;
-    match Shim::load(&path) {
+    match Shim::load_isolated(&path) {
         Ok(shim) => {
             tracing::info!(shim = %shim.path().display(), "DeckLink shim loaded");
             Ok(shim)

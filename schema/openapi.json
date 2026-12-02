@@ -1356,6 +1356,13 @@
               }
             ]
           },
+          "driver_crashes": {
+            "default": 0,
+            "description": "How many times the Blackmagic driver has crashed or hung since the engine started. The\nengine keeps running through each, and waits longer before each restart of the driver.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "overlay": {
             "anyOf": [
               {
