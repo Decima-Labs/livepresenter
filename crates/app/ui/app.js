@@ -1953,6 +1953,16 @@ const NEEDS = [
     install: "Blackmagic Desktop Video",
     from: "https://www.blackmagicdesign.com/support/family/capture-and-playback",
   },
+  {
+    what: "NDI output to the network",
+    read: async () => {
+      const { runtime } = await invoke("ndi");
+      return runtime.available ? null : runtime.problem;
+    },
+    missing: "the NDI runtime isn't installed",
+    install: "the NDI runtime",
+    from: "https://ndi.link/NDIRedistV6Apple",
+  },
 ];
 
 async function loadNeeds() {
