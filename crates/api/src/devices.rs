@@ -316,8 +316,9 @@ pub struct NdiSender {
 }
 
 pub const NDI_NAME_MAX_CHARS: usize = 64;
-pub const NDI_NAME_RULE: &str =
-    "an NDI source name is 1 to 64 characters on one line, with no control or invisible characters";
+/// NDI's own limit, which a name of wide characters reaches before 64 of them.
+pub const NDI_NAME_MAX_BYTES: usize = 253;
+pub const NDI_NAME_RULE: &str = "an NDI source name is 1 to 64 characters and at most 253 bytes on one line, with no control or invisible characters and no space at either end";
 
 /// What is wrong with `name` as an NDI source name, if anything.
 #[must_use]
@@ -325,8 +326,11 @@ pub fn ndi_name_fault(name: &str) -> Option<&'static str> {
     if name.trim().is_empty() {
         return Some("is empty");
     }
-    if name.chars().count() > NDI_NAME_MAX_CHARS {
-        return Some("is longer than 64 characters");
+    if name.trim() != name {
+        return Some("starts or ends with a space");
+    }
+    if name.chars().count() > NDI_NAME_MAX_CHARS || name.len() > NDI_NAME_MAX_BYTES {
+        return Some("is longer than 64 characters or 253 bytes");
     }
     if name
         .chars()
@@ -335,6 +339,15 @@ pub fn ndi_name_fault(name: &str) -> Option<&'static str> {
         return Some("holds a control or invisible character");
     }
     None
+}
+
+/// `name` as a receiver's list shows it, so two names that read alike count as one.
+#[must_use]
+pub fn ndi_name_key(name: &str) -> String {
+    name.chars()
+        .filter(|&c| c != '\u{200d}' && !('\u{fe00}'..='\u{fe0f}').contains(&c))
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 pub(crate) fn add_paths(

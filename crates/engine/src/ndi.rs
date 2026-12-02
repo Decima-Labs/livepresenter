@@ -5,7 +5,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use livepresenter_api::{NdiChoice, NdiFeed, NdiRuntime, NdiSender, NdiStatus, ndi_name_fault};
+use livepresenter_api::{
+    NdiChoice, NdiFeed, NdiRuntime, NdiSender, NdiStatus, ndi_name_fault, ndi_name_key,
+};
 use livepresenter_decklink_sys::ndi as sys;
 
 use crate::home::{parse_own_file, replace_own_file};
@@ -13,6 +15,7 @@ use crate::tokens::{digest_bytes, read_if_present};
 
 pub const LIBRARY_ENV: &str = "LIVEPRESENTER_NDI_LIBRARY";
 const LOADING: &str = "the NDI runtime is still loading";
+const STARTING: &str = "not going out yet; the NDI runtime hasn't started it";
 
 /// How often the newest frame is sent again while the screen doesn't change, so a receiver that
 /// joins late gets a picture.
@@ -58,7 +61,9 @@ struct State {
     on_disk: Option<String>,
     /// Frames drawn since the sender thread last looked, newest per feed.
     frames: HashMap<NdiFeed, Frame>,
-    senders: HashMap<NdiFeed, (u32, Option<String>)>,
+    /// What the sender thread last did with each feed: the name it went out under, its
+    /// receivers and why it isn't going out, if it isn't.
+    senders: HashMap<NdiFeed, (String, u32, Option<String>)>,
     stopping: bool,
     stopped: bool,
 }
@@ -115,7 +120,12 @@ impl Ndi {
             .into_iter()
             .filter_map(|feed| {
                 let name = state.chosen.get(feed)?.clone();
-                let (receivers, problem) = state.senders.get(&feed).cloned().unwrap_or_default();
+                let (receivers, problem) = match state.senders.get(&feed) {
+                    Some((sent, receivers, problem)) if *sent == name => {
+                        (*receivers, problem.clone())
+                    }
+                    _ => (0, Some(STARTING.into())),
+                };
                 Some(NdiSender {
                     feed,
                     name,
@@ -155,7 +165,8 @@ impl Ndi {
     ///
     /// # Errors
     /// A name is malformed or used twice, the runtime isn't loaded, or the choice couldn't be kept.
-    pub fn choose(&self, choice: NdiChoice) -> Result<NdiStatus, Refusal> {
+    /// Also says whether the choice changed what goes out, so an unchanged one draws nothing.
+    pub fn choose(&self, choice: NdiChoice) -> Result<(NdiStatus, bool), Refusal> {
         let names: Vec<&String> = NdiFeed::ALL
             .into_iter()
             .filter_map(|feed| choice.get(feed))
@@ -163,11 +174,13 @@ impl Ndi {
         if names.iter().any(|name| ndi_name_fault(name).is_some()) {
             return Err(Refusal::Choice(livepresenter_api::NDI_NAME_RULE));
         }
-        if names
-            .iter()
-            .enumerate()
-            .any(|(i, name)| names.iter().skip(i + 1).any(|other| other == name))
-        {
+        if names.iter().enumerate().any(|(i, name)| {
+            let key = ndi_name_key(name);
+            names
+                .iter()
+                .skip(i + 1)
+                .any(|other| ndi_name_key(other) == key)
+        }) {
             return Err(Refusal::Choice(
                 "each feed needs its own NDI name, so receivers can tell them apart",
             ));
@@ -177,6 +190,10 @@ impl Ndi {
             if !names.is_empty() && !state.runtime.available {
                 let why = state.runtime.problem.clone().unwrap_or_default();
                 return Err(Refusal::Unavailable(why));
+            }
+            if state.chosen == choice {
+                drop(state);
+                return Ok((self.status(), false));
             }
             save(&mut state, &choice)?;
             for feed in NdiFeed::ALL {
@@ -188,7 +205,7 @@ impl Ndi {
             state.chosen = choice;
             self.inner.wake.notify_all();
         }
-        Ok(self.status())
+        Ok((self.status(), true))
     }
 }
 
@@ -302,7 +319,7 @@ fn send_until_stopped(inner: &Inner) {
                         slot.insert((name.clone(), sender));
                     }
                     Err(error) => {
-                        report.insert(feed, (0, Some(error.to_string())));
+                        report.insert(feed, (name.clone(), 0, Some(error.to_string())));
                         continue;
                     }
                 }
@@ -323,7 +340,7 @@ fn send_until_stopped(inner: &Inner) {
                 Some(Err(error)) => Some(error.to_string()),
                 _ => None,
             };
-            report.insert(feed, (sender.connections(), problem));
+            report.insert(feed, (name.clone(), sender.connections(), problem));
         }
         inner.lock().senders = report;
     }

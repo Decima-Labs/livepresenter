@@ -37,9 +37,9 @@ pub use command::{
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
     DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
-    DeckLinkReport, DeckLinkStatus, Duplex, Keying, NDI_NAME_MAX_CHARS, NDI_NAME_RULE, NdiChoice,
-    NdiFeed, NdiRuntime, NdiSender, NdiStatus, PixelFormat, Profile, Reference, VideoConnection,
-    ndi_name_fault,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, NDI_NAME_MAX_BYTES, NDI_NAME_MAX_CHARS,
+    NDI_NAME_RULE, NdiChoice, NdiFeed, NdiRuntime, NdiSender, NdiStatus, PixelFormat, Profile,
+    Reference, VideoConnection, ndi_name_fault, ndi_name_key,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};

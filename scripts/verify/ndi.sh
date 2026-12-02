@@ -233,6 +233,33 @@ if start_engine send LP_FAKE_NDI_LOG="$sent" LP_FAKE_NDI_CONNECTIONS=2 LIVEPRESE
   refused send-control 1 ndi_choice_refused "a name with a newline" --audience $'Main\nSENTINEL'
   refused send-long 1 ndi_choice_refused "a 65-character name" --audience "SENTINEL$(printf 'x%.0s' $(seq 1 57))"
   refused send-blank 1 ndi_choice_refused "a blank name" --audience "   "
+  refused send-wide 1 ndi_choice_refused "a name of 64 emoji, past NDI's 253 bytes" --audience "$(python3 -I -c 'print("\U0001F600" * 64)')"
+  refused send-spaced 1 ndi_choice_refused "a name ending in a space" --audience "SENTINEL "
+  refused send-alike 1 ndi_choice_refused "two names that read alike" --audience "Main Hall" --stream $'main\xe2\x80\x8d hall'
+
+  # A burst of PUTs that change nothing must not queue redraws ahead of the live words.
+  port="$(field "$home/engine.json" port)"
+  token="$(cat "$home/api-token")"
+  python3 -I - "$port" "$token" > "$evidence/burst.out" 2>&1 <<'PY'
+import json, sys, threading, urllib.request
+port, token = sys.argv[1], sys.argv[2]
+body = json.dumps({"audience": "Main Hall", "stream": "Live Stream", "overlay": "Lower Third"}).encode()
+def put():
+    for _ in range(40):
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/devices/ndi", body, method="PUT", headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        urllib.request.urlopen(request, timeout=10).read()
+threads = [threading.Thread(target=put) for _ in range(16)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+print("done")
+PY
+  before="$(frames_sent "Main Hall" "$sent")"
+  start=$(python3 -I -c 'import time; print(time.monotonic())')
+  "$cli" live show "After the burst" > /dev/null 2>> "$log"
+  until [ "$(frames_sent "Main Hall" "$sent")" -gt "$before" ] || python3 -I -c "import sys,time; sys.exit(0 if time.monotonic() - $start > 5 else 1)"; do sleep 0.05; done
+  took=$(python3 -I -c "import time; print(round(time.monotonic() - $start, 2))")
+  [ "$(cat "$evidence/burst.out")" = done ] && python3 -I -c "import sys; sys.exit(0 if $took < 0.6 else 1)" \
+    && ok "after 640 PUTs that change nothing, new words still reach NDI in ${took}s" || fail "after a burst of unchanged PUTs the words took ${took}s: $(head -c 300 "$evidence/burst.out")"
   "$cli" tokens new "Booth monitor" --kind device --scope live:view > "$evidence/mint-send-viewer.out" 2>&1
   tok="$(field "$evidence/mint-send-viewer.out" token 2>/dev/null)" refused send-viewer 5 scope_missing "a live:view token changing NDI" --audience "Elsewhere"
   "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-send-reader.out" 2>&1
@@ -258,6 +285,9 @@ if start_engine slow LP_FAKE_NDI_LOG="$slow" LP_FAKE_NDI_SLOW_MS=3000 LIVEPRESEN
   show slow
   [ "$(senders "$evidence/slow.out" | sed 's/:[0-9]*//g')" = "audience=Sanctuary overlay=Lower Third" ] && grep -q "^create Sanctuary$" "$slow" \
     && ok "the choice is kept across a restart and its sources come back" || fail "after a restart: $(head -c 300 "$evidence/slow.out") $(head -c 300 "$evidence/slow.err")"
+  ndi_set slow-fresh output ndi set --audience "Sanctuary" --overlay "Fresh Key"
+  grep -q "not going out yet" "$evidence/slow-fresh.out" \
+    && ok "a source the runtime hasn't started yet says it isn't going out" || fail "a source not yet started: $(head -c 300 "$evidence/slow-fresh.out")"
   start=$(python3 -I -c 'import time; print(time.monotonic())')
   for words in one two three four; do "$cli" live show "$words" > /dev/null 2>> "$log"; done
   "$cli" health > /dev/null 2>&1

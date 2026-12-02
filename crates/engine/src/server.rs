@@ -797,8 +797,10 @@ async fn ndi_choose(
     };
     tracing::info!(by = caller.id, "choosing what goes out over NDI");
     match shared.ndi.choose(choice) {
-        Ok(status) => {
-            let _ = shared.proxy.send_event(UserEvent::NdiChosen);
+        Ok((status, changed)) => {
+            if changed {
+                let _ = shared.proxy.send_event(UserEvent::NdiChosen);
+            }
             Json(status).into_response()
         }
         Err(crate::ndi::Refusal::Choice(why)) => problem(ProblemCode::NdiChoiceRefused, why),
