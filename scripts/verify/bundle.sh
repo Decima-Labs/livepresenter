@@ -144,11 +144,12 @@ done
 
 fonts="$(ls "$resources/fonts"/*.woff2 2>/dev/null | wc -l | tr -d ' ')"
 font_licences="$(ls "$resources/fonts"/OFL-*.txt 2>/dev/null | wc -l | tr -d ' ')"
+wanted_bibles="$(ls "$root"/crates/engine/bibles/*.txt | wc -l | tr -d ' ')"
 bibles="$(ls "$resources/bibles"/*.lpb 2>/dev/null | wc -l | tr -d ' ')"
 bible_notes=0
 for bible in "$resources/bibles"/*.lpb; do [ -s "${bible%.lpb}.txt" ] && bible_notes=$((bible_notes + 1)); done
-[ "$fonts" -gt 0 ] && [ "$font_licences" -gt 0 ] && [ "$bibles" = 6 ] && [ "$bible_notes" = 6 ] \
-  && ok "the app holds its fonts with their OFL licences and six Bible translations, each with its source and licence" \
+[ "$fonts" -gt 0 ] && [ "$font_licences" -gt 0 ] && [ "$bibles" = "$wanted_bibles" ] && [ "$bible_notes" = "$wanted_bibles" ] \
+  && ok "the app holds its fonts with their OFL licences and every Bible translation it ships, each with its source and licence" \
   || fail "fonts $fonts with $font_licences licences, $bibles Bibles with $bible_notes notes"
 
 as_user "$cli" output decklink list > "$evidence/decklink.json" 2> "$evidence/decklink.err"
