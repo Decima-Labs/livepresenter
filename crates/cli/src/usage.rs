@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::usage::{Day, SongUse};
+use livepresenter_api::usage::{Day, csv};
 
 #[derive(Debug, Subcommand)]
 pub enum UsageAction {
@@ -40,39 +40,4 @@ pub fn run(action: &UsageAction, client: &Client) -> Result<String> {
         UsageAction::List { .. } => serde_json::to_string(&log)?,
         UsageAction::Export { .. } => csv(&log.uses),
     })
-}
-
-fn csv(uses: &[SongUse]) -> String {
-    let mut out = row(&["Date", "Title", "CCLI Song Number", "Author", "Copyright"]);
-    for used in uses {
-        let ccli = used.ccli.map(|ccli| ccli.to_string()).unwrap_or_default();
-        out.push('\n');
-        out.push_str(&row(&[
-            used.day.as_str(),
-            used.title.as_str(),
-            &ccli,
-            used.author.as_ref().map_or("", |author| author.as_str()),
-            used.copyright
-                .as_ref()
-                .map_or("", |copyright| copyright.as_str()),
-        ]));
-    }
-    out
-}
-
-/// Quotes every cell, and puts a `'` before one a spreadsheet would run as a formula, since a
-/// song's title or author may come from an imported file.
-fn row(cells: &[&str]) -> String {
-    cells
-        .iter()
-        .map(|cell| {
-            let formula = cell.starts_with(['=', '+', '-', '@', '\t', '\r']);
-            format!(
-                "\"{}{}\"",
-                if formula { "'" } else { "" },
-                cell.replace('"', "\"\"")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",")
 }
