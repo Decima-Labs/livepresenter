@@ -72,6 +72,9 @@ pub enum ProblemCode {
     LayoutLibraryFull,
     LayoutStoreFailed,
     SettingsStoreFailed,
+    BackupNotFound,
+    BackupInvalid,
+    BackupFailed,
     DecklinkChoiceRefused,
     DecklinkFailed,
     DecklinkStoreFailed,
@@ -108,7 +111,8 @@ impl ProblemCode {
             | Self::MessageNotFound
             | Self::TimerNotFound
             | Self::MacroNotFound
-            | Self::LayoutNotFound => 404,
+            | Self::LayoutNotFound
+            | Self::BackupNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -143,7 +147,8 @@ impl ProblemCode {
             | Self::DecklinkChoiceRefused
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
-            | Self::NdiChoiceRefused => 422,
+            | Self::NdiChoiceRefused
+            | Self::BackupInvalid => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -157,6 +162,7 @@ impl ProblemCode {
             | Self::MacroStopped
             | Self::LayoutStoreFailed
             | Self::SettingsStoreFailed
+            | Self::BackupFailed
             | Self::DecklinkStoreFailed
             | Self::SyncStoreFailed
             | Self::NdiStoreFailed => 500,
@@ -262,6 +268,9 @@ impl ProblemCode {
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
             Self::SettingsStoreFailed => "The settings couldn't be saved; nothing was changed",
+            Self::BackupNotFound => "No backup has that id",
+            Self::BackupInvalid => "The backup can't be restored; nothing was changed",
+            Self::BackupFailed => "The backup couldn't be taken or restored",
             Self::DecklinkChoiceRefused
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished

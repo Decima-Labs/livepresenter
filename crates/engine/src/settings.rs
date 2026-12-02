@@ -58,3 +58,21 @@ impl Store {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
+
+impl crate::backups::Kept for Store {
+    fn file_name(&self) -> &str {
+        livepresenter_api::home::SETTINGS_FILE
+    }
+
+    fn snapshot(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(&self.get())?)
+    }
+
+    fn check(&self, bytes: &[u8]) -> Result<()> {
+        parse_own_file::<Settings>(bytes).map(drop)
+    }
+
+    fn restore(&self, bytes: &[u8]) -> Result<()> {
+        self.set(parse_own_file(bytes)?).map(drop)
+    }
+}
