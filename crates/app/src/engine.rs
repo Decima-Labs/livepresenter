@@ -269,6 +269,19 @@ pub fn send(engine: tauri::State<'_, Engine>, command: Command) -> Result<State,
 }
 
 #[tauri::command(async)]
+pub fn ndi(engine: tauri::State<'_, Engine>) -> Result<livepresenter_api::NdiStatus, Fault> {
+    Ok(engine.client()?.ndi()?)
+}
+
+#[tauri::command(async)]
+pub fn ndi_choose(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::NdiChoice,
+) -> Result<livepresenter_api::NdiStatus, Fault> {
+    Ok(engine.client()?.ndi_choose(&choice)?)
+}
+
+#[tauri::command(async)]
 pub fn themes(engine: tauri::State<'_, Engine>) -> Result<ThemeList, Fault> {
     Ok(engine.client()?.themes()?)
 }
@@ -331,12 +344,16 @@ pub async fn save_csv(name: String, csv: String) -> Result<bool, Fault> {
 #[serde(rename_all = "kebab-case")]
 pub enum Link {
     Source,
+    Ndi,
+    NdiRuntime,
 }
 
 impl Link {
     const fn url(self) -> &'static str {
         match self {
             Self::Source => "https://github.com/Decima-Labs/livepresenter",
+            Self::Ndi => "https://ndi.video",
+            Self::NdiRuntime => "https://ndi.link/NDIRedistV6Apple",
         }
     }
 }

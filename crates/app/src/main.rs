@@ -16,6 +16,8 @@ macro_rules! handler {
             $($extra,)*
             engine::live,
             engine::open_link,
+            engine::ndi,
+            engine::ndi_choose,
             engine::app_version,
             engine::remotes,
             engine::remote_add,
