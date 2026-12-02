@@ -722,6 +722,16 @@ async fn slides(
     }
 }
 
+fn bible_theme(theme: Option<&ThemeId>) -> Result<ThemeId, Box<Response>> {
+    theme.map_or_else(
+        || {
+            ThemeId::try_from(crate::bibles::THEME.to_owned())
+                .map_err(|error| Box::new(problem(ProblemCode::ThemeNotFound, &error.to_string())))
+        },
+        |theme| Ok(theme.clone()),
+    )
+}
+
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
         Cue::Song { song } => match shared.songs.slides(song) {
@@ -735,7 +745,13 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             bible,
             passage,
             verses_per_slide,
-        } => match shared.bibles.slides(bible, passage, *verses_per_slide) {
+            theme,
+        } => match shared.bibles.slides(
+            bible,
+            passage,
+            *verses_per_slide,
+            &find_theme(shared, &bible_theme(theme.as_ref())?)?,
+        ) {
             Ok(slides) => return Ok(slides),
             Err(Missing::Bible) => (
                 ProblemCode::BibleNotFound,
