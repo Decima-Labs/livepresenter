@@ -47,6 +47,8 @@ const app = {
   pick: { kind: "words" },
   slides: null,
   slidesTicket: 0,
+  refTicket: 0,
+  refFault: null,
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
@@ -216,19 +218,6 @@ function slideFace(s) {
 }
 
 // "John 3:16-18", "Ps 23", "1 John 1:9": a book by its OSIS id, its name or the start of its name.
-function parsePassage(input) {
-  const m = /^\s*((?:[1-3]\s*)?[a-z][a-z .]*?)\.?\s*(\d{1,3})(?:\s*:\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?)?\s*$/i.exec(input);
-  if (!m) return null;
-  const squash = (text) => text.toLowerCase().replace(/[\s.]/g, "");
-  const token = squash(m[1]);
-  const book = BOOKS.find((b) => squash(b.id) === token || squash(b.name) === token)
-    ?? (token.length >= 2 ? BOOKS.find((b) => squash(b.name).startsWith(token)) : undefined);
-  if (!book) return null;
-  const passage = { book: book.id, chapter: Number(m[2]) };
-  if (m[3]) passage.verses = { first: Number(m[3]), last: Number(m[4] ?? m[3]) };
-  return passage;
-}
-
 function row(key, title, meta, { current, live, onPick }) {
   const button = el("button", { className: `item${live ? " is-live" : ""}`, type: "button", "aria-current": String(current) },
     el("span", { className: "t" }, title), el("span", { className: "m" }, meta));
@@ -311,7 +300,7 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, $("#ref").value.trim() !== "")) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -347,7 +336,7 @@ function renderPick() {
     return card;
   }));
   let empty = null;
-  if (bible && !cue) empty = $("#ref").value.trim() ? ["Not a passage", "Try a book, chapter and verses, like John 3:16-18."] : ["Type a reference", "Like John 3:16-18 or Ps 23."];
+  if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
   else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
   else if (list && !list.length) empty = ["No slides", "There's nothing in it to show."];
   else if (!list) empty = ["Opening", ""];
@@ -387,6 +376,8 @@ function pickCue(cue, from = null) {
 
 function pickBible(bible) {
   app.pick = { kind: "bible", bible, cue: null };
+  app.refTicket += 1;
+  app.refFault = null;
   $("#ref").value = "";
   renderShelf();
   loadSlides(null);
@@ -1683,6 +1674,12 @@ function linkFrom(fault) {
   }
 }
 
+function refEmpty(fault) {
+  if (fault?.kind === "refused" && fault.status === 404) return ["Not in this translation", faultText(fault)];
+  if (fault && fault.kind !== "refused" && typeof fault !== "string") return ["Can't open it", faultText(fault)];
+  return ["Not a passage", fault ? faultText(fault) : "Try a book, chapter and verses, like John 3:16-18."];
+}
+
 function faultText(fault) {
   if (typeof fault === "string") return fault;
   return fault?.detail ?? "The engine couldn't be reached.";
@@ -2474,14 +2471,35 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   $("#find").select();
 });
-function pickPassage() {
-  const passage = parsePassage($("#ref").value);
+// The engine reads the reference, so the box takes every form the CLI does, such as "jn 3 16".
+async function pickPassage() {
+  const ticket = ++app.refTicket;
+  const reference = $("#ref").value.trim();
+  let passage = null;
+  let fault = null;
+  if (reference) {
+    try {
+      passage = (await invoke("bible_lookup", { bible: app.pick.bible, lookup: { reference } })).passage;
+    } catch (error) {
+      fault = error;
+    }
+  }
+  if (ticket !== app.refTicket) return;
+  app.refFault = fault;
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
   app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
+// Enter only opens the passage; a slide goes live when clicked, so a stray Enter in a service
+// never changes the screens.
+$("#ref").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  if (event.metaKey || event.ctrlKey) { if (app.pick.cue) openPlaylistSheet(app.pick.cue); }
+  else pickPassage();
+});
 for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();

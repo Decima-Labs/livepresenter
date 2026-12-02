@@ -53,6 +53,7 @@ macro_rules! handler {
             engine::playlist_remove,
             engine::playlist_move,
             engine::bibles,
+            engine::bible_lookup,
             engine::media,
             engine::slides,
             engine::frame,
