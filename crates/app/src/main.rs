@@ -8,6 +8,7 @@ mod bundled;
 mod drive;
 mod engine;
 mod layouts;
+mod lock;
 
 // One list of commands; a debug build adds the loops' drive report to it.
 macro_rules! handler {
@@ -15,6 +16,9 @@ macro_rules! handler {
         tauri::generate_handler![
             $($extra,)*
             engine::live,
+            lock::lock_state,
+            lock::lock_set,
+            lock::lock_open,
             engine::open_link,
             engine::ndi,
             engine::ndi_choose,
