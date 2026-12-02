@@ -296,7 +296,8 @@ function renderPick() {
   const up = app.link === "up";
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
-    const card = el("button", { className: `card${i === liveIndex ? " is-live" : ""}`, type: "button", disabled: !up || app.sending },
+    const mark = i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "";
+    const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slide(face.text, themeById(face.theme)),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
     card.dataset.index = String(i);
@@ -1397,11 +1398,13 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", (
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") clearAll();
-  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
-  if (!typing && event.key === "ArrowRight") { event.preventDefault(); step(1); }
+  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
+  // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
+  if (!typing && (event.key === "ArrowRight" || event.key === " ")) { event.preventDefault(); step(1); }
   if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
 });
 $("#nextBtn").addEventListener("click", () => step(1));
+$$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
 $("#pageBtn").addEventListener("click", openPage);
 $("#pageShow").addEventListener("click", showPage);
 $("#timersBtn").addEventListener("click", openTimers);
