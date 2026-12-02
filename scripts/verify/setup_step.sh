@@ -1,7 +1,7 @@
 #!/bin/bash
-# Sourced by every loop: how it makes its inputs and how it waits. A loop that builds its inputs
-# with a write that fails, such as on a full disk, would go on to check against what isn't there
-# and blame the product. These stop it instead, naming the error and the write. They exit the shell they run in, so call them at the top level or
+# Sourced by every loop. A loop that builds its inputs with a write that fails, such as on a full
+# disk, would go on to check against what isn't there and blame the product. These stop it instead,
+# naming the error and the write. They exit the shell they run in, so call them at the top level or
 # in a function the loop calls there, never inside $( ).
 #
 #   setup <command...>               runs the command
@@ -53,16 +53,11 @@ setup_into() {
   printf -v "$name" '%s' "$output"
 }
 
-# A loaded Mac (load average 100) stretches every wait, so a loop never sleeps a fixed time for
-# something to happen; it waits for it with a deadline long enough for that Mac, and on timeout
-# says what it last saw, so the failure names the state rather than a later check guessing.
-#
+# A loaded Mac stretches every wait, so a loop waits for what it needs rather than a fixed time.
 #   wait_for [--within <seconds>] <what> <condition> [<show>]
-#       evaluates the shell condition every 0.1 s until it holds, for up to 30 s (or <seconds>).
-#       On timeout it prints "waited 30s for <what>; last saw: ..." with what <show>, or else the
-#       condition, last printed, and returns 1.
-#   hold <seconds>
-#       lets time pass on purpose: a timer runs, a video plays, or something must not happen.
+#       evaluates the condition every 0.1 s for up to 30 s, and on timeout prints "waited 30s for
+#       <what>; last saw: ..." with what <show>, or else the condition, last printed, and fails.
+#   hold <seconds>   lets time pass on purpose: a timer runs, a video plays, or nothing must happen.
 wait_for() {
   local _within=30 _what _condition _show _saw _line _end
   [ "$1" != --within ] || { _within="$2"; shift 2; }

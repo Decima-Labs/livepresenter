@@ -107,9 +107,8 @@ stops "a mktemp in a missing folder" "mkdtemp failed" setup_into made mktemp -d 
 
 # A wait outlasts a slow step on a loaded Mac, and one that runs out says what it last saw.
 waits() {
-  local label="$1" expect="$2" status="$3"
+  local label="$1" expect="$2" status="$3" out="$evidence/waits-${1// /-}.log"
   shift 3
-  local out="$evidence/waits-${label// /-}.log"
   (cd "$evidence" && log="$out.steps" bash -c 'source "$0/scripts/verify/setup_step.sh"; ready=$((SECONDS + 6)); "$@"' "$scratch" "$@") > "$out" 2>&1
   local got=$?
   if [ "$got" = "$status" ] && grep -q -- "$expect" "$out"; then
