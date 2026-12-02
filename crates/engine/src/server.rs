@@ -1577,12 +1577,27 @@ async fn stream_frame(axum::extract::State(shared): axum::extract::State<Shared>
 
 async fn frame(shared: &Shared, shot: Shot) -> Response {
     match ask(&shared.proxy, None, |reply| UserEvent::Frame(shot, reply)).await {
-        Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
+        Ok(Ok(capture)) => png_response(capture, "frame capture failed").await,
         Ok(Err(message)) => {
             tracing::error!(error = message, "frame capture failed");
             problem(ProblemCode::FrameFailed, "see the engine log")
         }
         Err(response) => response,
+    }
+}
+
+/// The capture as a PNG, encoded on a blocking thread.
+pub(crate) async fn png_response(capture: crate::render::Capture, failed: &str) -> Response {
+    match tokio::task::spawn_blocking(move || capture.png()).await {
+        Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
+        Ok(Err(error)) => {
+            tracing::error!(error = format!("{error:#}"), "{failed}");
+            problem(ProblemCode::FrameFailed, "see the engine log")
+        }
+        Err(error) => {
+            tracing::error!(%error, "{failed}");
+            problem(ProblemCode::FrameFailed, "see the engine log")
+        }
     }
 }
 

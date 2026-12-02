@@ -2,7 +2,6 @@
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
-use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -122,7 +121,7 @@ async fn preview(State(shared): State<Shared>, body: Body) -> Response {
     })
     .await
     {
-        Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
+        Ok(Ok(capture)) => super::png_response(capture, "drawing a layout preview failed").await,
         Ok(Err(message)) => {
             tracing::error!(error = message, "drawing a layout preview failed");
             problem(ProblemCode::FrameFailed, "see the engine log")
