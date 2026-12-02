@@ -35,6 +35,7 @@ use crate::layouts::Layouts;
 use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
+use crate::ndi::Ndi;
 use crate::render::{Picture, Placed, Scene};
 use crate::songs::Songs;
 use crate::sync::Sharing;
@@ -73,6 +74,7 @@ pub struct Config {
     pub sync: Sharing,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
+    pub ndi: Ndi,
     pub player: Arc<Player>,
 }
 
@@ -103,6 +105,7 @@ struct Shared {
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
+    ndi: Arc<Ndi>,
     themes: Arc<Themes>,
     songs: Arc<Songs>,
     bibles: Arc<Bibles>,
@@ -146,6 +149,7 @@ pub fn spawn(
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         decklink: Arc::new(config.decklink),
+        ndi: Arc::new(config.ndi),
         themes: Arc::new(config.themes),
         songs: Arc::new(config.songs),
         bibles: Arc::new(config.bibles),
@@ -233,6 +237,40 @@ async fn serve(
     }
 }
 
+/// DeckLink and NDI: what goes out to other video gear.
+fn output_routes(router: Router<Shared>) -> Router<Shared> {
+    router
+        .route(
+            routes::DECKLINK,
+            guarded(Access::Scope(Scope::LiveView), get(decklink)),
+        )
+        .route(
+            routes::DECKLINK_AUDIENCE,
+            guarded(Access::Scope(Scope::LiveView), get(decklink_status)).merge(guarded(
+                Access::Scope(Scope::OutputsAdmin),
+                post(decklink_audience).delete(decklink_audience_off),
+            )),
+        )
+        .route(
+            routes::DECKLINK_OVERLAY,
+            guarded(
+                Access::Scope(Scope::OutputsAdmin),
+                post(decklink_overlay).delete(decklink_overlay_off),
+            ),
+        )
+        .route(
+            routes::NDI,
+            guarded(Access::Scope(Scope::LiveView), get(ndi)).merge(guarded(
+                Access::Scope(Scope::OutputsAdmin),
+                axum::routing::put(ndi_choose),
+            )),
+        )
+        .route(
+            routes::DECKLINK_PROFILE,
+            guarded(Access::Scope(Scope::OutputsAdmin), post(decklink_profile)),
+        )
+}
+
 fn router(shared: Shared) -> Router {
     let mut router = Router::new()
         .route(routes::HEALTH, get(health))
@@ -273,28 +311,6 @@ fn router(shared: Shared) -> Router {
             )),
         )
         .route(
-            routes::DECKLINK,
-            guarded(Access::Scope(Scope::LiveView), get(decklink)),
-        )
-        .route(
-            routes::DECKLINK_AUDIENCE,
-            guarded(Access::Scope(Scope::LiveView), get(decklink_status)).merge(guarded(
-                Access::Scope(Scope::OutputsAdmin),
-                post(decklink_audience).delete(decklink_audience_off),
-            )),
-        )
-        .route(
-            routes::DECKLINK_OVERLAY,
-            guarded(
-                Access::Scope(Scope::OutputsAdmin),
-                post(decklink_overlay).delete(decklink_overlay_off),
-            ),
-        )
-        .route(
-            routes::DECKLINK_PROFILE,
-            guarded(Access::Scope(Scope::OutputsAdmin), post(decklink_profile)),
-        )
-        .route(
             routes::TOKENS,
             guarded(Access::Scope(Scope::Admin), get(tokens).post(token_new)),
         )
@@ -307,8 +323,8 @@ fn router(shared: Shared) -> Router {
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
-    router = layout_routes::routes(macro_routes::routes(router));
-    router = sync_routes::routes(stage_routes::routes(router));
+    router = macro_routes::routes(router).merge(layout_routes::routes());
+    router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -730,7 +746,11 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 format!("no song is called {song}; see livepresenter song list"),
             ),
         },
-        Cue::Scripture { bible, passage } => match shared.bibles.slides(bible, passage) {
+        Cue::Scripture {
+            bible,
+            passage,
+            verses_per_slide,
+        } => match shared.bibles.slides(bible, passage, *verses_per_slide) {
             Ok(slides) => return Ok(slides),
             Err(Missing::Bible) => (
                 ProblemCode::BibleNotFound,
@@ -758,6 +778,38 @@ async fn decklink(
     axum::extract::State(shared): axum::extract::State<Shared>,
 ) -> Json<livepresenter_api::DeckLinkReport> {
     Json(shared.decklink.report().await)
+}
+
+async fn ndi(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+) -> Json<livepresenter_api::NdiStatus> {
+    Json(shared.ndi.status())
+}
+
+async fn ndi_choose(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+        return refusal;
+    }
+    let choice: livepresenter_api::NdiChoice = match object_body(body) {
+        Ok(choice) => choice,
+        Err(response) => return *response,
+    };
+    tracing::info!(by = caller.id, "choosing what goes out over NDI");
+    match shared.ndi.choose(choice) {
+        Ok((status, changed)) => {
+            if changed {
+                let _ = shared.proxy.send_event(UserEvent::NdiChosen);
+            }
+            Json(status).into_response()
+        }
+        Err(crate::ndi::Refusal::Choice(why)) => problem(ProblemCode::NdiChoiceRefused, why),
+        Err(crate::ndi::Refusal::Unavailable(why)) => problem(ProblemCode::NdiUnavailable, &why),
+        Err(crate::ndi::Refusal::Store(why)) => problem(ProblemCode::NdiStoreFailed, why),
+    }
 }
 
 async fn decklink_status(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {

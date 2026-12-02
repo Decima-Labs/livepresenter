@@ -38,6 +38,9 @@ struct Show {
     /// Which of the passage's slides, counting from 0; the first unless given.
     #[serde(default)]
     slide: u32,
+    /// At most this many verses on a slide; as many as fit unless given.
+    #[serde(default)]
+    verses_per_slide: Option<std::num::NonZeroU8>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -135,6 +138,7 @@ impl BibleTool {
                     bible,
                     reference,
                     slide,
+                    verses_per_slide,
                 }) => as_text(
                     client
                         .bible_lookup(&bible, &BibleLookup { reference })
@@ -142,6 +146,7 @@ impl BibleTool {
                             let cue = Cue::Scripture {
                                 bible,
                                 passage: found.passage,
+                                verses_per_slide,
                             };
                             client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide })))
                         }),
