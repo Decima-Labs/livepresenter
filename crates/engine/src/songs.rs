@@ -130,6 +130,11 @@ impl Songs {
         (&self.library, &self.playlists)
     }
 
+    /// The files a backup holds: the songs, the playlists and the usage log.
+    pub fn kept(&self) -> [&dyn crate::backups::Kept; 3] {
+        [&self.library, &self.playlists, &self.usage]
+    }
+
     pub fn usage(&self) -> UsageList {
         UsageList {
             uses: self.usage.all(),

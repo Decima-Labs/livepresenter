@@ -106,6 +106,9 @@ enum Action {
     /// The operator's settings, kept across restarts
     #[command(subcommand)]
     Settings(SettingsAction),
+    /// Backups of the library and settings, without media
+    #[command(subcommand)]
+    Backup(BackupAction),
     /// Whether the engine is up
     Health,
     /// Run any command written as JSON, read from standard input when not given
@@ -152,6 +155,19 @@ enum MediaAction {
     Missing,
     /// Point everything naming a missing media id at an item the library holds
     Relink { from: String, to: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum BackupAction {
+    /// List them as JSON, newest first
+    List,
+    /// Back up now, unless nothing changed since the newest backup
+    Take,
+    /// Put the library and settings back as a backup holds them; prints the backup that undoes it
+    Restore {
+        /// The backup's id, from backup list
+        id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -620,6 +636,13 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
+        Action::Backup(BackupAction::List) => serde_json::to_string(&client.backups()?)?,
+        Action::Backup(BackupAction::Take) => serde_json::to_string(&client.backup_take()?)?,
+        Action::Backup(BackupAction::Restore { id }) => serde_json::to_string(
+            &client.backup_restore(&livepresenter_api::backups::BackupRestore {
+                backup: livepresenter_api::library::BackupId::try_from(id)?,
+            })?,
+        )?,
         Action::Settings(SettingsAction::Show) => serde_json::to_string(&client.settings()?)?,
         Action::Settings(SettingsAction::Set { verses_per_slide }) => serde_json::to_string(
             &client.settings_set(&livepresenter_api::settings::Settings { verses_per_slide })?,

@@ -79,6 +79,7 @@ library_id!(MessageId, "a message shown over the screens", "child-page");
 library_id!(TimerId, "a timer shown on the stage", "main");
 library_id!(MacroId, "a macro", "sermon");
 library_id!(LayoutId, "a layout", "welcome-card");
+library_id!(BackupId, "a backup of the library", "20261202-093000");
 
 fn is_library_id(id: &str) -> bool {
     let mut chars = id.chars();

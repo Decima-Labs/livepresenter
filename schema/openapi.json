@@ -59,6 +59,103 @@
         ],
         "type": "object"
       },
+      "Backup": {
+        "additionalProperties": false,
+        "description": "A copy of the library and settings, without media, imported Bibles, tokens or the sync key.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/BackupId"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BackupReason"
+          },
+          "taken": {
+            "description": "When it was taken, as an RFC 3339 time in UTC.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "taken",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "BackupId": {
+        "description": "The id of a backup of the library, such as 20261202-093000",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "BackupList": {
+        "additionalProperties": false,
+        "properties": {
+          "backups": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Backup"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "backups"
+        ],
+        "type": "object"
+      },
+      "BackupReason": {
+        "description": "Why a backup was taken.",
+        "oneOf": [
+          {
+            "const": "start",
+            "description": "The engine started.",
+            "type": "string"
+          },
+          {
+            "const": "daily",
+            "description": "A day passed since the last one while the engine ran.",
+            "type": "string"
+          },
+          {
+            "const": "asked",
+            "description": "Someone asked for one.",
+            "type": "string"
+          },
+          {
+            "const": "before_restore",
+            "description": "Taken just before a restore, so the restore can be undone.",
+            "type": "string"
+          }
+        ]
+      },
+      "BackupRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "$ref": "#/components/schemas/BackupId"
+          }
+        },
+        "required": [
+          "backup"
+        ],
+        "type": "object"
+      },
+      "BackupRestored": {
+        "additionalProperties": false,
+        "properties": {
+          "restored": {
+            "$ref": "#/components/schemas/BackupId"
+          },
+          "undo": {
+            "$ref": "#/components/schemas/BackupId",
+            "description": "The library as it was just before; restore this one to undo."
+          }
+        },
+        "required": [
+          "restored",
+          "undo"
+        ],
+        "type": "object"
+      },
       "BibleHit": {
         "additionalProperties": false,
         "properties": {
@@ -2603,6 +2700,9 @@
           "layout_library_full",
           "layout_store_failed",
           "settings_store_failed",
+          "backup_not_found",
+          "backup_invalid",
+          "backup_failed",
           "decklink_choice_refused",
           "decklink_failed",
           "decklink_store_failed",
@@ -4063,6 +4163,104 @@
         "summary": "Revoke a token at once",
         "x-cli": "tokens revoke",
         "x-scope": "admin"
+      }
+    },
+    "/v1/backups": {
+      "get": {
+        "operationId": "backup_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupList"
+                }
+              }
+            },
+            "description": "The backups, newest first"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the backups of the library and settings, newest first",
+        "x-cli": "backup list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "backup_take",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            },
+            "description": "The backup taken, or the newest when nothing changed since"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Back up the library and settings now, unless nothing changed since the newest backup",
+        "x-cli": "backup take",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/backups/restore": {
+      "post": {
+        "operationId": "backup_restore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupRestored"
+                }
+              }
+            },
+            "description": "The backup restored and the one that undoes it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put the library and settings back as a backup holds them, after backing up the library as it is",
+        "x-cli": "backup restore",
+        "x-scope": "library:write"
       }
     },
     "/v1/commands": {
