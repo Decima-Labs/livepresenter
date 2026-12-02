@@ -281,6 +281,45 @@ pub fn ndi_choose(
     Ok(engine.client()?.ndi_choose(&choice)?)
 }
 
+#[derive(serde::Serialize)]
+pub struct DeckLink {
+    report: livepresenter_api::DeckLinkReport,
+    status: livepresenter_api::DeckLinkStatus,
+}
+
+#[tauri::command(async)]
+pub fn decklink(engine: tauri::State<'_, Engine>) -> Result<DeckLink, Fault> {
+    let client = engine.client()?;
+    Ok(DeckLink {
+        report: client.decklink()?,
+        status: client.decklink_status()?,
+    })
+}
+
+#[tauri::command(async)]
+pub fn decklink_audience(
+    engine: tauri::State<'_, Engine>,
+    choice: Option<livepresenter_api::DeckLinkAudienceChoice>,
+) -> Result<livepresenter_api::DeckLinkStatus, Fault> {
+    let client = engine.client()?;
+    Ok(match choice {
+        Some(choice) => client.decklink_audience(&choice)?,
+        None => client.decklink_audience_off()?,
+    })
+}
+
+#[tauri::command(async)]
+pub fn decklink_overlay(
+    engine: tauri::State<'_, Engine>,
+    choice: Option<livepresenter_api::DeckLinkOverlayChoice>,
+) -> Result<livepresenter_api::DeckLinkStatus, Fault> {
+    let client = engine.client()?;
+    Ok(match choice {
+        Some(choice) => client.decklink_overlay(&choice)?,
+        None => client.decklink_overlay_off()?,
+    })
+}
+
 #[tauri::command(async)]
 pub fn themes(engine: tauri::State<'_, Engine>) -> Result<ThemeList, Fault> {
     Ok(engine.client()?.themes()?)
