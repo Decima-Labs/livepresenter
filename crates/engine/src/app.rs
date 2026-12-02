@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use livepresenter_api::NdiFeed;
-use livepresenter_api::library::{Slide, TimerId};
+use livepresenter_api::library::{MediaId, Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, Pattern, Patterns, ScreenName, SetLook, SetTransition,
@@ -196,6 +196,9 @@ pub struct App {
     preview: Option<Renderer>,
     /// The latest identify's number and names, while they are up.
     naming: Option<(u64, Names)>,
+    /// The latest frame of a video playing behind the words, so the next slide with the same
+    /// background carries on from it rather than from the video's first frame.
+    behind: Option<Picture>,
 }
 
 #[derive(Debug, Default)]
@@ -232,6 +235,7 @@ impl App {
             held: None,
             preview: None,
             naming: None,
+            behind: None,
             decklink,
             ndi,
             looping,
@@ -256,7 +260,13 @@ impl App {
         Ok(())
     }
 
-    fn apply(&mut self, live: Live, scene: Scene) {
+    fn apply(&mut self, live: Live, mut scene: Scene) {
+        let carried = background(&self.state.live).is_some()
+            && background(&self.state.live) == background(&live);
+        match self.behind.take() {
+            Some(frame) if carried => scene.picture = Some(frame),
+            _ => {}
+        }
         let video = matches!(
             live,
             Live::Cue {
@@ -426,6 +436,9 @@ impl App {
                 self.naming.as_ref().map(|(_, names)| names),
             );
         }
+        if background(&self.state.live).is_some() {
+            self.behind = Some(picture);
+        }
     }
 
     /// The state with each started timer read now.
@@ -444,7 +457,8 @@ impl App {
     }
 
     fn on_screen(&self, session: u64) -> bool {
-        self.state.video.is_some() && self.video.load(Ordering::Acquire) == session
+        (self.state.video.is_some() || background(&self.state.live).is_some())
+            && self.video.load(Ordering::Acquire) == session
     }
 
     fn playback(&mut self, playing: Option<bool>, rewind: Rewind, reply: oneshot::Sender<State>) {
@@ -739,5 +753,20 @@ impl ApplicationHandler<UserEvent> for App {
                 event_loop.exit();
             }
         }
+    }
+}
+
+/// The media behind a live slide's words, if it has a background.
+fn background(live: &Live) -> Option<&MediaId> {
+    match live {
+        Live::Cue {
+            slide:
+                Slide::Text {
+                    background: Some(media),
+                    ..
+                },
+            ..
+        } => Some(media),
+        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => None,
     }
 }
