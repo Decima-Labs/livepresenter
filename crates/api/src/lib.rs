@@ -35,9 +35,10 @@ pub use command::{
     Clear, Command, Kind, LiveCmd, Pause, Play, Scope, Seek, SetLoop, ShowCue, ShowText, Stop,
 };
 pub use devices::{
-    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkReport, DeckLinkStatus, Duplex, Keying,
-    PixelFormat, VideoConnection,
+    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
+    DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference,
+    VideoConnection,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -65,6 +66,7 @@ pub mod routes {
     pub const DECKLINK: &str = "/v1/devices/decklink";
     pub const DECKLINK_AUDIENCE: &str = "/v1/devices/decklink/audience";
     pub const DECKLINK_OVERLAY: &str = "/v1/devices/decklink/overlay";
+    pub const DECKLINK_PROFILE: &str = "/v1/devices/decklink/profile";
     pub const THEMES: &str = "/v1/library/themes";
     pub const THEME: &str = "/v1/library/themes/{id}";
     pub const SONGS: &str = "/v1/library/songs";
@@ -92,6 +94,7 @@ pub mod routes {
     pub const MACRO: &str = "/v1/library/macros/{id}";
     pub const LAYOUTS: &str = "/v1/library/layouts";
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
+    pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
     pub const SYNC: &str = "/v1/sync";
     pub const SYNC_CREATE: &str = "/v1/sync/create";
     pub const SYNC_JOIN: &str = "/v1/sync/join";
@@ -262,6 +265,9 @@ pub enum Live {
     Text {
         text: SlideText,
         theme: ThemeId,
+        /// The layout the words are placed in; absent when they fill the theme's margins.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layout: Option<library::LayoutId>,
     },
     /// One slide of a song, passage or media item.
     Cue {

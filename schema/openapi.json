@@ -7,7 +7,8 @@
           "library:write",
           "live:view",
           "live:cue",
-          "live:control"
+          "live:control",
+          "outputs:admin"
         ],
         "type": "string"
       },
@@ -413,6 +414,17 @@
             "oneOf": [
               {
                 "properties": {
+                  "layout": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/LayoutId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The layout to place the words in; see `GET /v1/library/layouts`. Left out, the words\nfill the theme's margins."
+                  },
                   "text": {
                     "$ref": "#/components/schemas/SlideText"
                   },
@@ -934,6 +946,17 @@
           "format": {
             "$ref": "#/components/schemas/PixelFormat"
           },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckLinkHealth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it is doing since it started, while it runs and the card can say."
+          },
           "mode": {
             "type": "string"
           },
@@ -1009,12 +1032,61 @@
               "$ref": "#/components/schemas/DeckLinkOutput"
             },
             "type": "array"
+          },
+          "profiles": {
+            "description": "The ways the card can split into outputs; empty when it has only one.",
+            "items": {
+              "$ref": "#/components/schemas/DeckLinkProfile"
+            },
+            "type": "array"
           }
         },
         "required": [
           "group_id",
           "model",
+          "profiles",
           "outputs"
+        ],
+        "type": "object"
+      },
+      "DeckLinkHealth": {
+        "additionalProperties": false,
+        "description": "A running output's reference and frame counts since it started.",
+        "properties": {
+          "frames_completed": {
+            "description": "Frames shown on time.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "frames_dropped": {
+            "description": "Frames the card never showed.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "frames_late": {
+            "description": "Frames shown, but late.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/Reference"
+          },
+          "reference_mode": {
+            "description": "The four-letter display mode of the reference signal, when locked and the card says.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "reference",
+          "frames_completed",
+          "frames_late",
+          "frames_dropped"
         ],
         "type": "object"
       },
@@ -1135,6 +1207,17 @@
           "connection": {
             "$ref": "#/components/schemas/VideoConnection"
           },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckLinkHealth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it is doing since it started, while it runs and the card can say."
+          },
           "keying": {
             "$ref": "#/components/schemas/Keying"
           },
@@ -1188,6 +1271,52 @@
           "connection",
           "mode",
           "keying"
+        ],
+        "type": "object"
+      },
+      "DeckLinkProfile": {
+        "additionalProperties": false,
+        "description": "A way a card can split into outputs, and whether it is the one in use.",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "duplex": {
+            "$ref": "#/components/schemas/Duplex"
+          },
+          "outputs": {
+            "description": "How many outputs the card has under it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/Profile"
+          }
+        },
+        "required": [
+          "profile",
+          "outputs",
+          "duplex",
+          "active"
+        ],
+        "type": "object"
+      },
+      "DeckLinkProfileChoice": {
+        "additionalProperties": false,
+        "description": "A card, by its device group id, and the profile to make active on it. Refused while the\naudience screen or the Words Overlay goes out on that card.",
+        "properties": {
+          "card": {
+            "description": "The card's group id, in hex, as `output decklink list` gives it.",
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/Profile"
+          }
+        },
+        "required": [
+          "card",
+          "profile"
         ],
         "type": "object"
       },
@@ -1473,7 +1602,7 @@
       },
       "Layout": {
         "additionalProperties": false,
-        "description": "Things placed on a slide, drawn in order over the theme's background, so a later item covers\nan earlier one.",
+        "description": "Things placed on a slide over the theme's background. Shapes and pictures are drawn in order,\nso a later one covers an earlier one, and words and text are drawn over all of them.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/LayoutId"
@@ -1521,6 +1650,41 @@
         ],
         "type": "object"
       },
+      "LayoutPreview": {
+        "additionalProperties": false,
+        "description": "A layout drawn as the audience would see it, without saving it or changing what is live.",
+        "properties": {
+          "layout": {
+            "$ref": "#/components/schemas/Layout"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The words to put in the layout's words box; left out, a sample line."
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme the words are shown in; left out, the plain theme."
+          }
+        },
+        "required": [
+          "layout"
+        ],
+        "type": "object"
+      },
       "Live": {
         "oneOf": [
           {
@@ -1539,6 +1703,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "layout": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LayoutId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The layout the words are placed in; absent when they fill the theme's margins."
+              },
               "text": {
                 "$ref": "#/components/schemas/SlideText"
               },
@@ -2129,6 +2304,43 @@
         ],
         "type": "string"
       },
+      "Profile": {
+        "description": "How many outputs a card splits into, and whether each is full duplex or half (sharing its\nconnector with an input).",
+        "enum": [
+          "one_full_duplex",
+          "one_half_duplex",
+          "two_full_duplex",
+          "two_half_duplex",
+          "four_half_duplex"
+        ],
+        "type": "string"
+      },
+      "Reference": {
+        "description": "Whether the card's reference input (genlock) has a signal and the output is locked to it.",
+        "oneOf": [
+          {
+            "enum": [
+              "locked"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unsupported",
+            "description": "The card has no reference input.",
+            "type": "string"
+          },
+          {
+            "const": "none",
+            "description": "No signal on the reference input; the output free-runs.",
+            "type": "string"
+          },
+          {
+            "const": "unlocked",
+            "description": "A signal the output isn't locked to.",
+            "type": "string"
+          }
+        ]
+      },
       "Rgb": {
         "description": "An sRGB colour written #rrggbb",
         "pattern": "^#[0-9a-fA-F]{6}$",
@@ -2309,6 +2521,17 @@
       "ShowText": {
         "additionalProperties": false,
         "properties": {
+          "layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The layout to place the words in; see `GET /v1/library/layouts`. Left out, the words\nfill the theme's margins."
+          },
           "text": {
             "$ref": "#/components/schemas/SlideText"
           },
@@ -3708,6 +3931,46 @@
         "x-scope": "outputs:admin"
       }
     },
+    "/v1/devices/decklink/profile": {
+      "post": {
+        "operationId": "decklink_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckLinkProfileChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckLinkReport"
+                }
+              }
+            },
+            "description": "The cards, as changed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Change how a DeckLink card splits into outputs, while nothing goes out on it; outputs it keeps keep their persistent ids",
+        "x-cli": "output decklink profile",
+        "x-scope": "outputs:admin"
+      }
+    },
     "/v1/health": {
       "get": {
         "operationId": "health",
@@ -4068,6 +4331,47 @@
         "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
         "x-cli": "song import",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/library/layout-preview": {
+      "post": {
+        "operationId": "layout_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The drawn slide"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Draw a layout as the audience would see it, without saving it or changing what is live",
+        "x-cli": "layout preview",
+        "x-scope": "library:read"
       }
     },
     "/v1/library/layouts": {
@@ -5380,6 +5684,54 @@
         "summary": "Read one theme",
         "x-cli": "theme show",
         "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "theme_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Theme"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Theme"
+                }
+              }
+            },
+            "description": "The theme as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace an imported theme; the id in the body must be the one in the path, and the starter themes can't be replaced",
+        "x-cli": "theme update",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/timers": {

@@ -149,6 +149,9 @@ enum LiveAction {
         /// The theme to show them in, such as lyrics; see `livepresenter theme list`
         #[arg(long)]
         theme: Option<String>,
+        /// The layout to place them in; see `livepresenter layout list`
+        #[arg(long)]
+        layout: Option<String>,
     },
     /// Put one slide of a song, passage or media item on every audience screen
     Cue {
@@ -215,6 +218,9 @@ enum McpAction {
         /// Let the assistant run the screens, still only while a person allows it
         #[arg(long)]
         allow_live: bool,
+        /// Let the assistant change DeckLink outputs and card profiles, still only while a person allows it
+        #[arg(long)]
+        allow_outputs: bool,
     },
 }
 
@@ -233,6 +239,8 @@ enum ThemeAction {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Replace an imported theme with the one in a file `theme export` wrote, keeping its id
+    Update { file: PathBuf },
     /// Delete an imported theme
     Delete { id: String },
 }
@@ -270,9 +278,20 @@ fn main() -> ExitCode {
             .map(Some)
             .map_err(anyhow::Error::from),
         Action::Mcp(McpAction::Serve) => mcp_serve(cli.home, cli.token.as_deref()).map(|()| None),
-        Action::Mcp(McpAction::Install { name, allow_live }) => {
-            mcp_install(cli.home, cli.token.as_deref(), name, allow_live).map(|()| None)
-        }
+        Action::Mcp(McpAction::Install {
+            name,
+            allow_live,
+            allow_outputs,
+        }) => mcp_install(
+            cli.home,
+            cli.token.as_deref(),
+            name,
+            Allow {
+                live: allow_live,
+                outputs: allow_outputs,
+            },
+        )
+        .map(|()| None),
         action => {
             client(cli.home, cli.token.as_deref()).and_then(|client| run(action, &client).map(Some))
         }
@@ -325,11 +344,17 @@ fn mcp_serve(home: Option<PathBuf>, token: Option<&str>) -> Result<()> {
     .context("talking to the assistant")
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Allow {
+    live: bool,
+    outputs: bool,
+}
+
 fn mcp_install(
     home: Option<PathBuf>,
     token: Option<&str>,
     name: String,
-    allow_live: bool,
+    allow: Allow,
 ) -> Result<()> {
     let explicit_home = home.is_some();
     let home = std::path::absolute(home_dir(home, token)?)?;
@@ -337,8 +362,11 @@ fn mcp_install(
     let mut scopes = ["library:read", "library:write", "live:view", "live:cue"]
         .map(String::from)
         .to_vec();
-    if allow_live {
+    if allow.live {
         scopes.push("live:control".into());
+    }
+    if allow.outputs {
+        scopes.push("outputs:admin".into());
     }
     let minted = client.mint(&NewToken {
         name: TokenName::try_from(name)?,
@@ -465,10 +493,21 @@ fn home_dir(home: Option<PathBuf>, token: Option<&str>) -> Result<PathBuf> {
 
 fn live(action: LiveAction, client: &Client) -> Result<String> {
     Ok(match action {
-        LiveAction::Show { text, theme } => {
+        LiveAction::Show {
+            text,
+            theme,
+            layout,
+        } => {
             let text = SlideText::try_from(text)?;
             let theme = theme.map(ThemeId::try_from).transpose()?;
-            let command = Command::Live(LiveCmd::ShowText(ShowText { text, theme }));
+            let layout = layout
+                .map(livepresenter_api::library::LayoutId::try_from)
+                .transpose()?;
+            let command = Command::Live(LiveCmd::ShowText(ShowText {
+                text,
+                theme,
+                layout,
+            }));
             serde_json::to_string(&client.send(&command)?)?
         }
         action @ (LiveAction::Clear
@@ -552,6 +591,9 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Theme(ThemeAction::Import { file }) => {
             serde_json::to_string(&client.theme_import(&read_theme_file(&file)?.theme)?)?
+        }
+        Action::Theme(ThemeAction::Update { file }) => {
+            serde_json::to_string(&client.theme_update(&read_theme_file(&file)?.theme)?)?
         }
         Action::Theme(ThemeAction::Export { id, out }) => {
             let file = ThemeFile {

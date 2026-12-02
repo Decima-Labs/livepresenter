@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 
 use libloading::Library;
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 5;
 pub const MAX_ENDPOINTS: u32 = 256;
 pub const MAX_MODES: u32 = 256;
+pub const MAX_PROFILES: u32 = 16;
 const NAME_BYTES: usize = 128;
 const OK: i32 = 0;
 const ERR_NO_DRIVER: i32 = -1;
@@ -80,6 +81,23 @@ impl RawMode {
     }
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct RawProfile {
+    profile_id: u32,
+    active: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct RawHealth {
+    reference: u32,
+    reference_mode: u32,
+    completed: u64,
+    late: u64,
+    dropped: u64,
+}
+
 type AbiVersionFn = unsafe extern "C" fn() -> u32;
 type CountFn = unsafe extern "C" fn() -> i32;
 type GetFn = unsafe extern "C" fn(u32, *mut RawEndpoint) -> i32;
@@ -88,6 +106,10 @@ type ModeGetFn = unsafe extern "C" fn(u32, *mut RawMode) -> i32;
 type StartFn = unsafe extern "C" fn(u64, u32, u32, u32, u32) -> i32;
 type FrameFn = unsafe extern "C" fn(u64, *const u8, u32, u32, u32) -> i32;
 type StopFn = unsafe extern "C" fn(u64) -> i32;
+type ProfileCountFn = unsafe extern "C" fn(u64) -> i32;
+type ProfileGetFn = unsafe extern "C" fn(u32, *mut RawProfile) -> i32;
+type ActivateFn = unsafe extern "C" fn(u64, u32) -> i32;
+type HealthFn = unsafe extern "C" fn(u64, *mut RawHealth) -> i32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Connection {
@@ -186,6 +208,83 @@ pub enum Duplex {
     Simplex,
 }
 
+/// How a card splits into sub-devices, each full or half duplex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    OneFull,
+    OneHalf,
+    TwoFull,
+    TwoHalf,
+    FourHalf,
+}
+
+impl Profile {
+    pub const ALL: [Self; 5] = [
+        Self::OneFull,
+        Self::OneHalf,
+        Self::TwoFull,
+        Self::TwoHalf,
+        Self::FourHalf,
+    ];
+
+    const fn code(self) -> u32 {
+        u32::from_be_bytes(match self {
+            Self::OneFull => *b"1dfd",
+            Self::OneHalf => *b"1dhd",
+            Self::TwoFull => *b"2dfd",
+            Self::TwoHalf => *b"2dhd",
+            Self::FourHalf => *b"4dhd",
+        })
+    }
+
+    /// How many sub-devices the card has under this profile.
+    #[must_use]
+    pub const fn outputs(self) -> u32 {
+        match self {
+            Self::OneFull | Self::OneHalf => 1,
+            Self::TwoFull | Self::TwoHalf => 2,
+            Self::FourHalf => 4,
+        }
+    }
+
+    #[must_use]
+    pub const fn duplex(self) -> Duplex {
+        match self {
+            Self::OneFull | Self::TwoFull => Duplex::Full,
+            Self::OneHalf | Self::TwoHalf | Self::FourHalf => Duplex::Half,
+        }
+    }
+}
+
+/// Whether a card's reference input (genlock) has a signal and the output is locked to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reference {
+    /// The card has no reference input.
+    Unsupported,
+    /// No signal on the reference input; the output free-runs.
+    None,
+    /// A signal the output isn't locked to.
+    Unlocked,
+    /// Locked to a signal in this four-letter display mode, when the card says which.
+    Locked(Option<String>),
+}
+
+/// How a running output is doing since it started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Health {
+    pub reference: Reference,
+    pub completed: u64,
+    pub late: u64,
+    pub dropped: u64,
+}
+
+/// A profile a card offers, and whether it is the one in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardProfile {
+    pub profile: Profile,
+    pub active: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     pub model: String,
@@ -240,6 +339,10 @@ pub enum EnumerateError {
         index: u32,
         why: String,
     },
+    #[error("the DeckLink shim claimed {0} profiles for one card, more than any card has")]
+    TooManyProfiles(i32),
+    #[error("the DeckLink shim's profile {index} of card {card:016x} is malformed: {why}")]
+    MalformedProfile { card: u64, index: u32, why: String },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -259,6 +362,8 @@ pub enum OutputError {
     },
     #[error("the DeckLink shim failed with code {0}")]
     Failed(i32),
+    #[error("the DeckLink shim's health of the output is malformed: {0}")]
+    MalformedHealth(String),
 }
 
 #[derive(Debug)]
@@ -270,6 +375,10 @@ pub struct Shim {
     start: StartFn,
     frame: FrameFn,
     stop: StopFn,
+    profile_count: ProfileCountFn,
+    profile_get: ProfileGetFn,
+    activate: ActivateFn,
+    health: HealthFn,
     path: PathBuf,
     _library: Library,
 }
@@ -306,6 +415,10 @@ impl Shim {
             start: symbol(&library, path, "lp_dl_output_start")?,
             frame: symbol(&library, path, "lp_dl_output_frame")?,
             stop: symbol(&library, path, "lp_dl_output_stop")?,
+            profile_count: symbol(&library, path, "lp_dl_profile_count")?,
+            profile_get: symbol(&library, path, "lp_dl_profile_get")?,
+            activate: symbol(&library, path, "lp_dl_profile_activate")?,
+            health: symbol(&library, path, "lp_dl_output_health")?,
             path: path.to_path_buf(),
             _library: library,
         })
@@ -427,7 +540,99 @@ impl Shim {
     pub fn stop(&mut self, endpoint: u64) -> Result<(), OutputError> {
         outcome(call_stop(self.stop, endpoint))
     }
+
+    /// The profiles card `group` offers, exactly one of them active; empty when it has no choice.
+    pub fn profiles(&mut self, group: u64) -> Result<Vec<CardProfile>, EnumerateError> {
+        let total = call_profile_count(self.profile_count, group);
+        let total = match u32::try_from(total) {
+            Ok(total) if total <= MAX_PROFILES => total,
+            Ok(_) => return Err(EnumerateError::TooManyProfiles(total)),
+            Err(_) if total == ERR_NO_DRIVER => return Err(EnumerateError::NoDriver),
+            Err(_) => return Err(EnumerateError::Failed(total)),
+        };
+        let mut listed: Vec<CardProfile> = Vec::new();
+        for index in 0..total {
+            let mut raw = RawProfile::default();
+            let code = call_profile_get(self.profile_get, index, &mut raw);
+            if code != OK {
+                return Err(EnumerateError::Failed(code));
+            }
+            let malformed = |why: String| EnumerateError::MalformedProfile {
+                card: group,
+                index,
+                why,
+            };
+            let profile = Profile::ALL
+                .into_iter()
+                .find(|profile| profile.code() == raw.profile_id)
+                .ok_or_else(|| {
+                    malformed(format!("profile {:#010x} isn't in the ABI", raw.profile_id))
+                })?;
+            if raw.active > 1 {
+                return Err(malformed(format!("active {} isn't 0 or 1", raw.active)));
+            }
+            if listed.iter().any(|seen| seen.profile == profile) {
+                return Err(malformed("another profile has its id".into()));
+            }
+            listed.push(CardProfile {
+                profile,
+                active: raw.active == 1,
+            });
+        }
+        let active = listed.iter().filter(|listed| listed.active).count();
+        if !listed.is_empty() && active != 1 {
+            return Err(EnumerateError::MalformedProfile {
+                card: group,
+                index: 0,
+                why: format!("{active} of its profiles are active, not one"),
+            });
+        }
+        Ok(listed)
+    }
+
+    /// Makes `profile` card `group`'s active profile, once the card has changed.
+    pub fn activate(&mut self, group: u64, profile: Profile) -> Result<(), OutputError> {
+        outcome(call_activate(self.activate, group, profile.code()))
+    }
+
+    /// How running output `endpoint` is doing: its reference and its frame counts since it started.
+    pub fn health(&mut self, endpoint: u64) -> Result<Health, OutputError> {
+        let mut raw = RawHealth::default();
+        outcome(call_health(self.health, endpoint, &mut raw))?;
+        let malformed = |why: String| Err(OutputError::MalformedHealth(why));
+        let mode = raw.reference_mode.to_be_bytes();
+        let reference = match raw.reference {
+            REFERENCE_UNSUPPORTED => Reference::Unsupported,
+            REFERENCE_NONE => Reference::None,
+            REFERENCE_UNLOCKED => Reference::Unlocked,
+            REFERENCE_LOCKED if raw.reference_mode == 0 => Reference::Locked(None),
+            REFERENCE_LOCKED if mode.iter().all(u8::is_ascii_alphanumeric) => {
+                Reference::Locked(Some(String::from_utf8_lossy(&mode).into_owned()))
+            }
+            REFERENCE_LOCKED => {
+                return malformed(format!(
+                    "its reference mode {:#010x} isn't four letters",
+                    raw.reference_mode
+                ));
+            }
+            other => return malformed(format!("reference {other} isn't in the ABI")),
+        };
+        if raw.reference != REFERENCE_LOCKED && raw.reference_mode != 0 {
+            return malformed("it names a reference mode without being locked".into());
+        }
+        Ok(Health {
+            reference,
+            completed: raw.completed,
+            late: raw.late,
+            dropped: raw.dropped,
+        })
+    }
 }
+
+const REFERENCE_UNSUPPORTED: u32 = 0;
+const REFERENCE_NONE: u32 = 1;
+const REFERENCE_UNLOCKED: u32 = 2;
+const REFERENCE_LOCKED: u32 = 3;
 
 const fn outcome(code: i32) -> Result<(), OutputError> {
     match code {
@@ -652,6 +857,32 @@ fn call_frame(
 fn call_stop(function: StopFn, endpoint: u64) -> i32 {
     // SAFETY: lp_dl_output_stop takes a plain integer; every caller holds &mut Shim.
     unsafe { function(endpoint) }
+}
+
+#[allow(unsafe_code)]
+fn call_profile_count(function: ProfileCountFn, group: u64) -> i32 {
+    // SAFETY: lp_dl_profile_count takes a plain integer; every caller holds &mut Shim.
+    unsafe { function(group) }
+}
+
+#[allow(unsafe_code)]
+fn call_profile_get(function: ProfileGetFn, index: u32, out: &mut RawProfile) -> i32 {
+    // SAFETY: `out` is a live, writable RawProfile laid out as lp_dl_profile, and the shim writes
+    // only within it.
+    unsafe { function(index, out) }
+}
+
+#[allow(unsafe_code)]
+fn call_activate(function: ActivateFn, group: u64, profile: u32) -> i32 {
+    // SAFETY: lp_dl_profile_activate takes plain integers; every caller holds &mut Shim.
+    unsafe { function(group, profile) }
+}
+
+#[allow(unsafe_code)]
+fn call_health(function: HealthFn, endpoint: u64, out: &mut RawHealth) -> i32 {
+    // SAFETY: `out` is a live, writable RawHealth laid out as lp_dl_health, and the shim writes
+    // only within it.
+    unsafe { function(endpoint, out) }
 }
 
 fn mode(raw: &RawMode, endpoint: &Endpoint) -> Result<Mode, String> {

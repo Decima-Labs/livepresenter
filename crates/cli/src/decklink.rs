@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::{DeckLinkAudienceChoice, DeckLinkOverlayChoice};
+use livepresenter_api::{DeckLinkAudienceChoice, DeckLinkOverlayChoice, DeckLinkProfileChoice};
 
 #[derive(Debug, Subcommand)]
 pub enum OutputAction {
@@ -20,6 +20,16 @@ pub enum DeckLinkAction {
     /// The DeckLink output the Words Overlay goes to, keyed for a stream
     #[command(subcommand)]
     Overlay(OverlayAction),
+    /// Change how a card splits into outputs, while nothing goes out on it
+    Profile {
+        /// The card's group id, from `output decklink list`
+        #[arg(long)]
+        card: String,
+        /// `one_full_duplex`, `one_half_duplex`, `two_full_duplex`, `two_half_duplex` or
+        /// `four_half_duplex`, as the card lists
+        #[arg(long)]
+        profile: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -105,6 +115,14 @@ pub fn run(action: OutputAction, client: &Client) -> Result<String> {
             }))
             .context("--connection or --keying isn't one the engine knows; see --help")?;
             serde_json::to_string(&client.decklink_overlay(&choice)?)?
+        }
+        DeckLinkAction::Profile { card, profile } => {
+            let choice: DeckLinkProfileChoice = serde_json::from_value(serde_json::json!({
+                "card": card,
+                "profile": profile,
+            }))
+            .context("--profile isn't one the engine knows; see --help")?;
+            serde_json::to_string(&client.decklink_profile(&choice)?)?
         }
         DeckLinkAction::Overlay(OverlayAction::Off) => {
             serde_json::to_string(&client.decklink_overlay_off()?)?

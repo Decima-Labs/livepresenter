@@ -5,19 +5,24 @@
     reason = "tauri hands commands their arguments by value"
 )]
 
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
-    BibleList, Cue, Label, MediaId, MediaList, MediaSummary, PlaylistList, SlideList, SongList,
+    BibleList, Cue, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList, MediaSummary, PlaylistList,
+    SlideList, SongList,
 };
 use livepresenter_api::macros::MacroList;
 use livepresenter_api::messages::MessageList;
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
-use livepresenter_api::sync::SyncStatus;
+use livepresenter_api::sync::{SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
+use livepresenter_api::usage::UsageList;
 use livepresenter_api::{Command, State, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
@@ -26,6 +31,46 @@ use tauri::ipc::{InvokeBody, Request};
 pub struct Engine {
     home: Option<PathBuf>,
     token: Token,
+    upload: Mutex<Option<Upload>>,
+}
+
+/// A picked file the web view sends in pieces, kept in a private temporary file so a large deck
+/// never sits whole in the app's memory.
+#[derive(Debug)]
+struct Upload {
+    path: PathBuf,
+    file: std::fs::File,
+    written: u64,
+}
+
+impl Upload {
+    fn create() -> Result<Self, Fault> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "livepresenter-upload-{}-{nanos}",
+            std::process::id()
+        ));
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|error| unreadable(format!("couldn't hold the file: {error}")))?;
+        Ok(Self {
+            path,
+            file,
+            written: 0,
+        })
+    }
+}
+
+impl Drop for Upload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 #[derive(Debug)]
@@ -107,11 +152,12 @@ impl Engine {
                 Some(Ok(token)) if !token.chars().any(char::is_control) => Token::Given(token),
                 Some(_) => Token::Unusable,
             },
+            upload: Mutex::default(),
         }
     }
 
     /// A fresh client each call, so the app finds an engine that started or restarted after it.
-    fn client(&self) -> Result<Client, Fault> {
+    pub(crate) fn client(&self) -> Result<Client, Fault> {
         let home = self.home.as_deref().ok_or(Fault::NoHome)?;
         let token = match &self.token {
             Token::Local => None,
@@ -153,6 +199,39 @@ pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
 }
 
 #[tauri::command(async)]
+pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
+    Ok(engine.client()?.usage()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_status(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_status()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_create(
+    engine: tauri::State<'_, Engine>,
+    create: SyncCreate,
+) -> Result<SyncCreated, Fault> {
+    Ok(engine.client()?.sync_create(&create)?)
+}
+
+#[tauri::command(async)]
+pub fn sync_join(engine: tauri::State<'_, Engine>, join: SyncJoin) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_join(&join)?)
+}
+
+#[tauri::command(async)]
+pub fn sync_now(engine: tauri::State<'_, Engine>) -> Result<SyncPass, Fault> {
+    Ok(engine.client()?.sync_now()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_leave(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_leave()?)
+}
+
+#[tauri::command(async)]
 pub fn songs(engine: tauri::State<'_, Engine>) -> Result<SongList, Fault> {
     Ok(engine.client()?.songs()?)
 }
@@ -165,11 +244,6 @@ pub fn playlists(engine: tauri::State<'_, Engine>) -> Result<PlaylistList, Fault
 #[tauri::command(async)]
 pub fn bibles(engine: tauri::State<'_, Engine>) -> Result<BibleList, Fault> {
     Ok(engine.client()?.bibles()?)
-}
-
-#[tauri::command(async)]
-pub fn sync_status(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
-    Ok(engine.client()?.sync_status()?)
 }
 
 #[tauri::command(async)]
@@ -234,6 +308,10 @@ fn header(request: &Request<'_>, name: &str) -> Result<String, Fault> {
     while let Some((&first, tail)) = rest.split_first() {
         if first == b'%' {
             let (hex, after) = tail.split_at_checked(2).ok_or_else(bad)?;
+            // from_str_radix takes a leading sign, so "%+a" would read as 0x0a without this.
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return Err(bad());
+            }
             let hex = std::str::from_utf8(hex).map_err(|_| bad())?;
             bytes.push(u8::from_str_radix(hex, 16).map_err(|_| bad())?);
             rest = after;
@@ -309,8 +387,51 @@ pub fn song_file_import(
     })
 }
 
-/// Sends a picked file, such as a slide deck, to the media library under the id and name the
-/// web view chose for it.
+/// Stores the song a picked file holds in place of the one with its id, as the preview showed it.
+#[tauri::command(async)]
+pub fn song_replace(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
+    Ok(engine.client()?.song_update(&song)?)
+}
+
+/// Takes the next piece of a picked file; the piece at offset 0 starts a new file.
+#[tauri::command(async)]
+pub fn media_file_chunk(
+    engine: tauri::State<'_, Engine>,
+    request: Request<'_>,
+) -> Result<(), Fault> {
+    let offset: u64 = header(&request, "x-offset")?
+        .parse()
+        .map_err(|_| unreadable("the app sent no readable x-offset"))?;
+    let chunk = body(&request)?;
+    let mut upload = engine.upload.lock().unwrap_or_else(PoisonError::into_inner);
+    if offset == 0 {
+        *upload = None;
+        *upload = Some(Upload::create()?);
+    }
+    let written = u64::try_from(chunk.len())
+        .ok()
+        .and_then(|len| offset.checked_add(len))
+        .filter(|written| *written <= MEDIA_FILE_MAX_BYTES);
+    let Some(written) = written else {
+        *upload = None;
+        return Err(unreadable(format!(
+            "a media file is at most {MEDIA_FILE_MAX_BYTES} bytes"
+        )));
+    };
+    let current = upload
+        .as_mut()
+        .filter(|current| current.written == offset)
+        .ok_or_else(|| unreadable("the file arrived out of order; pick it again"))?;
+    current
+        .file
+        .write_all(chunk)
+        .map_err(|error| unreadable(format!("couldn't hold the file: {error}")))?;
+    current.written = written;
+    Ok(())
+}
+
+/// Sends the file the web view sent in pieces, such as a slide deck, to the media library under
+/// the id and name it chose. On a refusal the file is kept, so it can try again with another id.
 #[tauri::command(async)]
 pub fn media_file_import(
     engine: tauri::State<'_, Engine>,
@@ -318,7 +439,36 @@ pub fn media_file_import(
 ) -> Result<MediaSummary, Fault> {
     let id = MediaId::try_from(header(&request, "x-id")?).map_err(unreadable)?;
     let name = Label::try_from(header(&request, "x-name")?).map_err(unreadable)?;
-    Ok(engine
-        .client()?
-        .media_import_bytes(&id, &name, body(&request)?)?)
+    let client = engine.client()?;
+    let upload = engine
+        .upload
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .ok_or_else(|| unreadable("the app sent no file"))?;
+    let file = std::fs::File::open(&upload.path)
+        .map_err(|error| unreadable(format!("couldn't read the file back: {error}")))?;
+    let stored = client.media_import(&id, &name, file);
+    if stored.is_err() {
+        *engine.upload.lock().unwrap_or_else(PoisonError::into_inner) = Some(upload);
+    }
+    Ok(stored?)
+}
+
+/// The largest file of each kind the engine takes, so the web view can refuse a bigger one
+/// before reading it into memory.
+#[derive(Debug, Serialize)]
+pub struct ImportLimits {
+    songselect: usize,
+    propresenter: usize,
+    pptx: u64,
+}
+
+#[tauri::command]
+pub fn import_limits() -> ImportLimits {
+    ImportLimits {
+        songselect: songselect::SONGSELECT_MAX_BYTES,
+        propresenter: propresenter::PRO_FILE_MAX_BYTES,
+        pptx: MEDIA_FILE_MAX_BYTES,
+    }
 }

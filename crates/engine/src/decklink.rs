@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use livepresenter_api::{
-    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkReport, DeckLinkStatus, Duplex, Keying,
-    PixelFormat, VideoConnection,
+    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
+    DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference,
+    VideoConnection,
 };
 use livepresenter_decklink_sys::{
-    Connection, Endpoint, EnumerateError, LoadError, Mode, OutputError, Shim,
+    CardProfile, Connection, Endpoint, EnumerateError, LoadError, Mode, OutputError, Shim,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -114,7 +115,13 @@ struct Waiting {
     reports: Vec<Answer<DeckLinkReport>>,
     statuses: Vec<Answer<DeckLinkStatus>>,
     changes: VecDeque<Change>,
+    profiles: VecDeque<ProfileChange>,
 }
+
+type ProfileChange = (
+    DeckLinkProfileChoice,
+    Answer<Result<DeckLinkReport, Refusal>>,
+);
 
 type Change = (
     Role,
@@ -326,9 +333,29 @@ impl DeckLink {
         wanted: Option<Wanted>,
     ) -> Result<DeckLinkStatus, Refusal> {
         self.ask(|waiting, answer| {
-            let room = waiting.changes.len() < MOST_CHANGES;
+            let room = waiting.changes.len() + waiting.profiles.len() < MOST_CHANGES;
             if room {
                 waiting.changes.push_back((role, wanted, answer));
+            }
+            room
+        })
+        .await
+        .map_err(|unanswered| match unanswered {
+            Unanswered::NotTaken(why) => Refusal::Failed(why.into()),
+            Unanswered::Late => Refusal::Unfinished(UNFINISHED.into()),
+        })?
+    }
+
+    /// Makes `choice.profile` active on its card.
+    ///
+    /// # Errors
+    /// The card isn't there or doesn't offer that profile, the audience screen or the Words
+    /// Overlay goes out on it, or the card wouldn't change.
+    pub async fn profile(&self, choice: DeckLinkProfileChoice) -> Result<DeckLinkReport, Refusal> {
+        self.ask(|waiting, answer| {
+            let room = waiting.changes.len() + waiting.profiles.len() < MOST_CHANGES;
+            if room {
+                waiting.profiles.push_back((choice, answer));
             }
             room
         })
@@ -489,10 +516,16 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
             mut reports,
             statuses,
             changes,
+            profiles,
         } = std::mem::take(&mut *queue.lock());
         for (role, wanted, reply) in changes {
             if !reply.is_closed() {
                 let _ = reply.send(worker.choose(role, wanted));
+            }
+        }
+        for (choice, reply) in profiles {
+            if !reply.is_closed() {
+                let _ = reply.send(worker.set_profile(&choice));
             }
         }
         if !statuses.is_empty() {
@@ -538,7 +571,9 @@ impl Worker {
             .then(|| RETRY_EVERY.saturating_sub(slot.tried.elapsed()))
     }
 
-    fn status(&self) -> DeckLinkStatus {
+    fn status(&mut self) -> DeckLinkStatus {
+        let audience_health = self.health(Role::Audience);
+        let overlay_health = self.health(Role::Overlay);
         let PerRole { audience, overlay } = &self.slots;
         DeckLinkStatus {
             audience: audience.chosen.clone().map(|chosen| DeckLinkAudience {
@@ -548,6 +583,7 @@ impl Worker {
                 format: chosen.format,
                 running: audience.running.is_some(),
                 problem: audience.problem.clone(),
+                health: audience_health,
             }),
             overlay: overlay.chosen.clone().and_then(|chosen| {
                 Some(DeckLinkOverlay {
@@ -557,9 +593,35 @@ impl Worker {
                     mode: chosen.mode,
                     running: overlay.running.is_some(),
                     problem: overlay.problem.clone(),
+                    health: overlay_health,
                 })
             }),
         }
+    }
+
+    /// The running output's health, or none when it isn't running or the card can't say.
+    fn health(&mut self, role: Role) -> Option<DeckLinkHealth> {
+        let output = self.slot(role).running.as_ref()?.output;
+        let shim = self.shim.as_mut().ok()?;
+        let health = shim
+            .health(output)
+            .inspect_err(|error| {
+                tracing::warn!(output = format!("{output:016x}"), %error, "no DeckLink health");
+            })
+            .ok()?;
+        let (reference, reference_mode) = match health.reference {
+            livepresenter_decklink_sys::Reference::Unsupported => (Reference::Unsupported, None),
+            livepresenter_decklink_sys::Reference::None => (Reference::None, None),
+            livepresenter_decklink_sys::Reference::Unlocked => (Reference::Unlocked, None),
+            livepresenter_decklink_sys::Reference::Locked(mode) => (Reference::Locked, mode),
+        };
+        Some(DeckLinkHealth {
+            reference,
+            reference_mode,
+            frames_completed: health.completed,
+            frames_late: health.late,
+            frames_dropped: health.dropped,
+        })
     }
 
     /// Starts the role's kept choice, if there is one, noting why when it can't be.
@@ -801,6 +863,67 @@ impl Worker {
         }
     }
 
+    /// Changes a card's profile only while neither role has an output on it, so a running output
+    /// is never dropped or turned half duplex under it.
+    fn set_profile(&mut self, choice: &DeckLinkProfileChoice) -> Result<DeckLinkReport, Refusal> {
+        let refused = |why: &str| Refusal::Choice(why.to_owned());
+        let group = output_id(&choice.card)
+            .ok_or_else(|| refused("the card must be a 16-digit hex group id"))?;
+        let shim = self
+            .shim
+            .as_mut()
+            .map_err(|why| Refusal::Failed(why.clone()))?;
+        let failed = |error: EnumerateError| Refusal::Failed(error.to_string());
+        let on_card: Vec<u64> = shim
+            .endpoints()
+            .map_err(failed)?
+            .into_iter()
+            .filter(|endpoint| endpoint.group_id == group)
+            .map(|endpoint| endpoint.persistent_id)
+            .collect();
+        if on_card.is_empty() {
+            return Err(refused("no DeckLink card has that group id now"));
+        }
+        for role in Role::ALL {
+            let slot = self.slots.get(role);
+            let chosen = slot
+                .chosen
+                .as_ref()
+                .and_then(|chosen| output_id(&chosen.output));
+            let running = slot.running.as_ref().map(|running| running.output);
+            if [chosen, running]
+                .into_iter()
+                .flatten()
+                .any(|output| on_card.contains(&output))
+            {
+                return Err(Refusal::Choice(format!(
+                    "{} goes out on that card; turn it off there before changing the card's profile",
+                    role.name()
+                )));
+            }
+        }
+        let shim = self
+            .shim
+            .as_mut()
+            .map_err(|why| Refusal::Failed(why.clone()))?;
+        let offered = shim
+            .profiles(group)
+            .map_err(failed)?
+            .into_iter()
+            .find(|offered| profile(offered.profile) == choice.profile)
+            .ok_or_else(|| refused("that card doesn't offer that profile"))?;
+        if !offered.active {
+            shim.activate(group, offered.profile)
+                .map_err(|error| Refusal::Failed(error.to_string()))?;
+            tracing::info!(
+                card = choice.card,
+                profile = ?choice.profile,
+                "changed a DeckLink card's profile"
+            );
+        }
+        Ok(report(&mut self.shim))
+    }
+
     fn send_frame(&mut self, role: Role) {
         let Some(frame) = self.feed.take(role) else {
             return;
@@ -870,18 +993,25 @@ fn report(shim: &mut Result<Shim, String>) -> DeckLinkReport {
         Err(why) => return unavailable(why.clone()),
     };
     let listed = shim.endpoints().and_then(|endpoints| {
-        endpoints
+        let mut profiles = BTreeMap::new();
+        let endpoints = endpoints
             .into_iter()
             .map(|endpoint| {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    profiles.entry(endpoint.group_id)
+                {
+                    entry.insert(shim.profiles(endpoint.group_id)?);
+                }
                 let modes = shim.modes(&endpoint)?;
                 Ok((endpoint, modes))
             })
-            .collect::<Result<Vec<_>, EnumerateError>>()
+            .collect::<Result<Vec<_>, EnumerateError>>()?;
+        Ok((endpoints, profiles))
     });
     match listed {
-        Ok(endpoints) => DeckLinkReport {
+        Ok((endpoints, profiles)) => DeckLinkReport {
             unavailable: None,
-            cards: cards(endpoints),
+            cards: cards(endpoints, &profiles),
         },
         Err(error) => {
             tracing::warn!(%error, "couldn't list the DeckLink cards");
@@ -890,7 +1020,10 @@ fn report(shim: &mut Result<Shim, String>) -> DeckLinkReport {
     }
 }
 
-fn cards(endpoints: Vec<(Endpoint, Vec<Mode>)>) -> Vec<DeckLinkCard> {
+fn cards(
+    endpoints: Vec<(Endpoint, Vec<Mode>)>,
+    profiles: &BTreeMap<u64, Vec<CardProfile>>,
+) -> Vec<DeckLinkCard> {
     let mut groups: BTreeMap<u64, DeckLinkCard> = BTreeMap::new();
     for (endpoint, modes) in endpoints {
         let card = groups
@@ -898,6 +1031,17 @@ fn cards(endpoints: Vec<(Endpoint, Vec<Mode>)>) -> Vec<DeckLinkCard> {
             .or_insert_with(|| DeckLinkCard {
                 group_id: format!("{:016x}", endpoint.group_id),
                 model: endpoint.model.clone(),
+                profiles: profiles
+                    .get(&endpoint.group_id)
+                    .into_iter()
+                    .flatten()
+                    .map(|offered| DeckLinkProfile {
+                        profile: profile(offered.profile),
+                        outputs: offered.profile.outputs(),
+                        duplex: duplex(offered.profile.duplex()),
+                        active: offered.active,
+                    })
+                    .collect(),
                 outputs: Vec::new(),
             });
         card.outputs.push(DeckLinkOutput {
@@ -957,6 +1101,16 @@ const fn format(format: livepresenter_decklink_sys::PixelFormat) -> PixelFormat 
         livepresenter_decklink_sys::PixelFormat::Yuv10 => PixelFormat::Yuv10,
         livepresenter_decklink_sys::PixelFormat::Bgra8 => PixelFormat::Bgra8,
         livepresenter_decklink_sys::PixelFormat::Rgb10 => PixelFormat::Rgb10,
+    }
+}
+
+const fn profile(profile: livepresenter_decklink_sys::Profile) -> Profile {
+    match profile {
+        livepresenter_decklink_sys::Profile::OneFull => Profile::OneFullDuplex,
+        livepresenter_decklink_sys::Profile::OneHalf => Profile::OneHalfDuplex,
+        livepresenter_decklink_sys::Profile::TwoFull => Profile::TwoFullDuplex,
+        livepresenter_decklink_sys::Profile::TwoHalf => Profile::TwoHalfDuplex,
+        livepresenter_decklink_sys::Profile::FourHalf => Profile::FourHalfDuplex,
     }
 }
 
