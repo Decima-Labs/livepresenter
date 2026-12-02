@@ -368,6 +368,7 @@ fn mcp_install(
     if allow.outputs {
         scopes.push("outputs:admin".into());
     }
+    stdout_open()?;
     let minted = client.mint(&NewToken {
         name: TokenName::try_from(name)?,
         grant: grant(Kind::Agent, &scopes)?,
@@ -394,6 +395,21 @@ fn mcp_install(
         minted.info.id,
         minted.info.id
     );
+    Ok(())
+}
+
+/// A token printed nowhere is minted and lost. Rust reopens a closed stdout on the null device
+/// before main runs, so refuse that device too, before minting.
+fn stdout_open() -> Result<()> {
+    let out = rustix::fs::fstat(std::io::stdout()).context("stdout is closed")?;
+    let null = rustix::fs::stat("/dev/null").context("reading /dev/null")?;
+    if rustix::fs::FileType::from_raw_mode(out.st_mode) == rustix::fs::FileType::CharacterDevice
+        && out.st_rdev == null.st_rdev
+    {
+        anyhow::bail!(
+            "stdout is closed or goes to /dev/null, so a new token would be lost; no token was made"
+        );
+    }
     Ok(())
 }
 
@@ -567,6 +583,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
                 name: TokenName::try_from(name)?,
                 grant: grant(kind, &scopes)?,
             };
+            stdout_open()?;
             serde_json::to_string(&client.mint(&new)?)?
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
