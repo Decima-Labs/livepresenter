@@ -282,6 +282,22 @@ pub fn ndi_choose(
 }
 
 #[derive(serde::Serialize)]
+pub struct Outputs {
+    decklink: livepresenter_api::DeckLinkStatus,
+    ndi: livepresenter_api::NdiStatus,
+}
+
+// Only the status reads: listing the cards asks the driver, too slow to repeat every few seconds.
+#[tauri::command(async)]
+pub fn outputs(engine: tauri::State<'_, Engine>) -> Result<Outputs, Fault> {
+    let client = engine.client()?;
+    Ok(Outputs {
+        decklink: client.decklink_status()?,
+        ndi: client.ndi()?,
+    })
+}
+
+#[derive(serde::Serialize)]
 pub struct DeckLink {
     report: livepresenter_api::DeckLinkReport,
     status: livepresenter_api::DeckLinkStatus,
