@@ -799,14 +799,15 @@ async function openMacros() {
 }
 
 const IMPORT_KINDS = {
-  usr: "songselect", txt: "songselect", pro: "propresenter", pptx: "pptx",
+  usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect",
+  pro: "propresenter", pptx: "pptx",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video",
 };
 // What each choice under Import lets the file picker show.
 const IMPORT_ACCEPT = {
   pro: ".pro",
-  songselect: ".usr,.txt",
+  songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd",
   pptx: ".pptx",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
 };
@@ -1028,7 +1029,7 @@ async function importIntoSong(file) {
   const kind = importKind(file.name);
   $("#edImportErr").hidden = true;
   try {
-    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect or ProPresenter song file" };
+    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro or ProPresenter song file" };
     app.importLimits ??= await invoke("import_limits");
     if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
     const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
@@ -1207,10 +1208,11 @@ function renderImport() {
   }
   if (!$("#sheetSong").open) return;
   const pro = imp.kind === "propresenter";
+  const chordpro = !pro && /\.(cho|chordpro|chopro|crd)$/i.test(imp.name);
   const song = imp.preview?.song;
-  $("#songH").textContent = pro ? "Import a ProPresenter file" : "Import a SongSelect file";
+  $("#songH").textContent = pro ? "Import a ProPresenter file" : chordpro ? "Import a ChordPro song" : "Import a SongSelect file";
   $("#songFileName").textContent = imp.name;
-  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
+  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords left out" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
   emptyInto("song", imp.fault ? ["Can't import it", faultText(imp.fault)] : !song ? ["Reading the file", ""] : null);
   const fact = (k, ...v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, ...v));
   const order = song ? (song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id)) : [];
