@@ -1,0 +1,49 @@
+#!/bin/bash
+loop=app-decklink
+usage="usage: scripts/verify/app-decklink.sh [--bin <dir>]: builds the fake DeckLink shim, starts the engine with three fake cards and the operator app headless against it, then opens Setup › DeckLink: it names the cards, offers every output for the audience screen and only keying outputs for the words overlay, sends both through the engine with the connector, format and keying picked, shows each one sending, stops the overlay, shows the engine's refusal of one output for both, follows a change made elsewhere, and says why when Desktop Video isn't installed"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const row=(f)=>{const r=$(`#dlForm [data-feed=${f}]`);const p=(n)=>r.querySelector(`[data-field=${n}]`);return [p("output").value,p("connection").hidden?"":p("connection").value,p("mode").hidden?"":p("mode").value,p("keying")&&!p("keying").hidden?p("keying").value:""].join("/")+"|"+r.querySelector("[data-state]").textContent};const count=(f)=>$(`#dlForm [data-feed=${f}] [data-field=output]`).options.length;return {tag,link:$("#link").dataset.state||"",pane:v("#pane-decklink"),card:$("#dlCard").textContent,audience:row("audience"),overlay:row("overlay"),audienceOutputs:count("audience"),overlayOutputs:count("overlay"),err:v("#dlErr")?$("#dlErr").textContent:""}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+shims="$scratch/shims" frames="$scratch/frames"
+mkdir -p "$shims" "$frames"
+cc -dynamiclib -Wall -Werror -I "$root/crates/decklink-sys/shim" -o "$shims/fake.dylib" "$root/crates/decklink-sys/shim/fake.c" 2>> "$log" || { fail "the fake DeckLink shim doesn't compile"; exit 1; }
+cards='DeckLink Duo 2|3c|2|1|2;DeckLink 8K Pro|6b1f09a2|4|5;Mini Monitor YUV|9a|1|2'
+first=000000000000003c second=000000000000003d
+start_engine LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_FRAMES="$frames"
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+# sent <feed>: the engine's choice for that feed, as output/connection/mode/keying-or-format, or None.
+sent() { "$cli" output decklink audience show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; c=json.load(sys.stdin)[sys.argv[1]]; print("/".join([c["output"],c["connection"],c["mode"],c.get("keying") or c.get("format")]) if c else None)' "$1"; }
+# pick <feed> <field> <value>: sets one picker the way a click does.
+pick() { printf '{const p=d.$("#dlForm [data-feed=%s] [data-field=%s]");p.value="%s";p.dispatchEvent(new Event("change"));}' "$1" "$2" "$3"; }
+
+ask opened 'await d.until(s=>s.link==="up",8000);d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=decklink]").click();await d.until(s=>s.pane&&s.card.includes("Mini"),8000)'
+[ "$(ui opened card | tr , "\\n" | sed "s/^ //" | LC_ALL=C sort | paste -sd, -)" = "DeckLink 8K Pro,DeckLink Duo 2,Mini Monitor YUV" ] && [ "$(ui opened audienceOutputs)" = 8 ] && [ "$(ui opened overlayOutputs)" = 3 ] \
+  && [ "$(ui opened audience)" = "///|" ] && [ "$(ui opened overlay)" = "///|" ] \
+  && ok "Setup › DeckLink names each card, offers all seven outputs for the audience and only the two that key for the words overlay, and sends nothing yet" || fail "the DeckLink pane: $(cat "$evidence/opened.json")"
+
+ask send "$(pick audience output $first)$(pick audience mode Hp59)$(pick overlay output $second)$(pick overlay mode Hp59)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.audience.includes("|Sending")&&s.overlay.includes("|Sending"),10000)'
+[ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ "$(sent overlay)" = "$second/sdi/Hp59/external" ] && [ -e "$frames/$first.frame" ] && [ -e "$frames/$second.frame" ] \
+  && [[ "$(ui send audience)" == "$first/sdi/Hp59/|Sending"* ]] && [[ "$(ui send overlay)" == "$second/sdi/Hp59/external|Sending"* ]] \
+  && ok "Save sends the audience screen and the keyed words overlay out of the outputs, connector and format picked, and each says it is sending: $(ui send overlay)" \
+  || fail "sending: engine audience $(sent audience) overlay $(sent overlay), app $(cat "$evidence/send.json")"
+
+ask stop "$(pick overlay output '')"'d.$("#dlForm").requestSubmit();await d.until(s=>s.overlay==="///|",10000)'
+[ "$(sent overlay)" = None ] && [ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ ! -e "$frames/$second.frame" ] \
+  && ok "Not sent and Save stops only the words overlay" || fail "stopping the overlay: engine overlay $(sent overlay) audience $(sent audience), app $(cat "$evidence/stop.json")"
+
+ask refused "$(pick overlay output $first)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.err!=="",10000)'
+[ "$(sent overlay)" = None ] && [ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ -n "$(ui refused err)" ] && [[ "$(ui refused audience)" == "$first/"*"|Sending"* ]] \
+  && ok "the overlay on the audience screen's own output shows the engine's refusal and the audience screen carries on: $(ui refused err)" || fail "the refused overlay: engine overlay $(sent overlay), app $(cat "$evidence/refused.json")"
+
+"$cli" output decklink audience off > /dev/null 2>> "$log" < /dev/null
+ask follows 'await d.until(s=>s.audience.endsWith("|"),8000)'
+[[ "$(ui follows audience)" == *"|" ]] && ok "an output stopped elsewhere stops saying it is sending" || fail "the pane after an outside stop: $(cat "$evidence/follows.json")"
+
+stop "$engine_pid"
+start_engine LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
+ask nodriver 'await d.until(s=>s.link==="up",8000);d.$(".snav [data-pane=ndi]").click();d.$(".snav [data-pane=decklink]").click();await d.until(s=>s.card.includes("Desktop Video"),8000)'
+[[ "$(ui nodriver card)" == *"Desktop Video isn't installed"* ]] && [ "$(ui nodriver audienceOutputs)" = 1 ] && [ "$(ui nodriver overlayOutputs)" = 1 ] \
+  && ok "without Desktop Video the pane says so and offers no output" || fail "the pane without Desktop Video: $(cat "$evidence/nodriver.json")"
+
+finish

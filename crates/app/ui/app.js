@@ -1583,12 +1583,106 @@ async function ndiSave(event) {
   }
 }
 
+const DL_FEEDS = ["audience", "overlay"];
+const DL_CONNECTIONS = { sdi: "SDI", hdmi: "HDMI", optical_sdi: "Optical SDI", component: "Component", composite: "Composite", s_video: "S-Video" };
+const DL_KEYING = { external: "Fill and key out", internal: "Over the card's input" };
+const DL_REFERENCE = { locked: "locked to reference", unlocked: "not locked to reference", none: "no reference" };
+
+function dlOutputs() {
+  return (app.decklink?.report?.cards ?? []).flatMap((card) => card.outputs);
+}
+
+function dlOptions(select, entries, value) {
+  select.replaceChildren(...entries.map(([key, label]) => el("option", { value: key }, label)));
+  select.value = entries.some(([key]) => key === value) ? value : entries[0]?.[0] ?? "";
+  select.disabled = entries.length < 2 && select.dataset.field !== "output";
+}
+
+// Fills one row's pickers from the output chosen in it, keeping what still fits.
+function dlRow(feed, want = {}) {
+  const row = $(`#dlForm [data-feed=${feed}]`);
+  const pick = (field) => row.querySelector(`[data-field=${field}]`);
+  const outputs = dlOutputs().filter((o) => feed !== "overlay" || o.keying.length);
+  dlOptions(pick("output"), [["", "Not sent"], ...outputs.map((o) => [o.persistent_id, o.display_name])], want.output ?? pick("output").value);
+  const output = outputs.find((o) => o.persistent_id === pick("output").value);
+  for (const field of ["connection", "mode", "keying"]) if (pick(field)) pick(field).hidden = !output;
+  if (!output) return;
+  dlOptions(pick("connection"), output.connections.map((c) => [c, DL_CONNECTIONS[c] ?? c]), want.connection ?? pick("connection").value);
+  const modes = output.modes.filter((m) => m.connections.includes(pick("connection").value));
+  dlOptions(pick("mode"), modes.map((m) => [m.code, m.name]), want.mode ?? pick("mode").value);
+  if (pick("keying")) dlOptions(pick("keying"), output.keying.map((k) => [k, DL_KEYING[k] ?? k]), want.keying ?? pick("keying").value);
+}
+
+function dlState(sent) {
+  if (!sent) return "";
+  if (!sent.running) return sent.problem ?? "Starting";
+  const health = sent.health;
+  if (!health) return "Sending";
+  const count = (n) => n ?? "unknown";
+  return [`Sending, ${count(health.frames_late)} late, ${count(health.frames_dropped)} dropped`, DL_REFERENCE[health.reference]].filter(Boolean).join(", ");
+}
+
+// fill puts the engine's choices in the pickers; a refresh leaves what the operator is picking alone.
+async function loadDecklink(fill) {
+  try {
+    app.decklink = await invoke("decklink");
+  } catch (fault) {
+    app.decklink = { fault };
+  }
+  renderDecklink(fill);
+}
+
+function renderDecklink(fill) {
+  const dl = app.decklink;
+  if (!dl) return;
+  // A card added or gone, or the engine restarted without one, changes what each picker offers.
+  const outputs = dlOutputs().map((o) => o.persistent_id).join();
+  const changed = outputs !== app.decklinkOutputs;
+  app.decklinkOutputs = outputs;
+  const cards = dl.report?.cards ?? [];
+  $("#dlCard").textContent = dl.fault ? faultText(dl.fault) : dl.report.unavailable ?? (cards.length ? cards.map((c) => c.model).join(", ") : "No DeckLink card found");
+  for (const feed of DL_FEEDS) {
+    if (fill || changed) dlRow(feed, fill ? dl.status?.[feed] ?? { output: "" } : {});
+    $(`#dlForm [data-feed=${feed}] [data-state]`).textContent = dlState(dl.status?.[feed]);
+  }
+}
+
+async function dlSave(event) {
+  event.preventDefault();
+  $("#dlErr").hidden = true;
+  const sent = app.decklink?.status ?? {};
+  const chosen = {};
+  for (const feed of DL_FEEDS) {
+    const row = $(`#dlForm [data-feed=${feed}]`);
+    const value = (field) => row.querySelector(`[data-field=${field}]`)?.value;
+    chosen[feed] = !value("output") ? null : feed === "overlay"
+      ? { output: value("output"), connection: value("connection"), mode: value("mode"), keying: value("keying") }
+      : { output: value("output"), connection: value("connection"), mode: value("mode") };
+  }
+  const same = (feed) => {
+    const was = sent[feed];
+    const now = chosen[feed];
+    if (!was || !now) return !was && !now;
+    return Object.keys(now).every((key) => was[key] === now[key]);
+  };
+  // Stops go first, so an output freed by one screen is there for the other.
+  const steps = [...DL_FEEDS.filter((f) => !same(f) && !chosen[f]), ...DL_FEEDS.filter((f) => !same(f) && chosen[f])];
+  try {
+    for (const feed of steps) app.decklink.status = await invoke(`decklink_${feed}`, { choice: chosen[feed] });
+  } catch (fault) {
+    $("#dlErr").textContent = faultText(fault);
+    $("#dlErr").hidden = false;
+  }
+  await loadDecklink(true);
+}
+
 function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
   if (pane === "ccli") loadUsage();
   if (pane === "ndi") loadNdi(true);
+  if (pane === "decklink") loadDecklink(true);
   hideCode();
   if (pane === "cloud") loadSync();
   if (pane === "remote") loadRemotes();
@@ -2037,3 +2131,6 @@ poll();
 setInterval(poll, POLL_MS);
 setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
 $("#ndiForm").addEventListener("submit", ndiSave);
+setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
+$("#dlForm").addEventListener("submit", dlSave);
+$$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
