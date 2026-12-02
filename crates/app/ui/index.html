@@ -15,6 +15,7 @@
     <div class="modes" role="group" aria-label="Mode"><button type="button" data-mode="run" aria-pressed="true">Run</button><button type="button" data-mode="setup" aria-pressed="false">Setup</button></div>
     <div class="spacer"></div>
     <button class="chip" type="button" id="timerChip" hidden title="Timers"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><span id="timerName"></span><span class="clock" id="timerClock"></span></button>
+    <button class="chip" type="button" id="syncChip" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="syncPop"><span class="dot" id="syncDot"></span><span id="syncChipText"></span></button>
     <span class="chip" id="link" role="status"><span class="dot off" id="linkDot"></span><span id="linkText">Looking for the engine</span></span>
     <button class="iconbtn" id="themeBtn" aria-label="Switch light or dark"><svg class="i" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
   </header>
@@ -28,6 +29,7 @@
           <button type="button" data-shelf="bibles" aria-pressed="false">Bible</button>
           <button type="button" data-shelf="media" aria-pressed="false">Media</button>
         </div>
+        <input class="input" id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Search this shelf" aria-label="Search this shelf" aria-keyshortcuts="Meta+F">
       </div>
       <div class="scroll"><div class="shelf" id="shelf"></div></div>
       <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="importBtn" title="Import a SongSelect, ProPresenter or PowerPoint file">Import</button><input type="file" id="importFile" accept=".usr,.txt,.pro,.pptx" hidden></div>
@@ -283,6 +285,12 @@
     <footer><span class="err" id="pptxErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pptxImport">Add to Media</button></footer>
   </dialog>
 
+  <div class="pop" id="syncPop" role="dialog" aria-label="Library sync" hidden>
+    <div class="poptitle"><span class="dot" id="popDot"></span><span id="popTitle"></span></div>
+    <p id="popBody"></p>
+    <ul id="popConflicts"></ul>
+    <div><button class="btn sm" type="button" id="popSettings">Sync settings</button></div>
+  </div>
   <footer class="status" aria-label="Engine">
     <span><span class="dot off" id="footDot"></span> <span id="footText">Engine: not found yet</span></span>
     <span class="right" id="syncText">Library sync: unknown</span>
