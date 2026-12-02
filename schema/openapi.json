@@ -1998,6 +1998,61 @@
         ],
         "type": "object"
       },
+      "NdiRuntime": {
+        "additionalProperties": false,
+        "description": "LivePresenter doesn't ship NDI: it uses the runtime the operator installs from NDI.",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "install_url": {
+            "description": "Where to get the runtime.",
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why NDI can't be used, when it can't.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The runtime's own description of its version, when it is loaded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "install_url"
+        ],
+        "type": "object"
+      },
+      "NdiStatus": {
+        "additionalProperties": false,
+        "description": "NDI output: whether the NDI runtime is installed, and what NDI's licence asks an app to show\nwherever NDI is offered.",
+        "properties": {
+          "about_url": {
+            "description": "NDI's page, to link to beside wherever NDI is chosen.",
+            "type": "string"
+          },
+          "notice": {
+            "description": "NDI's trademark notice, for the About box.",
+            "type": "string"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/NdiRuntime"
+          }
+        },
+        "required": [
+          "runtime",
+          "notice",
+          "about_url"
+        ],
+        "type": "object"
+      },
       "NewToken": {
         "additionalProperties": false,
         "properties": {
@@ -3983,6 +4038,36 @@
         "summary": "Change how a DeckLink card splits into outputs, while nothing goes out on it; outputs it keeps keep their persistent ids",
         "x-cli": "output decklink profile",
         "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/devices/ndi": {
+      "get": {
+        "operationId": "ndi_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NdiStatus"
+                }
+              }
+            },
+            "description": "NDI output"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether the NDI runtime is installed, and what NDI asks to be shown wherever it is offered",
+        "x-cli": "output ndi show",
+        "x-scope": "live:view"
       }
     },
     "/v1/health": {

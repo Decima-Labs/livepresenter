@@ -9,6 +9,7 @@ mod layouts;
 mod macros;
 mod media;
 mod messages;
+mod ndi;
 mod pptx;
 mod render;
 mod server;
@@ -85,6 +86,7 @@ fn main() -> Result<()> {
         event_loop.create_proxy(),
     )?;
     let decklink_feed = decklink.feed();
+    let ndi = ndi::Ndi::start();
     let looping = player.looping();
     let server = server::spawn(
         server::Config {
@@ -110,6 +112,7 @@ fn main() -> Result<()> {
             )?,
             engine_file: home.engine_file(),
             decklink,
+            ndi,
             player,
         },
         event_loop.create_proxy(),

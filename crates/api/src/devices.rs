@@ -229,6 +229,31 @@ pub enum Reference {
     Locked,
 }
 
+/// NDI output: whether the NDI runtime is installed, and what NDI's licence asks an app to show
+/// wherever NDI is offered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NdiStatus {
+    pub runtime: NdiRuntime,
+    /// NDI's trademark notice, for the About box.
+    pub notice: String,
+    /// NDI's page, to link to beside wherever NDI is chosen.
+    pub about_url: String,
+}
+
+/// LivePresenter doesn't ship NDI: it uses the runtime the operator installs from NDI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NdiRuntime {
+    pub available: bool,
+    /// The runtime's own description of its version, when it is loaded.
+    pub version: Option<String>,
+    /// Why NDI can't be used, when it can't.
+    pub problem: Option<String>,
+    /// Where to get the runtime.
+    pub install_url: String,
+}
+
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,
     generator: &mut SchemaGenerator,
@@ -277,6 +302,19 @@ pub(crate) fn add_paths(
                 "responses": status,
             },
         }),
+    );
+    paths.insert(
+        routes::NDI.into(),
+        json!({ "get": {
+            "operationId": "ndi_status",
+            "summary": "Say whether the NDI runtime is installed, and what NDI asks to be shown wherever it is offered",
+            "x-scope": "live:view",
+            "x-cli": "output ndi show",
+            "responses": {
+                "200": { "description": "NDI output", "content": { "application/json": { "schema": generator.subschema_for::<NdiStatus>().to_value() } } },
+                "default": problems,
+            },
+        }}),
     );
     paths.insert(
         routes::DECKLINK_PROFILE.into(),
