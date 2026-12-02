@@ -82,7 +82,7 @@ const TRANSITION_FRAME: Duration = Duration::from_millis(33);
 pub enum Shot {
     Audience,
     Stream,
-    Stage(StageView),
+    Stage(Box<StageView>),
 }
 
 /// What each output that goes out to other gear is called, for identify to put on it.
@@ -365,7 +365,7 @@ impl App {
             Shot::Audience => Draw::Feed(look.audience, Some(MovingScreen::Audience)),
             Shot::Stream => Draw::Feed(look.stream, Some(MovingScreen::Stream)),
             Shot::Stage(view) => match look.stage {
-                StageShows::Slides | StageShows::Notes => Draw::Stage(view),
+                StageShows::Slides | StageShows::Chords | StageShows::Notes => Draw::Stage(view),
                 StageShows::Audience => Draw::Feed(look.audience, None),
                 StageShows::Blank => Draw::Feed(
                     Layers {

@@ -3218,6 +3218,17 @@
                 ],
                 "description": "A picture from the media library behind the words, over the theme's colour."
               },
+              "chords": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SlideText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The same words with each chord in square brackets before the syllable it falls on,\nfor the stage screen. Left out when the song has no chords."
+              },
               "kind": {
                 "const": "text",
                 "type": "string"
@@ -3519,6 +3530,17 @@
         "additionalProperties": false,
         "description": "Words to draw on the stage screen as the people on stage would see them, for any slide and\nnot only the live one. The look, the note, the timer and the clock are the live ones.",
         "properties": {
+          "chords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slide's words with their chords in square brackets; left out, it has none."
+          },
           "current": {
             "anyOf": [
               {
@@ -3564,6 +3586,11 @@
             "type": "string"
           },
           {
+            "const": "chords",
+            "description": "The live words with each chord above the syllable it falls on, the next slide's words, a\ntimer and the clock. A slide with no chords shows its words alone.",
+            "type": "string"
+          },
+          {
             "const": "notes",
             "description": "The note for the stage, a timer and the clock.",
             "type": "string"
@@ -3584,6 +3611,17 @@
         "additionalProperties": false,
         "description": "What the stage screen shows now.",
         "properties": {
+          "chords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The live words with their chords in square brackets, as in `[G]Amazing [C]grace`; absent\nwhen the live slide has no chords."
+          },
           "clock": {
             "description": "The time of day on the engine's clock, such as 9:05 AM.",
             "type": "string"

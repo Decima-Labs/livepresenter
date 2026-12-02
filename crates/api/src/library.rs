@@ -294,6 +294,10 @@ pub enum Slide {
         /// A picture from the media library behind the words, over the theme's colour.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<MediaId>,
+        /// The same words with each chord in square brackets before the syllable it falls on,
+        /// for the stage screen. Left out when the song has no chords.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chords: Option<SlideText>,
     },
     /// A still page of media, such as one slide of an imported presentation.
     Page {
