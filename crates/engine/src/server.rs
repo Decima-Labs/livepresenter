@@ -1325,11 +1325,10 @@ async fn perform(shared: &Shared, command: Command) -> Response {
 /// The video behind a live slide's words, if its background is one.
 fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
     let Live::Cue {
-        slide:
-            Slide::Text {
-                background: Some(media),
-                ..
-            },
+        slide: Slide::Text {
+            background: Some(media),
+            ..
+        },
         ..
     } = live
     else {

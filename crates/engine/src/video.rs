@@ -108,12 +108,24 @@ impl Player {
                 return Ok(playing.session);
             }
         }
-        self.begin(media, Duration::ZERO, false, start, Arc::clone(&self.looping))
+        self.begin(
+            media,
+            Duration::ZERO,
+            false,
+            start,
+            Arc::clone(&self.looping),
+        )
     }
 
     /// Plays `media` behind a slide's words, always on a loop.
     pub fn play_backdrop(&self, media: &MediaId, start: Starter) -> Result<u64, ImportError> {
-        self.begin(media, Duration::ZERO, false, start, Arc::clone(&self.backdrop))
+        self.begin(
+            media,
+            Duration::ZERO,
+            false,
+            start,
+            Arc::clone(&self.backdrop),
+        )
     }
 
     /// Whether `media` is playing behind a slide's words now, so the next slide with the same
