@@ -119,6 +119,7 @@ impl Songs {
                 .map(|text| Slide::Text {
                     text,
                     theme: theme.clone(),
+                    background: song.background.clone(),
                 })
                 .collect(),
         )

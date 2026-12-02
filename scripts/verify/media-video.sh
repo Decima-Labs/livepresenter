@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "media-video: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -21,11 +22,11 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "media-vi
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 
 evidence="$root/evidence/media-video/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/media-video.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/media-video.XXXXXX"
 home="$scratch/home"
 files="$scratch/files"
-mkdir -p "$files"
+setup mkdir -p "$files"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -47,7 +48,7 @@ trap cleanup EXIT
 } > "$evidence/revision.txt"
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
-make() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@" || { note "couldn't generate test media: $*"; exit 2; }; }
+make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
 # The colour of a frame at x,y as six hex digits.
 at() {
   "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$1" -vf "crop=2:2:$2:$3,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p
@@ -70,7 +71,7 @@ make -f lavfi -i "testsrc2=s=1920x1080:r=60:d=8" -c:v h264_videotoolbox -b:v 8M 
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -vf "setpts='if(gte(N,30),PTS+80000/TB,PTS)'" -fps_mode passthrough -c:v mpeg4 "$files/gap.mkv"
 
 # FFmpeg through a wrapper that can be made slow to start, so a person's play can hold the turn.
-mkdir -p "$scratch/ffmpeg"
+setup mkdir -p "$scratch/ffmpeg"
 for tool in ffmpeg ffprobe; do
   printf '#!/bin/bash\n[ -f %q ] && sleep 4\nexec %q "$@"\n' "$scratch/slow" "$ffmpeg_cache/bin/$tool" > "$scratch/ffmpeg/$tool"
   chmod +x "$scratch/ffmpeg/$tool"

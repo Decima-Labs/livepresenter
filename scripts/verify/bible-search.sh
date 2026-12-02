@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "bible-search: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,8 +20,8 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/bible-search/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/bible-search-home.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/bible-search-home.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -44,8 +45,8 @@ trap cleanup EXIT
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>>"$log"; }
 
-mkdir -p "$home/bibles"
-python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup mkdir -p "$home/bibles"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 for _ in $(seq 1 300); do
@@ -54,7 +55,7 @@ for _ in $(seq 1 300); do
   sleep 0.1
 done
 [ -f "$home/engine.json" ] && ok "engine ready with a made-up translation (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n' > "$home/marks.usfm"
+setup_to "$home/marks.usfm" printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n'
 "$cli" bible import --id marks --name "Loop marks" --license "Made up for this loop" "$home/marks.usfm" > /dev/null 2>> "$log"
 
 expect() {
@@ -74,6 +75,8 @@ expect() {
 expect lookup-range 0 "r['reference'] == 'John 3:16-18' and r['passage'] == {'book': 'John', 'chapter': 3, 'verses': {'first': 16, 'last': 18}} and [v['verse'] for v in r['verses']] == [16, 17, 18] and r['verses'][0]['text'] == 'Made-up verse 16 of the third chapter, written for the loop and nothing else.'" \
   "bible lookup reads John 3:16-18 as three verses with the passage that cues them" bible lookup loop John 3:16-18
 expect lookup-forms 0 "r['reference'] == 'John 3:16-18'" "an abbreviation, a full stop, spaces and an en dash read the same: jn 3.16 – 18" bible lookup loop "jn 3.16 – 18"
+expect lookup-spaced 0 "r['reference'] == 'John 3:16'" "a space between chapter and verse reads as the colon, as ProPresenter takes it: jn 3 16" bible lookup loop "jn 3 16"
+expect lookup-spaced-range 0 "r['reference'] == 'John 3:16-18'" "a spaced chapter and verse take a range: John 3 16-18" bible lookup loop "John 3 16-18"
 expect lookup-same-chapter 0 "r['reference'] == 'John 3:16-18'" "a range written chapter to chapter within one chapter reads the same" bible lookup loop "JOHN 3:16-3:18"
 expect lookup-psalm 0 "r['reference'] == 'Psalm 23' and r['passage'] == {'book': 'Ps', 'chapter': 23} and len(r['verses']) == 6" "Psalms 23 reads as the whole chapter, written Psalm 23" bible lookup loop Psalms 23
 expect lookup-chapter 0 "len(r['verses']) == 35 and 12 not in [v['verse'] for v in r['verses']]" "a whole chapter leaves out the verse the translation lacks" bible lookup loop John 3

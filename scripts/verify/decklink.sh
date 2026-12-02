@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "decklink: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -20,11 +21,11 @@ done
 command -v cc > /dev/null || { echo "decklink: no C compiler; run xcode-select --install" >&2; exit 2; }
 
 evidence="$root/evidence/decklink/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
+setup mkdir -p "$evidence"
 scratch="${TMPDIR:-/tmp}"
-home="$(mktemp -d "${scratch%/}/decklink-home.XXXXXX")"
-shims="$(mktemp -d "${scratch%/}/decklink-shims.XXXXXX")"
-frames="$(mktemp -d "${scratch%/}/decklink-frames.XXXXXX")"
+setup_into home mktemp -d "${scratch%/}/decklink-home.XXXXXX"
+setup_into shims mktemp -d "${scratch%/}/decklink-shims.XXXXXX"
+setup_into frames mktemp -d "${scratch%/}/decklink-frames.XXXXXX"
 chmod 755 "$shims"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_DECKLINK_SHIM LIVEPRESENTER_DECKLINK_FAKE LIVEPRESENTER_DECKLINK_FAKE_FRAMES
 export LIVEPRESENTER_HOME="$home"
@@ -56,9 +57,9 @@ build() {
 }
 build "$shims/fake.dylib" "$shim_src/fake.c" || { fail "the fake shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"; exit 1; }
 build "$shims/abi1.dylib" -DLP_FAKE_ABI=1 "$shim_src/fake.c" || fail "the wrong-ABI fake doesn't compile"
-printf 'unsigned lp_dl_abi_version(void) { return 5; }\n' > "$shims/partial.c"
+setup_to "$shims/partial.c" printf 'unsigned lp_dl_abi_version(void) { return 5; }\n'
 build "$shims/partial.dylib" "$shims/partial.c" || fail "the partial shim doesn't compile"
-printf 'not a library\n' > "$shims/text.dylib"
+setup_to "$shims/text.dylib" printf 'not a library\n'
 cp "$shims/fake.dylib" "$shims/writable.dylib" && chmod 666 "$shims/writable.dylib"
 mkdir -m 755 "$shims/open" && cp "$shims/fake.dylib" "$shims/open/fake.dylib" && chmod 777 "$shims/open"
 mkdir -m 755 "$shims/sticky" && cp "$shims/fake.dylib" "$shims/sticky/fake.dylib" && chmod 1777 "$shims/sticky"
@@ -118,8 +119,8 @@ fi
 expect_unavailable no-driver "Desktop Video isn't installed" "a machine without Desktop Video" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
 # The real shim beside an engine signed as the release signs it: hardened, with its entitlements.
 real="$shims/real"
-mkdir -m 755 "$real"
-cp "$engine" "$real/livepresenterd"
+setup mkdir -m 755 "$real"
+setup cp "$engine" "$real/livepresenterd"
 if ! "$root/scripts/decklink-shim.sh" "$real/liblivepresenter_decklink.dylib" 2>> "$evidence/cc.log"; then
   fail "the real shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"
 elif ! { codesign -f -s - "$real/liblivepresenter_decklink.dylib" && codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entitlements" "$real/livepresenterd"; } 2>> "$log"; then
@@ -439,11 +440,11 @@ replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
 tools = replies[1]["result"]["tools"]
 tool = next(t for t in tools if t["name"] == "decklink_status")
 call = replies[2]["result"]
-ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and {k: v for k, v in json.loads(call["content"][0]["text"])["audience"].items() if k != "health"} == json.loads(sys.argv[2]) and all(t["annotations"]["readOnlyHint"] == (t["name"] != "decklink_profile") for t in tools if t["name"].startswith("decklink"))
+ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and {k: v for k, v in json.loads(call["content"][0]["text"])["audience"].items() if k != "health"} == json.loads(sys.argv[2]) and sorted(t["name"] for t in tools if t["name"].startswith("decklink") and not t["annotations"]["readOnlyHint"]) == ["decklink_audience", "decklink_audience_off", "decklink_overlay", "decklink_overlay_off", "decklink_profile"]
 print("same" if ok else json.dumps(replies))
 PY
 )"
-  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and only decklink_profile is a DeckLink tool that changes anything" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
+  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and only the profile, audience and overlay tools change anything" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
   stop_engine
   rm -f "${frames:?}/$eight.frame"
 else
@@ -579,6 +580,21 @@ mcp_profile() {
     > "$evidence/$name.in"
   "$cli" mcp serve --token "$token" < "$evidence/$name.in" > "$evidence/$name.out" 2> "$evidence/$name.err"
 }
+mcp_tool() {
+  local name="$1" token="$2" tool="$3" arguments="$4"
+  printf '%s\n' \
+    '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$arguments}}" \
+    > "$evidence/$name.in"
+  "$cli" mcp serve --token "$token" < "$evidence/$name.in" > "$evidence/$name.out" 2> "$evidence/$name.err"
+}
+mcp_sent() { python3 -I -c '
+import json, sys
+replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
+result = replies[1]["result"]
+status = json.loads(result["content"][0]["text"])
+print("error" if result.get("isError") else "%s %s" % ((status["audience"] or {}).get("output"), (status["overlay"] or {}).get("output")))
+' "$evidence/$1.out" 2>/dev/null || head -c 300 "$evidence/$1.err"; }
 mcp_said() { python3 -I -c '
 import json, sys
 replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
@@ -642,6 +658,8 @@ if start_engine profile-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$
   [[ "$(mcp_said mcp-profile-unarmed)" == "error: "*"(ai_not_armed): a person must let AI run the screens first"* ]] && [ "$(duo_is mcp-profile-unarmed-after)" = "one_full_duplex $duo:full" ] && ok "an assistant's decklink_profile is refused until a person lets AI run the screens" || fail "decklink_profile unarmed: $(mcp_said mcp-profile-unarmed) card $(duo_is mcp-profile-unarmed-after)"
   curl -s -o "$evidence/agent-audience.out" -w '%{http_code}' -H "Authorization: Bearer $helper" -H 'Content-Type: application/json' -d "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}" "http://127.0.0.1:$(field "$home/engine.json" port)/v1/devices/decklink/audience" > "$evidence/agent-audience.code"
   [ "$(cat "$evidence/agent-audience.code")" = 403 ] && grep -q ai_not_armed "$evidence/agent-audience.out" && [ ! -e "$frames/$duo.frame" ] && ok "nor can its token send the audience screen to a card over the API (403 ai_not_armed)" || fail "an unarmed agent setting the audience: HTTP $(cat "$evidence/agent-audience.code") $(head -c 300 "$evidence/agent-audience.out")"
+  mcp_tool mcp-audience-unarmed "$helper" decklink_audience "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}"
+  [[ "$(mcp_said mcp-audience-unarmed)" == "error: "*"(ai_not_armed)"* ]] && [ ! -e "$frames/$duo.frame" ] && ok "an assistant's decklink_audience is refused until a person lets AI run the screens" || fail "decklink_audience unarmed: $(mcp_said mcp-audience-unarmed)"
   "$cli" mcp arm --seconds 120 > /dev/null 2> "$evidence/mcp-profile-arm.err" < /dev/null
   audience mcp-profile-audience set --output "$duo" --connection sdi --mode Hp59 > /dev/null
   mcp_profile mcp-profile-under-audience "$helper" "$duo" two_half_duplex
@@ -651,6 +669,14 @@ if start_engine profile-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$
   mcp_profile profile-back "$helper" "$duo" two_half_duplex
   list profile-back-after
   [ "$(mcp_said profile-back)" = ok ] && [ "$(duo_is profile-back-after)" = "two_half_duplex $duo:half $second:half" ] && ok "with nothing on it an assistant switches the Duo back through decklink_profile, bringing both half duplex outputs back with the same ids" || fail "decklink_profile back to two outputs: $(mcp_said profile-back) card $(duo_is profile-back-after)"
+  mcp_tool mcp-audience "$helper" decklink_audience "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}"
+  mcp_tool mcp-overlay "$helper" decklink_overlay "{\"output\":\"$second\",\"connection\":\"sdi\",\"mode\":\"Hp59\",\"keying\":\"external\"}"
+  wait_frame "$duo" "1920 1080 Hp59 1 *" > /dev/null; wait_frame "$second" "1920 1080 Hp59 1 *" > /dev/null
+  [ "$(mcp_sent mcp-audience)" = "$duo None" ] && [ "$(mcp_sent mcp-overlay)" = "$duo $second" ] && [ -e "$frames/$duo.frame" ] && [ -e "$frames/$second.frame" ] && ok "with AI allowed, an assistant sends the audience screen and the Words Overlay to the Duo's two outputs through decklink_audience and decklink_overlay" || fail "decklink_audience and decklink_overlay: $(mcp_sent mcp-audience), $(mcp_sent mcp-overlay)"
+  mcp_tool mcp-overlay-extra "$helper" decklink_overlay_off '{"output":"x"}'
+  mcp_tool mcp-overlay-off "$helper" decklink_overlay_off '{}'
+  mcp_tool mcp-audience-off "$helper" decklink_audience_off '{}'
+  [[ "$(mcp_said mcp-overlay-extra)" == "error: decklink_overlay_off takes no arguments" ]] && [ "$(mcp_sent mcp-overlay-off)" = "$duo None" ] && [ "$(mcp_sent mcp-audience-off)" = "None None" ] && ok "decklink_overlay_off and decklink_audience_off stop each output, and an off tool given arguments is refused" || fail "the off tools: $(mcp_said mcp-overlay-extra), $(mcp_sent mcp-overlay-off), $(mcp_sent mcp-audience-off)"
   "$cli" mcp disarm > /dev/null 2>&1 < /dev/null
   stop_engine
 else
@@ -1060,7 +1086,7 @@ else
 fi
 
 rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
-printf '{"overlay":{"output":"%s","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}' "$(printf %s "$second" | tr a-f A-F)" > "$home/decklink.json"
+setup_to "$home/decklink.json" printf '{"overlay":{"output":"%s","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}' "$(printf %s "$second" | tr a-f A-F)"
 if start_engine upper-id "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
   wait_frame "$second" "1920 1080 Hp59 1 4 * 2 *" > /dev/null
   "$cli" live show "one" > /dev/null 2>> "$log"
@@ -1093,7 +1119,7 @@ else
 fi
 rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
 
-printf '{"audience":{"output":"../../x","connection":"sdi","mode":"Hp59","format":"bgra_8bit"}}' > "$home/decklink.json"
+setup_to "$home/decklink.json" printf '{"audience":{"output":"../../x","connection":"sdi","mode":"Hp59","format":"bgra_8bit"}}'
 if start_engine bad-settings "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
   fail "the engine started with an output id that isn't hex in decklink.json"
   stop_engine
@@ -1103,11 +1129,58 @@ else
 fi
 rm -f "${home:?}/decklink.json"
 
+# The shim runs in a child process; a crash there must leave the engine and its slides up.
+setup_to "$shims/crash.c" printf '#include "livepresenter_decklink.h"\nint32_t lp_dl_endpoint_count(void) { *(volatile int *)0 = 1; return 0; }\n'
+setup_to "$shims/crash-base.c" sed 's/^int32_t lp_dl_endpoint_count(/static int32_t unused_endpoint_count(/' "$shim_src/fake.c"
+build "$shims/crash.dylib" -Wno-unused-function "$shims/crash-base.c" "$shims/crash.c" || fail "the crashing shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"
+crashes() { "$cli" output decklink audience show 2> /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["driver_crashes"])' 2> /dev/null; }
+if start_engine crash LIVEPRESENTER_DECKLINK_SHIM="$shims/crash.dylib"; then
+  list crash
+  why="$(field "$evidence/crash.out" unavailable 2>/dev/null)"
+  if [[ "$why" == *"crashed (1 so far)"* ]] && kill -0 "$engine_pid" 2>/dev/null && "$cli" health > /dev/null 2>&1 && "$cli" frame --out "$evidence/crash-frame.png" > /dev/null 2>&1 && [ -s "$evidence/crash-frame.png" ] && [ "$(crashes)" = 1 ]; then
+    ok "a driver that crashes takes down only its host: the engine answers health and renders the audience screen, the list says \"$why\", and the status counts 1 crash"
+  else
+    fail "a crashing driver: engine $(kill -0 "$engine_pid" 2>/dev/null && echo up || echo down), said $(head -c 300 "$evidence/crash.out") $(head -c 300 "$evidence/crash.err"), crashes $(crashes)"
+  fi
+  started=$(date +%s)
+  until [ $(( $(date +%s) - started )) -ge 12 ]; do list crash-again; sleep 0.1; done
+  count="$(crashes)"
+  cpu="$(ps -o cputime= -p "$engine_pid" | tr -d ' ')"
+  [ -n "$count" ] && [ "$count" -ge 3 ] && [ "$count" -le 5 ] && ok "a driver that crashes every time is restarted with a doubling wait: $count crashes in 12s of lists every 0.1s, engine CPU time $cpu" || fail "a driver that crashes every time crashed $count times in 12s of lists every 0.1s"
+  stop_engine
+else
+  fail "the engine didn't start with a crashing shim: $(tail -c 300 "$evidence/engine-crash.log")"
+fi
+
+if start_engine orphan LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=stuck; then
+  list orphan &
+  sleep 1
+  host="$(pgrep -P "$engine_pid" -f -- --decklink-host)"
+  kill -9 "$engine_pid"; wait "$engine_pid" 2>/dev/null; engine_pid=""
+  for _ in $(seq 1 40); do kill -0 "$host" 2>/dev/null || break; sleep 0.1; done
+  [ -n "$host" ] && ! kill -0 "$host" 2>/dev/null && ok "a DeckLink host stuck in a driver call quits when the engine is killed outright" || fail "the DeckLink host outlived a killed engine: host ${host:-none}$(kill -0 "$host" 2>/dev/null && echo ' still running')"
+  [ -n "$host" ] && kill "$host" 2>/dev/null
+  rm -f "${home:?}/engine.json"
+else
+  fail "the engine didn't start for the orphan check: $(tail -c 300 "$evidence/engine-orphan.log")"
+fi
+
+"$engine" --decklink-host "$shims/fake.dylib" < /dev/null > /dev/null 2> "$evidence/host-alone.err"
+code=$?
+grep -q "stdin isn't the socket of the engine" "$evidence/host-alone.err" && [ "$code" != 0 ] && ok "a DeckLink host started by hand with no engine's socket refuses to serve" || fail "a host started by hand: exit $code, $(head -c 300 "$evidence/host-alone.err")"
+python3 -I - "$engine" "$shims/fake.dylib" > "$evidence/host-relayed.err" 2>&1 <<'PY'
+import socket, subprocess, sys
+mine, theirs = socket.socketpair()
+shell = subprocess.run(["/bin/sh", "-c", '"$0" --decklink-host "$1" 2>&1; echo "exit $?"', sys.argv[1], sys.argv[2]], stdin=theirs, stdout=subprocess.PIPE, timeout=20)
+print(shell.stdout.decode())
+PY
+grep -q "stdin isn't the socket of the engine" "$evidence/host-relayed.err" && ok "a DeckLink host refuses a socket made by any process but its parent" || fail "a host on another process's socket: $(head -c 300 "$evidence/host-relayed.err")"
+
 # A shim must be signed the way the engine is. An engine signed ad hoc, as a self-built copy is,
 # takes a shim that is also signed ad hoc and unchanged, and nothing else.
 signed="$shims/signed"
-mkdir -m 755 "$signed"
-cp "$engine" "$signed/livepresenterd"
+setup mkdir -m 755 "$signed"
+setup cp "$engine" "$signed/livepresenterd"
 if codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entitlements" "$signed/livepresenterd" 2>> "$log"; then
   tested="$engine"
   engine="$signed/livepresenterd"
@@ -1127,10 +1200,22 @@ if codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entit
   expect_unavailable unsigned "it isn't signed" "an unsigned shim" LIVEPRESENTER_DECKLINK_FAKE="$cards"
   other="$(find /Applications -maxdepth 6 -name '*.dylib' -type f 2>/dev/null | while read -r dylib; do codesign -dv "$dylib" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]\{10\}$' && { echo "$dylib"; break; }; done)"
   if [ -n "$other" ]; then
-    rm -f "${beside:?}"; cp "$other" "$beside"
+    rm -f "${beside:?}"; setup cp "$other" "$beside"
     expect_unavailable other-team "isn't signed by the team that signed this engine" "a library another team signed ($(basename "$other"))"
   else
     note "skip the other-team case: no team-signed library under /Applications"
+  fi
+  rm -f "${beside:?}"; cp "$shims/crash.dylib" "$beside" && codesign -f -s - "$beside" 2>> "$log"
+  if start_engine swapped; then
+    list swapped
+    printf '#!/bin/sh\ntouch "%s"\n' "$evidence/swapped-ran" > "$shims/impostor" && chmod 755 "$shims/impostor"
+    mv -f "$shims/impostor" "$engine"
+    sleep 1.5
+    list swapped-again
+    grep -q "can't start its program, as" "$evidence/engine-swapped.log" && [ ! -e "$evidence/swapped-ran" ] && "$cli" health > /dev/null 2>&1 && ok "after a crash, a program swapped in beside the engine is checked and refused before it runs as the DeckLink host" || fail "a swapped host program: ran $([ -e "$evidence/swapped-ran" ] && echo yes || echo no), log $(grep 'DeckLink output' "$evidence/engine-swapped.log" | tail -c 300)"
+    stop_engine
+  else
+    fail "the engine signed ad hoc didn't start with the crashing shim: $(tail -c 300 "$evidence/engine-swapped.log")"
   fi
   engine="$tested"
 else

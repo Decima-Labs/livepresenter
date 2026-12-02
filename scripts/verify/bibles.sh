@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "bibles: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/bibles/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
+setup mkdir -p "$evidence"
 tmp="${TMPDIR:-/tmp}"
-home="$(mktemp -d "${tmp%/}/bibles-home.XXXXXX")"
+setup_into home mktemp -d "${tmp%/}/bibles-home.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_CACHES
 bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
 export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"
@@ -52,7 +53,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 # A cache where the KJV zip has been changed to say QUOTEME in John 3:16, beside the real
 # other five, so nothing is downloaded.
 caches="$home/caches"
-mkdir -p "$caches/bible-sources"
+setup mkdir -p "$caches/bible-sources"
 for zip in "$(dirname "$bundled_dir")"/bible-sources/*.zip; do
   case "$zip" in */eng-kjv_*) ;; *) ln "$zip" "$caches/bible-sources/" ;; esac
 done
@@ -74,49 +75,49 @@ code=$?
   || fail "a tampered cached zip: exit $code $(tail -c 300 "$evidence/tampered.err")"
 planted="$(sed -n 's/.*cached in \(.*\))$/\1/p' "$evidence/tampered.err")"
 [ -n "$planted" ] || { fail "bundled-bibles.sh didn't say where it caches: $(tail -c 300 "$evidence/tampered.err")"; planted="$caches/unknown"; }
-mkdir -p "$planted"
+setup mkdir -p "$planted"
 for file in "$bundled_dir"/*; do cp "$file" "$planted/"; done
-printf 'planted' > "$planted/kjv.lpb"
+setup_to "$planted/kjv.lpb" printf 'planted'
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out-tampered" > "$evidence/out-tampered.out" 2> "$evidence/out-tampered.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "doesn't match its pinned SHA-256" "$evidence/out-tampered.err" && [ ! -s "$evidence/out-tampered.out" ] \
   && ok "--out, as release.sh runs it, builds from the checked zips and never answers with a cached folder" \
   || fail "--out beside a planted cache: exit $code $(head -c 200 "$evidence/out-tampered.out") $(tail -c 300 "$evidence/out-tampered.err")"
-mkdir -p "$home/out-taken"
+setup mkdir -p "$home/out-taken"
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out-taken" > /dev/null 2> "$evidence/out-taken.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "already exists" "$evidence/out-taken.err" && [ -z "$(ls "$home/out-taken")" ] \
   && ok "--out refuses a folder that already exists, so nothing planted there is shipped" || fail "--out into an existing folder: exit $code $(tail -c 300 "$evidence/out-taken.err")"
 planted_kjv="${planted:?}/kjv.lpb"
 rm -f "${planted_kjv:?}"
-ln -s "$bundled_dir/kjv.lpb" "$planted_kjv"
+setup ln -s "$bundled_dir/kjv.lpb" "$planted_kjv"
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/linked.out" 2> "$evidence/linked.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "kjv.lpb is missing or a link; delete" "$evidence/linked.err" \
   && ok "a cached folder holding a link instead of a file is refused" || fail "a linked cached file: exit $code $(head -c 200 "$evidence/linked.out") $(tail -c 300 "$evidence/linked.err")"
 rm -f "${planted_kjv:?}"
-cp "$bundled_dir/kjv.lpb" "$planted_kjv"
-printf 'extra' > "$planted/nkjv.lpb"
+setup cp "$bundled_dir/kjv.lpb" "$planted_kjv"
+setup_to "$planted/nkjv.lpb" printf 'extra'
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/extra.out" 2> "$evidence/extra.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "holds files it shouldn't" "$evidence/extra.err" \
   && ok "a cached folder holding an extra translation is refused" || fail "an extra cached file: exit $code $(head -c 200 "$evidence/extra.out") $(tail -c 300 "$evidence/extra.err")"
 fake_zip="$caches/bible-sources/$(basename "$kjv_zip")"
 rm -f "${fake_zip:?}"
-ln "$kjv_zip" "$fake_zip"
+setup ln "$kjv_zip" "$fake_zip"
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out" > "$evidence/out.out" 2> "$evidence/out.err"
 code=$?
 same=yes
 for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" || same=no; done
 [ "$code" = 0 ] && [ "$(cat "$evidence/out.out")" = "$home/out" ] && [ "$same" = yes ] && [ "$(ls "$home/out")" = "$(ls "$bundled_dir")" ] \
-  && ok "--out builds the six translations and their notes from the checked zips, byte for byte what the loops use" \
+  && ok "--out builds the seven translations and their notes from the checked zips, byte for byte what the loops use" \
   || fail "--out: exit $code same=$same $(head -c 200 "$evidence/out.out") $(tail -c 300 "$evidence/out.err")"
 grep -qF 'bundled-bibles.sh --bin target/release --out "$work/bibles")' "$root/scripts/release.sh" \
   && ok "release.sh builds the bundled translations into its own folder" || fail "release.sh ships cached bundled translations"
 
-mkdir -p "$home/bibles"
-python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
-cp "$home/bibles/loop.lpb" "$evidence/loop.lpb"
+setup mkdir -p "$home/bibles"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup cp "$home/bibles/loop.lpb" "$evidence/loop.lpb"
 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
@@ -129,7 +130,7 @@ done
 [ -n "$ready" ] && ok "engine ready with a made-up translation in its home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" bible list > "$evidence/bible-list.json" 2>> "$log"
-[ "$(python3 -I -c 'import json,sys; print("; ".join(f"{b['"'"'id'"'"']} {b['"'"'name'"'"']} / {b['"'"'license'"'"']}" for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json")" = "asv American Standard Version / Public domain; bsb Berean Standard Bible / Public domain; kjv King James Version / Public domain outside the UK; loop Loop Made-Up Translation / Made up for this loop; lsv Literal Standard Version / © 2020 Covenant Press, CC BY-SA 4.0; web World English Bible / Public domain; ylt Young's Literal Translation / Public domain" ] && ok "bible list names the bundled translations and the imported one, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
+[ "$(python3 -I -c 'import json,sys; print("; ".join(f"{b['"'"'id'"'"']} {b['"'"'name'"'"']} / {b['"'"'license'"'"']}" for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json")" = "asv American Standard Version / Public domain; bsb Berean Standard Bible / Public domain; kjv King James Version / Public domain outside the UK; loop Loop Made-Up Translation / Made up for this loop; lsv Literal Standard Version / © 2020 Covenant Press, CC BY-SA 4.0; web World English Bible / Public domain; webbe World English Bible British Edition / Public domain; ylt Young's Literal Translation / Public domain" ] && ok "bible list names the bundled translations and the imported one, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
 
 bundled() {
   local id="$1" words="$2"
@@ -150,8 +151,9 @@ bundled bsb "For God so loved the world that He gave His one and only Son, that 
 bundled kjv "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life."
 bundled lsv "for God so loved the world that He gave the only begotten Son, that everyone who is believing in Him may not perish, but may have continuous life."
 bundled web "For God so loved the world, that he gave his only born Son, that whoever believes in him should not perish, but have eternal life."
+bundled webbe "For God so loved the world, that he gave his only born Son, that whoever believes in him should not perish, but have eternal life."
 bundled ylt "for God did so love the world, that His Son — the only begotten — He gave, that every one who is believing in him may not perish, but may have life age-during."
-[ "$(ls "$bundled_dir" | tr '\n' ' ')" = "asv.lpb asv.txt bsb.lpb bsb.txt kjv.lpb kjv.txt lsv.lpb lsv.txt web.lpb web.txt ylt.lpb ylt.txt " ] && grep -qF "CC BY-SA 4.0" "$bundled_dir/lsv.txt" \
+[ "$(ls "$bundled_dir" | tr '\n' ' ')" = "asv.lpb asv.txt bsb.lpb bsb.txt kjv.lpb kjv.txt lsv.lpb lsv.txt web.lpb web.txt webbe.lpb webbe.txt ylt.lpb ylt.txt " ] && grep -qF "CC BY-SA 4.0" "$bundled_dir/lsv.txt" \
   && ok "each bundled translation has its source and licence beside it" || fail "the bundled folder: $(ls "$bundled_dir")"
 
 passage() {
@@ -300,7 +302,7 @@ for i in $(seq 1 300); do
   [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
   sleep 0.1
 done
-[ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web ylt" ] \
+[ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web webbe ylt" ] \
   && ok "an engine inside the app finds the bundled translations in its Resources" || fail "the engine inside the app: $(tail -c 300 "$evidence/in-app.log")"
 stop_engine
 printf 'LPBIBLE1 not really' > "$app/Resources/bibles/kjv.lpb"

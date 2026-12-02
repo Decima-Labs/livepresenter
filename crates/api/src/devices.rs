@@ -167,6 +167,10 @@ pub struct DeckLinkOverlayChoice {
 pub struct DeckLinkStatus {
     pub audience: Option<DeckLinkAudience>,
     pub overlay: Option<DeckLinkOverlay>,
+    /// How many times the Blackmagic driver has crashed or hung since the engine started. The
+    /// engine keeps running through each, and waits longer before each restart of the driver.
+    #[serde(default)]
+    pub driver_crashes: u32,
 }
 
 /// The chosen audience output, and whether frames are going out on it now.
