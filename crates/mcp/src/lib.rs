@@ -4,6 +4,7 @@
 //! plus the reads an assistant needs to see what is live.
 
 mod bibles;
+mod decklink;
 mod playlists;
 mod songs;
 
@@ -12,7 +13,7 @@ use std::io::{self, BufRead, Read, Write};
 
 use base64::Engine as _;
 use livepresenter_api::client::{Client, ClientError};
-use livepresenter_api::{DeckLinkProfileChoice, Kind, PRODUCT_NAME, Scope};
+use livepresenter_api::{Kind, PRODUCT_NAME, Scope};
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
@@ -54,7 +55,7 @@ enum Tool {
     Song(songs::SongTool),
     Playlist(playlists::PlaylistTool),
     Bible(bibles::BibleTool),
-    DeckLinkProfile,
+    DeckLink(decklink::DeckLinkTool),
 }
 
 impl Tool {
@@ -81,7 +82,7 @@ impl Tool {
         .chain(songs::SongTool::ALL.into_iter().map(Self::Song))
         .chain(playlists::PlaylistTool::ALL.into_iter().map(Self::Playlist))
         .chain(bibles::BibleTool::ALL.into_iter().map(Self::Bible))
-        .chain([Self::DeckLinkProfile])
+        .chain(decklink::DeckLinkTool::ALL.into_iter().map(Self::DeckLink))
         .collect()
     }
 
@@ -105,7 +106,7 @@ impl Tool {
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
             Self::Bible(tool) => tool.name(),
-            Self::DeckLinkProfile => "decklink_profile",
+            Self::DeckLink(tool) => tool.name(),
         }
     }
 
@@ -122,12 +123,7 @@ impl Tool {
             Self::Song(tool) => tool.describe(),
             Self::Playlist(tool) => tool.describe(),
             Self::Bible(tool) => tool.describe(),
-            Self::DeckLinkProfile => json!({
-                "name": self.name(),
-                "description": "Switch a DeckLink card to another of the profiles decklink_devices lists for it. The card refuses while the audience screen or the Words Overlay goes out on it, and the change works only while a person in the booth has let AI run the screens",
-                "inputSchema": schema_generator().root_schema_for::<DeckLinkProfileChoice>().to_value(),
-                "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
-            }),
+            Self::DeckLink(tool) => tool.describe(),
             Self::Read(Reading::LiveStatus) => read("Read what is on the audience screens now"),
             Self::Read(Reading::AiArmStatus) => read(
                 "Say whether a person has let AI run the screens, and for how many more seconds",
@@ -403,13 +399,7 @@ fn call(
         Tool::Song(tool) => tool.call(&client, &arguments),
         Tool::Playlist(tool) => tool.call(&client, &arguments),
         Tool::Bible(tool) => tool.call(&client, &arguments),
-        Tool::DeckLinkProfile => match serde_json::from_value::<DeckLinkProfileChoice>(arguments) {
-            Ok(choice) => as_text(client.decklink_profile(&choice)),
-            Err(failure) => refused(&format!(
-                "those aren't {name}'s arguments: {}",
-                livepresenter_api::problem::json_fault(&failure)
-            )),
-        },
+        Tool::DeckLink(tool) => tool.call(&client, arguments),
     })
 }
 

@@ -437,11 +437,11 @@ replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
 tools = replies[1]["result"]["tools"]
 tool = next(t for t in tools if t["name"] == "decklink_status")
 call = replies[2]["result"]
-ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and {k: v for k, v in json.loads(call["content"][0]["text"])["audience"].items() if k != "health"} == json.loads(sys.argv[2]) and all(t["annotations"]["readOnlyHint"] == (t["name"] != "decklink_profile") for t in tools if t["name"].startswith("decklink"))
+ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and {k: v for k, v in json.loads(call["content"][0]["text"])["audience"].items() if k != "health"} == json.loads(sys.argv[2]) and sorted(t["name"] for t in tools if t["name"].startswith("decklink") and not t["annotations"]["readOnlyHint"]) == ["decklink_audience", "decklink_audience_off", "decklink_overlay", "decklink_overlay_off", "decklink_profile"]
 print("same" if ok else json.dumps(replies))
 PY
 )"
-  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and only decklink_profile is a DeckLink tool that changes anything" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
+  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and only the profile, audience and overlay tools change anything" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
   stop_engine
   rm -f "${frames:?}/$eight.frame"
 else
@@ -577,6 +577,21 @@ mcp_profile() {
     > "$evidence/$name.in"
   "$cli" mcp serve --token "$token" < "$evidence/$name.in" > "$evidence/$name.out" 2> "$evidence/$name.err"
 }
+mcp_tool() {
+  local name="$1" token="$2" tool="$3" arguments="$4"
+  printf '%s\n' \
+    '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$arguments}}" \
+    > "$evidence/$name.in"
+  "$cli" mcp serve --token "$token" < "$evidence/$name.in" > "$evidence/$name.out" 2> "$evidence/$name.err"
+}
+mcp_sent() { python3 -I -c '
+import json, sys
+replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
+result = replies[1]["result"]
+status = json.loads(result["content"][0]["text"])
+print("error" if result.get("isError") else "%s %s" % ((status["audience"] or {}).get("output"), (status["overlay"] or {}).get("output")))
+' "$evidence/$1.out" 2>/dev/null || head -c 300 "$evidence/$1.err"; }
 mcp_said() { python3 -I -c '
 import json, sys
 replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
@@ -640,6 +655,8 @@ if start_engine profile-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$
   [[ "$(mcp_said mcp-profile-unarmed)" == "error: "*"(ai_not_armed): a person must let AI run the screens first"* ]] && [ "$(duo_is mcp-profile-unarmed-after)" = "one_full_duplex $duo:full" ] && ok "an assistant's decklink_profile is refused until a person lets AI run the screens" || fail "decklink_profile unarmed: $(mcp_said mcp-profile-unarmed) card $(duo_is mcp-profile-unarmed-after)"
   curl -s -o "$evidence/agent-audience.out" -w '%{http_code}' -H "Authorization: Bearer $helper" -H 'Content-Type: application/json' -d "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}" "http://127.0.0.1:$(field "$home/engine.json" port)/v1/devices/decklink/audience" > "$evidence/agent-audience.code"
   [ "$(cat "$evidence/agent-audience.code")" = 403 ] && grep -q ai_not_armed "$evidence/agent-audience.out" && [ ! -e "$frames/$duo.frame" ] && ok "nor can its token send the audience screen to a card over the API (403 ai_not_armed)" || fail "an unarmed agent setting the audience: HTTP $(cat "$evidence/agent-audience.code") $(head -c 300 "$evidence/agent-audience.out")"
+  mcp_tool mcp-audience-unarmed "$helper" decklink_audience "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}"
+  [[ "$(mcp_said mcp-audience-unarmed)" == "error: "*"(ai_not_armed)"* ]] && [ ! -e "$frames/$duo.frame" ] && ok "an assistant's decklink_audience is refused until a person lets AI run the screens" || fail "decklink_audience unarmed: $(mcp_said mcp-audience-unarmed)"
   "$cli" mcp arm --seconds 120 > /dev/null 2> "$evidence/mcp-profile-arm.err" < /dev/null
   audience mcp-profile-audience set --output "$duo" --connection sdi --mode Hp59 > /dev/null
   mcp_profile mcp-profile-under-audience "$helper" "$duo" two_half_duplex
@@ -649,6 +666,14 @@ if start_engine profile-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$
   mcp_profile profile-back "$helper" "$duo" two_half_duplex
   list profile-back-after
   [ "$(mcp_said profile-back)" = ok ] && [ "$(duo_is profile-back-after)" = "two_half_duplex $duo:half $second:half" ] && ok "with nothing on it an assistant switches the Duo back through decklink_profile, bringing both half duplex outputs back with the same ids" || fail "decklink_profile back to two outputs: $(mcp_said profile-back) card $(duo_is profile-back-after)"
+  mcp_tool mcp-audience "$helper" decklink_audience "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}"
+  mcp_tool mcp-overlay "$helper" decklink_overlay "{\"output\":\"$second\",\"connection\":\"sdi\",\"mode\":\"Hp59\",\"keying\":\"external\"}"
+  wait_frame "$duo" "1920 1080 Hp59 1 *" > /dev/null; wait_frame "$second" "1920 1080 Hp59 1 *" > /dev/null
+  [ "$(mcp_sent mcp-audience)" = "$duo None" ] && [ "$(mcp_sent mcp-overlay)" = "$duo $second" ] && [ -e "$frames/$duo.frame" ] && [ -e "$frames/$second.frame" ] && ok "with AI allowed, an assistant sends the audience screen and the Words Overlay to the Duo's two outputs through decklink_audience and decklink_overlay" || fail "decklink_audience and decklink_overlay: $(mcp_sent mcp-audience), $(mcp_sent mcp-overlay)"
+  mcp_tool mcp-overlay-extra "$helper" decklink_overlay_off '{"output":"x"}'
+  mcp_tool mcp-overlay-off "$helper" decklink_overlay_off '{}'
+  mcp_tool mcp-audience-off "$helper" decklink_audience_off '{}'
+  [[ "$(mcp_said mcp-overlay-extra)" == "error: decklink_overlay_off takes no arguments" ]] && [ "$(mcp_sent mcp-overlay-off)" = "$duo None" ] && [ "$(mcp_sent mcp-audience-off)" = "None None" ] && ok "decklink_overlay_off and decklink_audience_off stop each output, and an off tool given arguments is refused" || fail "the off tools: $(mcp_said mcp-overlay-extra), $(mcp_sent mcp-overlay-off), $(mcp_sent mcp-audience-off)"
   "$cli" mcp disarm > /dev/null 2>&1 < /dev/null
   stop_engine
 else
