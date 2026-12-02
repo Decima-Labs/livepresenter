@@ -4,9 +4,10 @@ export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/signing.sh: proves scripts/release.sh locks the signing keychain again when it fails after unlocking it, and that scripts/notarized.sh accepts only Decima's notarized app, whatever its path says"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 evidence="$root/evidence/signing/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/signing.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/signing.XXXXXX"
 trap 'security delete-keychain "${scratch:?}/scratch.keychain-db" 2>/dev/null; rm -rf "${scratch:?}"' EXIT
 log="$evidence/steps.log"
 failures=0
@@ -24,7 +25,7 @@ print("unlocked" if status.value & 1 else "locked")' "$1"
 }
 
 repo="$scratch/repo"
-mkdir -p "$repo"
+setup mkdir -p "$repo"
 git -C "$root" ls-files -z --cached --others --exclude-standard | (cd "$root" && xargs -0 tar -cf -) | tar -xf - -C "$repo"
 git -C "$repo" init -q -b main
 git -C "$repo" add -A
@@ -48,14 +49,14 @@ else note "ok   release.sh failed after unlocking the signing keychain and locke
 fi
 
 app="$scratch/Fake.app"
-mkdir -p "$app/Contents/MacOS"
-printf '#!/bin/sh\n' > "$app/Contents/MacOS/Fake"
+setup mkdir -p "$app/Contents/MacOS"
+setup_to "$app/Contents/MacOS/Fake" printf '#!/bin/sh\n'
 chmod +x "$app/Contents/MacOS/Fake"
 stapled="$scratch/stapled"
 gatekeeper="$scratch/gatekeeper"
-mkdir -p "$stapled" "$gatekeeper"
-printf '#!/bin/bash\nexit 0\n' > "$stapled/xcrun"
-printf '#!/bin/bash\nprintf "%%s: accepted\\nsource=Notarized Developer ID\\norigin=%%s\\n" "${!#}" "$GATEKEEPER_ORIGIN"\n' > "$gatekeeper/spctl"
+setup mkdir -p "$stapled" "$gatekeeper"
+setup_to "$stapled/xcrun" printf '#!/bin/bash\nexit 0\n'
+setup_to "$gatekeeper/spctl" printf '#!/bin/bash\nprintf "%%s: accepted\\nsource=Notarized Developer ID\\norigin=%%s\\n" "${!#}" "$GATEKEEPER_ORIGIN"\n'
 chmod +x "$stapled/xcrun" "$gatekeeper/spctl"
 
 notarized() {
@@ -74,8 +75,8 @@ notarized() {
 spoof="$scratch/x: accepted
 source=Notarized Developer ID
 y"
-mkdir -p "$spoof"
-cp -R "$app" "$spoof/"
+setup mkdir -p "$spoof"
+setup cp -R "$app" "$spoof/"
 decima="Developer ID Application: Decima LLC (262X2S8YKN)"
 notarized "an unsigned app under a path that spells out a pass" fail "a newline" "$stapled" "$decima" "$spoof/Fake.app"
 notarized "another team's notarized app" fail "262X2S8YKN" "$gatekeeper:$stapled" "Developer ID Application: Someone Else (ABCDE12345)" "$app"

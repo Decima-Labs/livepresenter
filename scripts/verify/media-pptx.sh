@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "media-pptx: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -21,11 +22,11 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "media-pp
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 
 evidence="$root/evidence/media-pptx/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/media-pptx.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/media-pptx.XXXXXX"
 home="$scratch/home"
 files="$scratch/files"
-mkdir -p "$files"
+setup mkdir -p "$files"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -67,7 +68,7 @@ inked() {
 colours() { local n="$1" out=""; shift; while [ "$#" -gt 1 ]; do out="$out $1,$2=$(at "$evidence/frame-$n.png" "$1" "$2")"; shift 2; done; echo "$out"; }
 
 for kind in good encoded encoded-climb encoded-slash bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes deep-xml padded deep-groups playlist-picture placeholders pictures not-a-deck; do
-  python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx" || { note "couldn't generate the $kind deck"; exit 2; }
+  setup python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx"
 done
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
@@ -170,8 +171,8 @@ refused entities "a deck with a billion-laughs entity"
 refused wordy "a deck with a slide of 30000 characters"
 
 marker="ENTITY-MARKER-$RANDOM$RANDOM"
-printf '%s\n' "$marker" > "$scratch/marker.txt"
-python3 -I "$root/scripts/verify/make_pptx.py" external-entity "$files/external-entity.pptx" "$scratch/marker.txt" || { note "couldn't generate the external-entity deck"; exit 2; }
+setup_to "$scratch/marker.txt" printf '%s\n' "$marker"
+setup python3 -I "$root/scripts/verify/make_pptx.py" external-entity "$files/external-entity.pptx" "$scratch/marker.txt"
 "$cli" media import "$files/external-entity.pptx" --id external-entity > "$evidence/import-external-entity.json" 2> "$evidence/import-external-entity.err"
 code=$?
 if [ "$code" = 1 ] && grep -qF "(media_unreadable)" "$evidence/import-external-entity.err" && [ ! -e "$home/media/external-entity" ] \

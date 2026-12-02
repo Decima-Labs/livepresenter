@@ -14,9 +14,10 @@ use std::sync::{Mutex, PoisonError};
 use livepresenter_api::auth::{
     Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
 };
+use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
-    BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
+    BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
     MediaSummary, Playlist, PlaylistId, PlaylistList, SlideList, SongId, SongList,
 };
 use livepresenter_api::looks::looks;
@@ -27,9 +28,10 @@ use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
+use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::usage::{UsageList, csv};
-use livepresenter_api::{Command, Scope, State, ThemeList, home};
+use livepresenter_api::{Command, Scope, State, Theme, ThemeFile, ThemeId, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 
@@ -283,6 +285,22 @@ pub fn ndi_choose(
 }
 
 #[derive(serde::Serialize)]
+pub struct Outputs {
+    decklink: livepresenter_api::DeckLinkStatus,
+    ndi: livepresenter_api::NdiStatus,
+}
+
+// Only the status reads: listing the cards asks the driver, too slow to repeat every few seconds.
+#[tauri::command(async)]
+pub fn outputs(engine: tauri::State<'_, Engine>) -> Result<Outputs, Fault> {
+    let client = engine.client()?;
+    Ok(Outputs {
+        decklink: client.decklink_status()?,
+        ndi: client.ndi()?,
+    })
+}
+
+#[derive(serde::Serialize)]
 pub struct DeckLink {
     report: livepresenter_api::DeckLinkReport,
     status: livepresenter_api::DeckLinkStatus,
@@ -324,6 +342,58 @@ pub fn decklink_overlay(
 #[tauri::command(async)]
 pub fn themes(engine: tauri::State<'_, Engine>) -> Result<ThemeList, Fault> {
     Ok(engine.client()?.themes()?)
+}
+
+/// The starter themes' ids: the engine never changes these, so the app offers a copy instead.
+#[tauri::command]
+pub fn theme_starters() -> Vec<ThemeId> {
+    starter_pack().into_iter().map(|theme| theme.id).collect()
+}
+
+/// A theme file the operator picked, read but not yet imported: what the theme sheet starts from.
+#[derive(Debug, Serialize)]
+pub struct ThemePicked {
+    theme: Theme,
+    exists: bool,
+}
+
+#[tauri::command(async)]
+pub fn theme_file(
+    engine: tauri::State<'_, Engine>,
+    request: Request<'_>,
+) -> Result<ThemePicked, Fault> {
+    let file = body(&request)?;
+    if u64::try_from(file.len()).map_or(true, |len| len > THEME_FILE_MAX_BYTES) {
+        return Err(unreadable(format!(
+            "a theme file is at most {THEME_FILE_MAX_BYTES} bytes"
+        )));
+    }
+    let picked: ThemeFile = serde_json::from_slice(file).map_err(|error| {
+        unreadable(format!(
+            "it isn't a LivePresenter theme file: {}",
+            file_fault(&error)
+        ))
+    })?;
+    let exists = engine
+        .client()?
+        .themes()?
+        .themes
+        .iter()
+        .any(|stored| stored.id == picked.theme.id);
+    Ok(ThemePicked {
+        theme: picked.theme,
+        exists,
+    })
+}
+
+#[tauri::command(async)]
+pub fn theme_add(engine: tauri::State<'_, Engine>, theme: Theme) -> Result<Theme, Fault> {
+    Ok(engine.client()?.theme_import(&theme)?)
+}
+
+#[tauri::command(async)]
+pub fn theme_update(engine: tauri::State<'_, Engine>, theme: Theme) -> Result<Theme, Fault> {
+    Ok(engine.client()?.theme_update(&theme)?)
 }
 
 #[tauri::command(async)]
@@ -812,6 +882,8 @@ pub struct ImportLimits {
     songselect: usize,
     propresenter: usize,
     pptx: u64,
+    theme: u64,
+    bible: usize,
 }
 
 #[tauri::command]
@@ -820,5 +892,21 @@ pub fn import_limits() -> ImportLimits {
         songselect: songselect::SONGSELECT_MAX_BYTES,
         propresenter: propresenter::PRO_FILE_MAX_BYTES,
         pptx: MEDIA_FILE_MAX_BYTES,
+        theme: THEME_FILE_MAX_BYTES,
+        bible: BIBLE_FILE_MAX_BYTES,
     }
+}
+
+/// Imports the translation the operator picked, its USFM books already joined into one file.
+#[tauri::command(async)]
+pub fn bible_file_import(
+    engine: tauri::State<'_, Engine>,
+    request: Request<'_>,
+) -> Result<BibleImported, Fault> {
+    let about = BibleImport {
+        id: BibleId::try_from(header(&request, "x-id")?).map_err(unreadable)?,
+        name: Label::try_from(header(&request, "x-name")?).map_err(unreadable)?,
+        license: Label::try_from(header(&request, "x-license")?).map_err(unreadable)?,
+    };
+    Ok(engine.client()?.bible_import(&about, body(&request)?)?)
 }

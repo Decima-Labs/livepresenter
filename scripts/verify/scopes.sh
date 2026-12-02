@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "scopes: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,8 +20,8 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/scopes/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/scopes-home.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/scopes-home.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -194,7 +195,7 @@ expect_refusal ai_not_armed volunteer-agent "the agent stops at once" --token "$
 expect_exit 0 mint-lost "mint a phone that gets lost" tokens new "Lost phone" --kind device --scope live:view
 lost_token="$(field "$evidence/mint-lost.out" token)"
 lost_id="$(field "$evidence/mint-lost.out" info id)"
-mkdir "$home/tokens.partial"
+setup mkdir "$home/tokens.partial"
 lp revoke-unsaved tokens revoke "$lost_id"
 [ $? = 1 ] && grep -q "(token_store_failed)" "$evidence/revoke-unsaved.err" && ok "a revoke that can't be saved says so" || fail "unsaved revoke: $(head -c 300 "$evidence/revoke-unsaved.err")"
 status="$(raw "$lost_token" GET /v1/live)"
@@ -219,12 +220,12 @@ python3 -I -c 'import json,sys; ids=[t["id"] for t in json.load(open(sys.argv[1]
 lp restarted-arm --token "$live_token" mcp arm-status
 [ "$(field "$evidence/restarted-arm.out" armed)" = False ] && ok "the arm is gone after a restart" || fail "arm after restart reads $(cat "$evidence/restarted-arm.out")"
 
-cp "$home/tokens.json" "$evidence/tokens-before-hand-edit.json"
-printf '{"tokens":[]}' > "$home/tokens.json"
+setup cp "$home/tokens.json" "$evidence/tokens-before-hand-edit.json"
+setup_to "$home/tokens.json" printf '{"tokens":[]}'
 lp mint-after-edit tokens new "After hand edit" --kind device --scope live:view
 [ $? = 1 ] && grep -q "(token_store_failed)" "$evidence/mint-after-edit.err" && grep -q "changed since the engine read it" "$evidence/engine.log" && ok "the engine won't overwrite a token file edited under it" || fail "mint after a hand edit: $(head -c 300 "$evidence/mint-after-edit.err")"
 [ "$(cat "$home/tokens.json")" = '{"tokens":[]}' ] && ok "the hand edit is kept" || fail "the hand-edited file was overwritten"
-cp "$evidence/tokens-before-hand-edit.json" "$home/tokens.json"
+setup cp "$evidence/tokens-before-hand-edit.json" "$home/tokens.json"
 
 stop_engine
 chmod 644 "$home/tokens.json"
@@ -255,7 +256,7 @@ refuse_file local-id "a stored token with the id local" "${read_tokens}t[0][\"in
 refuse_file empty-id "a stored token with an empty id" "${read_tokens}t[0][\"info\"][\"id\"]=\"\"${write_tokens}"
 refuse_file bad-hash "a sha256 that isn't hex" "${read_tokens}t[0][\"sha256\"]=\"not-a-hash\"${write_tokens}"
 refuse_file too-many "a file over the 256-token cap" "${read_tokens}f[\"tokens\"]=[dict(sha256=format(i,\"064x\"), info=dict(t[0][\"info\"], id=\"tok_\"+format(i,\"012x\"))) for i in range(257)]${write_tokens}"
-printf 'not json' > "$home/tokens.json"
+setup_to "$home/tokens.json" printf 'not json'
 "$engine" --home "$home" >> "$evidence/engine.log" 2> "$evidence/corrupt.err"
 if [ $? != 0 ] && grep -q "isn't a valid token file" "$evidence/corrupt.err"; then ok "a damaged token file stops the engine with a fix"; else fail "a damaged token file: $(tail -c 300 "$evidence/corrupt.err")"; fi
 
