@@ -194,11 +194,52 @@ code2=$?
 [ "$code" = 1 ] && grep -qF "(media_unreadable)" "$evidence/thumb-green.err" && [ "$code2" = 3 ] && grep -qF "(media_not_found)" "$evidence/thumb-none.err" \
   && ok "a video has no thumbnail (media_unreadable) and a missing item is media_not_found (exit 3)" || fail "thumbnails refused: video exit $code $(head -c 200 "$evidence/thumb-green.err"), missing exit $code2 $(head -c 200 "$evidence/thumb-none.err")"
 
+"$cli" playlist create service "Service" > /dev/null 2>> "$log"
+"$cli" playlist add service '{"kind":"media","media":"green"}' > /dev/null 2>> "$log"
+"$cli" playlist add service '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
+echo '{"id":"card","name":"Card","items":[{"frame":{"x":0,"y":0,"width":960,"height":540},"content":{"kind":"words"}},{"frame":{"x":960,"y":0,"width":960,"height":540},"content":{"kind":"media","media":"red","fit":"fit"}}]}' | "$cli" layout add > /dev/null 2>> "$log"
+echo '[{"area":"live","type":"clear"},{"area":"live","type":"show_cue","cue":{"kind":"media","media":"red"}}]' | "$cli" macro add opener "Opener" > /dev/null 2>> "$log"
+"$cli" media missing > "$evidence/missing-none.json" 2> "$evidence/missing-none.err"
+[ "$(field "$evidence/missing-none.json" missing)" = "[]" ] && ok "media missing lists nothing while the library holds every item a playlist, layout or macro names" \
+  || fail "media missing before a delete: $(head -c 300 "$evidence/missing-none.json") $(head -c 300 "$evidence/missing-none.err")"
+
 "$cli" media delete red > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
   && ok "media delete removes the item and its folder" || fail "delete: $(head -c 300 "$evidence/delete.json") $(head -c 300 "$evidence/delete.err")"
 "$cli" media delete red > /dev/null 2> "$evidence/delete-again.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/delete-again.err" && ok "deleting it again exits 3, media_not_found" || fail "a second delete: exit $code $(head -c 300 "$evidence/delete-again.err")"
+
+missing='[{"media": "red", "uses": [{"kind": "playlist", "playlist": "service", "at": 1}, {"kind": "layout", "layout": "card", "item": 1}, {"kind": "macro", "macro": "opener", "step": 1}]}]'
+"$cli" media missing > "$evidence/missing.json" 2> "$evidence/missing.err"
+[ "$(field "$evidence/missing.json" missing)" = "$missing" ] && ok "media missing names the deleted red and the playlist cue, layout picture and macro step that still name it" \
+  || fail "media missing: $(head -c 400 "$evidence/missing.json") $(head -c 300 "$evidence/missing.err")"
+relink() {
+  local tag="$1" want_code="$2" want="$3" what="$4"; shift 4
+  "$cli" "$@" > "$evidence/relink-$tag.json" 2> "$evidence/relink-$tag.err"
+  local code=$?
+  "$cli" media missing > "$evidence/relink-$tag-missing.json" 2>> "$log"
+  [ "$code" = "$want_code" ] && grep -qF "($want)" "$evidence/relink-$tag.err" && [ "$(field "$evidence/relink-$tag-missing.json" missing)" = "$missing" ] \
+    && ok "$what" || fail "$what: exit $code $(head -c 300 "$evidence/relink-$tag.err") $(head -c 300 "$evidence/relink-$tag-missing.json")"
+}
+relink held 4 media_not_missing "relinking an id the library holds exits 4, media_not_missing, and changes nothing" media relink green wide
+relink unknown 3 media_not_found "relinking to an item the library lacks exits 3, media_not_found, and changes nothing" media relink red absent
+relink video 1 invalid_request "relinking a layout's picture to a video exits 1 and changes nothing" media relink red green
+relink reader 5 scope_missing "a library:read token can't relink (exit 5)" --token "$reader" media relink red wide
+"$cli" media relink red wide > "$evidence/relink.json" 2> "$evidence/relink.err"
+"$cli" media missing > "$evidence/missing-after.json" 2>> "$log"
+"$cli" playlist show service > "$evidence/relinked-playlist.json" 2>> "$log"
+"$cli" layout show card > "$evidence/relinked-layout.json" 2>> "$log"
+"$cli" macro list > "$evidence/relinked-macros.json" 2>> "$log"
+relinked="$(python3 -I -c '
+import json, sys
+relink, after, playlist, layout, macros = (json.load(open(p)) for p in sys.argv[1:6])
+print(relink["to"] == "wide" and len(relink["uses"]) == 3, after["missing"] == [],
+      [c["media"] for c in playlist["items"]] == ["green", "wide"],
+      layout["items"][1]["content"]["media"] == "wide",
+      [m["commands"][1]["cue"]["media"] for m in macros["macros"] if m["id"] == "opener"] == ["wide"])' \
+  "$evidence/relink.json" "$evidence/missing-after.json" "$evidence/relinked-playlist.json" "$evidence/relinked-layout.json" "$evidence/relinked-macros.json" 2>> "$log")"
+[ "$relinked" = "True True True True True" ] && ok "media relink red wide points the playlist cue, layout picture and macro step at wide, and nothing is missing after" \
+  || fail "media relink: $relinked $(head -c 300 "$evidence/relink.json") $(head -c 300 "$evidence/relink.err")"
 
 stop_engine
 start_engine "$home" "$ffmpeg_cache/bin" engine-restart
