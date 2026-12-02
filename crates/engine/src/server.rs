@@ -44,6 +44,7 @@ use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
+mod audio_routes;
 mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
@@ -125,6 +126,7 @@ struct Shared {
     settings: Arc<crate::settings::Store>,
     backups: Arc<crate::backups::Backups>,
     player: Arc<Player>,
+    audio: Arc<crate::audio::Audio>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
     importing: Arc<tokio::sync::Mutex<()>>,
@@ -171,6 +173,7 @@ pub fn spawn(
         settings: Arc::new(config.settings),
         backups: Arc::new(config.backups),
         player: config.player,
+        audio: Arc::default(),
         live: Arc::default(),
         importing: Arc::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
@@ -344,6 +347,7 @@ fn router(shared: Shared) -> Router {
         .merge(bundle_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
+    router = router.merge(audio_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -845,7 +849,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
         Cue::Media { media } => match shared.media.slides(media) {
             Some(slides) if slides.is_empty() => (
                 ProblemCode::InvalidRequest,
-                format!("{media} is sound, with no picture to cue"),
+                format!("{media} is sound; play it with livepresenter audio play"),
             ),
             Some(slides) => return Ok(slides),
             None => (

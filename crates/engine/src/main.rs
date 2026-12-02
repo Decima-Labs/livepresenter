@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod audio;
 mod backups;
 mod bibles;
 mod bundles;

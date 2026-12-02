@@ -1,0 +1,47 @@
+use anyhow::Result;
+use clap::Subcommand;
+use livepresenter_api::audio::{AudioPlay, AudioStop, CROSSFADE_DEFAULT_MS, FADE_MAX_MS, FadeMs};
+use livepresenter_api::client::Client;
+use livepresenter_api::library::MediaId;
+
+#[derive(Debug, Subcommand)]
+pub enum AudioAction {
+    /// Print what the walk-in music is playing as JSON
+    Status,
+    /// Play sound items in turn, each dissolving into the next, in place of any playing
+    Play {
+        /// The sound items' ids, in the order they play
+        #[arg(required = true, num_args = 1..)]
+        media: Vec<String>,
+        /// How long each track dissolves into the next, in milliseconds, up to 10000
+        #[arg(long, default_value_t = CROSSFADE_DEFAULT_MS, value_parser = clap::value_parser!(u32).range(..=i64::from(FADE_MAX_MS)))]
+        crossfade_ms: u32,
+        /// Stop after the last track rather than starting the list again
+        #[arg(long)]
+        once: bool,
+    },
+    /// Stop the walk-in music
+    Stop,
+}
+
+pub fn run(action: AudioAction, client: &Client) -> Result<String> {
+    Ok(match action {
+        AudioAction::Status => serde_json::to_string(&client.audio_status()?)?,
+        AudioAction::Play {
+            media,
+            crossfade_ms,
+            once,
+        } => {
+            let play = AudioPlay {
+                media: media
+                    .into_iter()
+                    .map(MediaId::try_from)
+                    .collect::<Result<_, _>>()?,
+                crossfade_ms: FadeMs::try_from(crossfade_ms)?,
+                repeat: !once,
+            };
+            serde_json::to_string(&client.audio_play(&play)?)?
+        }
+        AudioAction::Stop => serde_json::to_string(&client.audio_stop(&AudioStop {})?)?,
+    })
+}

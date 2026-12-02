@@ -17,6 +17,9 @@
 ^crates/cli/src/layouts\.rs$	layouts.sh layout-draw.sh app-layouts.sh
 # Identify: its route, which the operator app calls from the Screens pane.
 ^crates/engine/src/server/identify_routes\.rs$	identify.sh scopes.sh app-screens.sh
+# Walk-in music: its player, routes and CLI commands.
+^crates/engine/src/(audio\.rs|server/audio_routes\.rs)$	audio.sh scopes.sh
+^crates/cli/src/audio\.rs$	audio.sh
 # The rest of each crate.
 ^crates/engine/src/(ffmpeg|decklink)\.rs$	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh bundle.sh app-looks.sh transitions.sh identify.sh text-effects.sh chordpro.sh backups.sh audio.sh playlist-bundle.sh
 ^crates/engine/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh app-looks.sh transitions.sh identify.sh text-effects.sh chordpro.sh backups.sh audio.sh playlist-bundle.sh
@@ -71,6 +74,7 @@
 ^scripts/verify/ndi\.sh$	ndi.sh
 ^scripts/verify/identify\.sh$	identify.sh
 ^scripts/verify/audio\.sh$	audio.sh
+^scripts/verify/tones\.py$	audio.sh
 ^scripts/verify/layout-draw\.sh$	layout-draw.sh
 ^scripts/verify/layouts\.sh$	layouts.sh
 ^scripts/verify/library\.sh$	library.sh
