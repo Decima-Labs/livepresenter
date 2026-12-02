@@ -2,6 +2,7 @@
 
 mod bibles;
 mod decklink;
+mod install;
 mod layouts;
 mod macros;
 mod messages;
@@ -115,6 +116,11 @@ enum Action {
     },
     /// Print the `OpenAPI` 3.1 document for the engine's API
     Openapi,
+    /// Link livepresenter and lp in a folder on your PATH to this copy
+    Install {
+        #[arg(long, default_value = install::DEFAULT_DIR)]
+        dir: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -277,6 +283,7 @@ fn main() -> ExitCode {
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())
             .map(Some)
             .map_err(anyhow::Error::from),
+        Action::Install { dir } => install::install(&dir).map(Some),
         Action::Mcp(McpAction::Serve) => mcp_serve(cli.home, cli.token.as_deref()).map(|()| None),
         Action::Mcp(McpAction::Install {
             name,
@@ -633,6 +640,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Frame { out, screen } => saved(&out, &screens::frame(screen, client)?)?,
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
+        Action::Install { dir } => install::install(&dir)?,
         Action::Mcp(McpAction::Serve | McpAction::Install { .. }) => {
             anyhow::bail!("main runs the MCP server and its install itself")
         }

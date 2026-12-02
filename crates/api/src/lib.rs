@@ -10,6 +10,7 @@ pub mod command;
 pub mod devices;
 pub mod layouts;
 pub mod library;
+pub mod looks;
 pub mod macros;
 pub mod messages;
 pub mod openapi;
