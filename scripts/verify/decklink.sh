@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable or malformed shim leaves the engine up and says why"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -703,6 +703,106 @@ if start_engine health-hdmi "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$ca
 else
   fail "the engine didn't start with an HDMI-only output"
 fi
+
+reads() { python3 -I -c '
+import sys, threading, urllib.request
+port, token, threads, each = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+def read():
+    for _ in range(each):
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/devices/decklink/audience", headers={"Authorization": f"Bearer {token}"})
+        try:
+            urllib.request.urlopen(request, timeout=10).read()
+        except Exception:
+            pass
+running = [threading.Thread(target=read) for _ in range(threads)]
+[t.start() for t in running]
+[t.join() for t in running]
+' "$(field "$home/engine.json" port)" "$(cat "$home/api-token")" "$1" "$2"; }
+rm -f "${frames:?}/health.calls"
+if start_engine health-slow "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_HEALTH_SECONDS=6; then
+  audience health-slow-set set --output "$eight" --connection sdi --mode Hp59
+  code=$?
+  [ "$code" = 0 ] && [ ! -e "$frames/health.calls" ] && ok "a change answers without reading the card's health, so a slow health reading can't make it fail" || fail "a change with slow health: exit $code $(head -c 300 "$evidence/health-slow-set.err") health read $(cat "$frames/health.calls" 2>/dev/null) times"
+  stop_engine
+else
+  fail "the engine didn't start with slow health"
+fi
+rm -f "${frames:?}/health.calls"
+if start_engine health-readers "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  started=$SECONDS
+  reads 8 25
+  calls="$(cat "$frames/health.calls" 2>/dev/null)"
+  [ -n "$calls" ] && [ "$calls" -le $((SECONDS - started + 2)) ] && ok "200 status reads read the card's health only $calls times, at most once a second" || fail "200 status reads read the card's health ${calls:-0} times in $((SECONDS - started))s"
+  stop_engine
+else
+  fail "the engine didn't start to flood health reads"
+fi
+if start_engine health-quiet "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=bogus; then
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  for i in 1 2 3; do
+    audience "health-quiet-$i" show
+    sleep 1.1
+  done
+  warned="$(grep -c "no DeckLink health" "$evidence/engine-health-quiet.log")"
+  [ "$warned" = 1 ] && ok "a card that keeps failing its health reading is warned about once, not on every read" || fail "a failing health reading warned $warned times in three reads"
+  stop_engine
+else
+  fail "the engine didn't start to fail health quietly"
+fi
+if start_engine health-huge "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_LIE=huge; then
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  audience health-huge-show show
+  got="$(health_is health-huge-show)"
+  [ "$got" = "none True" ] && grep -q "past any a card could reach" "$evidence/engine-health-huge.log" && ok "a frame count past any a card could reach shows no health and says why" || fail "a huge frame count: $got $(grep "no DeckLink health" "$evidence/engine-health-huge.log" | tail -c 300)"
+  stop_engine
+else
+  fail "the engine didn't start with a card that counts too many frames"
+fi
+if start_engine health-backwards "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_LIE=backwards; then
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  audience health-backwards-1 show
+  sleep 1.1
+  audience health-backwards-2 show
+  first="$(health_is health-backwards-1)"
+  second_read="$(health_is health-backwards-2)"
+  [[ "$first" == "none None 9"*" True" ]] && [ "$second_read" = "none True" ] && grep -q "went backwards" "$evidence/engine-health-backwards.log" && ok "frame counts that go backwards show no health and say why ($first, then $second_read)" || fail "counts going backwards: $first, then $second_read"
+  stop_engine
+else
+  fail "the engine didn't start with a card that counts backwards"
+fi
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame "${frames:?}"/*.profile "${frames:?}/health.calls"
+if start_engine hidden "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  audience hidden-set set --output "$second" --connection sdi --mode Hp59
+  stop_engine
+  printf '%x\n' 0x31646664 > "$frames/$duo.profile"
+  if start_engine hidden-again "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+    curl -s -H "Authorization: Bearer $(cat "$home/api-token")" -H 'Content-Type: application/json' -d "{\"card\":\"$duo\",\"profile\":\"two_half_duplex\"}" "http://127.0.0.1:$(field "$home/engine.json" port)/v1/devices/decklink/profile" > "$evidence/hidden-profile.out"
+    list hidden-after
+    [[ "$(field "$evidence/hidden-profile.out" detail 2>/dev/null)" == *"isn't there now"* ]] && [ "$(field "$evidence/hidden-profile.out" title 2>/dev/null)" = "The DeckLink card or output can't take that change; nothing was changed" ] && [[ "$(duo_is hidden-after)" == one_full_duplex* ]] && ok "a profile change is refused while the audience screen is kept for an output the card hides, so it can't come back on air unasked" || fail "a hidden kept output: $(head -c 300 "$evidence/hidden-profile.out") card $(duo_is hidden-after)"
+    stop_engine
+  else
+    fail "the engine didn't start again with the output hidden"
+  fi
+else
+  fail "the engine didn't start to hide a kept output"
+fi
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame "${frames:?}"/*.profile
+if start_engine lie-profile "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_LIE=profile; then
+  list lie-profile
+  [[ "$(field "$evidence/lie-profile.out" unavailable 2>/dev/null)" == *"active with 4 outputs, but the card has 2"* ]] && "$cli" health > /dev/null 2>&1 && ok "a card whose active profile disagrees with its outputs is refused as malformed and the engine stays up" || fail "a lying profile: $(head -c 300 "$evidence/lie-profile.out")"
+  stop_engine
+else
+  fail "the engine didn't start with a card that lies about its profile"
+fi
+if start_engine lie-activate "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_LIE=activate; then
+  profile lie-activate --card "$duo" --profile one_full_duplex
+  code=$?
+  [ "$code" != 0 ] && grep -q "didn't change its profile" "$evidence/lie-activate.err" && ok "a card that says yes to a profile but keeps the old one is reported as a failure" || fail "a card that ignores a profile change: exit $code $(head -c 300 "$evidence/lie-activate.err") $(head -c 200 "$evidence/lie-activate.out")"
+  stop_engine
+else
+  fail "the engine didn't start with a card that ignores profile changes"
+fi
 rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
 
 for edit in shared:'{"audience":{"output":"000000000000003c","connection":"sdi","mode":"Hp59","format":"bgra_8bit"},"overlay":{"output":"000000000000003C","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}' \
@@ -805,6 +905,107 @@ if start_engine stop-fails "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$car
   stop_engine
 else
   fail "the engine didn't start with a card that won't stop"
+fi
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine stuck-save "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS=1; then
+  mkdir "$home/decklink.partial"
+  overlay stuck-save-set set --output "$second" --connection sdi --mode Hp59 --keying external
+  rmdir "${home:?}/decklink.partial"
+  wait_frame "$second" "1920 1080 Hp59 1 4 * 2 *" > /dev/null
+  audience stuck-save-clash set --output "$second" --connection sdi --mode Hp59
+  clash=$?
+  audience stuck-save-after show
+  [ "$clash" = 1 ] && grep -q "Words Overlay goes out on that output" "$evidence/stuck-save-clash.err" && grep -q "carries on but won't be kept" "$evidence/stuck-save-set.err" && [ "$(field "$evidence/stuck-save-after.out" overlay output 2>/dev/null)" = "$second" ] && [ "$(field "$evidence/stuck-save-after.out" audience 2>/dev/null)" = None ] && ok "an overlay that couldn't be saved or stopped is shown as running, says so, and the audience screen can't take its output" || fail "a running overlay that couldn't be saved: clash exit $clash $(head -c 300 "$evidence/stuck-save-set.err") $(head -c 300 "$evidence/stuck-save-clash.err") status $(head -c 300 "$evidence/stuck-save-after.out")"
+  stop_engine
+else
+  fail "the engine didn't start to fail a save under a card that won't stop"
+fi
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine busy "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS=3; then
+  audience busy-set set --output "$eight" --connection sdi --mode Hp59 > /dev/null 2>&1 &
+  setting=$!
+  sleep 0.5
+  python3 -I -c '
+import json, sys, threading, urllib.request, urllib.error
+port, token = sys.argv[1], sys.argv[2]
+answers = []
+def read():
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/devices/decklink/audience", headers={"Authorization": f"Bearer {token}"})
+    try:
+        urllib.request.urlopen(request, timeout=10).read()
+        answers.append("ok")
+    except urllib.error.HTTPError as error:
+        answers.append(json.loads(error.read()).get("detail", ""))
+    except Exception as error:
+        answers.append(repr(error))
+threads = [threading.Thread(target=read) for _ in range(100)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+busy = sum("busy" in a for a in answers)
+stuck = sum("restart the engine" in a for a in answers)
+print(busy, stuck, len(answers))
+' "$(field "$home/engine.json" port)" "$(cat "$home/api-token")" > "$evidence/busy.out" 2>&1
+  wait "$setting"
+  read -r busy stuck total < "$evidence/busy.out"
+  [ "${busy:-0}" -ge 1 ] && [ "${stuck:-1}" = 0 ] && "$cli" health > /dev/null 2>&1 && ok "a flood of status reads past the queue is told the engine is busy, never to restart it ($busy of $total busy)" || fail "a flood of status reads: $(head -c 300 "$evidence/busy.out")"
+  stop_engine
+else
+  fail "the engine didn't start to flood its status"
+fi
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+if start_engine withdrawn "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS=2; then
+  agent_audience() {
+    curl -s -o "$evidence/$1.out" -w '%{http_code}' -H "Authorization: Bearer $2" -H 'Content-Type: application/json' -d "{\"output\":\"$duo\",\"connection\":\"sdi\",\"mode\":\"Hp59\"}" "http://127.0.0.1:$(field "$home/engine.json" port)/v1/devices/decklink/audience" > "$evidence/$1.code"
+  }
+  queue_behind() {
+    audience "$1-first" set --output "$eight" --connection sdi --mode Hp59 &
+    local first=$! queued
+    sleep 0.5
+    agent_audience "$1" "$2" &
+    queued=$!
+    sleep 0.5
+    "${@:3}" > /dev/null 2>&1 < /dev/null
+    wait "$first" "$queued"
+    audience "$1-after" show
+  }
+  "$cli" tokens new "Queued helper" --kind agent --scope outputs:admin > "$evidence/withdrawn-mint.out" 2>&1
+  queued="$(field "$evidence/withdrawn-mint.out" token 2>/dev/null)"
+  "$cli" mcp arm --seconds 120 > /dev/null 2>&1 < /dev/null
+  queue_behind withdrawn-disarmed "$queued" "$cli" mcp disarm
+  [ "$(cat "$evidence/withdrawn-disarmed.code")" = 403 ] && grep -q 'AI window closed' "$evidence/withdrawn-disarmed.out" && [ "$(field "$evidence/withdrawn-disarmed-after.out" audience output 2>/dev/null)" = "$eight" ] && ok "an assistant's change queued behind a slow card is refused if the AI window closes before its turn" || fail "a queued change after disarm: HTTP $(cat "$evidence/withdrawn-disarmed.code") $(head -c 300 "$evidence/withdrawn-disarmed.out") audience $(head -c 300 "$evidence/withdrawn-disarmed-after.out")"
+  audience withdrawn-off off
+  "$cli" mcp arm --seconds 120 > /dev/null 2>&1 < /dev/null
+  queue_behind withdrawn-revoked "$queued" "$cli" tokens revoke "$(field "$evidence/withdrawn-mint.out" info id 2>/dev/null)"
+  [ "$(cat "$evidence/withdrawn-revoked.code")" = 401 ] && grep -q 'token was revoked' "$evidence/withdrawn-revoked.out" && [ "$(field "$evidence/withdrawn-revoked-after.out" audience output 2>/dev/null)" = "$eight" ] && ok "and one whose token is revoked before its turn is refused too" || fail "a queued change after revoke: HTTP $(cat "$evidence/withdrawn-revoked.code") $(head -c 300 "$evidence/withdrawn-revoked.out") audience $(head -c 300 "$evidence/withdrawn-revoked-after.out")"
+  "$cli" mcp disarm > /dev/null 2>&1 < /dev/null
+  "$cli" mcp install --name "Lost helper" --allow-outputs >&- 2> "$evidence/lost-install.err"
+  install_code=$?
+  "$cli" tokens new "Lost token" --kind agent --scope live:view >&- 2> "$evidence/lost-new.err"
+  new_code=$?
+  "$cli" tokens list > "$evidence/lost-list.out" 2>&1
+  [ "$install_code" != 0 ] && [ "$new_code" != 0 ] && grep -q 'no token was made' "$evidence/lost-install.err" && grep -q 'no token was made' "$evidence/lost-new.err" && grep -q '"tokens"' "$evidence/lost-list.out" && ! grep -q 'Lost ' "$evidence/lost-list.out" && ok "with stdout closed, mcp install and tokens new fail and mint no token" || fail "minting with stdout closed: exits $install_code $new_code $(head -c 200 "$evidence/lost-install.err") $(head -c 200 "$evidence/lost-new.err") $(head -c 300 "$evidence/lost-list.out")"
+  stop_engine
+else
+  fail "the engine didn't start to withdraw a queued change"
+fi
+
+rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
+printf '{"overlay":{"output":"%s","connection":"sdi","mode":"Hp59","format":"bgra_8bit","keying":"external"}}' "$(printf %s "$second" | tr a-f A-F)" > "$home/decklink.json"
+if start_engine upper-id "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  wait_frame "$second" "1920 1080 Hp59 1 4 * 2 *" > /dev/null
+  "$cli" live show "one" > /dev/null 2>> "$log"
+  "$cli" live show "two" > /dev/null 2>> "$log"
+  wait_frame "$second" "1920 1080 Hp59 1 4 [2-9]*" > /dev/null
+  before="$(frame_stats "$second" | cut -d' ' -f6)"
+  overlay upper-id-again set --output "$second" --connection sdi --mode Hp59 --keying external
+  after="$(frame_stats "$second" | cut -d' ' -f6)"
+  [ "$(field "$evidence/upper-id-again.out" overlay output 2>/dev/null)" = "$second" ] && [ "${after:-0}" -ge "${before:-1}" ] && ok "a kept choice written in upper case is the same choice, so sending it again leaves the output running (frame $before then $after)" || fail "an upper-case kept id: frame $before then $after $(head -c 300 "$evidence/upper-id-again.out") $(head -c 300 "$evidence/upper-id-again.err")"
+  stop_engine
+else
+  fail "the engine didn't start with an upper-case id in decklink.json"
 fi
 
 rm -f "${home:?}/decklink.json" "${frames:?}"/*.frame
