@@ -1,0 +1,152 @@
+//! The Mac's sound outputs, and the one walk-in music plays through, kept in the home's
+//! sound.json by macOS's id for it so it's found again when plugged back in. FFmpeg lists inputs
+//! too, and playing to one never ends, so only the devices macOS reports as outputs are offered.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use livepresenter_api::audio::{AudioOutput, AudioOutputs, ChosenOutput};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::ffmpeg::Tools;
+
+/// A folder holding `ffmpeg.txt` and `profiler.json` read in place of asking the Mac, which is
+/// how the loops give the engine outputs that don't depend on the machine they run on.
+pub const DEVICES_ENV: &str = "LIVEPRESENTER_AUDIO_DEVICES";
+const PROFILER: &str = "/usr/sbin/system_profiler";
+const PROFILER_WITHIN: Duration = Duration::from_secs(20);
+const PROFILER_MAX_BYTES: u64 = 4 << 20;
+pub const DEVICE_MAX: usize = 255;
+
+/// The output chosen for walk-in music; none plays through the Mac's default.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Kept {
+    pub chosen: Option<KeptOutput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeptOutput {
+    pub device: String,
+    pub name: String,
+}
+
+/// A sound output and its place in FFmpeg's list, which is how FFmpeg is told to play to it.
+#[derive(Debug, Clone)]
+pub struct Device {
+    pub index: u32,
+    pub output: AudioOutput,
+}
+
+/// The Mac's sound outputs, in FFmpeg's order.
+///
+/// # Errors
+/// FFmpeg or macOS couldn't list them.
+pub fn list(tools: &Tools) -> Result<Vec<Device>> {
+    let (ffmpeg, profiler) = match std::env::var_os(DEVICES_ENV) {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            if !dir.is_absolute() {
+                bail!("{DEVICES_ENV} is {}, not a full path", dir.display());
+            }
+            (
+                read(&dir.join("ffmpeg.txt"))?,
+                read(&dir.join("profiler.json"))?,
+            )
+        }
+        None => (tools.sound_devices()?, profiler()?),
+    };
+    let profiler: Value =
+        serde_json::from_str(&profiler).context("macOS's list of sound devices isn't JSON")?;
+    let items = profiler
+        .pointer("/SPAudioDataType/0/_items")
+        .and_then(Value::as_array)
+        .context("macOS listed no sound devices")?;
+    let outputs: Vec<(&str, bool)> = items
+        .iter()
+        .filter(|item| item.get("coreaudio_device_output").is_some())
+        .filter_map(|item| {
+            let default = item.get("coreaudio_default_audio_output_device")
+                == Some(&Value::from("spaudio_yes"));
+            Some((item.get("_name")?.as_str()?, default))
+        })
+        .collect();
+    Ok(ffmpeg
+        .lines()
+        .filter_map(device_line)
+        .filter_map(|(index, name, device)| {
+            let &(_, default) = outputs.iter().find(|(output, _)| *output == name)?;
+            Some(Device {
+                index,
+                output: AudioOutput {
+                    device: device.to_owned(),
+                    name: name.to_owned(),
+                    default,
+                },
+            })
+        })
+        .collect())
+}
+
+/// What walk-in music plays through, given the Mac's outputs.
+pub fn outputs(kept: &Kept, devices: &[Device]) -> AudioOutputs {
+    AudioOutputs {
+        chosen: kept.chosen.as_ref().map(|chosen| {
+            let found = devices.iter().find(|d| d.output.device == chosen.device);
+            ChosenOutput {
+                device: chosen.device.clone(),
+                name: found.map_or_else(|| chosen.name.clone(), |d| d.output.name.clone()),
+                connected: found.is_some(),
+            }
+        }),
+        outputs: devices.iter().map(|d| d.output.clone()).collect(),
+    }
+}
+
+/// The reason `device` can't be an output's id, if it can't.
+pub fn device_fault(device: &str) -> Option<&'static str> {
+    if device.is_empty() || device.len() > DEVICE_MAX {
+        return Some("a device id is 1 to 255 bytes");
+    }
+    device
+        .chars()
+        .any(char::is_control)
+        .then_some("a device id has no control characters")
+}
+
+/// `[AudioToolbox @ 0x…] [2]            Mac Studio Speakers, BuiltInSpeakerDevice`
+fn device_line(line: &str) -> Option<(u32, &str, &str)> {
+    let rest = line.strip_prefix("[AudioToolbox @ ")?;
+    let rest = rest.split_once("] [")?.1;
+    let (index, rest) = rest.split_once(']')?;
+    let (name, device) = rest.rsplit_once(", ")?;
+    let (name, device) = (name.trim(), device.trim());
+    (!name.is_empty() && device_fault(device).is_none()).then_some((
+        index.parse().ok()?,
+        name,
+        device,
+    ))
+}
+
+fn read(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+fn profiler() -> Result<String> {
+    let mut command = Command::new(PROFILER);
+    command
+        .args(["SPAudioDataType", "-json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let (status, out, _) = crate::ffmpeg::finish(command, PROFILER_WITHIN, PROFILER_MAX_BYTES)
+        .context("asking macOS for its sound devices")?;
+    if !status.success() || out.len() as u64 > PROFILER_MAX_BYTES {
+        bail!("macOS couldn't list its sound devices");
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}

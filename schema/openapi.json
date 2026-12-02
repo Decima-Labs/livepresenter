@@ -59,6 +59,70 @@
         ],
         "type": "object"
       },
+      "AudioOutput": {
+        "additionalProperties": false,
+        "description": "A sound output on this Mac that walk-in music can play through.",
+        "properties": {
+          "default": {
+            "description": "Whether it is the Mac's default sound output.",
+            "type": "boolean"
+          },
+          "device": {
+            "description": "macOS's id for the device, which stays the same when it's unplugged and plugged back in.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "default"
+        ],
+        "type": "object"
+      },
+      "AudioOutputChoice": {
+        "additionalProperties": false,
+        "description": "The output for walk-in music, kept across restarts.",
+        "properties": {
+          "device": {
+            "description": "A `device` from the list of outputs, or null for the Mac's default output.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AudioOutputs": {
+        "additionalProperties": false,
+        "description": "The Mac's sound outputs and the one walk-in music plays through.",
+        "properties": {
+          "chosen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChosenOutput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null plays through the Mac's default output."
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/AudioOutput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "outputs"
+        ],
+        "type": "object"
+      },
       "AudioPlay": {
         "additionalProperties": false,
         "description": "Sound items to play in turn, each dissolving into the next.",
@@ -685,6 +749,28 @@
           "pages",
           "width",
           "height"
+        ],
+        "type": "object"
+      },
+      "ChosenOutput": {
+        "additionalProperties": false,
+        "description": "The output walk-in music is set to play through.",
+        "properties": {
+          "connected": {
+            "description": "False while it isn't connected; the music won't start until it is, or another is chosen.",
+            "type": "boolean"
+          },
+          "device": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "connected"
         ],
         "type": "object"
       },
@@ -3054,6 +3140,8 @@
           "ndi_store_failed",
           "media_not_missing",
           "audio_failed",
+          "audio_no_output",
+          "audio_list_failed",
           "bundle_incomplete",
           "bundle_too_large"
         ],
@@ -4618,6 +4706,74 @@
         "summary": "What the walk-in music is playing",
         "x-cli": "audio status",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/audio/output": {
+      "get": {
+        "operationId": "audio_outputs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioOutputs"
+                }
+              }
+            },
+            "description": "The outputs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the Mac's sound outputs and the one walk-in music plays through",
+        "x-cli": "audio outputs",
+        "x-scope": "live:view"
+      },
+      "put": {
+        "operationId": "audio_output_choose",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioOutputChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioOutputs"
+                }
+              }
+            },
+            "description": "The outputs, with the choice kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose the sound output walk-in music plays through from its next start; kept across restarts",
+        "x-cli": "audio output",
+        "x-scope": "outputs:admin"
       }
     },
     "/v1/audio/play": {
