@@ -49,6 +49,8 @@ macro_rules! handler {
             engine::song,
             engine::playlists,
             engine::playlist_create,
+            engine::message_add,
+            engine::timer_add,
             engine::playlist_add,
             engine::playlist_remove,
             engine::playlist_move,
