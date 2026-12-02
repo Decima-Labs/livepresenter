@@ -35,6 +35,8 @@ macro_rules! handler {
             engine::messages,
             engine::timers,
             engine::macros,
+            engine::settings,
+            engine::settings_set,
             engine::usage,
             engine::usage_csv,
             engine::save_csv,

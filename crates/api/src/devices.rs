@@ -214,10 +214,10 @@ pub struct DeckLinkHealth {
     pub reference_mode: Option<String>,
     /// Frames shown on time.
     pub frames_completed: u64,
-    /// Frames shown, but late.
-    pub frames_late: u64,
-    /// Frames the card never showed.
-    pub frames_dropped: u64,
+    /// Frames shown, but late; null when the card can't say, which is never the same as none.
+    pub frames_late: Option<u64>,
+    /// Frames the card never showed; null when the card can't say, which is never the same as none.
+    pub frames_dropped: Option<u64>,
 }
 
 /// Whether the card's reference input (genlock) has a signal and the output is locked to it.

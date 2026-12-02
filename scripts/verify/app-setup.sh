@@ -15,103 +15,103 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 # look <expr>: evaluates a Python expression over the engine's look, as `l`.
 look() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); l=(s.get("screens") or {}).get("look") or {"audience":{"slide":True,"media":True,"message":True},"stream":{"slide":True,"media":True,"message":True},"stage":"slides"}; print(json.dumps(eval(sys.argv[1])))' "$1"; }
 
-ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn,8000);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup&&s.pictures===3,8000)'
+ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup&&s.pictures===3)'
 [ "$(ui opened cards)" = "audience:slide+media+message+ stream:slide+media+message+ stage:slides" ] && [ "$(ui opened run)" = False ] && [ "$(ui opened screens)" = True ] \
   && ok "Setup opens on Screens & outputs: the audience, words overlay and stage screens, each with what it shows and its picture" || fail "the Screens & outputs pane: $(cat "$evidence/opened.json")"
-ask needs 'await d.until(s=>s.needs.split("|").length===4,5000)'
+ask needs 'await d.until(s=>s.needs.split("|").length===4)'
 [[ "$(ui needs needs)" == "SDI output through a DeckLink card"*"Desktop Video isn't installed"*"|Install Blackmagic Desktop Video, free from https://www.blackmagicdesign.com/support/family/capture-and-playbackCopy|"* ]] \
   && ok "with no Desktop Video, Screens & outputs says SDI output needs it and where to get it free" || fail "what to install: $(cat "$evidence/needs.json")"
 [[ "$(ui needs needs)" == *"|NDI output to the network"*"the NDI runtime isn't installed"*"|Install the NDI runtime, free from https://ndi.link/NDIRedistV6AppleCopy" ]] \
   && ok "with no NDI runtime, it says NDI output needs it and where to get it free" || fail "what to install for NDI: $(cat "$evidence/needs.json")"
 
-ask layer 'd.$("#screenCards [data-screen=audience] [data-layer=message]").click();await d.until(s=>s.cards.startsWith("audience:slide+media+message-"),5000)'
+ask layer 'd.$("#screenCards [data-screen=audience] [data-layer=message]").click();await d.until(s=>s.cards.startsWith("audience:slide+media+message-"))'
 [ "$(look 'l["audience"]')" = '{"slide": true, "media": true, "message": false}' ] && [ "$(look 'l["stream"]["message"]')" = true ] \
   && ok "switching Messages off on the audience screen changes only the audience screen in the engine" || fail "the audience layer: engine $(look l), app $(cat "$evidence/layer.json")"
 
-ask stage 'const s=d.$("#screenCards [data-screen=stage] select");s.value="notes";s.dispatchEvent(new Event("change"));await d.until(s=>s.cards.endsWith("stage:notes"),5000)'
+ask stage 'const s=d.$("#screenCards [data-screen=stage] select");s.value="notes";s.dispatchEvent(new Event("change"));await d.until(s=>s.cards.endsWith("stage:notes"))'
 [ "$(look 'l["stage"]')" = '"notes"' ] && ok "choosing the stage note on the stage card sets the stage screen in the engine" || fail "the stage choice: engine $(look l), app $(cat "$evidence/stage.json")"
 
 "$cli" live look --stream media,message > /dev/null 2>> "$log" < /dev/null
-ask follows 'await d.until(s=>s.cards.includes("stream:slide-"),5000)'
+ask follows 'await d.until(s=>s.cards.includes("stream:slide-"))'
 [[ "$(ui follows cards)" == *"stream:slide-media+message+"* ]] && ok "a look changed elsewhere shows in the cards" || fail "the cards after an outside change: engine $(look l), app $(cat "$evidence/follows.json")"
 
-ask light 'd.$(".snav [data-pane=look]").click();await d.until(s=>s.look,3000);d.$("#lookSeg [data-appearance=light]").click();await d.until(s=>s.theme==="light",3000)'
+ask light 'd.$(".snav [data-pane=look]").click();await d.until(s=>s.look);d.$("#lookSeg [data-appearance=light]").click();await d.until(s=>s.theme==="light")'
 [ "$(ui light stored)" = light ] && [ "$(ui light pressed)" = light ] && [ "$(ui light screens)" = False ] \
   && ok "Appearance switches the operator screen to light and keeps it" || fail "Appearance light: $(cat "$evidence/light.json")"
 
-ask mac 'd.$("#lookSeg [data-appearance=\"\"]").click();await d.until(s=>s.theme==="",3000)'
+ask mac 'd.$("#lookSeg [data-appearance=\"\"]").click();await d.until(s=>s.theme==="")'
 [ "$(ui mac stored)" = "" ] && [ "$(ui mac pressed)" = mac ] && ok "Match the Mac drops the choice and follows the Mac again" || fail "Match the Mac: $(cat "$evidence/mac.json")"
 
-ask thumbs 'd.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.thumbs.startsWith("300px"),3000)'
-ask thumbs-back 'd.$("#thumbSeg [data-thumbs=\"\"]").click();await d.until(s=>s.thumbs.startsWith("|"),3000)'
+ask thumbs 'd.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.thumbs.startsWith("300px"))'
+ask thumbs-back 'd.$("#thumbSeg [data-thumbs=\"\"]").click();await d.until(s=>s.thumbs.startsWith("|"))'
 [ "$(ui thumbs thumbs)" = "300px|large|Large" ] && [ "$(ui thumbs-back thumbs)" = "||Medium" ] \
   && ok "Slide thumbnails makes the slides large and keeps it, and Medium goes back" || fail "Slide thumbnails: large $(ui thumbs thumbs), medium $(ui thumbs-back thumbs)"
 
-ask seed 'localStorage.setItem("loop-marker","'"$$"'");d.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.marker!==""&&s.thumbs.startsWith("300px"),3000)'
+ask seed 'localStorage.setItem("loop-marker","'"$$"'");d.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.marker!==""&&s.thumbs.startsWith("300px"))'
 start_app fresh || fail "the app never came back: $(tail -3 "$evidence/app.log")"
-ask fresh 'await d.until(s=>s.link==="up"&&s.setupBtn,8000);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup,8000)'
+ask fresh 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup)'
 [ "$(ui seed marker)" = "$$" ] && [ "$(ui fresh marker)" = "" ] && [ "$(ui fresh thumbs)" = "||Medium" ] \
   && ok "a loop's app keeps its web storage to itself: what one run stored is gone when the app starts again, so no loop or developer run sees another's" \
   || fail "web storage carried across a restart: before $(ui seed marker) $(ui seed thumbs), after $(ui fresh marker) $(ui fresh thumbs)"
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$(git rev-parse --show-toplevel)/Cargo.toml" | head -1)"
-ask about 'd.$(".snav [data-pane=about]").click();await d.until(s=>s.about.includes("Version=0"),3000);d.$("#pane-about [data-link=source]").click();await d.until(s=>s.linkErr!=="",3000)'
+ask about 'd.$(".snav [data-pane=about]").click();await d.until(s=>s.about.includes("Version=0"));d.$("#pane-about [data-link=source]").click();await d.until(s=>s.linkErr!=="")'
 [ "$(ui about about)" = "Version=$version; Licence=Apache License 2.0; Source=github.com/Decima-Labs/livepresenter; NDI=NDI® is a registered trademark of Vizrt NDI AB ndi.video" ] && [ "$(ui about links)" = source,ndi ] && [ "$(ui about linkErr)" = "links don't open in a headless run" ] \
   && ok "About names the version, the licence, the source and NDI's trademark notice with its link, which the app opens itself and never in a headless run" || fail "About: $(cat "$evidence/about.json")"
 
 notice="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["notice"])')"
-ask ndi-off 'd.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiPane&&s.ndiRuntime!=="",5000);d.$("#pane-ndi [data-link=ndi-runtime]").click();await d.until(s=>s.linkErr!==""||!s.ndiPane,3000);d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiErr!=="",5000)'
+ask ndi-off 'd.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiPane&&s.ndiRuntime!=="");d.$("#pane-ndi [data-link=ndi-runtime]").click();await d.until(s=>s.linkErr!==""||!s.ndiPane);d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiErr!=="")'
 [[ "$(ui ndi-off ndiRuntime)" == *"https://ndi.link/NDIRedistV6Apple"* ]] && [ "$(ui ndi-off ndiGet)" = True ] && [ "$(ui ndi-off ndiLinks)" = ndi-runtime,ndi ] \
   && [ "$(ui ndi-off ndiNotice)" = "$notice ndi.video" ] && [ -n "$notice" ] && [[ "$(ui ndi-off ndiErr)" == *NDI* ]] \
   && [ "$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["senders"]))')" = 0 ] \
   && ok "without the NDI runtime the NDI pane says why, offers NDI's download and its notice and link, and sends nothing: $(ui ndi-off ndiErr)" || fail "the NDI pane without the runtime: $(cat "$evidence/ndi-off.json")"
 
-ask ccli 'd.$(".snav [data-pane=ccli]").click();await d.until(s=>s.ccliPane&&s.usage!=="",5000)'
+ask ccli 'd.$(".snav [data-pane=ccli]").click();await d.until(s=>s.ccliPane&&s.usage!=="")'
 [ "$(ui ccli usage)" = "Harbour Lights=CCLI 1234567 · 1 day" ] && [[ "$(ui ccli ccli)" == "1 song shown since "*-01 ]] && [ "$(ui ccli look)" = False ] \
   && ok "SongSelect & CCLI lists the song shown live this quarter, with its CCLI number and the days it was shown" || fail "the CCLI pane: engine $("$cli" usage list), app $(cat "$evidence/ccli.json")"
 
-ask export 'd.saveCsv=async(n,c)=>{window.__csv=n+"|"+c;return true};d.$("#ccliExport").click();await d.until(s=>s.exported!=="",5000);delete d.saveCsv'
+ask export 'd.saveCsv=async(n,c)=>{window.__csv=n+"|"+c;return true};d.$("#ccliExport").click();await d.until(s=>s.exported!=="");delete d.saveCsv'
 [ "$(ui export exported)" = Saved ] && [[ "$(ui export csv)" == ccli-report-*-01.csv'|"Date","Title","CCLI Song Number","Author","Copyright"'*'"Harbour Lights","1234567"'* ]] \
   && ok "Export report saves this quarter's songs as a CCLI CSV" || fail "exporting the report: $(cat "$evidence/export.json")"
-ask nosave 'd.$("#ccliExport").click();await d.until(s=>s.exported!==""&&s.exported!=="Saved",5000)'
+ask nosave 'd.$("#ccliExport").click();await d.until(s=>s.exported!==""&&s.exported!=="Saved")'
 [[ "$(ui nosave exported)" == *"doesn't open in a headless run"* ]] && ok "the real save dialog stays shut in a headless run" || fail "saving headless: $(cat "$evidence/nosave.json")"
 
-ask cloudoff 'd.$(".snav [data-pane=cloud]").click();await d.until(s=>s.cloud!=="",5000)'
+ask cloudoff 'd.$(".snav [data-pane=cloud]").click();await d.until(s=>s.cloud!=="")'
 [[ "$(ui cloudoff cloud)" == "Status=Off."* ]] && [ "$(ui cloudoff forms)" = True ] && ok "Cloud sync says this Mac keeps its library to itself while sync is off" || fail "the Cloud pane, off: $(cat "$evidence/cloudoff.json")"
 
-ask nopicker 'd.$("[data-pick=startFolder]").click();await d.until(s=>s.cloudErr!=="",5000)'
+ask nopicker 'd.$("[data-pick=startFolder]").click();await d.until(s=>s.cloudErr!=="")'
 [[ "$(ui nopicker cloudErr)" == *"headless"* ]] && ok "Choose folder asks the app for the Mac's picker, which a headless run never opens" || fail "Choose folder, headless: $(cat "$evidence/nopicker.json")"
 
-ask picked 'd.pickFolder=async()=>"/Volumes/Shared/Church";try{d.$("[data-pick=startFolder]").click();d.$("[data-pick=joinFolder]").click();await d.until(()=>d.$("#startFolder").value!==""&&d.$("#joinFolder").value!=="",5000)}finally{delete d.pickFolder}'
+ask picked 'd.pickFolder=async()=>"/Volumes/Shared/Church";try{d.$("[data-pick=startFolder]").click();d.$("[data-pick=joinFolder]").click();await d.until(()=>d.$("#startFolder").value!==""&&d.$("#joinFolder").value!=="")}finally{delete d.pickFolder}'
 [ "$(ui picked startFolder)" = /Volumes/Shared/Church ] && [ "$(ui picked joinFolder)" = /Volumes/Shared/Church ] \
   && ok "a folder chosen in the picker fills the folder field under Start and under Join" || fail "Choose folder: $(cat "$evidence/picked.json")"
 
-ask afile 'd.$("#startFolder").value="'"$scratch/harbour.json"'";d.$("#startForm").requestSubmit();await d.until(s=>s.cloudErr!==""&&!s.cloudErr.includes("headless"),10000)'
+ask afile 'd.$("#startFolder").value="'"$scratch/harbour.json"'";d.$("#startForm").requestSubmit();await d.until(s=>s.cloudErr!==""&&!s.cloudErr.includes("headless"))'
 [ "$(ui afile cloudErr)" = "that's a file, not a folder" ] && ok "Start on a file says it's a file, not a folder" || fail "Start on a file: $(cat "$evidence/afile.json")"
 
-ask inhome 'd.$("#startFolder").value="'"$home"'";d.$("#startForm").requestSubmit();await d.until(s=>s.cloudErr.includes("own folder"),10000)'
+ask inhome 'd.$("#startFolder").value="'"$home"'";d.$("#startForm").requestSubmit();await d.until(s=>s.cloudErr.includes("own folder"))'
 [[ "$("$cli" sync status 2>> "$log" < /dev/null)" == *off* ]] && [ ! -e "$home/LivePresenter Library" ] \
   && ok "Start in the engine's own home is refused, since no other Mac syncs it" || fail "Start in the engine home: engine $("$cli" sync status), app $(cat "$evidence/inhome.json")"
 
 shared="$scratch/shared$(printf '\xe2\x80\xae')x"
 setup mkdir -p "$shared"
-ask cloudon 'd.$("#startFolder").value="'"$shared"'";d.$("#startForm").requestSubmit();await d.until(s=>s.code!=="",10000)'
+ask cloudon 'd.$("#startFolder").value="'"$shared"'";d.$("#startForm").requestSubmit();await d.until(s=>s.code!=="")'
 code=$(ui cloudon code)
 synced=$("$cli" sync status 2>> "$log" < /dev/null)
 [[ "$(ui cloudon cloud)" == "Status=On"*"Folder="*'/shared\u{202E}x'* ]] && [ -n "$code" ] && [[ "$synced" == *'"on"'* ]] && [ "$(ui cloudon forms)" = False ] \
   && ok "Start turns sync on in the picked folder, names it with its direction marks shown, and shows the pairing code" || fail "starting a shared library: engine $synced, app $(cat "$evidence/cloudon.json")"
 folder=$(printf '%s' "$synced" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("folder", ""))')
 
-ask syncnow 'd.$("#codeDone").click();d.$("#syncNow").click();await d.until(s=>s.pass.startsWith("Sent "),10000)'
+ask syncnow 'd.$("#codeDone").click();d.$("#syncNow").click();await d.until(s=>s.pass.startsWith("Sent "))'
 [[ "$(ui syncnow pass)" == "Sent "*", took in "* ]] && [ -z "$(ui syncnow code)" ] && ok "Sync now runs a pass and says what it sent and took in" || fail "Sync now: $(cat "$evidence/syncnow.json")"
 
-ask codeagain 'd.$("#syncShowCode").click();await d.until(s=>s.code!=="",10000)'
+ask codeagain 'd.$("#syncShowCode").click();await d.until(s=>s.code!=="")'
 [ "$(ui codeagain code)" = "$code" ] && ok "Show pairing code shows the code Start gave, for whoever lost it" || fail "Show pairing code: $(cat "$evidence/codeagain.json")"
 
-ask away 'd.$(".snav [data-pane=ccli]").click();d.$(".snav [data-pane=cloud]").click();await d.until(s=>s.pass!=="",5000)'
+ask away 'd.$(".snav [data-pane=ccli]").click();d.$(".snav [data-pane=cloud]").click();await d.until(s=>s.pass!=="")'
 [ -z "$(ui away code)" ] && ok "the pairing code leaves the screen once the pane is left" || fail "the code after leaving the pane: $(cat "$evidence/away.json")"
 
-ask leave 'd.$("#syncLeave").click();await d.until(s=>s.leaveAsk,3000);d.$("#leaveYes").click();await d.until(s=>s.cloud.startsWith("Status=Off"),10000)'
+ask leave 'd.$("#syncLeave").click();await d.until(s=>s.leaveAsk);d.$("#leaveYes").click();await d.until(s=>s.cloud.startsWith("Status=Off"))'
 [[ "$("$cli" sync status 2>> "$log" < /dev/null)" == *off* ]] && [ "$(ui leave forms)" = True ] && ok "Leave asks first, then turns sync off on this Mac" || fail "leaving: engine $("$cli" sync status), app $(cat "$evidence/leave.json")"
 
 setup mkdir -p "$scratch/old/LivePresenter Library"
@@ -119,35 +119,35 @@ setup_to "$scratch/old/LivePresenter Library/library.json" printf '{"format":0,"
 old=$(printf '%s' "$code" | "$cli" sync join --folder "$scratch/old" 2>&1)
 [[ "$old" == *"isn't one LivePresenter wrote"* && "$old" != *newer* ]] && ok "a library of an older or unknown format isn't called newer" || fail "joining a format 0 library: $old"
 
-ask badjoin 'd.$("#joinFolder").value="'"$folder"'";d.$("#joinCode").value="not-the-code";d.$("#joinForm").requestSubmit();await d.until(s=>s.cloudErr!=="",10000)'
+ask badjoin 'd.$("#joinFolder").value="'"$folder"'";d.$("#joinCode").value="not-the-code";d.$("#joinForm").requestSubmit();await d.until(s=>s.cloudErr!=="")'
 [[ "$(ui badjoin cloud)" == "Status=Off"* ]] && [ -n "$(ui badjoin cloudErr)" ] && ok "a wrong pairing code says why and leaves sync off" || fail "joining with a wrong code: $(cat "$evidence/badjoin.json")"
 
-ask join 'd.$("#joinFolder").value="'"$folder"'";d.$("#joinCode").value="'"$code"'";d.$("#joinForm").requestSubmit();await d.until(s=>s.cloud.startsWith("Status=On"),10000)'
+ask join 'd.$("#joinFolder").value="'"$folder"'";d.$("#joinCode").value="'"$code"'";d.$("#joinForm").requestSubmit();await d.until(s=>s.cloud.startsWith("Status=On"))'
 [[ "$("$cli" sync status 2>> "$log" < /dev/null)" == *'"on"'* ]] && [ -z "$(ui join cloudErr)" ] && ok "Join with the folder and pairing code turns sync on again" || fail "joining: engine $("$cli" sync status), app $(cat "$evidence/join.json")"
 
 port=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")
-ask remote 'd.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="",5000)'
+ask remote 'd.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="")'
 [ "$(ui remote remote)" = "http://127.0.0.1:$port" ] && [ "$(ui remote remotes)" = "No remote has a key yet.=" ] \
   && ok "Remote & Companion gives the address a remote points at, and says no remote has a key yet" || fail "the Remote pane: $(cat "$evidence/remote.json")"
 
-ask badname 'd.$("#remoteName").value="<b>Deck</b>";d.$("#remoteForm").requestSubmit();await d.until(s=>s.remoteErr!=="",5000)'
+ask badname 'd.$("#remoteName").value="<b>Deck</b>";d.$("#remoteForm").requestSubmit();await d.until(s=>s.remoteErr!=="")'
 [[ "$(ui badname remoteErr)" == *"a token name holds only"* ]] && [[ "$("$cli" tokens list 2>> "$log" < /dev/null)" != *Deck* ]] \
   && ok "a remote's name the engine wouldn't take says why and makes no key" || fail "a bad remote name: engine $("$cli" tokens list), app $(cat "$evidence/badname.json")"
 
-ask addkey 'd.$("#remoteName").value="Companion on the booth Mac";d.$("#remoteControl").value="control";d.$("#remoteForm").requestSubmit();await d.until(s=>s.key!=="",5000)'
+ask addkey 'd.$("#remoteName").value="Companion on the booth Mac";d.$("#remoteControl").value="control";d.$("#remoteForm").requestSubmit();await d.until(s=>s.key!=="")'
 keys=$("$cli" tokens list 2>> "$log" < /dev/null)
 [ "$(ui addkey key)" = "lp_dev_…" ] && [ "$(ui addkey remotes)" = "Companion on the booth Mac=A remote that runs the screens" ] && [ -z "$(ui addkey remoteErr)" ] \
   && [[ "$keys" == *'"Companion on the booth Mac"'*'"live:control"'* ]] \
   && ok "Add makes a remote's key that runs the screens, shows it once and lists the remote" || fail "adding a remote: engine $keys, app $(cat "$evidence/addkey.json")"
 
-ask watcher 'd.$("#remoteName").value="Lobby screen";d.$("#remoteControl").value="view";d.$("#remoteForm").requestSubmit();await d.until(s=>s.remotes.includes("Lobby"),5000)'
+ask watcher 'd.$("#remoteName").value="Lobby screen";d.$("#remoteControl").value="view";d.$("#remoteForm").requestSubmit();await d.until(s=>s.remotes.includes("Lobby"))'
 [[ "$(ui watcher remotes)" == *"Lobby screen=A remote that only watches"* ]] && [ "$("$cli" tokens list 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(*[t["grant"]["scopes"] for t in json.load(sys.stdin)["tokens"] if t["name"]=="Lobby screen"])')" = "['live:view']" ] \
   && ok "a remote that only watches gets a key that can't run the screens" || fail "a watching remote: engine $("$cli" tokens list), app $(cat "$evidence/watcher.json")"
 
-ask keyaway 'd.$(".snav [data-pane=ccli]").click();d.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="",5000)'
+ask keyaway 'd.$(".snav [data-pane=ccli]").click();d.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="")'
 [ -z "$(ui keyaway key)" ] && ok "a new key leaves the screen once the pane is left" || fail "the key after leaving the pane: $(cat "$evidence/keyaway.json")"
 
-ask revoke 'const row=()=>[...document.querySelectorAll("#remoteList > div")].find(r=>r.children[0].textContent.startsWith("Companion"));row().querySelector("button").click();await d.until(s=>s.remotes.includes("(asking)"),3000);row().querySelector("button.danger").click();await d.until(s=>!s.remotes.includes("Companion"),5000)'
+ask revoke 'const row=()=>[...document.querySelectorAll("#remoteList > div")].find(r=>r.children[0].textContent.startsWith("Companion"));row().querySelector("button").click();await d.until(s=>s.remotes.includes("(asking)"));row().querySelector("button.danger").click();await d.until(s=>!s.remotes.includes("Companion"))'
 keys=$("$cli" tokens list 2>> "$log" < /dev/null)
 [[ "$keys" != *Companion* && "$keys" == *Lobby* ]] && [ "$(ui revoke remotes)" = "Lobby screen=A remote that only watches" ] \
   && ok "Revoke asks first, then takes back only that remote's key" || fail "revoking: engine $keys, app $(cat "$evidence/revoke.json")"
@@ -159,34 +159,34 @@ ask ownkey 'try{await invoke("remote_revoke",{id:"'"$person"'"})}catch(f){throw 
 [[ "$(ui ownkey error)" == *not_a_remote* ]] && [[ "$("$cli" tokens list 2>> "$log" < /dev/null)" == *"Worship leader"* ]] \
   && ok "the pane's revoke refuses a key that isn't a remote's and leaves it working" || fail "revoking a person's key through the pane: $(cat "$evidence/ownkey.json")"
 
-ask lookalike 'd.$("#remoteName").value="l\u043Ebby screen";d.$("#remoteForm").requestSubmit();await d.until(s=>s.remoteErr!==""||s.key!=="",5000)'
+ask lookalike 'd.$("#remoteName").value="l\u043Ebby screen";d.$("#remoteForm").requestSubmit();await d.until(s=>s.remoteErr!==""||s.key!=="")'
 [[ "$(ui lookalike remoteErr)" == *"looks the same"* ]] && [ "$("$cli" tokens list 2>> "$log" < /dev/null | grep -c 'bby screen')" = 1 ] \
   && ok "a name that only looks like another remote's is refused" || fail "a look-alike remote name: $(cat "$evidence/lookalike.json")"
 
-ask keyrun 'd.$("#remoteName").value="Pulpit iPad";d.$("#remoteForm").requestSubmit();await d.until(s=>s.key!=="",5000);d.$(".modes [data-mode=run]").click();await d.until(s=>s.run,3000)'
+ask keyrun 'd.$("#remoteName").value="Pulpit iPad";d.$("#remoteForm").requestSubmit();await d.until(s=>s.key!=="");d.$(".modes [data-mode=run]").click();await d.until(s=>s.run)'
 [ -z "$(ui keyrun key)" ] && ok "a new key leaves the screen when the operator goes back to Run" || fail "the key after going to Run: $(cat "$evidence/keyrun.json")"
 
-d_setup='d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="",5000)'
+d_setup='d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="")'
 ask beforegone "$d_setup"
 stop "$engine_pid"
 ask enginegone 'await loadRemotes()'
 [ -n "$(ui beforegone remote)" ] && [ -z "$(ui enginegone remote)" ] \
   && ok "when the engine can't be read the pane drops the old address and keys" || fail "the Remote pane with the engine gone: $(cat "$evidence/enginegone.json")"
 
-ask back 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&!s.setup,3000)'
+ask back 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&!s.setup)'
 [ -z "$(ui back error)" ] && ok "Run brings the live view back" || fail "back to Run: $(cat "$evidence/back.json")"
 
 setup mkdir -p "$scratch/ndi"
 cc -dynamiclib -Wall -Werror -o "$scratch/ndi/libndi.dylib" "$root/crates/decklink-sys/shim/fake_ndi.c" 2>> "$log" || fail "the fake NDI runtime doesn't compile"
 start_engine LIVEPRESENTER_NDI_LIBRARY="$scratch/ndi/libndi.dylib" LP_FAKE_NDI_VERSION="NDI SDK LOOP 6.0" LP_FAKE_NDI_CONNECTIONS=2
-ask ndi-on 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiRuntime==="NDI SDK LOOP 6.0",8000);d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm [data-feed=overlay] input").value="Words key";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiRows.includes("audience=Sanctuary|2 receivers")&&s.ndiRows.includes("overlay=Words key|2 receivers"),10000)'
+ask ndi-on 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiRuntime==="NDI SDK LOOP 6.0");d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm [data-feed=overlay] input").value="Words key";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiRows.includes("audience=Sanctuary|2 receivers")&&s.ndiRows.includes("overlay=Words key|2 receivers"))'
 sent="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(" ".join(s["feed"]+"="+s["name"] for s in json.load(sys.stdin)["senders"]))')"
 [ "$sent" = "audience=Sanctuary overlay=Words key" ] && [ "$(ui ndi-on ndiGet)" = False ] && [ "$(ui ndi-on ndiRows)" = "audience=Sanctuary|2 receivers; stream=|; overlay=Words key|2 receivers" ] \
   && ok "with the runtime the NDI pane shows its version, and Save sends the audience screen and the words overlay under the names typed, each with its receivers" || fail "the NDI pane with the runtime: engine sends $sent, app $(cat "$evidence/ndi-on.json")"
-ask ndi-foot 'await d.until(s=>s.foot.includes("Sanctuary")&&s.foot.includes("Words key"),8000)'
+ask ndi-foot 'await d.until(s=>s.foot.includes("Sanctuary")&&s.foot.includes("Words key"))'
 [ "$(ui ndi-foot foot)" = "Audience · NDI “Sanctuary” | Words overlay · NDI “Words key”" ] \
   && ok "the footer says each screen goes out over NDI under its name" || fail "the footer with NDI on: $(cat "$evidence/ndi-foot.json")"
-ask ndi-stop 'd.$("#ndiForm [data-feed=overlay] input").value="";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiRows.includes("overlay=|;")||s.ndiRows.endsWith("overlay=|"),10000)'
+ask ndi-stop 'd.$("#ndiForm [data-feed=overlay] input").value="";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiRows.includes("overlay=|;")||s.ndiRows.endsWith("overlay=|"))'
 sent="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(" ".join(s["feed"]+"="+s["name"] for s in json.load(sys.stdin)["senders"]))')"
 [ "$sent" = "audience=Sanctuary" ] && ok "clearing a name and saving stops sending that screen" || fail "stopping the overlay: engine sends $sent, app $(cat "$evidence/ndi-stop.json")"
 

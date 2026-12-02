@@ -53,12 +53,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine-$1.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -169,7 +164,7 @@ for n in $(seq 30); do
   curl -s -o "$evidence/flood-$n.json" -w '%{http_code}\n' --max-time 120 -X POST -H "Authorization: Bearer $reader" -H 'Content-Type: application/json' --data-binary "$preview_body" "http://127.0.0.1:$port/v1/library/layout-preview" > "$evidence/flood-$n.code" &
   flood_pids+=("$!")
 done
-sleep 0.5
+hold 0.5
 frame_code="$(curl -s -o "$evidence/flood-frame.png" -w '%{http_code} %{time_total}' --max-time 30 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/screens/audience/frame.png")"
 wait "${flood_pids[@]}"
 drawn="$(cat "$evidence"/flood-*.code | grep -c '^200$')"

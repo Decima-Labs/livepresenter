@@ -47,11 +47,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 ready=""
-for i in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ready=1; break; }
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home" && ready=1
 [ -n "$ready" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" theme list > "$evidence/list.json" 2> "$evidence/list.err"

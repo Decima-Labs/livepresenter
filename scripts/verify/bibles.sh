@@ -122,11 +122,7 @@ setup cp "$home/bibles/loop.lpb" "$evidence/loop.lpb"
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 ready=""
-for i in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ready=1; break; }
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home" && ready=1
 [ -n "$ready" ] && ok "engine ready with a made-up translation in its home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" bible list > "$evidence/bible-list.json" 2>> "$log"
@@ -262,6 +258,13 @@ sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0
 "$cli" library slides "$(passage John 3 | sed 's/}}$/},"theme":"no-such"}/')" > /dev/null 2> "$evidence/no-theme.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "(theme_not_found)" "$evidence/no-theme.err" && ok "a passage in a theme that doesn't exist: exit 3, theme_not_found" || fail "a passage in a missing theme: exit $code $(head -c 300 "$evidence/no-theme.err")"
+"$cli" settings show > "$evidence/settings-empty.json" 2>> "$log"
+"$cli" settings set --verses-per-slide 2 > "$evidence/settings-set.json" 2>> "$log"
+"$cli" settings set --verses-per-slide 0 > /dev/null 2> "$evidence/settings-zero.err"
+code=$?
+[ "$(cat "$evidence/settings-empty.json")" = '{}' ] && [ "$(cat "$evidence/settings-set.json")" = '{"verses_per_slide":2}' ] && [ "$code" != 0 ] \
+  && ok "settings start empty, settings set keeps 2 verses per slide, and 0 is refused" \
+  || fail "settings: $(cat "$evidence/settings-empty.json") then $(cat "$evidence/settings-set.json"), 0 gave exit $code $(head -c 200 "$evidence/settings-zero.err")"
 stop_engine
 
 broken() {
@@ -271,10 +274,7 @@ broken() {
   "$engine" --home "$home" > "$evidence/broken-$kind.log" 2>&1 &
   engine_pid=$!
   local exited=""
-  for i in $(seq 1 100); do
-    kill -0 "$engine_pid" 2>/dev/null || { exited=1; break; }
-    sleep 0.1
-  done
+  wait_gone "$engine_pid" && exited=1
   local code=running
   if [ -n "$exited" ]; then
     wait "$engine_pid" 2>/dev/null
@@ -298,17 +298,15 @@ cp "$engine" "$app/MacOS/livepresenterd"
 cp -R "$bundled_dir" "$app/Resources/bibles"
 env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/in-app.log" 2>&1 &
 engine_pid=$!
-for i in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home"
 [ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web webbe ylt" ] \
   && ok "an engine inside the app finds the bundled translations in its Resources" || fail "the engine inside the app: $(tail -c 300 "$evidence/in-app.log")"
+[ "$("$cli" settings show 2>> "$log")" = '{"verses_per_slide":2}' ] && ok "a restarted engine still has 2 verses per slide in its settings" || fail "after a restart the settings are $("$cli" settings show 2>&1)"
 stop_engine
 printf 'LPBIBLE1 not really' > "$app/Resources/bibles/kjv.lpb"
 env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/broken-bundled.log" 2>&1 &
 engine_pid=$!
-for i in $(seq 1 100); do kill -0 "$engine_pid" 2>/dev/null || break; sleep 0.1; done
+wait_gone "$engine_pid"
 kill -0 "$engine_pid" 2>/dev/null && { stop_engine; code=running; } || { wait "$engine_pid"; code=$?; engine_pid=""; }
 [ "$code" != running ] && [ "$code" != 0 ] && grep -qF "reinstall LivePresenter" "$evidence/broken-bundled.log" \
   && ok "a broken bundled translation stops the engine and says to reinstall" || fail "a broken bundled translation: exit $code $(tail -c 300 "$evidence/broken-bundled.log")"
