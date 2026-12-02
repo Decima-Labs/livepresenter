@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use livepresenter_api::{
-    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkMode, DeckLinkOutput,
-    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice, DeckLinkReport,
-    DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, VideoConnection,
+    DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
+    DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference,
+    VideoConnection,
 };
 use livepresenter_decklink_sys::{
     CardProfile, Connection, Endpoint, EnumerateError, LoadError, Mode, OutputError, Shim,
@@ -570,7 +571,9 @@ impl Worker {
             .then(|| RETRY_EVERY.saturating_sub(slot.tried.elapsed()))
     }
 
-    fn status(&self) -> DeckLinkStatus {
+    fn status(&mut self) -> DeckLinkStatus {
+        let audience_health = self.health(Role::Audience);
+        let overlay_health = self.health(Role::Overlay);
         let PerRole { audience, overlay } = &self.slots;
         DeckLinkStatus {
             audience: audience.chosen.clone().map(|chosen| DeckLinkAudience {
@@ -580,6 +583,7 @@ impl Worker {
                 format: chosen.format,
                 running: audience.running.is_some(),
                 problem: audience.problem.clone(),
+                health: audience_health,
             }),
             overlay: overlay.chosen.clone().and_then(|chosen| {
                 Some(DeckLinkOverlay {
@@ -589,9 +593,35 @@ impl Worker {
                     mode: chosen.mode,
                     running: overlay.running.is_some(),
                     problem: overlay.problem.clone(),
+                    health: overlay_health,
                 })
             }),
         }
+    }
+
+    /// The running output's health, or none when it isn't running or the card can't say.
+    fn health(&mut self, role: Role) -> Option<DeckLinkHealth> {
+        let output = self.slot(role).running.as_ref()?.output;
+        let shim = self.shim.as_mut().ok()?;
+        let health = shim
+            .health(output)
+            .inspect_err(|error| {
+                tracing::warn!(output = format!("{output:016x}"), %error, "no DeckLink health");
+            })
+            .ok()?;
+        let (reference, reference_mode) = match health.reference {
+            livepresenter_decklink_sys::Reference::Unsupported => (Reference::Unsupported, None),
+            livepresenter_decklink_sys::Reference::None => (Reference::None, None),
+            livepresenter_decklink_sys::Reference::Unlocked => (Reference::Unlocked, None),
+            livepresenter_decklink_sys::Reference::Locked(mode) => (Reference::Locked, mode),
+        };
+        Some(DeckLinkHealth {
+            reference,
+            reference_mode,
+            frames_completed: health.completed,
+            frames_late: health.late,
+            frames_dropped: health.dropped,
+        })
     }
 
     /// Starts the role's kept choice, if there is one, noting why when it can't be.

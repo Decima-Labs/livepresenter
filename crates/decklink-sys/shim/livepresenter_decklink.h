@@ -13,7 +13,7 @@
 
 #include <stdint.h>
 
-#define LP_DL_ABI_VERSION 4u
+#define LP_DL_ABI_VERSION 5u
 
 #define LP_DL_NAME_BYTES 128
 
@@ -135,5 +135,24 @@ int32_t lp_dl_profile_get(uint32_t index, lp_dl_profile *out);
  * Sub-devices the new profile keeps keep their persistent ids. LP_DL_ERR_UNSUPPORTED when the
  * card doesn't list that profile. */
 int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id);
+
+/* Values of lp_dl_health.reference, from IDeckLinkStatus: whether the card's reference input
+ * (genlock) has a signal and the output is locked to it. */
+#define LP_DL_REFERENCE_UNSUPPORTED 0u /* the card has no reference input */
+#define LP_DL_REFERENCE_NONE 1u        /* no signal on the reference input; the output free-runs */
+#define LP_DL_REFERENCE_UNLOCKED 2u    /* a signal the output isn't locked to */
+#define LP_DL_REFERENCE_LOCKED 3u      /* locked to the signal */
+
+/* How a running output is doing since it started. */
+typedef struct lp_dl_health {
+    uint32_t reference;      /* LP_DL_REFERENCE_* */
+    uint32_t reference_mode; /* the display mode code of the reference signal when locked, else 0 */
+    uint64_t completed;      /* frames shown on time, bmdOutputFrameCompleted */
+    uint64_t late;           /* frames shown late, bmdOutputFrameDisplayedLate */
+    uint64_t dropped;        /* frames never shown, bmdOutputFrameDropped */
+} lp_dl_health;
+
+/* Fills *out for a running endpoint; LP_DL_ERR_FAILED when it isn't running. */
+int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out);
 
 #endif

@@ -180,6 +180,9 @@ pub struct DeckLinkAudience {
     pub running: bool,
     /// Why it isn't running, when it isn't; the engine tries again every few seconds.
     pub problem: Option<String>,
+    /// How it is doing since it started, while it runs and the card can say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<DeckLinkHealth>,
 }
 
 /// The chosen Words Overlay output, and whether frames are going out on it now.
@@ -193,6 +196,37 @@ pub struct DeckLinkOverlay {
     pub running: bool,
     /// Why it isn't running, when it isn't; the engine tries again every few seconds.
     pub problem: Option<String>,
+    /// How it is doing since it started, while it runs and the card can say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<DeckLinkHealth>,
+}
+
+/// A running output's reference and frame counts since it started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLinkHealth {
+    pub reference: Reference,
+    /// The four-letter display mode of the reference signal, when locked and the card says.
+    pub reference_mode: Option<String>,
+    /// Frames shown on time.
+    pub frames_completed: u64,
+    /// Frames shown, but late.
+    pub frames_late: u64,
+    /// Frames the card never showed.
+    pub frames_dropped: u64,
+}
+
+/// Whether the card's reference input (genlock) has a signal and the output is locked to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reference {
+    /// The card has no reference input.
+    Unsupported,
+    /// No signal on the reference input; the output free-runs.
+    None,
+    /// A signal the output isn't locked to.
+    Unlocked,
+    Locked,
 }
 
 pub(crate) fn add_paths(
