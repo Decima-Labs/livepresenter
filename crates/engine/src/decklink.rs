@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use livepresenter_api::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
-    DeckLinkOutput,
-    DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice, DeckLinkReport,
-    DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference, VideoConnection,
+    DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference,
+    VideoConnection,
 };
 use livepresenter_decklink_sys::{
     CardProfile, Connection, Endpoint, EnumerateError, LoadError, Mode, OutputError, Shim,
