@@ -8,12 +8,12 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 shared="$scratch/shared"
 home_b="$scratch/home-b"
 files="$scratch/files"
-mkdir -p "$shared" "$home_b" "$files"
+setup mkdir -p "$shared" "$home_b" "$files"
 pid_b=""
 trap 'stop "$pid_b"; cleanup' EXIT
 a() { "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
 b() { LIVEPRESENTER_HOME="$home_b" "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
-song_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
+song_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
 # footer <tag> <wait>: restarts the app, which loads the sync line at once rather than at its next
 # library refresh, and sets shown to the line once <wait> holds.
 footer() {
@@ -34,7 +34,7 @@ off="$shown"
 [ "$off" = "Everything runs on this Mac" ] && ok "with sync off the footer says everything runs on this Mac" || fail "with sync off the footer says '$off'"
 [ -z "$(ui off chip)" ] && ok "with sync off the header shows no sync chip" || fail "with sync off the header chip says '$(ui off chip)'"
 
-mkdir -p "$scratch/race"
+setup mkdir -p "$scratch/race"
 ask race "showPane(\"cloud\"); d.type(\"#startFolder\",\"$scratch/race\"); d.\$(\"#startForm\").requestSubmit(); loadSync(); await d.until(s=>!s.busy&&s.coded,12000)"
 [ "$(ui race busy) $(ui race coded)" = "False True" ] && ok "a status refresh landing while a library is made leaves the pane free and its pairing code shown" \
   || fail "after a refresh raced the new library the pane is busy: $(ui race busy), code shown: $(ui race coded)"
@@ -43,7 +43,7 @@ a sync leave
 "$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log" < /dev/null
 field "$files/created.json" code > "$files/code" 2>> "$log"
 LIVEPRESENTER_HOME="$home_b" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
-cat > "$files/song.json" <<'EOF'
+setup_to "$files/song.json" cat <<'EOF'
 {"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"chorus","text":"Bring us in, bring us in\nHarbour lights are burning"}]}
 EOF
 a song add "$files/song.json"
@@ -76,7 +76,7 @@ popover chipconflict
 [[ "$(ui chipconflict popConflicts)" == "Harbour Lights (b) was changed on two Macs at once; another Mac's edit was kept"* ]] \
   && ok "the sync popover lists the song changed on two Macs at once" || fail "the popover after the conflict: $(cat "$evidence/chipconflict.json")"
 
-mv "$shared" "$scratch/moved"
+setup mv "$shared" "$scratch/moved"
 a sync now
 footer stopped 's.sync.startsWith("Library sync stopped")'
 stopped="$shown"
@@ -87,7 +87,7 @@ popover chipstopped
   && [[ "$(ui chipstopped popBody)" == *"isn't on this Mac now"*"Nothing on screen depends on it"* ]] \
   && ok "when a pass stops the chip warns that the show is safe and the popover says why" || fail "the stopped chip: $(cat "$evidence/chipstopped.json")"
 
-mv "$scratch/moved" "$shared"
+setup mv "$scratch/moved" "$shared"
 a sync leave
 "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
 footer rejoined 's.state==="on"'

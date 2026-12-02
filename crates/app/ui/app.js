@@ -12,7 +12,7 @@ const SHELVES = ["playlists", "songs", "bibles", "media"];
 const SHELF_EMPTY = {
   playlists: ["No playlists yet", "Make one with New playlist below, then open a song, passage or picture and choose Add to playlist."],
   songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Songs from ProPresenter, and pick all your .pro files at once."],
-  bibles: ["No Bibles yet", "Put a translation in the engine's bibles folder and restart it."],
+  bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
   media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
 };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
@@ -408,6 +408,7 @@ async function loadLibrary() {
   renderShelf();
   renderPick();
   renderLive();
+  renderBiblePane();
 }
 
 function renderLink() {
@@ -1116,6 +1117,223 @@ function renderBatch() {
   $("#batchDone").disabled = batch.running;
 }
 
+const THEME_SAMPLE = "Holy, holy, holy\nLord God Almighty";
+
+// An id the engine takes, from a name, that nothing in `taken` has yet, like "evening-2".
+function freeId(name, taken, max, fallback) {
+  const base = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max - 4).replace(/-+$/, "") || fallback;
+  let id = base;
+  for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
+  return id;
+}
+
+function renderThemePane() {
+  emptyInto("themePane", app.themes.length ? null : app.themesFault ? ["Can't read the themes", faultText(app.themesFault)] : ["Reading the themes", ""]);
+  $("#themeGrid").replaceChildren(...app.themes.map((theme) => {
+    const starter = app.starters?.includes(theme.id);
+    const button = el("button", { className: "theme", type: "button" }, slide(THEME_SAMPLE, theme), starter ? `${theme.name} · starter` : theme.name);
+    button.dataset.theme = theme.id;
+    button.addEventListener("click", () => editTheme(theme));
+    return button;
+  }));
+}
+
+async function loadStarters() {
+  app.starters ??= await invoke("theme_starters");
+  renderThemePane();
+}
+
+// The theme sheet works on a copy: { mode, theme, file, exists, fault, busy }. A starter is
+// never changed, so its mode is "copy" and saving adds a new theme.
+async function editTheme(theme) {
+  await loadStarters();
+  const copy = app.starters.includes(theme.id);
+  const working = structuredClone(theme);
+  if (copy) working.name = `${Array.from(theme.name).slice(0, 75).join("")} copy`;
+  openTheme({ mode: copy ? "copy" : "edit", theme: working });
+}
+
+function openTheme(edit) {
+  app.themeEdit = { fault: null, busy: false, exists: false, ...edit };
+  sheetError($("#themeErr"), null);
+  fillThemeForm();
+  $("#sheetTheme").showModal();
+  renderThemeSheet();
+}
+
+function fillThemeForm() {
+  const theme = app.themeEdit?.theme;
+  if (!theme) return;
+  $("#thName").value = theme.name;
+  $("#thBg").value = theme.background;
+  $("#thColor").value = theme.text.color;
+  $("#thFont").value = theme.text.font;
+  $("#thSize").value = theme.text.size;
+  $("#thMargin").value = theme.text.margin;
+}
+
+function renderThemeSheet() {
+  const e = app.themeEdit;
+  if (!e || !$("#sheetTheme").open) return;
+  const theme = e.theme;
+  const file = e.mode === "file";
+  const replace = e.mode === "edit" || (file && e.exists);
+  $("#themeH").textContent = file ? "Import a theme file" : e.mode === "copy" ? "Change a starter theme" : "Change a theme";
+  $("#themeFrom").hidden = !file;
+  $("#themeFileName").textContent = e.file ?? "";
+  $("#themeFileKind").textContent = ["LivePresenter theme", theme?.id].filter(Boolean).join(" · ");
+  emptyInto("theme", e.fault ? ["Can't import it", faultText(e.fault)] : !theme ? ["Reading the file", ""] : null);
+  $("#themeForm").hidden = !theme || Boolean(e.fault);
+  if (theme) {
+    $("#themePrev").replaceChildren(slide(THEME_SAMPLE, theme));
+    for (const [group, value] of [["#thAlign", theme.text.align], ["#thPosition", theme.text.position]]) {
+      for (const button of $$(`${group} [data-v]`)) button.setAttribute("aria-pressed", String(button.dataset.v === value));
+    }
+  }
+  $("#themeNote").textContent = e.mode === "copy" ? "Starter themes stay as they are, so saving keeps your changes as a new theme."
+    : replace && file ? "A theme with this id is here already. Importing replaces it."
+    : replace ? "Everything shown in this theme changes when you save, including what's on screen now." : "";
+  const sized = theme && Number.isInteger(theme.text.size) && Number.isInteger(theme.text.margin);
+  $("#themeSave").disabled = app.link !== "up" || e.busy || !sized || Boolean(e.fault) || !theme.name.trim();
+  $("#themeSave").textContent = e.busy ? "Saving…" : file ? (e.exists ? "Replace theme" : "Import theme") : e.mode === "copy" ? "Save as a new theme" : "Save theme";
+}
+
+function themeInput(apply) {
+  const theme = app.themeEdit?.theme;
+  if (!theme) return;
+  apply(theme);
+  renderThemeSheet();
+}
+
+async function pickThemeFile(file) {
+  app.importLimits ??= await invoke("import_limits");
+  const limit = app.importLimits.theme;
+  if (file.size > limit) {
+    openTheme({ mode: "file", file: file.name, theme: null, fault: { detail: `${file.name} is ${megabytes(file.size)}, and the most a theme file can be is ${megabytes(limit)}` } });
+    return;
+  }
+  openTheme({ mode: "file", file: file.name, theme: null });
+  const e = app.themeEdit;
+  try {
+    const picked = await invoke("theme_file", new Uint8Array(await file.arrayBuffer()));
+    e.theme = picked.theme;
+    e.exists = picked.exists;
+    if (app.themeEdit === e) fillThemeForm();
+  } catch (fault) {
+    e.fault = fault;
+  }
+  renderThemeSheet();
+}
+
+async function saveTheme() {
+  const e = app.themeEdit;
+  e.busy = true;
+  sheetError($("#themeErr"), null);
+  renderThemeSheet();
+  try {
+    const theme = e.mode === "copy" ? { ...e.theme, id: freeId(e.theme.name, new Set(app.themes.map((t) => t.id)), 40, "theme") } : e.theme;
+    const replace = e.mode === "edit" || (e.mode === "file" && e.exists);
+    const saved = await invoke(replace ? "theme_update" : "theme_add", { theme });
+    $("#sheetTheme").close();
+    const at = app.themes.findIndex((t) => t.id === saved.id);
+    if (at < 0) app.themes.push(saved);
+    else app.themes[at] = saved;
+    app.loaded += 1;
+    renderThemes();
+    renderThemePane();
+    renderLive();
+    toast(`${saved.name} saved`);
+    loadThemes();
+  } catch (fault) {
+    sheetError($("#themeErr"), fault);
+  } finally {
+    e.busy = false;
+    renderThemeSheet();
+  }
+}
+
+function renderBiblePane() {
+  const shelf = app.library.bibles;
+  const list = shelf?.list ?? [];
+  emptyInto("biblePane", shelf?.fault ? ["Can't read the Bibles", faultText(shelf.fault)] : !shelf ? ["Reading the Bibles", ""] : !list.length ? ["No Bibles yet", "Import a translation to show scripture."] : null);
+  $("#bibleList").hidden = !list.length;
+  $("#bibleList").replaceChildren(...list.map((bible) => el("div", {}, el("span", { className: "k grow" }, bible.name), el("span", { className: "v" }, `${bible.id.toUpperCase()} · ${bible.license}`))));
+}
+
+function isUsfm(bytes) {
+  return new TextDecoder().decode(bytes.subarray(0, 256)).replace(/^[\s﻿]+/, "").startsWith("\\");
+}
+
+// Picked files become one translation: one OSIS or Zefania file, or USFM books joined the way
+// the CLI joins them.
+async function pickBibleFiles(files) {
+  app.importLimits ??= await invoke("import_limits");
+  const limit = app.importLimits.bible;
+  const size = files.reduce((sum, file) => sum + file.size + 1, -1);
+  const stem = files.length === 1 ? files[0].name.replace(/\.[^.]*$/, "") : "";
+  const b = { names: files.map((file) => file.name), size, kind: "", bytes: null, fault: null, busy: false };
+  app.bibleImport = b;
+  $("#bibleName").value = stem ? labelFor(stem) : "";
+  $("#bibleAbbr").value = stem ? freeId(stem, new Set(), 64, "").toUpperCase() : "";
+  $("#bibleLicense").value = "";
+  sheetError($("#bibleErr"), null);
+  $("#sheetBible").showModal();
+  renderBibleSheet();
+  if (size > limit) {
+    b.fault = { detail: `${files.length === 1 ? files[0].name : "The files"} come to ${megabytes(size)}, and the most a translation can be is ${megabytes(limit)}` };
+  } else {
+    const parts = await Promise.all(files.map(async (file) => new Uint8Array(await file.arrayBuffer())));
+    const usfm = parts.every(isUsfm);
+    if (parts.length > 1 && !usfm) {
+      b.fault = { detail: "Only USFM books, one file each, join into one translation. Import an OSIS or Zefania file on its own." };
+    } else {
+      b.kind = usfm ? `USFM · ${parts.length} book file${parts.length === 1 ? "" : "s"}` : "OSIS or Zefania XML";
+      b.bytes = new Uint8Array(size);
+      let at = 0;
+      for (const part of parts) {
+        if (at) b.bytes[at++] = 10;
+        b.bytes.set(part, at);
+        at += part.length;
+      }
+    }
+  }
+  renderBibleSheet();
+}
+
+function renderBibleSheet() {
+  const b = app.bibleImport;
+  if (!b || !$("#sheetBible").open) return;
+  $("#bibleFileName").textContent = b.names.length === 1 ? b.names[0] : `${b.names.length} files`;
+  $("#bibleFileKind").textContent = [b.kind, megabytes(b.size)].filter(Boolean).join(" · ");
+  emptyInto("bible", b.fault ? ["Can't import it", faultText(b.fault)] : !b.bytes ? ["Reading the file", ""] : null);
+  const filled = ["#bibleName", "#bibleAbbr", "#bibleLicense"].every((field) => $(field).value.trim());
+  $("#bibleImport").disabled = app.link !== "up" || b.busy || !b.bytes || !filled;
+  $("#bibleImport").textContent = b.busy ? "Importing…" : "Import";
+}
+
+async function importBible() {
+  const b = app.bibleImport;
+  b.busy = true;
+  sheetError($("#bibleErr"), null);
+  renderBibleSheet();
+  const field = (id) => encodeURIComponent($(id).value.trim());
+  try {
+    const done = await invoke("bible_file_import", b.bytes, { headers: { "x-id": encodeURIComponent($("#bibleAbbr").value.trim().toLowerCase()), "x-name": field("#bibleName"), "x-license": field("#bibleLicense") } });
+    $("#sheetBible").close();
+    const shelf = app.library.bibles;
+    if (shelf?.list && !shelf.list.some((bible) => bible.id === done.bible.id)) shelf.list.push(done.bible);
+    renderBiblePane();
+    const skipped = done.skipped_books ? `, ${done.skipped_books} book${done.skipped_books === 1 ? "" : "s"} outside the 66 left out` : "";
+    toast(`${done.bible.name}: ${done.books} book${done.books === 1 ? "" : "s"}, ${done.verses} verses${skipped}`);
+    loadLibrary();
+  } catch (fault) {
+    sheetError($("#bibleErr"), fault);
+  } finally {
+    b.busy = false;
+    renderBibleSheet();
+  }
+}
+
 function pickedMessage() {
   return (app.messages?.list ?? []).find((m) => m.id === app.msgPick) ?? null;
 }
@@ -1491,6 +1709,7 @@ async function loadThemes() {
     app.themesLoading = false;
   }
   renderThemes();
+  renderThemePane();
   renderLive();
 }
 
@@ -1868,6 +2087,8 @@ function showPane(pane) {
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
   if (pane === "ccli") loadUsage();
+  if (pane === "themes") { loadStarters(); loadThemes(); }
+  if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);
   if (pane === "decklink") loadDecklink(true);
   hideCode();
@@ -2314,6 +2535,21 @@ $("#songImport").addEventListener("click", () => importNow(
   (imp) => imp.preview?.exists ? invoke("song_replace", { song: imp.preview.song }) : invoke("song_file_import", imp.bytes, { headers: { "x-format": imp.kind } }),
   "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
 $("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPptx", "#pptxErr", "media", (item) => ({ kind: "media", media: item.id })));
+$("#themeImportBtn").addEventListener("click", () => { $("#themeFile").value = ""; $("#themeFile").click(); });
+$("#themeFile").addEventListener("change", () => { const file = $("#themeFile").files[0]; if (file) pickThemeFile(file); });
+$("#thName").addEventListener("input", () => themeInput((t) => { t.name = $("#thName").value; }));
+$("#thBg").addEventListener("input", () => themeInput((t) => { t.background = $("#thBg").value; }));
+$("#thColor").addEventListener("input", () => themeInput((t) => { t.text.color = $("#thColor").value; }));
+$("#thFont").addEventListener("change", () => themeInput((t) => { t.text.font = $("#thFont").value; }));
+$("#thSize").addEventListener("input", () => themeInput((t) => { t.text.size = $("#thSize").valueAsNumber; }));
+$("#thMargin").addEventListener("input", () => themeInput((t) => { t.text.margin = $("#thMargin").valueAsNumber; }));
+$$("#thAlign [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.align = button.dataset.v; })));
+$$("#thPosition [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.position = button.dataset.v; })));
+$("#themeSave").addEventListener("click", saveTheme);
+$("#bibleImportBtn").addEventListener("click", () => { $("#bibleFile").value = ""; $("#bibleFile").click(); });
+$("#bibleFile").addEventListener("change", () => { const files = [...$("#bibleFile").files]; if (files.length) pickBibleFiles(files); });
+for (const field of ["#bibleName", "#bibleAbbr", "#bibleLicense"]) $(field).addEventListener("input", renderBibleSheet);
+$("#bibleImport").addEventListener("click", importBible);
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));

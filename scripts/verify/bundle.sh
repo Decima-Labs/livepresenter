@@ -11,14 +11,16 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" 2>/dev/null && pwd)" || { echo "bundle: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-app -p livepresenter-cli first" >&2; exit 2; }
 for name in livepresenterd livepresenter-app livepresenter lp; do
   [ -x "$bin/$name" ] || { echo "bundle: $bin/$name is missing; run cargo build -p livepresenter-engine -p livepresenter-app -p livepresenter-cli first" >&2; exit 2; }
 done
 
 evidence="$root/evidence/bundle/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-scratch="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/bundle.XXXXXX")" && pwd -P)"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/bundle.XXXXXX"
+scratch="$(cd "$scratch" && pwd -P)"
 log="$evidence/steps.log"
 failures=0
 app_pid=""
@@ -46,10 +48,10 @@ no_windows() { swift "$root/scripts/verify/windows.swift" "$1" > "$evidence/wind
 
 apps="$scratch/Applications"
 macos="$apps/LivePresenter.app/Contents/MacOS"
-mkdir -p "$macos"
-cp "$bin"/livepresenterd "$bin"/livepresenter-app "$bin"/livepresenter "$bin"/lp "$macos/"
+setup mkdir -p "$macos"
+setup cp "$bin"/livepresenterd "$bin"/livepresenter-app "$bin"/livepresenter "$bin"/lp "$macos/"
 user="$scratch/home"
-mkdir -p "$user"
+setup mkdir -p "$user"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 home="$user/Library/Application Support/LivePresenter"
 # Only LivePresenter sees the scratch home; tools such as python3 may need the real one.
@@ -94,11 +96,11 @@ count="$(pgrep -f "^$macos/livepresenterd" | wc -l | tr -d ' ')"
 kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
 
 links="$scratch/bin"
-mkdir -p "$links"
+setup mkdir -p "$links"
 "$cli" install --dir "$links" > "$evidence/install.json" 2> "$evidence/install.err"
 [ "$(readlink "$links/livepresenter")" = "$macos/livepresenter" ] && [ "$(readlink "$links/lp")" = "$macos/lp" ] && as_user "$links/lp" live status 2>>"$log" | grep -q "Bundle words" && ok "install links livepresenter and lp to the app's copies, and they drive the engine" || fail "install: $(cat "$evidence/install.json" "$evidence/install.err")"
 "$cli" install --dir "$links" > /dev/null 2> "$evidence/install-again.err" && ok "installing again replaces its own links" || fail "installing again: $(cat "$evidence/install-again.err")"
-rm -f "$links/lp"; printf '#!/bin/sh\n' > "$links/lp"
+rm -f "$links/lp"; setup_to "$links/lp" printf '#!/bin/sh\n'
 "$cli" install --dir "$links" > /dev/null 2> "$evidence/install-foreign.err"
 [ $? -ne 0 ] && grep -q "another program" "$evidence/install-foreign.err" && [ "$(head -c 9 "$links/lp")" = '#!/bin/sh' ] && ok "install refuses to replace another program and leaves it alone" || fail "install over another program: $(cat "$evidence/install-foreign.err")"
 for who in anyone:757 "its group, staff,:775"; do
@@ -107,11 +109,11 @@ for who in anyone:757 "its group, staff,:775"; do
   "$cli" install --dir "$shared" > /dev/null 2> "$shared.err"
   [ $? -ne 0 ] && grep -q "can be changed by other people" "$shared.err" && [ -z "$(ls -A "$shared")" ] && ok "install refuses a folder ${who%:*} can write to" || fail "install into a folder ${who%:*} can write to: $(cat "$shared.err")"
 done
-hdiutil create -quiet -fs HFS+ -srcfolder "$apps" -volname "LivePresenter check" "$scratch/ro.dmg" 2>>"$log"
+setup hdiutil create -quiet -fs HFS+ -srcfolder "$apps" -volname "LivePresenter check" "$scratch/ro.dmg"
 mounted="$scratch/mnt"
-mkdir -p "$mounted"
+setup mkdir -p "$mounted"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mounted" "$scratch/ro.dmg" 2>>"$log" || mounted=""
-mkdir -p "$scratch/bin-ro"
+setup mkdir -p "$scratch/bin-ro"
 "$mounted/LivePresenter.app/Contents/MacOS/livepresenter" install --dir "$scratch/bin-ro" > /dev/null 2> "$evidence/install-ro.err"
 [ $? -ne 0 ] && grep -q "drag LivePresenter to Applications" "$evidence/install-ro.err" && [ -z "$(ls -A "$scratch/bin-ro")" ] && ok "install from a read-only disk image says to drag the app to Applications, and links nothing" || fail "install from a disk image: $(cat "$evidence/install-ro.err")"
 

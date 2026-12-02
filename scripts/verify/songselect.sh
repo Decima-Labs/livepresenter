@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "songselect: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/songselect/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/songselect-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/songselect-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/songselect-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/songselect-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -74,7 +75,7 @@ expect() {
 }
 
 # Every file below is made up for this loop; none holds a real song's words.
-python3 -I - "$files" <<'PY'
+setup python3 -I - "$files" <<'PY'
 import os, sys
 d = sys.argv[1]
 def put(name, data):
@@ -198,7 +199,7 @@ api() {
   local body="$1" n="$2"
   curl -s -o "$evidence/api-$n.json" -w '%{http_code}' --max-time 5 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$body" "http://127.0.0.1:$port/v1/library/imports/songselect"
 }
-python3 -I - "$files" <<'PY'
+setup python3 -I - "$files" <<'PY'
 import json, os, sys
 d = sys.argv[1]
 put = lambda name, value: open(os.path.join(d, name), "w").write(json.dumps(value))
@@ -222,7 +223,7 @@ for case in "big:at most 32768 bytes:a body whose file is over 32 KiB" \
   if [ "$code" = 422 ] && grep -qF "$want" "$evidence/api-$name.json"; then ok "$what is refused over HTTP: 422"; else fail "$what over HTTP: $code $(head -c 300 "$evidence/api-$name.json")"; fi
   grep -q MARKER "$evidence/api-$name.json" && fail "refusing $what over HTTP quoted the file" || ok "refusing $what over HTTP quotes nothing from the file"
 done
-python3 -I - "$files" <<'PY'
+setup python3 -I - "$files" <<'PY'
 import json, os, sys
 d = sys.argv[1]
 put = lambda name, value: open(os.path.join(d, name), "w").write(json.dumps(value))
@@ -246,7 +247,7 @@ for case in "rlm:control or invisible character:a title hiding a left-to-right m
 done
 [ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 5 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
 
-python3 -I - "$files" <<'PY'
+setup python3 -I - "$files" <<'PY'
 import json, os, sys
 d = sys.argv[1]
 put = lambda name, value: open(os.path.join(d, name), "w").write(json.dumps(value))
@@ -265,7 +266,7 @@ evil="$files/evil"$'\e]0;PWNED\a\e[2J\xe2\x80\xae'".txt"
 expect refuse-evil-name 1 "opening" "a missing file named with escape codes is refused" song import "$evil"
 if LC_ALL=C grep -q -e $'\e' -e $'\xe2\x80\xae' "$evidence/refuse-evil-name.out" "$evidence/refuse-evil-name.err"; then fail "a file's name sent escape codes or a bidi override to the terminal"; else ok "a file's name is shown with its escape codes and bidi override escaped"; fi
 
-printf 'Race Song\n\nVerse 1\nA made-up line\n' > "$files/race-real.txt"
+setup_to "$files/race-real.txt" printf 'Race Song\n\nVerse 1\nA made-up line\n'
 mkfifo "$files/race-fifo"
 python3 -I - "$files" > /dev/null 2>&1 <<'PY' &
 import os, sys, time
@@ -286,7 +287,7 @@ for n in $(seq 1 150); do
   if kill -0 "$pid" 2>/dev/null; then hung=$((hung + 1)); kill "$pid" 2>/dev/null; fi
   wait "$pid" 2>/dev/null
 done
-touch "$files/race.done"; wait "$flipper" 2>/dev/null
+setup touch "$files/race.done"; wait "$flipper" 2>/dev/null
 [ "$hung" = 0 ] && ok "150 imports of a file swapped for a FIFO mid-check never block" || fail "$hung of 150 imports blocked on a FIFO swapped in after the check"
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
