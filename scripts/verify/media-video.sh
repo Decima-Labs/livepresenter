@@ -62,6 +62,7 @@ cue() { "$cli" live cue "{\"kind\":\"media\",\"media\":\"$1\"}" > "$evidence/cue
 red() { python3 -I -c 'import sys; print(int(sys.argv[1][:2], 16))' "$(at "$evidence/frame-$1.png" 960 540)"; }
 status() { "$cli" live status > "$evidence/status-$1.json" 2>> "$log"; }
 video() { field "$evidence/status-$1.json" video "$2" 2>/dev/null; }
+now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
 decoders() { pgrep -f "file:$home/media/" 2>/dev/null; }
 
 make -f lavfi -i "color=c=black:s=640x360:r=30:d=8,format=gbrp,geq=r='min(N\,255)':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/ramp.mp4"
@@ -150,18 +151,25 @@ shot seek-on && status seek-on
 [ "$(video seek-on playing)" = True ] && [ "$(video seek-on position_ms)" -gt 4000 ] && [ "$(red seek-on)" -gt "$(red seek-held-2)" ] \
   && ok "play after a seek carries on from that point" || fail "play after seek: red $(red seek-on), status $(cat "$evidence/status-seek-on.json")"
 
+sought="$(now_ms)"
 "$cli" live seek 2500 > /dev/null 2> "$evidence/seek-playing.err"
-# Waits on the engine rather than a fixed delay, so a busy Mac only slows the step: the frame and
-# the status must both land in the window that playing on from 2.5 s gives, before the playing
-# video would carry past it even without the seek.
+# A busy Mac can take seconds over each frame and status read while the video plays on, so the
+# window grows with the time since the seek: a seek that is ignored leaves the video past 4 s,
+# beyond 2.5 s plus that time. The frame, read first, is from at or after 2.5 s and not after the
+# status's position.
+seek_landed() {
+  local pos red
+  pos="$(video seek-back position_ms)"; red="$(red seek-back)"
+  [ "$(video seek-back playing)" = True ] && [ "${pos:-0}" -ge 2500 ] && [ "$pos" -le $((2500 + $(now_ms) - sought + 200)) ] \
+    && [ "${red:-0}" -ge 75 ] && [ "$red" -le $((pos * 3 / 100 + 5)) ]
+}
 for _ in $(seq 40); do
   shot seek-back && status seek-back
-  pos="$(video seek-back position_ms)"
-  [ "${pos:-0}" -ge 2500 ] && [ "$pos" -lt 3800 ] && [ "$(red seek-back)" -ge 75 ] && [ "$(red seek-back)" -le 120 ] && break
+  seek_landed && break
   sleep 0.1
 done
-[ "$(video seek-back playing)" = True ] && [ "$(video seek-back position_ms)" -ge 2500 ] && [ "$(video seek-back position_ms)" -lt 3800 ] && [ "$(red seek-back)" -ge 75 ] && [ "$(red seek-back)" -le 120 ] \
-  && ok "seek on a playing video plays on from the new point (red $(red seek-back))" || fail "seek while playing: red $(red seek-back), status $(cat "$evidence/status-seek-back.json") $(head -c 300 "$evidence/seek-playing.err")"
+seek_landed && ok "seek on a playing video plays on from the new point (red $(red seek-back))" \
+  || fail "seek while playing: red $(red seek-back), $(($(now_ms) - sought)) ms after the seek, status $(cat "$evidence/status-seek-back.json") $(head -c 300 "$evidence/seek-playing.err")"
 
 "$cli" live loop on > "$evidence/loop-on.json" 2> "$evidence/loop-on.err"
 "$cli" live seek 7200 > /dev/null 2>> "$log"

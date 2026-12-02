@@ -107,9 +107,16 @@ while IFS=$'\t' read -r pattern loop; do
   [[ -z "$pattern" || "$pattern" == \#* ]] && continue
   if touches "$pattern" && [[ ! " ${loops[*]-} " == *" $loop "* ]]; then loops+=("$loop"); fi
 done < scripts/verify/map.tsv
+# Each loop names the packages it runs in its "run cargo build ... first" hint, so a loop never runs
+# a binary built before the change.
 binaries=()
-[[ " ${loops[*]-} " == *" text-slide.sh "* || " ${loops[*]-} " == *" scopes.sh "* || " ${loops[*]-} " == *" decklink.sh "* || " ${loops[*]-} " == *" mcp.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" app-screens.sh "* || " ${loops[*]-} " == *" app-macros.sh "* || " ${loops[*]-} " == *" app-import.sh "* || " ${loops[*]-} " == *" app-setup.sh "* || " ${loops[*]-} " == *" app-sync.sh "* || " ${loops[*]-} " == *" media.sh "* ]] && binaries+=(-p livepresenter-engine -p livepresenter-cli)
-[[ " ${loops[*]-} " == *" app-window.sh "* || " ${loops[*]-} " == *" app-live.sh "* || " ${loops[*]-} " == *" app-library.sh "* || " ${loops[*]-} " == *" app-controls.sh "* || " ${loops[*]-} " == *" app-video.sh "* || " ${loops[*]-} " == *" app-screens.sh "* || " ${loops[*]-} " == *" app-macros.sh "* || " ${loops[*]-} " == *" app-import.sh "* || " ${loops[*]-} " == *" app-setup.sh "* || " ${loops[*]-} " == *" app-sync.sh "* ]] && binaries+=(-p livepresenter-app)
+for loop in "${loops[@]+"${loops[@]}"}"; do
+  files=("scripts/verify/$loop")
+  grep -q 'scripts/verify/app_drive.sh' "scripts/verify/$loop" && files+=(scripts/verify/app_drive.sh)
+  for package in $(grep -ohE 'cargo build( -p [a-z-]+)+ first' "${files[@]}" | grep -oE 'livepresenter[a-z-]*' | sort -u); do
+    [[ " ${binaries[*]-} " == *" $package "* ]] || binaries+=(-p "$package")
+  done
+done
 if [ "${#binaries[@]}" -gt 0 ]; then
   step "build the loops' binaries" cargo build --locked "${binaries[@]}"
 fi
