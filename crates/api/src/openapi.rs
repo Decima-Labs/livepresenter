@@ -371,7 +371,7 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
         routes::MEDIA_THUMBNAIL.into(),
         json!({ "get": {
             "operationId": "media_thumbnail",
-            "summary": "A picture's or presentation's first page, fitted inside 640 by 360 with its shape kept; a video has none",
+            "summary": "A picture's or presentation's first page, or a video's picture about a second in, fitted inside 640 by 360 with its shape kept",
             "x-scope": "library:read",
             "x-cli": "media thumbnail",
             "parameters": [id],

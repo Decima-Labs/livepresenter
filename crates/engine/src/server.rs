@@ -549,20 +549,11 @@ async fn media_thumbnail(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    match shared.media.slides(&id).as_deref() {
-        None => {
-            return problem(
-                ProblemCode::MediaNotFound,
-                &format!("{id} isn't in the media library"),
-            );
-        }
-        Some([Slide::Page { .. }, ..]) => {}
-        Some(_) => {
-            return problem(
-                ProblemCode::MediaUnreadable,
-                "a video has no thumbnail; pictures and presentations do",
-            );
-        }
+    if shared.media.slides(&id).is_none() {
+        return problem(
+            ProblemCode::MediaNotFound,
+            &format!("{id} isn't in the media library"),
+        );
     }
     let library = Arc::clone(&shared.media);
     let made = tokio::task::spawn_blocking(move || {
@@ -573,6 +564,9 @@ async fn media_thumbnail(
     match made {
         Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
         Ok(Err(error)) => {
+            if let Some(media::ImportError::NoTools(why)) = error.downcast_ref() {
+                return problem(ProblemCode::MediaToolsMissing, why);
+            }
             tracing::warn!(error = format!("{error:#}"), "couldn't make a thumbnail");
             problem(ProblemCode::MediaUnreadable, "see the engine log")
         }
