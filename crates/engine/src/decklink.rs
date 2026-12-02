@@ -27,7 +27,11 @@ pub const SHIM_ENV: &str = "LIVEPRESENTER_DECKLINK_SHIM";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 const RETRY_EVERY: Duration = Duration::from_secs(2);
 const MOST_READERS: usize = 64;
+/// A card's health is read at most this often, however many callers read the status, so readers
+/// can't keep the shim thread from sending frames.
+const HEALTH_EVERY: Duration = Duration::from_secs(1);
 const MOST_CHANGES: usize = 4;
+const BUSY: &str = "the engine is busy with other DeckLink requests; try again in a moment";
 const STUCK: &str =
     "the DeckLink shim isn't answering; restart the engine once Desktop Video is working";
 const UNFINISHED: &str =
@@ -230,6 +234,15 @@ struct Slot {
     running: Option<Running>,
     problem: Option<String>,
     tried: Instant,
+    health: Option<Reading>,
+}
+
+/// The running output's last health reading, kept so a status read doesn't call the shim.
+struct Reading {
+    at: Instant,
+    shown: Option<DeckLinkHealth>,
+    good: Option<DeckLinkHealth>,
+    why: Option<String>,
 }
 
 struct Worker {
@@ -279,6 +292,7 @@ impl DeckLink {
         let slot = |chosen| Slot {
             chosen,
             running: None,
+            health: None,
             problem: None,
             tried: Instant::now(),
         };
@@ -375,7 +389,7 @@ impl DeckLink {
     ) -> Result<T, Unanswered> {
         let (reply, answer) = oneshot::channel();
         if !add(&mut self.queue.lock(), reply) {
-            return Err(Unanswered::NotTaken(STUCK));
+            return Err(Unanswered::NotTaken(BUSY));
         }
         if let Err(TrySendError::Disconnected(())) = self.queue.wake.try_send(()) {
             return Err(Unanswered::NotTaken(OFF));
@@ -445,7 +459,10 @@ impl Feed {
 }
 
 fn load(bytes: &[u8]) -> Result<Saved> {
-    let saved: Saved = parse_own_file(bytes)?;
+    let mut saved: Saved = parse_own_file(bytes)?;
+    for chosen in [&mut saved.audience, &mut saved.overlay].into_iter().flatten() {
+        chosen.output.make_ascii_lowercase();
+    }
     for (chosen, keyed) in [(&saved.audience, false), (&saved.overlay, true)] {
         let Some(chosen) = chosen else {
             continue;
@@ -457,7 +474,11 @@ fn load(bytes: &[u8]) -> Result<Saved> {
         ensure!(mode_code(&chosen.mode), "its mode isn't a four-letter code");
         ensure!(
             chosen.keying.is_some() == keyed,
-            "only the Words Overlay is keyed"
+            if keyed {
+                "the Words Overlay needs a keying"
+            } else {
+                "the audience screen isn't keyed"
+            }
         );
         ensure!(
             !keyed || chosen.format == PixelFormat::Bgra8,
@@ -471,6 +492,14 @@ fn load(bytes: &[u8]) -> Result<Saved> {
         );
     }
     Ok(saved)
+}
+
+/// Whether any count in `now` is lower than in `before`, which a card counting since the output
+/// started never does.
+const fn went_back(before: &DeckLinkHealth, now: &DeckLinkHealth) -> bool {
+    now.frames_completed < before.frames_completed
+        || now.frames_late < before.frames_late
+        || now.frames_dropped < before.frames_dropped
 }
 
 fn output_id(hex: &str) -> Option<u64> {
@@ -532,6 +561,9 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
             }
         }
         if !statuses.is_empty() {
+            for role in Role::ALL {
+                worker.read_health(role);
+            }
             let status = worker.status();
             for reply in statuses {
                 let _ = reply.send(status.clone());
@@ -574,9 +606,10 @@ impl Worker {
             .then(|| RETRY_EVERY.saturating_sub(slot.tried.elapsed()))
     }
 
-    fn status(&mut self) -> DeckLinkStatus {
-        let audience_health = self.health(Role::Audience);
-        let overlay_health = self.health(Role::Overlay);
+    fn status(&self) -> DeckLinkStatus {
+        let shown = |slot: &Slot| slot.health.as_ref().and_then(|reading| reading.shown.clone());
+        let audience_health = shown(&self.slots.audience);
+        let overlay_health = shown(&self.slots.overlay);
         let PerRole { audience, overlay } = &self.slots;
         DeckLinkStatus {
             audience: audience.chosen.clone().map(|chosen| DeckLinkAudience {
@@ -602,23 +635,55 @@ impl Worker {
         }
     }
 
-    /// The running output's health, or none when it isn't running or the card can't say.
-    fn health(&mut self, role: Role) -> Option<DeckLinkHealth> {
-        let output = self.slot(role).running.as_ref()?.output;
-        let shim = self.shim.as_mut().ok()?;
-        let health = shim
-            .health(output)
-            .inspect_err(|error| {
-                tracing::warn!(output = format!("{output:016x}"), %error, "no DeckLink health");
-            })
-            .ok()?;
+    /// Reads the running output's health again once the last reading is old enough, warning only
+    /// when the reason there is none changes, so a failing card can't flood the log.
+    fn read_health(&mut self, role: Role) {
+        let slot = self.slot(role);
+        let Some(output) = slot.running.as_ref().map(|running| running.output) else {
+            self.slot_mut(role).health = None;
+            return;
+        };
+        if slot
+            .health
+            .as_ref()
+            .is_some_and(|reading| reading.at.elapsed() < HEALTH_EVERY)
+        {
+            return;
+        }
+        let good = slot.health.as_ref().and_then(|reading| reading.good.clone());
+        let was = slot.health.as_ref().and_then(|reading| reading.why.clone());
+        let read = match self.health(output) {
+            Ok(health) if good.as_ref().is_some_and(|good| went_back(good, &health)) => {
+                Err("its frame counts went backwards".to_owned())
+            }
+            read => read,
+        };
+        let (shown, why) = match read {
+            Ok(health) => (Some(health), None),
+            Err(why) => (None, Some(why)),
+        };
+        if let Some(why) = why.as_ref().filter(|why| was.as_ref() != Some(*why)) {
+            tracing::warn!(output = format!("{output:016x}"), why, "no DeckLink health");
+        }
+        self.slot_mut(role).health = Some(Reading {
+            at: Instant::now(),
+            good: shown.clone().or(good),
+            shown,
+            why,
+        });
+    }
+
+    /// Output `output`'s health from the shim, or why there is none.
+    fn health(&mut self, output: u64) -> Result<DeckLinkHealth, String> {
+        let shim = self.shim.as_mut().map_err(|why| why.clone())?;
+        let health = shim.health(output).map_err(|error| error.to_string())?;
         let (reference, reference_mode) = match health.reference {
             livepresenter_decklink_sys::Reference::Unsupported => (Reference::Unsupported, None),
             livepresenter_decklink_sys::Reference::None => (Reference::None, None),
             livepresenter_decklink_sys::Reference::Unlocked => (Reference::Unlocked, None),
             livepresenter_decklink_sys::Reference::Locked(mode) => (Reference::Locked, mode),
         };
-        Some(DeckLinkHealth {
+        Ok(DeckLinkHealth {
             reference,
             reference_mode,
             frames_completed: health.completed,
@@ -688,8 +753,12 @@ impl Worker {
         if let Err(refusal) = self.save(role, Some(offered.chosen.clone())) {
             if self.halt(role).is_ok() {
                 self.bring_up(role);
+                return Err(refusal);
             }
-            return Err(refusal);
+            self.slot_mut(role).chosen = Some(offered.chosen);
+            return Err(Refusal::Failed(format!(
+                "{refusal}; the new output wouldn't stop, so it carries on but won't be kept after a restart"
+            )));
         }
         tracing::info!(
             role = role.name(),
@@ -709,12 +778,9 @@ impl Worker {
         let output = output_id(&wanted.output)
             .ok_or_else(|| refused("the output must be a 16-digit hex persistent id"))?;
         let other = role.other();
-        if self
-            .slot(other)
-            .chosen
-            .as_ref()
-            .and_then(|chosen| output_id(&chosen.output))
-            == Some(output)
+        let theirs = self.slot(other);
+        if theirs.chosen.as_ref().and_then(|chosen| output_id(&chosen.output)) == Some(output)
+            || theirs.running.as_ref().map(|running| running.output) == Some(output)
         {
             return Err(Refusal::Choice(format!(
                 "{} goes out on that output; turn it off there or choose another output",
@@ -808,6 +874,7 @@ impl Worker {
             height,
         });
         slot.problem = None;
+        slot.health = None;
         self.feed.set_size(role, Some((width, height)));
         let _ = self.proxy.send_event(UserEvent::DeckLinkStarted);
         Ok(())
@@ -824,7 +891,9 @@ impl Worker {
                 "the running output wouldn't stop ({error}), so it carries on"
             )));
         }
-        self.slot_mut(role).running = None;
+        let slot = self.slot_mut(role);
+        slot.running = None;
+        slot.health = None;
         self.feed.set_size(role, None);
         self.feed.take(role);
         Ok(())
@@ -877,16 +946,17 @@ impl Worker {
             .as_mut()
             .map_err(|why| Refusal::Failed(why.clone()))?;
         let failed = |error: EnumerateError| Refusal::Failed(error.to_string());
-        let on_card: Vec<u64> = shim
-            .endpoints()
-            .map_err(failed)?
-            .into_iter()
+        let endpoints = shim.endpoints().map_err(failed)?;
+        let on_card: Vec<u64> = endpoints
+            .iter()
             .filter(|endpoint| endpoint.group_id == group)
             .map(|endpoint| endpoint.persistent_id)
             .collect();
-        if on_card.is_empty() {
-            return Err(refused("no DeckLink card has that group id now"));
-        }
+        let outputs = endpoints
+            .iter()
+            .find(|endpoint| endpoint.group_id == group)
+            .map(|endpoint| endpoint.sub_device_count)
+            .ok_or_else(|| refused("no DeckLink card has that group id now"))?;
         for role in Role::ALL {
             let slot = self.slots.get(role);
             let chosen = slot.chosen.as_ref().and_then(|chosen| output_id(&chosen.output));
@@ -901,13 +971,23 @@ impl Worker {
                     role.name()
                 )));
             }
+            if chosen.is_some_and(|output| {
+                !endpoints
+                    .iter()
+                    .any(|endpoint| endpoint.persistent_id == output)
+            }) {
+                return Err(Refusal::Choice(format!(
+                    "{} is kept for an output that isn't there now, which may be on that card; turn it off before changing a card's profile",
+                    role.name()
+                )));
+            }
         }
         let shim = self
             .shim
             .as_mut()
             .map_err(|why| Refusal::Failed(why.clone()))?;
         let offered = shim
-            .profiles(group)
+            .profiles(group, outputs)
             .map_err(failed)?
             .into_iter()
             .find(|offered| profile(offered.profile) == choice.profile)
@@ -915,6 +995,25 @@ impl Worker {
         if !offered.active {
             shim.activate(group, offered.profile)
                 .map_err(|error| Refusal::Failed(error.to_string()))?;
+            let taken = shim
+                .endpoints()
+                .ok()
+                .and_then(|now| {
+                    now.iter()
+                        .find(|endpoint| endpoint.group_id == group)
+                        .map(|endpoint| endpoint.sub_device_count)
+                })
+                .and_then(|now| shim.profiles(group, now).ok())
+                .is_some_and(|now| {
+                    now.iter()
+                        .any(|listed| listed.active && listed.profile == offered.profile)
+                });
+            if !taken {
+                tracing::warn!(card = choice.card, profile = ?choice.profile, "a DeckLink card didn't take a profile");
+                return Err(Refusal::Failed(
+                    "the card said yes but didn't change its profile; check it in Desktop Video Setup".into(),
+                ));
+            }
             tracing::info!(
                 card = choice.card,
                 profile = ?choice.profile,
@@ -1000,7 +1099,7 @@ fn report(shim: &mut Result<Shim, String>) -> DeckLinkReport {
                 if let std::collections::btree_map::Entry::Vacant(entry) =
                     profiles.entry(endpoint.group_id)
                 {
-                    entry.insert(shim.profiles(endpoint.group_id)?);
+                    entry.insert(shim.profiles(endpoint.group_id, endpoint.sub_device_count)?);
                 }
                 let modes = shim.modes(&endpoint)?;
                 Ok((endpoint, modes))
