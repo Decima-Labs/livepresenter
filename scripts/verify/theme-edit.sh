@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/theme-edit.sh [--bin <dir>]: launches the built engine on a scratch home, imports a theme, changes it with theme update and over the API and shows words in it before and after, then proves a starter, a missing theme, a starter's name, a mismatched id, bidi names, unknown fields, an oversized body, a read-only token and a hand-edited library are refused without quoting what was sent, and that the change survives a restart"
+usage="usage: scripts/verify/theme-edit.sh [--bin <dir>]: launches the built engine on a scratch home, imports a theme, changes it with theme update and over the API and shows words in it before and after, then proves a starter, a missing theme, a starter's name, a mismatched id, bidi names, unknown fields, an oversized body, a FIFO for a file, a read-only token and a hand-edited library are refused without quoting what was sent, and that the change survives a restart"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -112,6 +112,18 @@ theme_file "$files/never.json" never-was "#000000" "Never was"
 expect update-missing 3 "theme_not_found" "updating a theme that isn't there exits 3 with theme_not_found" theme update "$files/never.json"
 theme_file "$files/starter-name.json" youth-night "#000000" "LYRICS"
 expect update-starter-name 4 "theme_exists" "renaming a theme to a starter theme's name exits 4" theme update "$files/starter-name.json"
+
+mkfifo "$files/pipe.json"
+"$cli" theme update "$files/pipe.json" > "$evidence/update-fifo.out" 2> "$evidence/update-fifo.err" &
+fifo_pid=$!
+for _ in $(seq 50); do kill -0 "$fifo_pid" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$fifo_pid" 2>/dev/null; then
+  kill "$fifo_pid" 2>/dev/null; wait "$fifo_pid" 2>/dev/null
+  fail "theme update on a FIFO was still waiting after 5 seconds"
+else
+  wait "$fifo_pid"; code=$?
+  [ "$code" != 0 ] && grep -q "isn't a plain file" "$evidence/update-fifo.err" && ok "theme update refuses a FIFO at once rather than waiting on it" || fail "theme update on a FIFO: exit $code $(head -c 300 "$evidence/update-fifo.err")"
+fi
 
 put() {
   local name="$1" id="$2" body="$3"

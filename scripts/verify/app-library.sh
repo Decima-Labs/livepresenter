@@ -132,6 +132,12 @@ ask ref-live 'd.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0,50
   && [ "$(ui ref-live liveRows)" = '["Loop Made-Up Translation"]' ] \
   && ok "clicking the passage's first slide puts John 3:16-18 live from that translation" \
   || fail "after clicking the passage the engine shows $(field "$evidence/after-ref.json" live cue) and the app $(ui ref-live liveRows)"
+ask per-one 'd.$("#perSlide [data-per=\"1\"]").click();await d.until(s=>s.slides.length===3,5000);d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1,5000)'
+"$cli" live status > "$evidence/after-per.json" 2>> "$log"
+[ "$(ui per-one slides)" = '["1Made-up verse 16 of the third chapter, written for the loop and nothing else.", "2Made-up verse 17 of the third chapter, written for the loop and nothing else.", "3Made-up verse 18 of the third chapter, written for the loop and nothing else."]' ] \
+  && [[ "$(field "$evidence/after-per.json" live cue)" == *'"verses_per_slide": 1}' ]] \
+  && ok "Per slide 1 verse opens John 3:16-18 as a slide per verse, and puts that live" \
+  || fail "1 verse per slide: the app shows $(ui per-one slides), the engine $(field "$evidence/after-per.json" live cue)"
 
 ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words",3000)'
 [ "$(ui words pane)" = words ] && ok "Type words brings the words composer back" || fail "Type words: $(cat "$evidence/words.json")"

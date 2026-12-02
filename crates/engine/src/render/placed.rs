@@ -279,7 +279,9 @@ fn shrunk(picture: Picture, width: f32, height: f32) -> Picture {
     let step = (f32_from(picture.width) / (width * PICTURE_SCALE_MOST))
         .min(f32_from(picture.height) / (height * PICTURE_SCALE_MOST))
         .floor();
-    let step = whole(step);
+    // A long thin picture in a one-pixel frame would otherwise step past its short side, and a
+    // texture with a zero side makes wgpu abort the engine.
+    let step = whole(step).min(picture.width).min(picture.height);
     if step < 2 {
         return picture;
     }
