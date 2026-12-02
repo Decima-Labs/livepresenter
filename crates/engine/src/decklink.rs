@@ -523,11 +523,13 @@ fn load(bytes: &[u8]) -> Result<Saved> {
 }
 
 /// Whether any count in `now` is lower than in `before`, which a card counting since the output
-/// started never does.
-const fn went_back(before: &DeckLinkHealth, now: &DeckLinkHealth) -> bool {
+/// started never does. A count the card stopped giving went back too.
+fn went_back(before: &DeckLinkHealth, now: &DeckLinkHealth) -> bool {
+    let fell =
+        |before: Option<u64>, now: Option<u64>| before.is_some_and(|b| now.is_none_or(|n| n < b));
     now.frames_completed < before.frames_completed
-        || now.frames_late < before.frames_late
-        || now.frames_dropped < before.frames_dropped
+        || fell(before.frames_late, now.frames_late)
+        || fell(before.frames_dropped, now.frames_dropped)
 }
 
 fn output_id(hex: &str) -> Option<u64> {
