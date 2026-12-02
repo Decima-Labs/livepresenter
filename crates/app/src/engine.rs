@@ -11,12 +11,15 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use livepresenter_api::auth::{Grant, MintedToken, NewToken, TokenInfo, TokenList, TokenName};
+use livepresenter_api::auth::{
+    Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
+};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleList, Cue, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList, MediaSummary, PlaylistList,
     SlideList, SongList,
 };
+use livepresenter_api::looks::looks;
 use livepresenter_api::macros::MacroList;
 use livepresenter_api::messages::MessageList;
 use livepresenter_api::propresenter::{self, ProImport};
@@ -116,6 +119,10 @@ pub enum Fault {
     BadName {
         detail: String,
     },
+    /// A key that isn't a remote's, such as this app's own, which the Remote pane never takes back.
+    NotARemote {
+        detail: &'static str,
+    },
 }
 
 fn unreadable(detail: impl ToString) -> Fault {
@@ -189,11 +196,19 @@ pub struct Remotes {
     tokens: Vec<TokenInfo>,
 }
 
+/// Only device keys are remotes: listing a person's or an agent's key here would let the pane
+/// take back the key this app or the operator runs on.
+fn remote_keys(client: &Client) -> Result<Vec<TokenInfo>, Fault> {
+    let mut tokens = client.tokens()?.tokens;
+    tokens.retain(|info| info.grant.kind() == TokenKind::Device);
+    Ok(tokens)
+}
+
 #[tauri::command(async)]
 pub fn remotes(engine: tauri::State<'_, Engine>) -> Result<Remotes, Fault> {
     let client = engine.client()?;
     Ok(Remotes {
-        tokens: client.tokens()?.tokens,
+        tokens: remote_keys(&client)?,
         address: client.base().to_owned(),
     })
 }
@@ -208,12 +223,22 @@ pub fn remote_add(
     let name = TokenName::try_from(name.trim().to_owned()).map_err(|error| Fault::BadName {
         detail: error.to_string(),
     })?;
+    let client = engine.client()?;
+    let wanted = looks(name.as_str());
+    if remote_keys(&client)?
+        .iter()
+        .any(|info| looks(info.name.as_str()) == wanted)
+    {
+        return Err(Fault::BadName {
+            detail: "a remote already has that name, or one that looks the same".to_owned(),
+        });
+    }
     let scopes = if control {
         BTreeSet::from([Scope::LiveView, Scope::LiveControl])
     } else {
         BTreeSet::from([Scope::LiveView])
     };
-    Ok(engine.client()?.mint(&NewToken {
+    Ok(client.mint(&NewToken {
         name,
         grant: Grant::Device { scopes },
     })?)
@@ -221,7 +246,16 @@ pub fn remote_add(
 
 #[tauri::command(async)]
 pub fn remote_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<TokenList, Fault> {
-    Ok(engine.client()?.revoke(&id)?)
+    let client = engine.client()?;
+    if !remote_keys(&client)?.iter().any(|info| info.id == id) {
+        return Err(Fault::NotARemote {
+            detail: "that key isn't a remote's, so this pane can't take it back",
+        });
+    }
+    let mut left = client.revoke(&id)?;
+    left.tokens
+        .retain(|info| info.grant.kind() == TokenKind::Device);
+    Ok(left)
 }
 
 #[tauri::command(async)]

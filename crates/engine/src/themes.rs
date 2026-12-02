@@ -3,11 +3,10 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail};
+use livepresenter_api::looks::looks;
 use livepresenter_api::theme::ThemeName;
 use livepresenter_api::theme::{USER_THEMES_MAX, starter_pack};
 use livepresenter_api::{Theme, ThemeId, ThemeList};
-use unicode_normalization::UnicodeNormalization;
-use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::home::parse_own_file;
 use crate::tokens::{digest_bytes, read_if_present};
@@ -247,19 +246,4 @@ fn starter_named<'a>(starter: &'a [Theme], name: &ThemeName) -> Option<&'a Theme
     starter
         .iter()
         .find(|theme| looks(theme.name.as_str()) == wanted)
-}
-
-/// The UTS #39 skeleton of a name, after folding width, font style, case and marks, so a name
-/// that only looks like another, such as one with a Cyrillic a, compares equal to it.
-fn looks(name: &str) -> String {
-    let fold = |text: &str| -> String {
-        text.nfkd()
-            .flat_map(char::to_lowercase)
-            .filter(|c| {
-                c.general_category_group() != GeneralCategoryGroup::Mark
-                    && c.general_category() != GeneralCategory::ModifierLetter
-            })
-            .collect()
-    };
-    fold(&unicode_security::skeleton(&fold(name)).collect::<String>())
 }
