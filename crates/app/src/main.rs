@@ -57,6 +57,7 @@ macro_rules! handler {
             engine::bibles,
             engine::bible_lookup,
             engine::media,
+            engine::missing_media,
             engine::slides,
             engine::frame,
             engine::media_thumbnail,

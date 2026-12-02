@@ -698,6 +698,14 @@ pub fn media(engine: tauri::State<'_, Engine>) -> Result<MediaList, Fault> {
     Ok(engine.client()?.media()?)
 }
 
+/// The media ids the library lacks that playlists, layouts or macros still name.
+#[tauri::command(async)]
+pub fn missing_media(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::library::MissingMediaList, Fault> {
+    Ok(engine.client()?.missing_media()?)
+}
+
 #[tauri::command(async)]
 pub fn slides(engine: tauri::State<'_, Engine>, cue: Cue) -> Result<SlideList, Fault> {
     Ok(engine.client()?.slides(&cue)?)
