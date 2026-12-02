@@ -111,7 +111,7 @@ pub enum Fault {
     Unreadable {
         detail: String,
     },
-    /// The folder picker or save dialog couldn't open, or gave a path that can't be used.
+    /// The folder picker, save dialog or browser couldn't open, or gave a path that can't be used.
     NoPicker {
         detail: &'static str,
     },
@@ -269,6 +269,19 @@ pub fn send(engine: tauri::State<'_, Engine>, command: Command) -> Result<State,
 }
 
 #[tauri::command(async)]
+pub fn ndi(engine: tauri::State<'_, Engine>) -> Result<livepresenter_api::NdiStatus, Fault> {
+    Ok(engine.client()?.ndi()?)
+}
+
+#[tauri::command(async)]
+pub fn ndi_choose(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::NdiChoice,
+) -> Result<livepresenter_api::NdiStatus, Fault> {
+    Ok(engine.client()?.ndi_choose(&choice)?)
+}
+
+#[tauri::command(async)]
 pub fn themes(engine: tauri::State<'_, Engine>) -> Result<ThemeList, Fault> {
     Ok(engine.client()?.themes()?)
 }
@@ -323,6 +336,51 @@ pub async fn save_csv(name: String, csv: String) -> Result<bool, Fault> {
         detail: "the report couldn't be written there; pick another folder",
     })?;
     Ok(true)
+}
+
+/// A web page the app links to. The page names one of these, never a URL, so a page script can't
+/// send the browser anywhere else.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Link {
+    Source,
+    Ndi,
+    NdiRuntime,
+}
+
+impl Link {
+    const fn url(self) -> &'static str {
+        match self {
+            Self::Source => "https://github.com/Decima-Labs/livepresenter",
+            Self::Ndi => "https://ndi.video",
+            Self::NdiRuntime => "https://ndi.link/NDIRedistV6Apple",
+        }
+    }
+}
+
+/// Opens a page in the Mac's browser. A headless run never does, since nothing a loop starts may
+/// put a window on screen.
+#[tauri::command(async)]
+pub fn open_link(link: Link) -> Result<(), Fault> {
+    if headless() {
+        return Err(Fault::NoPicker {
+            detail: "links don't open in a headless run",
+        });
+    }
+    match std::process::Command::new("/usr/bin/open")
+        .arg(link.url())
+        .status()
+    {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(Fault::NoPicker {
+            detail: "the browser didn't open the page",
+        }),
+    }
+}
+
+#[tauri::command]
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
 }
 
 fn headless() -> bool {
