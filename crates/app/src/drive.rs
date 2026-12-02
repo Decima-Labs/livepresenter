@@ -12,6 +12,12 @@ use std::io::{BufRead, BufReader, Write};
 pub const SCRIPT_ENV: &str = "LIVEPRESENTER_APP_DRIVE";
 pub const REPORT_ENV: &str = "LIVEPRESENTER_APP_DRIVE_OUT";
 
+/// A driven app keeps its web storage in memory, so a loop starts from none and leaves none behind
+/// for the next loop or a developer's own run of the same build.
+pub fn driven() -> bool {
+    std::env::var_os(SCRIPT_ENV).is_some()
+}
+
 pub fn start(window: tauri::WebviewWindow) {
     let Some(path) = std::env::var_os(SCRIPT_ENV) else {
         return;

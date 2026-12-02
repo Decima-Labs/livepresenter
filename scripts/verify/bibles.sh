@@ -110,7 +110,7 @@ code=$?
 same=yes
 for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" || same=no; done
 [ "$code" = 0 ] && [ "$(cat "$evidence/out.out")" = "$home/out" ] && [ "$same" = yes ] && [ "$(ls "$home/out")" = "$(ls "$bundled_dir")" ] \
-  && ok "--out builds the six translations and their notes from the checked zips, byte for byte what the loops use" \
+  && ok "--out builds the seven translations and their notes from the checked zips, byte for byte what the loops use" \
   || fail "--out: exit $code same=$same $(head -c 200 "$evidence/out.out") $(tail -c 300 "$evidence/out.err")"
 grep -qF 'bundled-bibles.sh --bin target/release --out "$work/bibles")' "$root/scripts/release.sh" \
   && ok "release.sh builds the bundled translations into its own folder" || fail "release.sh ships cached bundled translations"
@@ -130,7 +130,7 @@ done
 [ -n "$ready" ] && ok "engine ready with a made-up translation in its home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" bible list > "$evidence/bible-list.json" 2>> "$log"
-[ "$(python3 -I -c 'import json,sys; print("; ".join(f"{b['"'"'id'"'"']} {b['"'"'name'"'"']} / {b['"'"'license'"'"']}" for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json")" = "asv American Standard Version / Public domain; bsb Berean Standard Bible / Public domain; kjv King James Version / Public domain outside the UK; loop Loop Made-Up Translation / Made up for this loop; lsv Literal Standard Version / © 2020 Covenant Press, CC BY-SA 4.0; web World English Bible / Public domain; ylt Young's Literal Translation / Public domain" ] && ok "bible list names the bundled translations and the imported one, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
+[ "$(python3 -I -c 'import json,sys; print("; ".join(f"{b['"'"'id'"'"']} {b['"'"'name'"'"']} / {b['"'"'license'"'"']}" for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json")" = "asv American Standard Version / Public domain; bsb Berean Standard Bible / Public domain; kjv King James Version / Public domain outside the UK; loop Loop Made-Up Translation / Made up for this loop; lsv Literal Standard Version / © 2020 Covenant Press, CC BY-SA 4.0; web World English Bible / Public domain; webbe World English Bible British Edition / Public domain; ylt Young's Literal Translation / Public domain" ] && ok "bible list names the bundled translations and the imported one, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
 
 bundled() {
   local id="$1" words="$2"
@@ -151,8 +151,9 @@ bundled bsb "For God so loved the world that He gave His one and only Son, that 
 bundled kjv "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life."
 bundled lsv "for God so loved the world that He gave the only begotten Son, that everyone who is believing in Him may not perish, but may have continuous life."
 bundled web "For God so loved the world, that he gave his only born Son, that whoever believes in him should not perish, but have eternal life."
+bundled webbe "For God so loved the world, that he gave his only born Son, that whoever believes in him should not perish, but have eternal life."
 bundled ylt "for God did so love the world, that His Son — the only begotten — He gave, that every one who is believing in him may not perish, but may have life age-during."
-[ "$(ls "$bundled_dir" | tr '\n' ' ')" = "asv.lpb asv.txt bsb.lpb bsb.txt kjv.lpb kjv.txt lsv.lpb lsv.txt web.lpb web.txt ylt.lpb ylt.txt " ] && grep -qF "CC BY-SA 4.0" "$bundled_dir/lsv.txt" \
+[ "$(ls "$bundled_dir" | tr '\n' ' ')" = "asv.lpb asv.txt bsb.lpb bsb.txt kjv.lpb kjv.txt lsv.lpb lsv.txt web.lpb web.txt webbe.lpb webbe.txt ylt.lpb ylt.txt " ] && grep -qF "CC BY-SA 4.0" "$bundled_dir/lsv.txt" \
   && ok "each bundled translation has its source and licence beside it" || fail "the bundled folder: $(ls "$bundled_dir")"
 
 passage() {
@@ -301,7 +302,7 @@ for i in $(seq 1 300); do
   [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
   sleep 0.1
 done
-[ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web ylt" ] \
+[ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web webbe ylt" ] \
   && ok "an engine inside the app finds the bundled translations in its Resources" || fail "the engine inside the app: $(tail -c 300 "$evidence/in-app.log")"
 stop_engine
 printf 'LPBIBLE1 not really' > "$app/Resources/bibles/kjv.lpb"

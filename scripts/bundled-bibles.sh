@@ -20,6 +20,7 @@ fail() { echo "bundled-bibles: $*" >&2; exit 1; }
 # A new SHA-256 means ebible.org rebuilt the zip: read its copr.htm again before pinning it.
 translations="kjv|King James Version|Public domain outside the UK|eng-kjv|9d37aa78180ceefd5e4aeeaedceccf16f21484e5eb17d5662e8beff31bc3d8a5|31102
 web|World English Bible|Public domain|eng-web|9d0fc1372e34140da9fad77175fd3da69adee997f5f6c21b5db3e74811625966|31098
+webbe|World English Bible British Edition|Public domain|engwebpb|cdc786407d28e5426d3312c2915101951eb747474df092b2ad423a67b7384172|31098
 asv|American Standard Version|Public domain|eng-asv|00b7b6c76cb1eb67b22ca51bd5ac13c2df526c13e1c38e78b862a7a2367f7071|31086
 ylt|Young's Literal Translation|Public domain|engylt|c526b4e362fef13916a14765a7e331267f6a1227db58549fc61d3288a930a12b|31102
 bsb|Berean Standard Bible|Public domain|engbsb|75ca91d5a5c69ca4cbdeabdb03ea1a458db20cf3966abe15d86df086acf7fbc4|31086
