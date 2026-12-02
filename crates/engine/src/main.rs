@@ -2,7 +2,9 @@
 
 mod app;
 mod audio;
+mod backups;
 mod bibles;
+mod bundles;
 mod decklink;
 mod ffmpeg;
 mod home;
@@ -120,6 +122,7 @@ fn main() -> Result<()> {
                 home.dir().join(livepresenter_api::home::SYNC_FILE),
                 home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
             )?,
+            backups: backups::Backups::open(home.dir().join(livepresenter_api::home::BACKUPS_DIR))?,
             settings: settings::Store::open(
                 home.dir().join(livepresenter_api::home::SETTINGS_FILE),
             )?,

@@ -72,6 +72,9 @@ pub enum ProblemCode {
     LayoutLibraryFull,
     LayoutStoreFailed,
     SettingsStoreFailed,
+    BackupNotFound,
+    BackupInvalid,
+    BackupFailed,
     DecklinkChoiceRefused,
     DecklinkFailed,
     DecklinkStoreFailed,
@@ -86,6 +89,8 @@ pub enum ProblemCode {
     NdiStoreFailed,
     MediaNotMissing,
     AudioFailed,
+    BundleIncomplete,
+    BundleTooLarge,
 }
 
 impl ProblemCode {
@@ -109,7 +114,8 @@ impl ProblemCode {
             | Self::MessageNotFound
             | Self::TimerNotFound
             | Self::MacroNotFound
-            | Self::LayoutNotFound => 404,
+            | Self::LayoutNotFound
+            | Self::BackupNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -135,7 +141,8 @@ impl ProblemCode {
             | Self::LayoutLibraryFull
             | Self::SyncOn
             | Self::SyncOff
-            | Self::MediaNotMissing => 409,
+            | Self::MediaNotMissing
+            | Self::BundleIncomplete => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -144,7 +151,9 @@ impl ProblemCode {
             | Self::DecklinkChoiceRefused
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
-            | Self::NdiChoiceRefused => 422,
+            | Self::NdiChoiceRefused
+            | Self::BundleTooLarge
+            | Self::BackupInvalid => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -158,6 +167,7 @@ impl ProblemCode {
             | Self::MacroStopped
             | Self::LayoutStoreFailed
             | Self::SettingsStoreFailed
+            | Self::BackupFailed
             | Self::DecklinkStoreFailed
             | Self::SyncStoreFailed
             | Self::NdiStoreFailed => 500,
@@ -264,24 +274,51 @@ impl ProblemCode {
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
             Self::SettingsStoreFailed => "The settings couldn't be saved; nothing was changed",
+            Self::BackupNotFound
+            | Self::BackupInvalid
+            | Self::BackupFailed
+            | Self::BundleIncomplete
+            | Self::BundleTooLarge => self.copy_title(),
             Self::DecklinkChoiceRefused
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
             | Self::DecklinkStoreFailed => self.output_title(),
-            Self::SyncOn => "This engine already shares a library; leave it first",
+            Self::SyncOn
+            | Self::SyncOff
+            | Self::SyncFolderRefused
+            | Self::SyncWrongCode
+            | Self::SyncStoreFailed => self.sync_title(),
             Self::MediaNotMissing => {
                 "That media item is in the library; only a missing one is relinked"
             }
+            Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
+                self.output_title()
+            }
+            Self::AudioFailed => "The music couldn't start; anything already playing plays on",
+        }
+    }
+
+    const fn sync_title(self) -> &'static str {
+        match self {
+            Self::SyncOn => "This engine already shares a library; leave it first",
             Self::SyncOff => "This engine doesn't share a library",
             Self::SyncFolderRefused => {
                 "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
             }
             Self::SyncWrongCode => "That isn't the library's code; nothing was changed",
-            Self::SyncStoreFailed => "The sync settings couldn't be saved; nothing was changed",
-            Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
-                self.output_title()
+            _ => "The sync settings couldn't be saved; nothing was changed",
+        }
+    }
+
+    const fn copy_title(self) -> &'static str {
+        match self {
+            Self::BackupNotFound => "No backup has that id",
+            Self::BackupInvalid => "The backup can't be restored; nothing was changed",
+            Self::BackupFailed => "The backup couldn't be taken or restored",
+            Self::BundleIncomplete => {
+                "The playlist names a song or media item the library doesn't hold; relink or remove it first"
             }
-            Self::AudioFailed => "The music couldn't start; anything already playing plays on",
+            _ => "The playlist's media is more than a bundle holds, 4 GB",
         }
     }
 

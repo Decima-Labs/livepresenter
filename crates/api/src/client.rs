@@ -286,6 +286,34 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
+        self.get_json(routes::BACKUPS)
+    }
+
+    pub fn backup_take(&self) -> Result<crate::backups::Backup, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.post(format!("{}{}", self.base, routes::BACKUPS)))
+                .send_json(serde_json::json!({}))?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn backup_restore(
+        &self,
+        restore: &crate::backups::BackupRestore,
+    ) -> Result<crate::backups::BackupRestored, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .post(format!("{}{}", self.base, routes::BACKUP_RESTORE)),
+            )
+            .send_json(restore)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn ndi(&self) -> Result<crate::NdiStatus, ClientError> {
         self.get_json(routes::NDI)
     }
@@ -699,6 +727,29 @@ impl Client {
         relink: &crate::library::MediaRelink,
     ) -> Result<crate::library::MediaRelinked, ClientError> {
         self.post_json(routes::MEDIA_RELINK, relink)
+    }
+
+    /// Writes the playlist's bundle into `out` as the engine sends it, answering with its size.
+    ///
+    /// # Errors
+    /// The engine refused, or the bundle stopped before its end or couldn't be written.
+    pub fn playlist_export(
+        &self,
+        id: &PlaylistId,
+        out: &mut impl std::io::Write,
+    ) -> Result<u64, ClientError> {
+        let url = format!(
+            "{}{}",
+            self.base,
+            routes::PLAYLIST_BUNDLE.replace("{id}", &id.to_string())
+        );
+        let mut response = accept(self.authorized(importer().get(url)).call()?)?;
+        let mut body = response
+            .body_mut()
+            .with_config()
+            .limit(crate::bundles::BUNDLE_MAX_BYTES)
+            .reader();
+        std::io::copy(&mut body, out).map_err(|error| ClientError::from(ureq::Error::Io(error)))
     }
 
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {

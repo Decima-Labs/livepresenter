@@ -30,7 +30,7 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         .route(routes::PLAYLIST_MOVE, write(post(reorder)))
 }
 
-fn playlist_id(id: Result<String, PathRejection>) -> Result<PlaylistId, Box<Response>> {
+pub(super) fn playlist_id(id: Result<String, PathRejection>) -> Result<PlaylistId, Box<Response>> {
     let id = id.map_err(|_| {
         Box::new(problem(
             ProblemCode::InvalidRequest,

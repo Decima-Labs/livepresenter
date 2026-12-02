@@ -45,7 +45,9 @@ use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
 mod audio_routes;
+mod backup_routes;
 mod bible_routes;
+mod bundle_routes;
 mod identify_routes;
 mod layout_routes;
 mod macro_routes;
@@ -77,6 +79,7 @@ pub struct Config {
     pub layouts: Layouts,
     pub sync: Sharing,
     pub settings: crate::settings::Store,
+    pub backups: crate::backups::Backups,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub ndi: Ndi,
@@ -121,6 +124,7 @@ struct Shared {
     layouts: Arc<Layouts>,
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
+    backups: Arc<crate::backups::Backups>,
     player: Arc<Player>,
     audio: Arc<crate::audio::Audio>,
     /// Held while a command changes the screens, so each sees the last one's result.
@@ -167,6 +171,7 @@ pub fn spawn(
         layouts: Arc::new(config.layouts),
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
+        backups: Arc::new(config.backups),
         player: config.player,
         audio: Arc::default(),
         live: Arc::default(),
@@ -233,6 +238,7 @@ async fn serve(
 
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
+    let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -241,6 +247,7 @@ async fn serve(
         })
         .await;
     passes.abort();
+    backups.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -334,7 +341,10 @@ fn router(shared: Shared) -> Router {
     router = router.merge(media_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
-    router = router.merge(settings_routes::routes());
+    router = router
+        .merge(settings_routes::routes())
+        .merge(backup_routes::routes())
+        .merge(bundle_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
     router = router.merge(audio_routes::routes());
@@ -1303,7 +1313,13 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         } => Some(song.clone()),
         _ => None,
     };
-    shared.player.stop();
+    let backdrop = moving_background(&shared, &live);
+    let carried = backdrop
+        .as_ref()
+        .is_some_and(|media| shared.player.behind(media));
+    if !carried {
+        shared.player.stop();
+    }
     let ticket = Ticket::default();
     let scene = Scene {
         look,
@@ -1316,9 +1332,44 @@ async fn perform(shared: &Shared, command: Command) -> Response {
             if let Some(song) = song {
                 shared.songs.log_use(&song);
             }
+            if let Some(media) = backdrop.filter(|_| !carried) {
+                play_backdrop(&shared, media).await;
+            }
             Json::<State>(state).into_response()
         }
         Err(response) => response,
+    }
+}
+
+/// The video behind a live slide's words, if its background is one.
+fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
+    let Live::Cue {
+        slide: Slide::Text {
+            background: Some(media),
+            ..
+        },
+        ..
+    } = live
+    else {
+        return None;
+    };
+    let video = matches!(
+        shared.media.slides(media).as_deref(),
+        Some([Slide::Video { .. }])
+    );
+    video.then(|| media.clone())
+}
+
+/// Starts a song's video background looping behind its words. One that won't start leaves its
+/// first frame there, as a picture background would be.
+async fn play_backdrop(shared: &Shared, media: MediaId) {
+    let player = Arc::clone(&shared.player);
+    let start = starter(shared, &media);
+    let started = tokio::task::spawn_blocking(move || player.play_backdrop(&media, start)).await;
+    match started {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "the background video didn't start"),
+        Err(error) => tracing::warn!(%error, "starting the background video stopped"),
     }
 }
 
