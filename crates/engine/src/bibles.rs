@@ -201,13 +201,18 @@ impl Bibles {
         }
     }
 
-    pub fn slides(&self, id: &BibleId, passage: &Passage) -> Result<Vec<Slide>, Missing> {
+    pub fn slides(
+        &self,
+        id: &BibleId,
+        passage: &Passage,
+        per_slide: Option<std::num::NonZeroU8>,
+    ) -> Result<Vec<Slide>, Missing> {
         let entry = self.lock().get(id).cloned().ok_or(Missing::Bible)?;
         let text = entry.text().ok_or(Missing::Bible)?;
         let verses = text
             .chapter(passage.book, passage.chapter.get())
             .ok_or(Missing::Passage)?;
-        slides::slides(id, passage, verses).ok_or(Missing::Passage)
+        slides::slides(id, passage, per_slide, verses).ok_or(Missing::Passage)
     }
 
     fn text(&self, id: &BibleId) -> Result<Arc<Text>, FindError> {

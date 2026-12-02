@@ -50,6 +50,10 @@
           <label for="ref">Passage</label>
           <input class="input" id="ref" autocomplete="off" spellcheck="false" placeholder="John 3:16-18 or Ps 23">
         </div>
+        <div class="field" id="perField" hidden>
+          <span class="lab" id="perLab">Per slide</span>
+          <div class="seg-ctl" role="group" aria-labelledby="perLab" id="perSlide"><button type="button" data-per="" aria-pressed="true">As many as fit</button><button type="button" data-per="1" aria-pressed="false">1 verse</button><button type="button" data-per="2" aria-pressed="false">2 verses</button></div>
+        </div>
         <div class="vslides" id="cueSlides"></div>
         <div class="player" id="player" hidden>
           <div class="transport">

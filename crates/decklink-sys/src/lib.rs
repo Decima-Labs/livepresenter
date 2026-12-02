@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use libloading::Library;
 
 pub mod ndi;
+mod signer;
 
 pub const ABI_VERSION: u32 = 5;
 pub const MAX_ENDPOINTS: u32 = 256;
@@ -400,6 +401,12 @@ impl Shim {
     pub fn load(path: &Path) -> Result<Self, LoadError> {
         let real = trusted_path(path)?;
         let path = real.as_path();
+        if hardened_runtime() {
+            signer::signed_like_this_process(path).map_err(|why| LoadError::Unsafe {
+                path: path.to_path_buf(),
+                why,
+            })?;
+        }
         let library = open(path)?;
         let abi_version: AbiVersionFn = symbol(&library, path, "lp_dl_abi_version")?;
         let found = call_abi_version(abi_version);
