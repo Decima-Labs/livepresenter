@@ -113,12 +113,14 @@ drawn() {
 }
 
 "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png" || { note "couldn't make the red picture"; exit 2; }
+"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xFF0000:s=1200x300 -frames:v 1 "$files/banner.png" || { note "couldn't make the banner"; exit 2; }
 "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0x00FF00:s=320x180:r=30:d=1 -c:v h264_videotoolbox -b:v 1M "$files/green.mp4" || { note "couldn't make the video"; exit 2; }
 
 : > "$files/stdin"
 start_engine first || { fail "the engine didn't start; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
 expect import-red 0 '"id":"red"' "a picture is imported for the layout" media import "$files/red.png" --id red
 expect import-clip 0 '"id":"clip"' "a video is imported to be refused" media import "$files/green.mp4" --id clip
+expect import-banner 0 '"id":"banner"' "a long thin picture is imported" media import "$files/banner.png" --id banner
 
 item() { printf '{"frame":{"x":%s,"y":%s,"width":%s,"height":%s},"content":%s}' "$1" "$2" "$3" "$4" "$5"; }
 layout() { printf '{"id":"%s","name":"%s","items":[%s]}' "$1" "$2" "$3"; }
@@ -202,6 +204,8 @@ code="$(preview '{"layout":'"$card"'}' 7 "$reader")"
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 code="$(preview '{"layout":'"$card"'}' 8 "$viewer")"
 [ "$code" = 403 ] && grep -qF "scope_missing" "$evidence/api-8.out" && ok "a live:view token can't preview a layout: 403" || fail "a live:view preview: $code $(head -c 300 "$evidence/api-8.out")"
+code="$(preview '{"layout":'"$(layout x X "$(item 0 0 1 1080 '{"kind":"media","media":"banner","fit":"fit"}')")"'}' 9 "$reader")"
+[ "$code" = 200 ] && kill -0 "$engine_pid" 2>/dev/null && ok "a library:read preview fitting a long thin picture into a one-pixel frame draws, and the engine stays up" || fail "a thin fitted picture: $code, the engine $(kill -0 "$engine_pid" 2>/dev/null && echo is up || echo exited); $(grep -m1 -A4 panicked "$evidence/engine-first.log")"
 
 expect delete-red 0 "" "the layout's picture is deleted from the media library" media delete red
 expect live-deleted 0 '"layout":"card"' "words still go live in a layout whose picture was deleted" live show "Grace upon grace" --layout card
