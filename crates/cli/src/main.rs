@@ -64,6 +64,9 @@ enum Action {
     /// The outputs the engine can drive
     #[command(subcommand)]
     Output(decklink::OutputAction),
+    /// The screens and every output, together
+    #[command(subcommand)]
+    Screens(screens::ScreensAction),
     /// How words look on the screens
     #[command(subcommand)]
     Theme(ThemeAction),
@@ -638,6 +641,9 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Macro(action) => macros::run(action, client)?,
         Action::Layout(action) => layouts::run(action, client)?,
         Action::Stage(action) => stage::run(action, client)?,
+        Action::Screens(screens::ScreensAction::Identify) => {
+            serde_json::to_string(&client.screens_identify()?)?
+        }
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,

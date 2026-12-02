@@ -361,7 +361,40 @@ impl JsonSchema for NoteText {
     }
 }
 
-pub(crate) fn add_paths(paths: &mut Map<String, Value>, problems: &Value) {
+/// How long each output shows its name after an identify.
+pub const IDENTIFY_MS: u64 = 5000;
+
+/// The outputs now showing their own names, and when the names come off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Identified {
+    /// When the names come off, in milliseconds since the Unix epoch on the engine's clock.
+    pub until: u64,
+    /// The name each output shows, such as Audience, Stage or Audience · NDI Sanctuary.
+    pub outputs: Vec<String>,
+}
+
+pub(crate) fn add_paths(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    paths.insert(
+        routes::SCREENS_IDENTIFY.into(),
+        json!({ "post": {
+            "operationId": "screens_identify",
+            "summary": "Put each output's name on it for 5 seconds, so the booth can see which screen, DeckLink output and NDI sender is which",
+            "x-scope": "live:control",
+            "x-cli": "screens identify",
+            "responses": {
+                "202": {
+                    "description": "The names are up",
+                    "content": { "application/json": { "schema": generator.subschema_for::<Identified>().to_value() } },
+                },
+                "default": problems,
+            },
+        }}),
+    );
     let png = json!({ "type": "string", "contentMediaType": "image/png" });
     paths.insert(
         routes::STREAM_FRAME.into(),
