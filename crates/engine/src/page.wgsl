@@ -1,5 +1,7 @@
 struct Place {
     rect: vec4<f32>,
+    // x is how opaque the page is drawn.
+    shade: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> place: Place;
@@ -27,5 +29,6 @@ fn vs_main(@builtin(vertex_index) index: u32) -> Corner {
 
 @fragment
 fn fs_main(corner: Corner) -> @location(0) vec4<f32> {
-    return textureSample(page, pick, corner.uv);
+    let colour = textureSample(page, pick, corner.uv);
+    return vec4<f32>(colour.rgb, colour.a * place.shade.x);
 }
