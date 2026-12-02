@@ -160,6 +160,10 @@ impl Engine {
         }
     }
 
+    pub fn home(&self) -> Option<PathBuf> {
+        self.home.clone()
+    }
+
     /// A fresh client each call, so the app finds an engine that started or restarted after it.
     pub(crate) fn client(&self) -> Result<Client, Fault> {
         let home = self.home.as_deref().ok_or(Fault::NoHome)?;
