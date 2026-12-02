@@ -41,6 +41,7 @@ enum Reading {
     StageFrame,
     DeckLinkDevices,
     DeckLinkStatus,
+    NdiStatus,
     Themes,
     Messages,
     Timers,
@@ -82,6 +83,7 @@ impl Tool {
             Reading::StageFrame,
             Reading::DeckLinkDevices,
             Reading::DeckLinkStatus,
+            Reading::NdiStatus,
             Reading::Themes,
             Reading::Messages,
             Reading::Timers,
@@ -112,6 +114,7 @@ impl Tool {
             Self::Read(Reading::StageFrame) => "stage_frame",
             Self::Read(Reading::DeckLinkDevices) => "decklink_devices",
             Self::Read(Reading::DeckLinkStatus) => "decklink_status",
+            Self::Read(Reading::NdiStatus) => "ndi_status",
             Self::Read(Reading::Themes) => "themes",
             Self::Read(Reading::Messages) => "messages",
             Self::Read(Reading::Timers) => "timers",
@@ -191,6 +194,9 @@ impl Tool {
             Self::Read(Reading::Macros) => read(
                 "List the stored macros, each a list of commands that live_run_macro runs in order",
             ),
+            Self::Read(Reading::NdiStatus) => {
+                read("Say whether the NDI runtime is installed, and where to get it if not")
+            }
             Self::Read(Reading::DeckLinkStatus) => read(
                 "Say which DeckLink output the audience screen goes to and whether frames are going out on it",
             ),
@@ -422,6 +428,7 @@ fn call(
                 Reading::AiArmStatus => as_text(client.ai_arm()),
                 Reading::DeckLinkDevices => as_text(client.decklink()),
                 Reading::DeckLinkStatus => as_text(client.decklink_status()),
+                Reading::NdiStatus => as_text(client.ndi()),
                 Reading::Themes => as_text(client.themes()),
                 Reading::Messages => as_text(client.messages()),
                 Reading::Timers => as_text(client.timers()),
