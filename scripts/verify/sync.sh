@@ -57,7 +57,7 @@ start_engine() {
   local name="$1" home="$2" pid
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   pid=$!
-  wait_engine "$pid" "$home"
+  wait_engine "$pid" "$home" && { echo "$pid"; return 0; }
   echo "$pid"
   return 1
 }
