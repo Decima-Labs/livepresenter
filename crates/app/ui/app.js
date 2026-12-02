@@ -10,7 +10,7 @@ const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" };
 const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
 const SHELF_EMPTY = {
-  playlists: ["No playlists yet", "Make one with livepresenter playlist create, then add songs, passages and media to it."],
+  playlists: ["No playlists yet", "Make one with New playlist below, then open a song, passage or picture and choose Add to playlist."],
   songs: ["No songs yet", "Add one with livepresenter song add."],
   bibles: ["No Bibles yet", "Put a translation in the engine's bibles folder and restart it."],
   media: ["No media yet", "Import a video, image or presentation with livepresenter media import."],
@@ -81,6 +81,8 @@ const app = {
   msgValues: {},
   // The playlist place the live cue went up from: { playlist, at, key }, or null.
   liveFrom: null,
+  // What the playlist sheet adds to a playlist: a cue, or null when it only makes a new playlist.
+  plFor: null,
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -270,6 +272,7 @@ function renderShelf() {
   if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find)) return;
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
+  $("#newPlBtn").hidden = app.shelf !== "playlists";
   const shelf = app.library[app.shelf];
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
@@ -306,7 +309,7 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.sending, $("#ref").value.trim() !== "")) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, $("#ref").value.trim() !== "")) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -323,6 +326,13 @@ function renderPick() {
   const groups = slideGroups(app.slides?.song, list);
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
+  $("#addToBtn").hidden = !cue;
+  const from = app.pick.from;
+  const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
+  $("#plItemCtl").hidden = !from;
+  $("#plUp").disabled = !up || !from || from.at === 0;
+  $("#plDown").disabled = !up || !from || from.at >= count - 1;
+  $("#plRemove").disabled = !up || !from;
   $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => groupChip(id)));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
@@ -487,12 +497,105 @@ function renderMessage() {
   $("#timersBtn").disabled = app.link !== "up";
   $("#macrosBtn").disabled = app.link !== "up";
   $("#importBtn").disabled = app.link !== "up";
+  $("#newPlBtn").disabled = app.link !== "up";
   renderImport();
 }
 
 function emptyInto(prefix, empty) {
   $(`#${prefix}Empty`).hidden = !empty;
   if (empty) { $(`#${prefix}EmptyHead`).textContent = empty[0]; $(`#${prefix}EmptyWhy`).textContent = empty[1]; }
+}
+
+// Puts a playlist the engine answered with on the shelf at once, then reads the shelf again.
+function storePlaylist(playlist) {
+  const list = shelfList("playlists");
+  app.library.playlists = { list: list.some((p) => p.id === playlist.id) ? list.map((p) => (p.id === playlist.id ? playlist : p)) : [...list, playlist] };
+  app.loaded += 1;
+  renderShelf();
+  renderPick();
+  renderPlaylistSheet();
+  loadLibrary();
+}
+
+// Add to playlist offers every playlist and a new one; New playlist only makes one.
+function openPlaylistSheet(cue) {
+  if (app.link !== "up") return;
+  app.plFor = cue;
+  $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
+  $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
+  $("#plName").value = "";
+  sheetError($("#plErr"), null);
+  $("#sheetPlaylist").showModal();
+  renderPlaylistSheet();
+  if (!cue) $("#plName").focus();
+}
+
+function renderPlaylistSheet() {
+  if (!$("#sheetPlaylist").open) return;
+  const cue = app.plFor;
+  const lists = cue ? shelfList("playlists") : [];
+  const up = app.link === "up";
+  $("#plList").hidden = !lists.length;
+  $("#plList").replaceChildren(...lists.map((playlist) => {
+    const has = playlist.items.some((item) => cueKey(item) === cueKey(cue));
+    const add = el("button", { className: "btn sm primary", type: "button", disabled: !up }, has ? "Add again" : "Add");
+    add.addEventListener("click", () => addToPlaylist(playlist));
+    const n = playlist.items.length;
+    const line = el("div", {},
+      el("div", { className: "grow" }, el("div", { className: "k" }, playlist.name), el("div", { className: "v" }, `${n} item${n === 1 ? "" : "s"}${has ? ", already has it" : ""}`)),
+      add);
+    line.dataset.playlist = playlist.id;
+    return line;
+  }));
+  $("#plCreate").textContent = cue ? "Make and add" : "Make playlist";
+  $("#plCreate").disabled = !up || !$("#plName").value.trim();
+}
+
+async function addToPlaylist(playlist) {
+  let stored;
+  try {
+    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor });
+  } catch (fault) {
+    sheetError($("#plErr"), fault);
+    return;
+  }
+  $("#sheetPlaylist").close();
+  storePlaylist(stored);
+  toast(`Added to ${stored.name}`);
+}
+
+async function createPlaylist() {
+  const name = $("#plName").value.trim();
+  if (!name || $("#plCreate").disabled) return;
+  const cue = app.plFor;
+  let made;
+  try {
+    made = await invoke("playlist_create", { name, items: cue ? [cue] : [] });
+  } catch (fault) {
+    sheetError($("#plErr"), fault);
+    return;
+  }
+  $("#sheetPlaylist").close();
+  storePlaylist(made);
+  toast(cue ? `Made ${made.name} with ${cueLabel(cue)} in it` : `Made ${made.name}`);
+}
+
+// Move up, Move down and Remove act on the playlist item that's open, which keeps its new place.
+async function playlistEdit(command, args, to) {
+  const from = app.pick.from;
+  if (!from || app.link !== "up") return;
+  let stored;
+  try {
+    stored = await invoke(command, { id: from.playlist, ...args });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  const was = app.liveFrom;
+  if (was?.playlist === from.playlist && was.at === from.at) app.liveFrom = to === null ? null : { ...was, at: to };
+  app.pick = { ...app.pick, from: to === null ? null : { ...from, at: to } };
+  storePlaylist(stored);
 }
 
 function sheetError(box, fault) {
@@ -1114,12 +1217,14 @@ async function pngUrl(command) {
 }
 
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
-async function loadFrame(shows) {
+async function loadFrame(key, shows) {
   let url;
   app.frameLoading = true;
   try {
     url = await pngUrl("frame");
   } catch {
+    // A picture a busy engine didn't answer for is asked for again on the next poll.
+    if (app.frameFor === key) app.frameFor = "";
     return;
   } finally {
     app.frameLoading = false;
@@ -1211,7 +1316,7 @@ function followLive() {
   const key = frameKey();
   if (describeLive(app.live) && app.frameFor !== key && !app.frameLoading) {
     app.frameFor = key;
-    loadFrame(liveKey());
+    loadFrame(key, liveKey());
   }
   const cue = liveCue()?.cue;
   if (app.liveSlidesFor !== cueKey(cue)) {
@@ -2099,6 +2204,14 @@ document.addEventListener("click", (event) => {
   if (!$("#syncPop").hidden && !event.target.closest("#syncPop, #syncChip")) closeSyncPop();
 });
 $("#macrosBtn").addEventListener("click", openMacros);
+$("#newPlBtn").addEventListener("click", () => openPlaylistSheet(null));
+$("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); });
+$("#plName").addEventListener("input", renderPlaylistSheet);
+$("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
+$("#plCreate").addEventListener("click", createPlaylist);
+$("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
+$("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
+$("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
 $("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
 $("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });
 $("#songImport").addEventListener("click", () => importNow(

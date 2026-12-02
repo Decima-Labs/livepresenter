@@ -32,7 +32,7 @@
         <input class="input" id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Search this shelf" aria-label="Search this shelf" aria-keyshortcuts="Meta+F">
       </div>
       <div class="scroll"><div class="shelf" id="shelf"></div></div>
-      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="importBtn" title="Import a SongSelect, ProPresenter or PowerPoint file">Import</button><input type="file" id="importFile" accept=".usr,.txt,.pro,.pptx" hidden></div>
+      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="importBtn" title="Import a SongSelect, ProPresenter or PowerPoint file">Import</button><input type="file" id="importFile" accept=".usr,.txt,.pro,.pptx" hidden></div>
     </section>
 
     <section class="col center" aria-label="Item" id="cuePane" hidden>
@@ -42,6 +42,8 @@
           <div class="meta" id="cueMeta"></div>
         </div>
         <span class="spacer"></span>
+        <span class="row" id="plItemCtl" hidden><button class="btn sm" type="button" id="plUp" aria-label="Move up in the playlist">Move up</button><button class="btn sm" type="button" id="plDown" aria-label="Move down in the playlist">Move down</button><button class="btn sm" type="button" id="plRemove">Remove from playlist</button></span>
+        <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
         <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
       </div>
       <div class="arr" id="cueArr" aria-label="Arrangement" hidden></div>
@@ -298,6 +300,15 @@
       <div class="empty-state" id="msgEmpty" hidden><b id="msgEmptyHead"></b><span id="msgEmptyWhy"></span></div>
     </div>
     <footer><span class="err" id="pageErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetPlaylist" aria-labelledby="plH">
+    <header><h2 id="plH">Add to playlist</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="kvlist" id="plList"></div>
+      <div class="field"><label for="plName" id="plNameLab">New playlist</label><div class="row"><input class="input grow" id="plName" autocomplete="off" spellcheck="false" placeholder="Sunday Morning"><button class="btn" type="button" id="plCreate" disabled>Make playlist</button></div></div>
+    </div>
+    <footer><span class="err" id="plErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetTimers" aria-labelledby="timH">
