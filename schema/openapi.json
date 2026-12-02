@@ -487,6 +487,96 @@
         },
         "type": "object"
       },
+      "BundleManifest": {
+        "additionalProperties": false,
+        "description": "What a bundle holds, besides the media files themselves.",
+        "properties": {
+          "format": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "media": {
+            "description": "Every media item the playlist names, or the songs set behind their words.",
+            "items": {
+              "$ref": "#/components/schemas/BundledMedia"
+            },
+            "type": "array"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/Playlist"
+          },
+          "songs": {
+            "description": "Every song the playlist names.",
+            "items": {
+              "$ref": "#/components/schemas/Song"
+            },
+            "type": "array"
+          },
+          "themes": {
+            "description": "Every imported theme those songs and the playlist's passages are set in; the starter\nthemes are in every library, so they're left out.",
+            "items": {
+              "$ref": "#/components/schemas/Theme"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "playlist",
+          "songs",
+          "themes",
+          "media"
+        ],
+        "type": "object"
+      },
+      "BundledMedia": {
+        "additionalProperties": false,
+        "description": "A media item in a bundle, with what the engine needs to check its files before keeping them.",
+        "properties": {
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "pages": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "pages",
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
       "Clear": {
         "additionalProperties": false,
         "type": "object"
@@ -2092,12 +2182,21 @@
         "type": "string"
       },
       "MediaKind": {
-        "enum": [
-          "video",
-          "image",
-          "presentation"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "video",
+              "image",
+              "presentation"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "audio",
+            "description": "Sound alone, played as walk-in music.",
+            "type": "string"
+          }
+        ]
       },
       "MediaList": {
         "additionalProperties": false,
@@ -2159,7 +2258,7 @@
         "additionalProperties": false,
         "properties": {
           "duration_ms": {
-            "description": "How long a video runs, in milliseconds, when its file said.",
+            "description": "How long a video or sound item runs, in milliseconds, when its file said.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -2837,7 +2936,9 @@
           "ndi_choice_refused",
           "ndi_unavailable",
           "ndi_store_failed",
-          "media_not_missing"
+          "media_not_missing",
+          "bundle_incomplete",
+          "bundle_too_large"
         ],
         "type": "string"
       },
@@ -6242,6 +6343,47 @@
         },
         "summary": "Read one playlist: its name and running order",
         "x-cli": "playlist show",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/playlists/{id}/bundle": {
+      "get": {
+        "operationId": "playlist_export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The bundle, a zip with a bundle.json manifest"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another Mac; refused while it names a song or media item the library doesn't hold",
+        "x-cli": "playlist export",
         "x-scope": "library:read"
       }
     },
