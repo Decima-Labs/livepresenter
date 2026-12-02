@@ -374,6 +374,7 @@ fn library_routes(router: Router<Shared>) -> Router<Shared> {
                 post(media_import).delete(media_delete),
             ),
         )
+        .route(routes::MEDIA_THUMBNAIL, read(get(media_thumbnail)))
         .route(routes::SLIDES, read(post(slides)))
 }
 
@@ -527,6 +528,48 @@ fn import_refused(error: media::ImportError) -> Response {
                 "couldn't save the media library"
             );
             problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
+}
+
+async fn media_thumbnail(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    id: Result<Path<String>, PathRejection>,
+) -> Response {
+    let id = match media_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    match shared.media.slides(&id).as_deref() {
+        None => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!("{id} isn't in the media library"),
+            );
+        }
+        Some([Slide::Page { .. }, ..]) => {}
+        Some(_) => {
+            return problem(
+                ProblemCode::MediaUnreadable,
+                "a video has no thumbnail; pictures and presentations do",
+            );
+        }
+    }
+    let library = Arc::clone(&shared.media);
+    let made = tokio::task::spawn_blocking(move || {
+        let thumbnail = library.thumbnail(&id)?;
+        crate::render::encode_png(&thumbnail.rgba, thumbnail.width, thumbnail.height)
+    })
+    .await;
+    match made {
+        Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
+        Ok(Err(error)) => {
+            tracing::warn!(error = format!("{error:#}"), "couldn't make a thumbnail");
+            problem(ProblemCode::MediaUnreadable, "see the engine log")
+        }
+        Err(error) => {
+            tracing::error!(error = %error, "making a thumbnail stopped");
+            problem(ProblemCode::MediaUnreadable, "see the engine log")
         }
     }
 }

@@ -5117,6 +5117,48 @@
         "x-scope": "library:write"
       }
     },
+    "/v1/library/media/{id}/thumbnail.png": {
+      "get": {
+        "operationId": "media_thumbnail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The thumbnail"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "A picture's or presentation's first page, fitted inside 640 by 360 with its shape kept; a video has none",
+        "x-cli": "media thumbnail",
+        "x-scope": "library:read"
+      }
+    },
     "/v1/library/messages": {
       "get": {
         "operationId": "messages",

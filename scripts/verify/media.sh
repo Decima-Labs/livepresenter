@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
+usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, thumbnails, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -180,6 +180,19 @@ code=$?
 "$cli" --token "$reader" media delete red > /dev/null 2> "$evidence/reader-delete.err"
 code2=$?
 [ "$code" = 5 ] && [ "$code2" = 5 ] && [ ! -e "$home/media/reader" ] && ok "a library:read token can neither import nor delete (exit 5)" || fail "a library:read token: import exit $code, delete exit $code2 $(head -c 300 "$evidence/reader.err")"
+
+"$cli" --token "$reader" media thumbnail wide --out "$evidence/thumb-wide.png" > /dev/null 2> "$evidence/thumb-wide.err" \
+  && [ "$(size "$evidence/thumb-wide.png")" = 600x360 ] && near "$(centre "$evidence/thumb-wide.png")" 0000ff \
+  && ok "a library:read token gets a picture's thumbnail, shrunk from 3600x2160 to 600x360 with its shape and colour kept" || fail "the large picture's thumbnail: $(head -c 300 "$evidence/thumb-wide.err") size $(size "$evidence/thumb-wide.png" 2>&1)"
+"$cli" media thumbnail red --out "$evidence/thumb-red.png" > /dev/null 2> "$evidence/thumb-red.err" \
+  && [ "$(size "$evidence/thumb-red.png")" = 640x360 ] && near "$(centre "$evidence/thumb-red.png")" ff0000 \
+  && ok "a picture already inside 640x360 comes back at its own size" || fail "the small picture's thumbnail: $(head -c 300 "$evidence/thumb-red.err") size $(size "$evidence/thumb-red.png" 2>&1)"
+"$cli" media thumbnail green --out "$evidence/thumb-green.png" > /dev/null 2> "$evidence/thumb-green.err"
+code=$?
+"$cli" media thumbnail nothing-here --out "$evidence/thumb-none.png" > /dev/null 2> "$evidence/thumb-none.err"
+code2=$?
+[ "$code" = 1 ] && grep -qF "(media_unreadable)" "$evidence/thumb-green.err" && [ "$code2" = 3 ] && grep -qF "(media_not_found)" "$evidence/thumb-none.err" \
+  && ok "a video has no thumbnail (media_unreadable) and a missing item is media_not_found (exit 3)" || fail "thumbnails refused: video exit $code $(head -c 200 "$evidence/thumb-green.err"), missing exit $code2 $(head -c 200 "$evidence/thumb-none.err")"
 
 "$cli" media delete red > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
   && ok "media delete removes the item and its folder" || fail "delete: $(head -c 300 "$evidence/delete.json") $(head -c 300 "$evidence/delete.err")"
