@@ -160,6 +160,8 @@ pub(crate) struct Draft {
     pub(crate) copyright: Option<String>,
     /// Each section's heading and lines, in the order they are sung.
     pub(crate) sections: Vec<(String, Vec<String>)>,
+    /// The lines hold `[chord]`s, which the words leave out and the section's chords keep.
+    pub(crate) chorded: bool,
 }
 
 impl Draft {
@@ -185,14 +187,34 @@ impl Draft {
         let mut sections: Vec<Section> = Vec::new();
         let mut arrangement = Vec::new();
         for (place, (name, lines)) in self.sections.into_iter().enumerate() {
-            let words = lines.join("\n");
+            let chords = (self.chorded && lines.iter().any(|line| line.contains('[')))
+                .then(|| SlideText::try_from(lines.join("\n")).ok())
+                .flatten();
+            let words = if self.chorded {
+                lines
+                    .iter()
+                    .map(|line| chordpro::without_chords(line))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                lines.join("\n")
+            };
             if words.trim().is_empty() {
                 continue;
             }
             let text = SlideText::try_from(words).map_err(|_| ImportError::Words)?;
             let wanted = SectionId::try_from(slug(&name, SECTION_ID_MAX_CHARS))
                 .or_else(|_| SectionId::try_from(format!("part-{}", place + 1)))?;
-            if let Some(same) = sections.iter().find(|s| s.id == wanted && s.text == text) {
+            let candidate = Section {
+                id: wanted.clone(),
+                text: text.clone(),
+                chords,
+            };
+            let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
+            if let Some(same) = sections
+                .iter()
+                .find(|s| s.id == wanted && s.text == text && s.chords == chords)
+            {
                 arrangement.push(same.id.clone());
                 continue;
             }
@@ -203,7 +225,7 @@ impl Draft {
                 .find(|candidate| sections.iter().all(|s| &s.id != candidate))
                 .ok_or(SongError::Sections)?;
             arrangement.push(id.clone());
-            sections.push(Section { id, text });
+            sections.push(Section { id, text, chords });
         }
         if sections.is_empty() {
             return Err(ImportError::NotSongSelect);
