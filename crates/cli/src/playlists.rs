@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
@@ -26,10 +28,20 @@ pub enum PlaylistAction {
     Move { id: String, from: u32, to: u32 },
     /// Delete a playlist; the songs and media it names stay in the library
     Delete { id: String },
+    /// Save a playlist with its songs, imported themes and media as one .lpbundle file, to
+    /// import on another Mac
+    Export {
+        id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
     let id = |id: String| PlaylistId::try_from(id).map_err(anyhow::Error::from);
+    if let PlaylistAction::Export { id: name, out } = action {
+        return export(client, &id(name)?, &out);
+    }
     Ok(serde_json::to_string(&match action {
         PlaylistAction::List => return Ok(serde_json::to_string(&client.playlists()?)?),
         PlaylistAction::Show { id: name } => client.playlist(&id(name)?)?,
@@ -51,5 +63,33 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
             client.playlist_move(&id(name)?, PlaylistMove { from, to })?
         }
         PlaylistAction::Delete { id: name } => client.playlist_delete(&id(name)?)?,
+        PlaylistAction::Export { .. } => unreachable!("exported above"),
     })?)
+}
+
+/// Writes the bundle beside `out` first, so a bundle cut short never takes the name of a whole one.
+fn export(client: &Client, id: &PlaylistId, out: &Path) -> Result<String> {
+    let mut part = out.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let written = std::fs::File::create(&part)
+        .with_context(|| format!("writing {}", part.display()))
+        .and_then(|mut file| {
+            let bytes = client.playlist_export(id, &mut file)?;
+            file.sync_all()?;
+            Ok(bytes)
+        })
+        .and_then(|bytes| {
+            std::fs::rename(&part, out).with_context(|| format!("writing {}", out.display()))?;
+            Ok(bytes)
+        });
+    match written {
+        Ok(bytes) => Ok(serde_json::to_string(
+            &serde_json::json!({ "path": out, "bytes": bytes }),
+        )?),
+        Err(error) => {
+            let _ = std::fs::remove_file(&part);
+            Err(error)
+        }
+    }
 }

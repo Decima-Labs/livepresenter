@@ -4,6 +4,7 @@ mod app;
 mod audio;
 mod backups;
 mod bibles;
+mod bundles;
 mod decklink;
 mod ffmpeg;
 mod home;
