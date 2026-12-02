@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use schemars::{JsonSchema, Schema, SchemaGenerator};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -81,11 +81,162 @@ impl Look {
     }
 }
 
+/// The longest a transition may take, so a slide never lingers half drawn.
+pub const TRANSITION_MAX_MS: u16 = 5000;
+/// A dissolve this long reads as a change of slide without slowing a song down.
+const TRANSITION_DEFAULT_MS: u16 = 500;
+
+/// How long a transition takes, in milliseconds, up to 5000.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct TransitionMs(u16);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("a transition takes at most 5000 ms")]
+pub struct TransitionMsError;
+
+impl TransitionMs {
+    #[must_use]
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl Default for TransitionMs {
+    fn default() -> Self {
+        Self(TRANSITION_DEFAULT_MS)
+    }
+}
+
+impl TryFrom<u16> for TransitionMs {
+    type Error = TransitionMsError;
+
+    fn try_from(ms: u16) -> Result<Self, TransitionMsError> {
+        if ms > TRANSITION_MAX_MS {
+            return Err(TransitionMsError);
+        }
+        Ok(Self(ms))
+    }
+}
+
+impl From<TransitionMs> for u16 {
+    fn from(ms: TransitionMs) -> Self {
+        ms.0
+    }
+}
+
+impl JsonSchema for TransitionMs {
+    fn schema_name() -> Cow<'static, str> {
+        "TransitionMs".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": 0,
+            "maximum": TRANSITION_MAX_MS,
+        })
+    }
+}
+
+/// How a screen goes from one slide or picture to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    /// Straight to the next.
+    Cut,
+    /// The next fades in over the last.
+    #[default]
+    Dissolve,
+    /// The next slides in from the right, pushing the last off to the left.
+    Push,
+}
+
+/// A screen's transition and how long it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Transition {
+    pub kind: TransitionKind,
+    pub ms: TransitionMs,
+}
+
+impl Default for Transition {
+    fn default() -> Self {
+        Self {
+            kind: TransitionKind::Dissolve,
+            ms: TransitionMs::default(),
+        }
+    }
+}
+
+impl Transition {
+    /// Whether the screen goes straight to the next slide.
+    #[must_use]
+    pub fn cuts(self) -> bool {
+        self.kind == TransitionKind::Cut || self.ms.get() == 0
+    }
+}
+
+/// The screens that move between slides; the stage always cuts, so the people on stage read
+/// the next words at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MovingScreen {
+    Audience,
+    Stream,
+}
+
+/// Each screen's transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Transitions {
+    pub audience: Transition,
+    pub stream: Transition,
+}
+
+impl Transitions {
+    #[must_use]
+    pub fn of(self, screen: MovingScreen) -> Transition {
+        match screen {
+            MovingScreen::Audience => self.audience,
+            MovingScreen::Stream => self.stream,
+        }
+    }
+
+    #[must_use]
+    pub fn with(self, screen: MovingScreen, transition: Transition) -> Self {
+        match screen {
+            MovingScreen::Audience => Self {
+                audience: transition,
+                ..self
+            },
+            MovingScreen::Stream => Self {
+                stream: transition,
+                ..self
+            },
+        }
+    }
+}
+
+/// Sets how one screen goes from slide to slide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetTransition {
+    pub screen: MovingScreen,
+    pub kind: TransitionKind,
+    /// How long it takes, in milliseconds; 500 when left out, and ignored by a cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<TransitionMs>,
+}
+
 /// How the screens stand now.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Screens {
     pub look: Look,
+    /// How the audience and stream screens go from one slide to the next.
+    #[serde(default)]
+    pub transitions: Transitions,
     /// Whether the audience and stream screens are held on the frame they showed when frozen.
     #[serde(default)]
     pub frozen: bool,
@@ -190,6 +341,13 @@ pub(crate) const SET_LOOK: Operation = Operation {
     cli: "live look",
     summary: "Choose what the audience, stream and stage screens show; a screen left out keeps what it shows",
 };
+pub(crate) const SET_TRANSITION: Operation = Operation {
+    id: "live_set_transition",
+    path: "/v1/live/set-transition",
+    scope: Scope::LiveControl,
+    cli: "live transition",
+    summary: "Choose how the audience or stream screen goes from one slide or picture to the next: cut, dissolve or push",
+};
 pub(crate) const STAGE_NOTE: Operation = Operation {
     id: "live_stage_note",
     path: "/v1/live/stage-note",
@@ -271,6 +429,19 @@ impl JsonSchema for NoteText {
     }
 }
 
+/// How long each output shows its name after an identify.
+pub const IDENTIFY_MS: u64 = 5000;
+
+/// The outputs now showing their own names, and when the names come off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Identified {
+    /// When the names come off, in milliseconds since the Unix epoch on the engine's clock.
+    pub until: u64,
+    /// The name each output shows, such as Audience, Stage or Audience · NDI Sanctuary.
+    pub outputs: Vec<String>,
+}
+
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,
     generator: &mut SchemaGenerator,
@@ -303,6 +474,22 @@ pub(crate) fn add_paths(
                 "responses": ok,
             },
         }),
+    );
+    paths.insert(
+        routes::SCREENS_IDENTIFY.into(),
+        json!({ "post": {
+            "operationId": "screens_identify",
+            "summary": "Put each output's name on it for 5 seconds, so the booth can see which screen, DeckLink output and NDI sender is which",
+            "x-scope": "live:control",
+            "x-cli": "screens identify",
+            "responses": {
+                "202": {
+                    "description": "The names are up",
+                    "content": { "application/json": { "schema": generator.subschema_for::<Identified>().to_value() } },
+                },
+                "default": problems,
+            },
+        }}),
     );
     let png = json!({ "type": "string", "contentMediaType": "image/png" });
     paths.insert(

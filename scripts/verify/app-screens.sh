@@ -1,4 +1,10 @@
 #!/bin/bash
+# Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`. It
+# checks that the live column has Clear words, Freeze and All screens; that the Words overlay picture is the engine's
+# stream screen with the live words on it; that Clear words takes the words off the audience and stream screens while
+# what is live stays, and Words back returns them; that Freeze holds the screens and says FROZEN; that All screens
+# puts the audience picture on the stage, and off gives it its slides view again; and that clicking a screen's picture
+# opens Setup › Screens
 loop=app-screens
 usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the live column's screen controls: the Words overlay picture is the engine's stream screen, Clear slide (F2) takes the words off the audience and stream screens and Slide back (F2 again) returns them, Freeze holds the screens, All screens puts the audience picture on the stage, and clicking a screen's picture opens Setup › Screens"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords img")||{src:""}).src).slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'

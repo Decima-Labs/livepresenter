@@ -59,6 +59,103 @@
         ],
         "type": "object"
       },
+      "Backup": {
+        "additionalProperties": false,
+        "description": "A copy of the library and settings, without media, imported Bibles, tokens or the sync key.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/BackupId"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BackupReason"
+          },
+          "taken": {
+            "description": "When it was taken, as an RFC 3339 time in UTC.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "taken",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "BackupId": {
+        "description": "The id of a backup of the library, such as 20261202-093000",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "BackupList": {
+        "additionalProperties": false,
+        "properties": {
+          "backups": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Backup"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "backups"
+        ],
+        "type": "object"
+      },
+      "BackupReason": {
+        "description": "Why a backup was taken.",
+        "oneOf": [
+          {
+            "const": "start",
+            "description": "The engine started.",
+            "type": "string"
+          },
+          {
+            "const": "daily",
+            "description": "A day passed since the last one while the engine ran.",
+            "type": "string"
+          },
+          {
+            "const": "asked",
+            "description": "Someone asked for one.",
+            "type": "string"
+          },
+          {
+            "const": "before_restore",
+            "description": "Taken just before a restore, so the restore can be undone.",
+            "type": "string"
+          }
+        ]
+      },
+      "BackupRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "$ref": "#/components/schemas/BackupId"
+          }
+        },
+        "required": [
+          "backup"
+        ],
+        "type": "object"
+      },
+      "BackupRestored": {
+        "additionalProperties": false,
+        "properties": {
+          "restored": {
+            "$ref": "#/components/schemas/BackupId"
+          },
+          "undo": {
+            "$ref": "#/components/schemas/BackupId",
+            "description": "The library as it was just before; restore this one to undo."
+          }
+        },
+        "required": [
+          "restored",
+          "undo"
+        ],
+        "type": "object"
+      },
       "BibleHit": {
         "additionalProperties": false,
         "properties": {
@@ -550,6 +647,10 @@
                   "on": {
                     "type": "boolean"
                   },
+                  "soft": {
+                    "description": "Dissolves from the last frame into the first at the loop point, for a video that wasn't\nmade to loop; a video that was loops best without it.",
+                    "type": "boolean"
+                  },
                   "type": {
                     "const": "set_loop",
                     "type": "string"
@@ -729,6 +830,38 @@
                 },
                 "required": [
                   "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Sets how one screen goes from slide to slide.",
+                "properties": {
+                  "kind": {
+                    "$ref": "#/components/schemas/TransitionKind"
+                  },
+                  "ms": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/TransitionMs"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "How long it takes, in milliseconds; 500 when left out, and ignored by a cut."
+                  },
+                  "screen": {
+                    "$ref": "#/components/schemas/MovingScreen"
+                  },
+                  "type": {
+                    "const": "set_transition",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "screen",
+                  "kind"
                 ],
                 "type": "object"
               },
@@ -1410,6 +1543,18 @@
         ],
         "type": "string"
       },
+      "EffectOffset": {
+        "description": "Pixels on a 1920 by 1080 canvas: right or down when positive",
+        "maximum": 40,
+        "minimum": -40,
+        "type": "integer"
+      },
+      "EffectSize": {
+        "description": "Pixels on a 1920 by 1080 canvas",
+        "maximum": 40,
+        "minimum": 1,
+        "type": "integer"
+      },
       "Fit": {
         "oneOf": [
           {
@@ -1490,6 +1635,23 @@
       "Freeze": {
         "additionalProperties": false,
         "description": "Holds the audience and stream screens on the frame they show now.",
+        "type": "object"
+      },
+      "Glow": {
+        "additionalProperties": false,
+        "description": "A soft light in `color` behind the words, fading out over `radius` pixels.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "radius": {
+            "$ref": "#/components/schemas/EffectSize"
+          }
+        },
+        "required": [
+          "color",
+          "radius"
+        ],
         "type": "object"
       },
       "Grant": {
@@ -1574,6 +1736,30 @@
         "required": [
           "product",
           "api_version"
+        ],
+        "type": "object"
+      },
+      "Identified": {
+        "additionalProperties": false,
+        "description": "The outputs now showing their own names, and when the names come off.",
+        "properties": {
+          "outputs": {
+            "description": "The name each output shows, such as Audience, Stage or Audience · NDI Sanctuary.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "When the names come off, in milliseconds since the Unix epoch on the engine's clock.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "until",
+          "outputs"
         ],
         "type": "object"
       },
@@ -2183,6 +2369,14 @@
         ],
         "type": "object"
       },
+      "MovingScreen": {
+        "description": "The screens that move between slides; the stage always cuts, so the people on stage read\nthe next words at once.",
+        "enum": [
+          "audience",
+          "stream"
+        ],
+        "type": "string"
+      },
       "NdiChoice": {
         "additionalProperties": false,
         "description": "Which screens go out over NDI and the source name each has on the network; a screen left out\nisn't sent.",
@@ -2344,6 +2538,23 @@
         "minimum": 0,
         "type": "integer"
       },
+      "Outline": {
+        "additionalProperties": false,
+        "description": "A line `width` pixels wide in `color` round each letter.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "width": {
+            "$ref": "#/components/schemas/EffectSize"
+          }
+        },
+        "required": [
+          "color",
+          "width"
+        ],
+        "type": "object"
+      },
       "Passage": {
         "additionalProperties": false,
         "description": "Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.",
@@ -2370,6 +2581,63 @@
           "book",
           "chapter"
         ],
+        "type": "object"
+      },
+      "Pattern": {
+        "description": "A picture for lining up a projector or checking a feed end to end.",
+        "oneOf": [
+          {
+            "const": "grid",
+            "description": "White lines on black every sixteenth of the width, a border and a circle in the middle,\nfor focus, keystone and the edges of the picture.",
+            "type": "string"
+          },
+          {
+            "const": "bars",
+            "description": "Colour bars at 75% over a grey ramp from black to white, for colour and levels.",
+            "type": "string"
+          },
+          {
+            "const": "white",
+            "description": "Full white, for brightness and an even picture.",
+            "type": "string"
+          }
+        ]
+      },
+      "Patterns": {
+        "additionalProperties": false,
+        "description": "The test pattern on each screen.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "Pause": {
@@ -2407,6 +2675,10 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "soft_loop": {
+            "description": "The loop dissolves from the last frame into the first.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2607,6 +2879,9 @@
           "layout_library_full",
           "layout_store_failed",
           "settings_store_failed",
+          "backup_not_found",
+          "backup_invalid",
+          "backup_failed",
           "decklink_choice_refused",
           "decklink_failed",
           "decklink_store_failed",
@@ -2677,6 +2952,15 @@
         ],
         "type": "string"
       },
+      "ScreenName": {
+        "description": "A screen a test pattern can go on.",
+        "enum": [
+          "audience",
+          "stream",
+          "stage"
+        ],
+        "type": "string"
+      },
       "Screens": {
         "additionalProperties": false,
         "description": "How the screens stand now.",
@@ -2699,6 +2983,24 @@
               }
             ],
             "description": "The note for the stage; absent when there is none."
+          },
+          "patterns": {
+            "$ref": "#/components/schemas/Patterns",
+            "description": "The test pattern each screen shows in place of what it draws; absent when none does."
+          },
+          "transitions": {
+            "$ref": "#/components/schemas/Transitions",
+            "default": {
+              "audience": {
+                "kind": "dissolve",
+                "ms": 500
+              },
+              "stream": {
+                "kind": "dissolve",
+                "ms": 500
+              }
+            },
+            "description": "How the audience and stream screens go from one slide to the next."
           }
         },
         "required": [
@@ -2710,6 +3012,17 @@
         "additionalProperties": false,
         "description": "One part of a song. A blank line in its words starts a new slide.",
         "properties": {
+          "chords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same words with each chord in square brackets before the syllable it falls on, as in\n`[G]Amazing [C]grace`, for the stage screen. Left out when the song has no chords."
+          },
           "id": {
             "$ref": "#/components/schemas/SectionId"
           },
@@ -2786,10 +3099,42 @@
         "properties": {
           "on": {
             "type": "boolean"
+          },
+          "soft": {
+            "description": "Dissolves from the last frame into the first at the loop point, for a video that wasn't\nmade to loop; a video that was loops best without it.",
+            "type": "boolean"
           }
         },
         "required": [
           "on"
+        ],
+        "type": "object"
+      },
+      "SetTransition": {
+        "additionalProperties": false,
+        "description": "Sets how one screen goes from slide to slide.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TransitionKind"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransitionMs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long it takes, in milliseconds; 500 when left out, and ignored by a cut."
+          },
+          "screen": {
+            "$ref": "#/components/schemas/MovingScreen"
+          }
+        },
+        "required": [
+          "screen",
+          "kind"
         ],
         "type": "object"
       },
@@ -2808,6 +3153,27 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Shadow": {
+        "additionalProperties": false,
+        "description": "A copy of the words in `color`, moved `x` pixels right and `y` pixels down, behind them.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "x": {
+            "$ref": "#/components/schemas/EffectOffset"
+          },
+          "y": {
+            "$ref": "#/components/schemas/EffectOffset"
+          }
+        },
+        "required": [
+          "color",
+          "x",
+          "y"
+        ],
         "type": "object"
       },
       "ShapeKind": {
@@ -2851,6 +3217,19 @@
         },
         "required": [
           "message"
+        ],
+        "type": "object"
+      },
+      "ShowPattern": {
+        "additionalProperties": false,
+        "description": "Puts a test pattern on one screen in place of what it draws, until it is taken off.",
+        "properties": {
+          "pattern": {
+            "$ref": "#/components/schemas/Pattern"
+          }
+        },
+        "required": [
+          "pattern"
         ],
         "type": "object"
       },
@@ -3634,6 +4013,43 @@
           }
         ]
       },
+      "TextEffects": {
+        "additionalProperties": false,
+        "description": "What sets the words apart from a busy background, such as a moving video: a drop shadow, an\noutline round each letter and a soft glow behind them. Each is optional, and a theme without\nany leaves `effects` out.",
+        "properties": {
+          "glow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Glow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shadow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Shadow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "TextStyle": {
         "additionalProperties": false,
         "properties": {
@@ -3642,6 +4058,10 @@
           },
           "color": {
             "$ref": "#/components/schemas/Rgb"
+          },
+          "effects": {
+            "$ref": "#/components/schemas/TextEffects",
+            "default": {}
           },
           "font": {
             "$ref": "#/components/schemas/FontFamily"
@@ -3906,6 +4326,65 @@
         "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N}._' -]+(?<! )$",
         "type": "string"
       },
+      "Transition": {
+        "additionalProperties": false,
+        "description": "A screen's transition and how long it takes.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TransitionKind"
+          },
+          "ms": {
+            "$ref": "#/components/schemas/TransitionMs"
+          }
+        },
+        "required": [
+          "kind",
+          "ms"
+        ],
+        "type": "object"
+      },
+      "TransitionKind": {
+        "description": "How a screen goes from one slide or picture to the next.",
+        "oneOf": [
+          {
+            "const": "cut",
+            "description": "Straight to the next.",
+            "type": "string"
+          },
+          {
+            "const": "dissolve",
+            "description": "The next fades in over the last.",
+            "type": "string"
+          },
+          {
+            "const": "push",
+            "description": "The next slides in from the right, pushing the last off to the left.",
+            "type": "string"
+          }
+        ]
+      },
+      "TransitionMs": {
+        "maximum": 5000,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "Transitions": {
+        "additionalProperties": false,
+        "description": "Each screen's transition.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/Transition"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/Transition"
+          }
+        },
+        "required": [
+          "audience",
+          "stream"
+        ],
+        "type": "object"
+      },
       "Unfreeze": {
         "additionalProperties": false,
         "description": "Lets the audience and stream screens show what is live again.",
@@ -4107,6 +4586,104 @@
         "summary": "Revoke a token at once",
         "x-cli": "tokens revoke",
         "x-scope": "admin"
+      }
+    },
+    "/v1/backups": {
+      "get": {
+        "operationId": "backup_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupList"
+                }
+              }
+            },
+            "description": "The backups, newest first"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the backups of the library and settings, newest first",
+        "x-cli": "backup list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "backup_take",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            },
+            "description": "The backup taken, or the newest when nothing changed since"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Back up the library and settings now, unless nothing changed since the newest backup",
+        "x-cli": "backup take",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/backups/restore": {
+      "post": {
+        "operationId": "backup_restore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupRestored"
+                }
+              }
+            },
+            "description": "The backup restored and the one that undoes it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put the library and settings back as a backup holds them, after backing up the library as it is",
+        "x-cli": "backup restore",
+        "x-scope": "library:write"
       }
     },
     "/v1/commands": {
@@ -4807,7 +5384,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
+        "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
         "x-cli": "song import",
         "x-scope": "library:write"
       }
@@ -7081,6 +7658,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/set-transition": {
+      "post": {
+        "operationId": "live_set_transition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTransition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose how the audience or stream screen goes from one slide or picture to the next: cut, dissolve or push",
+        "x-cli": "live transition",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/show-cue": {
       "post": {
         "operationId": "live_show_cue",
@@ -7461,6 +8078,36 @@
         "x-scope": "live:view"
       }
     },
+    "/v1/screens/identify": {
+      "post": {
+        "operationId": "screens_identify",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Identified"
+                }
+              }
+            },
+            "description": "The names are up"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put each output's name on it for 5 seconds, so the booth can see which screen, DeckLink output and NDI sender is which",
+        "x-cli": "screens identify",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/screens/stage": {
       "get": {
         "operationId": "stage",
@@ -7614,6 +8261,94 @@
         "summary": "Capture the stream screen as it looks now",
         "x-cli": "frame --screen stream",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/{screen}/pattern": {
+      "delete": {
+        "operationId": "screen_pattern_off",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ScreenName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "How the screens stand now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the test pattern off one screen, so it draws what is live again",
+        "x-cli": "screens pattern",
+        "x-scope": "live:control"
+      },
+      "post": {
+        "operationId": "screen_pattern",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ScreenName"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowPattern"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "How the screens stand now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a test pattern on one screen in place of what it draws: grid, bars or white; the other screens carry on",
+        "x-cli": "screens pattern",
+        "x-scope": "live:control"
       }
     },
     "/v1/settings": {

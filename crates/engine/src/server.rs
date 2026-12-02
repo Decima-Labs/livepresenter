@@ -44,7 +44,9 @@ use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
+mod backup_routes;
 mod bible_routes;
+mod identify_routes;
 mod layout_routes;
 mod macro_routes;
 mod media_routes;
@@ -76,6 +78,7 @@ pub struct Config {
     pub layouts: Layouts,
     pub sync: Sharing,
     pub settings: crate::settings::Store,
+    pub backups: crate::backups::Backups,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub ndi: Ndi,
@@ -120,6 +123,7 @@ struct Shared {
     layouts: Arc<Layouts>,
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
+    backups: Arc<crate::backups::Backups>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
@@ -165,6 +169,7 @@ pub fn spawn(
         layouts: Arc::new(config.layouts),
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
+        backups: Arc::new(config.backups),
         player: config.player,
         live: Arc::default(),
         importing: Arc::default(),
@@ -230,6 +235,7 @@ async fn serve(
 
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
+    let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -238,6 +244,7 @@ async fn serve(
         })
         .await;
     passes.abort();
+    backups.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -332,8 +339,11 @@ fn router(shared: Shared) -> Router {
     router = router.merge(pattern_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
-    router = router.merge(settings_routes::routes());
+    router = router
+        .merge(settings_routes::routes())
+        .merge(backup_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
+    router = router.merge(identify_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -1230,7 +1240,9 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
         Command::Live(LiveCmd::Seek(to)) => return seek_now(&shared, to.position_ms).await,
         Command::Live(LiveCmd::SetLoop(set)) => {
-            shared.player.looping().store(set.on, Ordering::Release);
+            let looping = shared.player.looping();
+            looping.soft.store(set.soft, Ordering::Release);
+            looping.on.store(set.on, Ordering::Release);
             return playback(&shared, None, Rewind::Hold).await;
         }
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
@@ -1239,6 +1251,9 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Command::Live(LiveCmd::Unfreeze(_)) => return screens(&shared, ScreenOp::Unfreeze).await,
         Command::Live(LiveCmd::SetLook(change)) => {
             return screens(&shared, ScreenOp::Look(change)).await;
+        }
+        Command::Live(LiveCmd::SetTransition(change)) => {
+            return screens(&shared, ScreenOp::Transition(change)).await;
         }
         Command::Live(LiveCmd::StageNote(note)) => {
             return screens(&shared, ScreenOp::Note(Some(note.text))).await;

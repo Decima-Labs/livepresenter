@@ -211,6 +211,11 @@ impl Client {
         }
     }
 
+    /// Puts each output's name on it for a few seconds.
+    pub fn screens_identify(&self) -> Result<crate::screens::Identified, ClientError> {
+        self.post_json(routes::SCREENS_IDENTIFY, &serde_json::json!({}))
+    }
+
     /// What the stage screen shows, with `timer` on it rather than the first started one.
     pub fn stage(&self, timer: Option<&TimerId>) -> Result<StageView, ClientError> {
         self.get_json(&stage_path(routes::STAGE, timer))
@@ -275,6 +280,34 @@ impl Client {
         Ok(accept(
             self.authorized(self.agent.put(format!("{}{}", self.base, routes::SETTINGS)))
                 .send_json(settings)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
+        self.get_json(routes::BACKUPS)
+    }
+
+    pub fn backup_take(&self) -> Result<crate::backups::Backup, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.post(format!("{}{}", self.base, routes::BACKUPS)))
+                .send_json(serde_json::json!({}))?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn backup_restore(
+        &self,
+        restore: &crate::backups::BackupRestore,
+    ) -> Result<crate::backups::BackupRestored, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .post(format!("{}{}", self.base, routes::BACKUP_RESTORE)),
+            )
+            .send_json(restore)?,
         )?
         .body_mut()
         .read_json()?)

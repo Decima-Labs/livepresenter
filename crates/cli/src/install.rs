@@ -1,16 +1,14 @@
 //! `livepresenter install`: links `livepresenter` and `lp` in a folder on the PATH to this copy,
 //! as the app's Install Command-Line Tool does.
 
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use livepresenter_decklink_sys::writable_by_others;
 
 pub const DEFAULT_DIR: &str = "/usr/local/bin";
 const NAMES: [&str; 2] = ["livepresenter", "lp"];
 const BUNDLED: &str = "LivePresenter.app/Contents/MacOS/";
-/// wheel and admin: a folder only they can also change is as safe as one only you can.
-const ADMIN_GROUPS: [u32; 2] = [0, 80];
 
 /// The links it made, as JSON.
 pub fn install(dir: &Path) -> Result<String> {
@@ -27,11 +25,24 @@ pub fn install(dir: &Path) -> Result<String> {
         );
     }
     let dir = trusted_dir(dir)?;
-    let mut linked = Vec::new();
+    trusted(folder, true).map_err(|why| {
+        anyhow::anyhow!(
+            "{} can be changed by other people ({why}), so they could swap what the links run; move LivePresenter to Applications and install from there",
+            folder.display()
+        )
+    })?;
+    let mut links = Vec::new();
     for name in NAMES {
         let target = folder.join(name);
-        if !target.is_file() {
-            bail!("{} is missing beside this copy", target.display());
+        let found = std::fs::symlink_metadata(&target)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .with_context(|| format!("{} is missing beside this copy", target.display()))?;
+        if let Some(why) = writable_by_others(&target, &found, false) {
+            bail!(
+                "{} can be changed by other people ({why}), so they could swap what the link runs",
+                target.display()
+            );
         }
         let link = dir.join(name);
         if let Ok(found) = std::fs::symlink_metadata(&link) {
@@ -46,6 +57,10 @@ pub fn install(dir: &Path) -> Result<String> {
                 );
             }
         }
+        links.push((name, link, target));
+    }
+    let mut linked = Vec::new();
+    for (name, link, target) in links {
         let staged = dir.join(format!(".{name}.livepresenter-{}", std::process::id()));
         std::os::unix::fs::symlink(&target, &staged).map_err(|error| denied(&dir, &error))?;
         if let Err(error) = std::fs::rename(&staged, &link) {
@@ -65,27 +80,29 @@ fn trusted_dir(dir: &Path) -> Result<PathBuf> {
             dir.display()
         )
     })?;
-    let me = rustix::process::geteuid().as_raw();
-    let mut at = Some(dir.as_path());
-    while let Some(folder) = at {
-        let found =
-            std::fs::metadata(folder).with_context(|| format!("reading {}", folder.display()))?;
-        if !found.is_dir() {
-            bail!("{} isn't a folder", folder.display());
-        }
-        let mode = found.permissions().mode();
-        let sticky = mode & 0o1000 != 0;
-        let others = mode & 0o002 != 0 && !(sticky && folder != dir);
-        let group = mode & 0o020 != 0 && !ADMIN_GROUPS.contains(&found.gid());
-        if (found.uid() != 0 && found.uid() != me) || others || group {
-            bail!(
-                "{} can be changed by other people, so they could swap the links; pick a folder only you or an administrator can change",
-                folder.display()
-            );
-        }
-        at = folder.parent();
+    if !dir.is_dir() {
+        bail!("{} isn't a folder", dir.display());
     }
+    trusted(&dir, false).map_err(|_| {
+        anyhow::anyhow!(
+            "{} can be changed by other people, so they could swap the links; pick a folder only you or an administrator can change",
+            dir.display()
+        )
+    })?;
     Ok(dir)
+}
+
+/// Why someone other than you or an administrator could change `folder` or a folder above it.
+/// A sticky folder passes only above `folder`, or at it when `sticky_ok`: in the links' own
+/// folder others could still claim a name first.
+fn trusted(folder: &Path, sticky_ok: bool) -> std::result::Result<(), &'static str> {
+    for (index, at) in folder.ancestors().enumerate() {
+        let found = std::fs::symlink_metadata(at).map_err(|_| "a folder can't be read")?;
+        if let Some(why) = writable_by_others(at, &found, index > 0 || sticky_ok) {
+            return Err(why);
+        }
+    }
+    Ok(())
 }
 
 fn denied(dir: &Path, error: &std::io::Error) -> anyhow::Error {

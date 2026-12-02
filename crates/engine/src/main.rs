@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod backups;
 mod bibles;
 mod decklink;
 mod ffmpeg;
@@ -48,6 +49,10 @@ struct Args {
     /// Never show a window or Dock icon, whatever else asks for one; every verify loop sets it
     #[arg(long, env = livepresenter_api::HEADLESS_ENV, value_parser = clap::builder::BoolishValueParser::new())]
     headless: bool,
+    /// Always cut between slides, whatever each screen's transition says; the verify loops set it
+    /// so a frame read just after a change already shows it
+    #[arg(long, env = "LIVEPRESENTER_CUT", value_parser = clap::builder::BoolishValueParser::new())]
+    cut: bool,
 }
 
 fn main() -> Result<()> {
@@ -115,6 +120,7 @@ fn main() -> Result<()> {
                 home.dir().join(livepresenter_api::home::SYNC_FILE),
                 home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
             )?,
+            backups: backups::Backups::open(home.dir().join(livepresenter_api::home::BACKUPS_DIR))?,
             settings: settings::Store::open(
                 home.dir().join(livepresenter_api::home::SETTINGS_FILE),
             )?,
@@ -133,6 +139,7 @@ fn main() -> Result<()> {
         decklink_feed,
         ndi.clone(),
         looping,
+        args.cut,
     );
     let run = event_loop.run_app(&mut app);
     server.stop();

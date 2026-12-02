@@ -6,7 +6,9 @@
 pub const BODY_MAX_BYTES: usize = 64 * 1024;
 
 pub mod auth;
+pub mod backups;
 pub mod bible;
+mod chordpro;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod command;
@@ -66,6 +68,7 @@ pub mod routes {
     pub const STAGE_PREVIEW: &str = "/v1/screens/stage/preview.png";
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
     pub const SCREEN_PATTERN: &str = "/v1/screens/{screen}/pattern";
+    pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";
@@ -108,6 +111,8 @@ pub mod routes {
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
     pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
     pub const SETTINGS: &str = "/v1/settings";
+    pub const BACKUPS: &str = "/v1/backups";
+    pub const BACKUP_RESTORE: &str = "/v1/backups/restore";
     pub const SYNC: &str = "/v1/sync";
     pub const SYNC_CREATE: &str = "/v1/sync/create";
     pub const SYNC_JOIN: &str = "/v1/sync/join";
@@ -133,6 +138,7 @@ pub mod home {
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const NDI_FILE: &str = "ndi.json";
     pub const SETTINGS_FILE: &str = "settings.json";
+    pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";
     pub const MEDIA_DIR: &str = "media";
@@ -322,6 +328,9 @@ pub struct Playback {
     /// `POST /v1/live/set-loop`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub looping: bool,
+    /// The loop dissolves from the last frame into the first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soft_loop: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

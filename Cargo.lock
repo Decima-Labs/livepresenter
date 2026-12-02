@@ -2572,10 +2572,13 @@ dependencies = [
 name = "livepresenter-app"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
+ "hmac",
  "livepresenter-api",
  "rfd",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
 ]
@@ -2587,6 +2590,7 @@ dependencies = [
  "anyhow",
  "clap",
  "livepresenter-api",
+ "livepresenter-decklink-sys",
  "livepresenter-mcp",
  "rustix 1.1.6",
  "serde_json",

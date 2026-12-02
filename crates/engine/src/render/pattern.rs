@@ -30,8 +30,8 @@ pub(crate) fn rgba(pattern: Pattern, width: u32, height: u32) -> Vec<u8> {
                     pixels.extend_from_slice(&if y * 3 < h * 2 {
                         *BARS.get(x * BARS.len() / w.max(1)).unwrap_or(&WHITE)
                     } else {
-                        let level = u8::try_from(x * 255 / w.saturating_sub(1).max(1))
-                            .unwrap_or(u8::MAX);
+                        let level =
+                            u8::try_from(x * 255 / w.saturating_sub(1).max(1)).unwrap_or(u8::MAX);
                         [level, level, level, 255]
                     });
                 }

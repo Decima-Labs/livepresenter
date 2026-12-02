@@ -64,6 +64,9 @@ enum Action {
     /// The outputs the engine can drive
     #[command(subcommand)]
     Output(decklink::OutputAction),
+    /// The screens and every output, together
+    #[command(subcommand)]
+    Screens(screens::ScreensAction),
     /// How words look on the screens
     #[command(subcommand)]
     Theme(ThemeAction),
@@ -82,9 +85,6 @@ enum Action {
     /// The stage screen: the live words, the next slide's, a timer and the clock
     #[command(subcommand)]
     Stage(stage::StageAction),
-    /// The audience, stream and stage screens' test patterns, for lining up a projector
-    #[command(subcommand)]
-    Screens(screens::ScreensAction),
     /// Macros: one command that runs a stored list of commands in order
     #[command(subcommand)]
     Macro(macros::MacroAction),
@@ -109,6 +109,9 @@ enum Action {
     /// The operator's settings, kept across restarts
     #[command(subcommand)]
     Settings(SettingsAction),
+    /// Backups of the library and settings, without media
+    #[command(subcommand)]
+    Backup(BackupAction),
     /// Whether the engine is up
     Health,
     /// Run any command written as JSON, read from standard input when not given
@@ -155,6 +158,19 @@ enum MediaAction {
     Missing,
     /// Point everything naming a missing media id at an item the library holds
     Relink { from: String, to: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum BackupAction {
+    /// List them as JSON, newest first
+    List,
+    /// Back up now, unless nothing changed since the newest backup
+    Take,
+    /// Put the library and settings back as a backup holds them; prints the backup that undoes it
+    Restore {
+        /// The backup's id, from backup list
+        id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -209,6 +225,8 @@ enum LiveAction {
     Unfreeze,
     /// Choose what the audience, stream and stage screens show
     Look(screens::LookArgs),
+    /// Choose how the audience or stream screen goes from one slide to the next
+    Transition(screens::TransitionArgs),
     /// Move the video on the audience screens to a point in it
     Seek {
         /// How far into the video, in milliseconds
@@ -218,6 +236,9 @@ enum LiveAction {
     Loop {
         #[arg(value_enum)]
         switch: Switch,
+        /// Dissolve from the last frame into the first, for a video that wasn't made to loop
+        #[arg(long)]
+        soft: bool,
     },
     /// Print what is live
     Status,
@@ -582,8 +603,9 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
                 LiveAction::Pause => LiveCmd::Pause(Pause {}),
                 LiveAction::Stop => LiveCmd::Stop(Stop {}),
                 LiveAction::Seek { position_ms } => LiveCmd::Seek(Seek { position_ms }),
-                LiveAction::Loop { switch } => LiveCmd::SetLoop(SetLoop {
+                LiveAction::Loop { switch, soft } => LiveCmd::SetLoop(SetLoop {
                     on: matches!(switch, Switch::On),
+                    soft,
                 }),
                 LiveAction::Freeze => LiveCmd::Freeze(Freeze {}),
                 LiveAction::Unfreeze => LiveCmd::Unfreeze(Unfreeze {}),
@@ -599,6 +621,19 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Look(args) => screens::look(&args, client)?,
+        LiveAction::Transition(args) => screens::transition(&args, client)?,
+    })
+}
+
+fn backup(action: BackupAction, client: &Client) -> Result<String> {
+    Ok(match action {
+        BackupAction::List => serde_json::to_string(&client.backups()?)?,
+        BackupAction::Take => serde_json::to_string(&client.backup_take()?)?,
+        BackupAction::Restore { id } => serde_json::to_string(&client.backup_restore(
+            &livepresenter_api::backups::BackupRestore {
+                backup: livepresenter_api::library::BackupId::try_from(id)?,
+            },
+        )?)?,
     })
 }
 
@@ -623,6 +658,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
+        Action::Backup(action) => backup(action, client)?,
         Action::Settings(SettingsAction::Show) => serde_json::to_string(&client.settings()?)?,
         Action::Settings(SettingsAction::Set { verses_per_slide }) => serde_json::to_string(
             &client.settings_set(&livepresenter_api::settings::Settings { verses_per_slide })?,

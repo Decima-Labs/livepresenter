@@ -179,9 +179,7 @@ impl<T: Shelved> Shelf<T> {
     }
 
     fn save(&self, store: &mut Store<T>, items: BTreeMap<T::Id, T>) -> Result<(), StoreError> {
-        let file = BTreeMap::from([(T::KEY, items.values().collect::<Vec<_>>())]);
-        let bytes =
-            serde_json::to_vec_pretty(&file).map_err(|error| StoreError::Save(error.into()))?;
+        let bytes = file_bytes(&items).map_err(StoreError::Save)?;
         if bytes.len() as u64 > STORE_MAX_BYTES {
             return Err(full::<T>());
         }
@@ -218,6 +216,37 @@ fn full<T: Shelved>() -> StoreError {
         T::NOUN,
         STORE_MAX_BYTES / 1024 / 1024
     ))
+}
+
+impl<T: Shelved + Send> crate::backups::Kept for Shelf<T>
+where
+    T::Id: Send,
+{
+    fn file_name(&self) -> &str {
+        self.path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(T::KEY)
+    }
+
+    fn snapshot(&self) -> Result<Vec<u8>> {
+        file_bytes(&self.lock().items)
+    }
+
+    fn check(&self, bytes: &[u8]) -> Result<()> {
+        load::<T>(bytes).map(drop)
+    }
+
+    fn restore(&self, bytes: &[u8]) -> Result<()> {
+        let items = load::<T>(bytes)?;
+        let mut store = self.lock();
+        self.save(&mut store, items).map_err(anyhow::Error::from)
+    }
+}
+
+fn file_bytes<T: Shelved>(items: &BTreeMap<T::Id, T>) -> Result<Vec<u8>> {
+    let file = BTreeMap::from([(T::KEY, items.values().collect::<Vec<_>>())]);
+    Ok(serde_json::to_vec_pretty(&file)?)
 }
 
 fn load<T: Shelved>(bytes: &[u8]) -> Result<BTreeMap<T::Id, T>> {
