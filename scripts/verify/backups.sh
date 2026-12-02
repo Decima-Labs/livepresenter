@@ -54,12 +54,7 @@ jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.a
 start_engine() {
   "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || return 1
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -77,13 +72,10 @@ expect() {
 
 backups() { "$cli" backup list < /dev/null | jq_ "$1"; }
 messages() { "$cli" message list < /dev/null | jq_ '" ".join(sorted(m["id"] for m in v["messages"]))'; }
-# Waits up to 5s for the backup at start, which the engine takes once its API opens.
+# Waits for the backup at start, which the engine takes once its API opens.
 first_backup() {
-  for _ in $(seq 1 50); do
-    [ "$(backups 'len(v["backups"])' 2>/dev/null)" -ge "$1" ] 2>/dev/null && return 0
-    sleep 0.1
-  done
-  return 1
+  local want="$1"
+  wait_for "the engine's backup at start" '[ "$(backups "len(v[\"backups\"])" 2>/dev/null)" -ge "$want" ] 2>/dev/null' '"$cli" backup list < /dev/null'
 }
 
 start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
