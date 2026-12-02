@@ -57,6 +57,7 @@ macro_rules! handler {
             engine::media,
             engine::slides,
             engine::frame,
+            engine::media_thumbnail,
             engine::stage_frame,
             engine::stream_frame,
             engine::song_file,
@@ -101,13 +102,24 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     bundled::add_menu(app)?;
     let title = format!("{} · Operator", livepresenter_api::PRODUCT_NAME);
-    if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
-        window.set_title(&title)?;
-        if !headless {
-            window.show()?;
-        }
-        #[cfg(debug_assertions)]
-        drive::start(window);
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .ok_or("tauri.conf.json has no main window")?
+        .clone();
+    #[cfg(debug_assertions)]
+    {
+        config.incognito = drive::driven();
     }
+    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    window.set_title(&title)?;
+    if !headless {
+        window.show()?;
+    }
+    #[cfg(debug_assertions)]
+    drive::start(window);
     Ok(())
 }

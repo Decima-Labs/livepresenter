@@ -111,12 +111,9 @@ waits() {
   shift 3
   (cd "$evidence" && log="$out.steps" bash -c 'source "$0/scripts/verify/setup_step.sh"; ready=$((SECONDS + 6)); "$@"' "$scratch" "$@") > "$out" 2>&1
   local got=$?
-  if [ "$got" = "$status" ] && grep -q -- "$expect" "$out"; then
-    note "ok   $label: $(grep -m1 -- "$expect" "$out" | cut -c1-200)"
-  else
-    note "FAIL $label: exit $got, $(tail -c 300 "$out")"
-    failures=$((failures + 1))
-  fi
+  [ "$got" = "$status" ] && grep -q -- "$expect" "$out" && { note "ok   $label: $(grep -m1 -- "$expect" "$out" | cut -c1-200)"; return; }
+  note "FAIL $label: exit $got, $(tail -c 300 "$out")"
+  failures=$((failures + 1))
 }
 waits "a step slower than a fixed 5 s" "ready after" 0 eval 'wait_for "the slow step" "[ \$SECONDS -ge \$ready ]" && echo "ready after $SECONDS s"'
 waits "a step that never comes" "waited 2s for the missing step; last saw: still loading" 1 wait_for --within 2 "the missing step" 'echo still loading; false'

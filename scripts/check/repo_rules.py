@@ -325,12 +325,10 @@ def loops_wait_for_conditions(files: list[pathlib.Path], problems: list[str]) ->
             continue
         text = path.read_text()
         for number, masked, _ in shell_commands(text):
-            for line in masked.split("\n"):
-                if any(found.group("cmd") == "sleep" for found in STATEMENT.finditer(line)):
-                    problems.append(f"{name}:{number}: a fixed sleep is too short on a loaded Mac and too long on an idle "
-                                    "one; wait for what the step needs with `wait_for '<what>' '<condition>'`, or let "
-                                    f"time pass on purpose with `hold <seconds>`, from {SETUP_HELPER}")
-                    break
+            if any(found.group("cmd") == "sleep" for line in masked.split("\n") for found in STATEMENT.finditer(line)):
+                problems.append(f"{name}:{number}: a fixed sleep is too short on a loaded Mac and too long on an idle "
+                                "one; wait for what the step needs with `wait_for '<what>' '<condition>'`, or let "
+                                f"time pass on purpose with `hold <seconds>`, from {SETUP_HELPER}")
         for found in UNTIL_DEADLINE.finditer(text):
             problems.append(f"{name}:{text.count(chr(10), 0, found.start()) + 1}: d.until takes no deadline: it "
                             "waits 30 s, long enough for a loaded Mac, and fails the step with what it last saw")
