@@ -1,4 +1,11 @@
 #!/bin/bash
+# Proves: Launches the engine on a scratch home with a made-up video and the operator app headless against it, through
+# `app_drive.sh`. It checks that picking the video opens a player with nothing on screen yet; that Play puts it on
+# every screen and plays it, with the player's time following the engine; that the program picture moves while it
+# plays; that Pause holds it and Play carries on from there; that the scrubber is live only while the video is on
+# screen and shows the time still to run; that dragging the scrubber, Back 10 seconds and the Left arrow move the
+# playing video; that Loop and Stop at end set whether the engine loops it; that after Clear all the player shows it
+# off screen, and that Undo puts the video back where it was, playing or held as it was
 loop=app-video
 usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the program picture moves while it plays, the scrubber and Back 10 seconds move it, the remaining time counts down, Loop or Stop at end sets what happens at its end, and Undo after Clear all puts the video back where it was"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item .t").map(t=>t.textContent),cueEmpty:($("#cueEmpty")||{hidden:true}).hidden?"":text("#cueEmptyHead"),meta:text("#cueMeta"),player:!($("#player")||{hidden:true}).hidden,cards:!($("#cueSlides")||{hidden:true}).hidden,pp:($("#ppBtn")||{getAttribute:()=>""}).getAttribute("aria-label"),ppDisabled:($("#ppBtn")||{}).disabled,rewindDisabled:($("#rewindBtn")||{}).disabled,tc:text("#tcE"),state:text("#vidState"),rem:text("#tcR"),scrubOff:($("#scrub")||{getAttribute:()=>""}).getAttribute("aria-disabled"),loop:($("#player [data-loop=\"1\"]")||{getAttribute:()=>""}).getAttribute("aria-pressed"),whatson:$("#whatson").textContent,program:($("#program img.frame")||{src:""}).src.slice(-48)}'
