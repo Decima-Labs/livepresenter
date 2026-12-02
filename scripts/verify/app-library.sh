@@ -190,15 +190,15 @@ ask ref 'd.type("#ref","John 3:16-18");await d.until(s=>s.slides.length>0)'
   && ok "the Bible shelf lists the translation, which asks for a reference and says, in the engine's words, why one isn't a passage" \
   || fail "Bible: rows $(ui bibles rows), before typing $(ui bible cueEmpty), bad reference $(ui bad-ref cueEmpty): $(ui bad-ref cueWhy)"
 "$cli" live status > "$evidence/before-enter.json" 2>> "$log"
-ask spaced 'd.type("#ref","jn 3 16");await d.until(s=>s.meta.startsWith("John 3:16 LOOP"),5000);d.$("#ref").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await new Promise(z=>setTimeout(z,700))'
+ask spaced 'd.type("#ref","jn 3 16");await d.until(s=>s.meta.startsWith("John 3:16 LOOP"));d.$("#ref").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.hold(700)'
 "$cli" live status > "$evidence/after-enter.json" 2>> "$log"
 [[ "$(ui spaced meta)" == "John 3:16 LOOP · 1 slide"* ]] && [ "$(field "$evidence/after-enter.json" live)" = "$(field "$evidence/before-enter.json" live)" ] \
   && ok "jn 3 16 typed as in ProPresenter opens John 3:16, and Enter leaves the screens as they were" \
   || fail "jn 3 16 and Enter: $(ui spaced meta); live before $(field "$evidence/before-enter.json" live) after $(field "$evidence/after-enter.json" live)"
-ask cmd-enter 'd.$("#ref").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.plOpen,3000)'
-ask cmd-enter-shut 'd.$("#sheetPlaylist").close();await d.until(s=>!s.plOpen,3000)'
+ask cmd-enter 'd.$("#ref").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.plOpen)'
+ask cmd-enter-shut 'd.$("#sheetPlaylist").close();await d.until(s=>!s.plOpen)'
 [ "$(ui cmd-enter plOpen)" = True ] && ok "Cmd+Enter in the reference box opens Add to playlist for the passage" || fail "Cmd+Enter: the playlist sheet open is $(ui cmd-enter plOpen)"
-ask ref-again 'd.type("#ref","John 3:16-18");await d.until(s=>s.meta.startsWith("John 3:16-18 LOOP")&&s.slides.length>0,5000)'
+ask ref-again 'd.type("#ref","John 3:16-18");await d.until(s=>s.meta.startsWith("John 3:16-18 LOOP")&&s.slides.length>0)'
 [[ "$(ui ref slides)" == '["116 Made-up verse 16 of the third chapter'* ]] && [[ "$(ui ref meta)" == "John 3:16-18 LOOP · "* ]] \
   && ok "typing John 3:16-18 opens the passage's slides: $(ui ref meta)" || fail "John 3:16-18: $(ui ref meta) $(ui ref slides)"
 ask ref-live 'd.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
@@ -248,10 +248,10 @@ ask edit-theme 'd.$$("#edThemes .theme").find(b=>b.getAttribute("aria-pressed")!
 [ -n "$(ui edit-theme edTheme)" ] && [[ "$(song_parts)" == *" $(ui edit-theme edTheme)" ]] \
   && ok "picking a theme saves it for the whole song: $(ui edit-theme edTheme)" || fail "after picking a theme the engine has $(song_parts), the app $(ui edit-theme edTheme)"
 song_background() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("background", "none"))'; }
-ask edit-bg 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Red card").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Red card*"),8000)'
+ask edit-bg 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Red card").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Red card*"))'
 [ "$(ui edit-bg edBgs)" = '["None", "Red card*"]' ] && [ "$(song_background)" = red ] \
   && ok "Background lists the pictures in Media and picking one saves it for the whole song" || fail "after picking a background the app has $(ui edit-bg edBgs), the engine $(song_background)"
-ask edit-bg-none 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="None").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("None*"),8000)'
+ask edit-bg-none 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="None").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("None*"))'
 [ "$(song_background)" = none ] \
   && ok "Background None takes the picture off the song" || fail "after picking None the engine still has background $(song_background)"
 # edfile <bytes> <name>: hands a file to the editor's import as the file picker would, without opening it.
