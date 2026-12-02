@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped app with the text-slide loop, then publishes GitHub release v<version>; --dry-run stops before publishing and needs no tag or green main"
+usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg, then publishes GitHub release v<version>; --dry-run stops before publishing and needs no tag or green main"
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "$usage" >&2; exit 2; }
 version="$1"
 dry_run=false
@@ -11,7 +11,6 @@ dry_run=false
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 repo="Decima-Labs/livepresenter"
-bundle_id="org.decimalabs.livepresenter"
 minimum_macos="13.0"
 
 step() { echo "release: $*" >&2; }
@@ -74,51 +73,9 @@ cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p l
 read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "the LGPL FFmpeg isn't ready; scripts/lgpl-ffmpeg.sh says why"
 [ -n "$cache" ] || fail "scripts/lgpl-ffmpeg.sh named no FFmpeg"
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
-bibles="$(scripts/bundled-bibles.sh --bin target/release --out "$work/bibles")" || fail "the bundled Bible translations aren't ready; scripts/bundled-bibles.sh says why"
 
 step "assembling LivePresenter.app"
-app="$work/LivePresenter.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts" "$app/Contents/Resources/licenses" "$app/Contents/Resources/bibles"
-cp target/release/livepresenter-app target/release/livepresenterd target/release/livepresenter target/release/lp "$app/Contents/MacOS/"
-cp "$cache/bin/ffmpeg" "$cache/bin/ffprobe" "$app/Contents/MacOS/"
-scripts/decklink-shim.sh "$app/Contents/MacOS/liblivepresenter_decklink.dylib" || fail "the DeckLink shim doesn't build"
-cp crates/app/ui/fonts/*.woff2 crates/app/ui/fonts/OFL-*.txt "$app/Contents/Resources/fonts/"
-cp LICENSE NOTICE "$app/Contents/Resources/licenses/"
-cp "$bibles"/*.lpb "$bibles"/*.txt "$app/Contents/Resources/bibles/"
-for ofl in crates/engine/fonts/OFL-*.txt; do cp "$ofl" "$app/Contents/Resources/licenses/engine-$(basename "$ofl")"; done
-cp "$work/ffmpeg-$ffmpeg_version/COPYING.LGPLv2.1" "$app/Contents/Resources/licenses/FFmpeg-COPYING.LGPLv2.1" 2>/dev/null \
-  || tar -xOf "$source_tarball" "ffmpeg-$ffmpeg_version/COPYING.LGPLv2.1" > "$app/Contents/Resources/licenses/FFmpeg-COPYING.LGPLv2.1"
-printf 'FFmpeg %s, built from https://ffmpeg.org/releases/ffmpeg-%s.tar.xz (SHA-256 %s) under the LGPL.\nIts source is attached to this release as ffmpeg-%s.tar.xz. Configure line:\n%s\n' \
-  "$ffmpeg_version" "$ffmpeg_version" "$ffmpeg_sha256" "$ffmpeg_version" "$("$cache/bin/ffmpeg" -hide_banner -buildconf 2>&1 | tr -s ' \n' ' ')" \
-  > "$app/Contents/Resources/licenses/FFmpeg-SOURCE.txt"
-iconset="$work/icon.iconset"
-mkdir -p "$iconset"
-for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" crates/app/icons/icon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
-  double=$((size * 2)); [ "$double" -le 512 ] && sips -z "$double" "$double" crates/app/icons/icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/LivePresenter.icns"
-cat > "$app/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>LivePresenter</string>
-  <key>CFBundleDisplayName</key><string>LivePresenter</string>
-  <key>CFBundleIdentifier</key><string>$bundle_id</string>
-  <key>CFBundleExecutable</key><string>livepresenter-app</string>
-  <key>CFBundleIconFile</key><string>LivePresenter</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>$version</string>
-  <key>LSMinimumSystemVersion</key><string>$minimum_macos</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PLIST
-for binary in "$app/Contents/MacOS/"*; do
-  ! otool -L "$binary" | tail -n +2 | grep -vqE '^\s+(/usr/lib/|/System/Library/)' || fail "$(basename "$binary") links a library outside macOS: $(otool -L "$binary" | tail -n +2 | grep -vE '^\s+(/usr/lib/|/System/Library/)' | head -1)"
-done
+app="$(scripts/assemble-app.sh --bin target/release --version "$version" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
 
 step "signing with $identity"
 for binary in "$app/Contents/MacOS/"*; do
@@ -158,18 +115,7 @@ notarize "$dmg"
 cp "$source_tarball" "$out/"
 
 step "checking the shipped disk image as a user's Mac would"
-scripts/notarized.sh "$dmg" || fail "Gatekeeper doesn't accept the disk image as notarized"
-mount="$work/mount"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$dmg"
-shipped="$work/shipped/LivePresenter.app"
-mkdir -p "$work/shipped"
-ditto "$mount/LivePresenter.app" "$shipped"
-hdiutil detach -quiet "$mount"
-scripts/notarized.sh "$shipped" || fail "Gatekeeper doesn't accept the shipped app as notarized"
-"$shipped/Contents/MacOS/ffmpeg" -hide_banner -version | head -1 >&2
-"$shipped/Contents/MacOS/livepresenter" --version >&2
-scripts/verify/text-slide.sh --bin "$shipped/Contents/MacOS" || fail "the shipped engine and CLI failed the text-slide loop"
-[ "$(ls "$shipped/Contents/Resources/bibles")" = "$(ls "$bibles")" ] || fail "the shipped app is missing bundled translations or their licences"
+scripts/verify/bundle.sh --dmg "$dmg" || fail "the shipped disk image failed scripts/verify/bundle.sh; its evidence says why"
 
 (cd "$out" && shasum -a 256 "LivePresenter-$version.dmg" "ffmpeg-$ffmpeg_version.tar.xz" > SHA256SUMS)
 cat > "$out/notes.md" <<NOTES

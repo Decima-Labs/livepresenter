@@ -66,7 +66,7 @@
 ^scripts/verify/playlists\.sh$	playlists.sh
 ^crates/(engine|api|cli)/	bibles.sh
 ^Cargo\.(toml|lock)$	bibles.sh
-^scripts/(verify/(bibles\.sh|make_bible\.py|png_stats\.py)|bundled-bibles\.sh)$	bibles.sh
+^scripts/(verify/(bibles\.sh|make_bible\.py|png_stats\.py)|bundled-bibles\.sh|assemble-app\.sh|release\.sh)$	bibles.sh
 ^crates/(engine|api|cli)/	media.sh
 ^Cargo\.(toml|lock)$	media.sh
 ^scripts/(verify/media\.sh|lgpl-ffmpeg\.sh)$	media.sh
@@ -128,4 +128,6 @@
 ^scripts/(decklink-shim\.sh|engine\.entitlements)$	decklink.sh
 ^crates/(app|cli)/	bundle.sh
 ^crates/api/src/client\.rs$	bundle.sh
-^scripts/verify/(bundle\.sh|windows\.swift)$	bundle.sh
+^scripts/(verify/(bundle\.sh|windows\.swift)|assemble-app\.sh|release\.sh|lgpl-ffmpeg\.sh|bundled-bibles\.sh|decklink-shim\.sh|engine\.entitlements|notarized\.sh)$	bundle.sh
+^crates/(engine/src/(ffmpeg|decklink)\.rs|decklink-sys/)	bundle.sh
+^(LICENSE|NOTICE)$	bundle.sh
