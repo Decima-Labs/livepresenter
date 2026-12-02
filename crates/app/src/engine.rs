@@ -20,11 +20,12 @@ use livepresenter_api::bible::{
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
-    MediaSummary, Playlist, PlaylistId, PlaylistList, SlideList, SongId, SongList,
+    MediaSummary, MessageId, Playlist, PlaylistId, PlaylistList, SlideList, SongId, SongList,
+    TimerId,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::MacroList;
-use livepresenter_api::messages::MessageList;
+use livepresenter_api::messages::{Message, MessageList, MessageText};
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::settings::Settings;
@@ -32,7 +33,7 @@ use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
-use livepresenter_api::timers::TimerList;
+use livepresenter_api::timers::{Timer, TimerKind, TimerList};
 use livepresenter_api::usage::{UsageList, csv};
 use livepresenter_api::{Command, Scope, State, Theme, ThemeFile, ThemeId, ThemeList, home};
 use serde::Serialize;
@@ -587,8 +588,30 @@ pub fn playlists(engine: tauri::State<'_, Engine>) -> Result<PlaylistList, Fault
     Ok(engine.client()?.playlists()?)
 }
 
-/// Lowercase letters, digits and single dashes from a name, as a playlist id's stem.
-fn id_stem(name: &str) -> String {
+/// An id made from `name` that no id in `taken` has yet: lowercase letters, digits and single
+/// dashes, then -2, -3 and so on, or `fallback` when the name has none of those.
+fn fresh_id(name: &str, taken: &BTreeSet<String>, fallback: &str) -> String {
+    let stem = id_stem(name, fallback);
+    (1..=taken.len() + 1)
+        .map(|n| {
+            if n == 1 {
+                stem.clone()
+            } else {
+                format!("{stem}-{n}")
+            }
+        })
+        .find(|id| !taken.contains(id))
+        .unwrap_or_default()
+}
+
+/// The operator's name for something, which the engine stores as a label.
+fn label(name: String, what: &str) -> Result<Label, Fault> {
+    Label::try_from(name.trim().to_owned()).map_err(|error| Fault::BadName {
+        detail: format!("{what}: {error}"),
+    })
+}
+
+fn id_stem(name: &str, fallback: &str) -> String {
     let mut stem = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
@@ -602,7 +625,7 @@ fn id_stem(name: &str) -> String {
     }
     let stem = stem.trim_end_matches('-');
     if stem.is_empty() {
-        "playlist".to_owned()
+        fallback.to_owned()
     } else {
         stem.to_owned()
     }
@@ -616,31 +639,71 @@ pub fn playlist_create(
     name: String,
     items: Vec<Cue>,
 ) -> Result<Playlist, Fault> {
-    let name = Label::try_from(name.trim().to_owned()).map_err(|error| Fault::BadName {
-        detail: format!("a playlist's name: {error}"),
-    })?;
+    let name = label(name, "a playlist's name")?;
     let client = engine.client()?;
-    let taken: BTreeSet<String> = client
+    let taken = client
         .playlists()?
         .playlists
         .into_iter()
         .map(|playlist| playlist.id.into())
         .collect();
-    let stem = id_stem(name.as_str());
-    let id = (1..=taken.len() + 1)
-        .map(|n| {
-            if n == 1 {
-                stem.clone()
-            } else {
-                format!("{stem}-{n}")
+    let id =
+        PlaylistId::try_from(fresh_id(name.as_str(), &taken, "playlist")).map_err(|error| {
+            Fault::BadName {
+                detail: error.to_string(),
             }
-        })
-        .find(|id| !taken.contains(id))
-        .unwrap_or_default();
-    let id = PlaylistId::try_from(id).map_err(|error| Fault::BadName {
-        detail: error.to_string(),
-    })?;
+        })?;
     Ok(client.playlist_create(&Playlist { id, name, items })?)
+}
+
+/// Stores a message the operator wrote, such as "Parent of {Child}, please come to the nursery",
+/// under an id made from its name.
+#[tauri::command(async)]
+pub fn message_add(
+    engine: tauri::State<'_, Engine>,
+    name: String,
+    text: String,
+) -> Result<Message, Fault> {
+    let name = label(name, "a message's name")?;
+    let text = MessageText::try_from(text.trim().to_owned()).map_err(|error| Fault::BadName {
+        detail: format!("the message: {error}"),
+    })?;
+    let client = engine.client()?;
+    let taken = client
+        .messages()?
+        .messages
+        .into_iter()
+        .map(|message| message.id.into())
+        .collect();
+    let id = MessageId::try_from(fresh_id(name.as_str(), &taken, "message")).map_err(|error| {
+        Fault::BadName {
+            detail: error.to_string(),
+        }
+    })?;
+    Ok(client.message_add(&Message { id, name, text })?)
+}
+
+/// Stores a timer the operator made, under an id made from its name.
+#[tauri::command(async)]
+pub fn timer_add(
+    engine: tauri::State<'_, Engine>,
+    name: String,
+    kind: TimerKind,
+) -> Result<Timer, Fault> {
+    let name = label(name, "a timer's name")?;
+    let client = engine.client()?;
+    let taken = client
+        .timers()?
+        .timers
+        .into_iter()
+        .map(|timer| timer.id.into())
+        .collect();
+    let id = TimerId::try_from(fresh_id(name.as_str(), &taken, "timer")).map_err(|error| {
+        Fault::BadName {
+            detail: error.to_string(),
+        }
+    })?;
+    Ok(client.timer_add(&Timer { id, name, kind })?)
 }
 
 /// Puts a song, passage or media item in a playlist, at the end unless `at` says where.
@@ -696,6 +759,14 @@ pub fn bible_lookup(
 #[tauri::command(async)]
 pub fn media(engine: tauri::State<'_, Engine>) -> Result<MediaList, Fault> {
     Ok(engine.client()?.media()?)
+}
+
+/// The media ids the library lacks that playlists, layouts or macros still name.
+#[tauri::command(async)]
+pub fn missing_media(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::library::MissingMediaList, Fault> {
+    Ok(engine.client()?.missing_media()?)
 }
 
 #[tauri::command(async)]

@@ -8,6 +8,7 @@ pub const BODY_MAX_BYTES: usize = 64 * 1024;
 pub mod auth;
 pub mod bible;
 pub mod bundles;
+mod chordpro;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod command;
