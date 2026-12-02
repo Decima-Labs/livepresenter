@@ -1073,6 +1073,10 @@ function took(state) {
   app.video = state?.video ?? null;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
+  if (app.cleared && app.live?.type !== "nothing") {
+    app.cleared = null;
+    hideToast();
+  }
 }
 
 async function poll() {
@@ -1197,9 +1201,40 @@ function showWords() {
   send({ area: "live", type: "show_text", text, ...(app.themeId ? { theme: app.themeId } : {}), ...(layout ? { layout } : {}) });
 }
 
-function clearAll() {
+// Clear all keeps what it took off, so Undo or Z can put it back until something else goes live.
+async function clearAll() {
   if ($("#clearAll").disabled) return;
-  send({ area: "live", type: "clear" });
+  const was = { live: app.live, video: app.video };
+  if (await send({ area: "live", type: "clear" }) || !was.live || was.live.type === "nothing") return;
+  app.cleared = was;
+  toast("Every screen cleared", true);
+}
+
+async function undoClear() {
+  const was = app.cleared;
+  if (!was || app.sending) return;
+  app.cleared = null;
+  hideToast();
+  const live = was.live;
+  const shown = live.type === "text"
+    ? { area: "live", type: "show_text", text: live.text, theme: live.theme, ...(live.layout ? { layout: live.layout } : {}) }
+    : { area: "live", type: "show_cue", cue: live.cue, slide: live.index };
+  if (await send(shown) || !was.video) return;
+  if (await send({ area: "live", type: "seek", position_ms: was.video.position_ms })) return;
+  send({ area: "live", type: was.video.playing ? "play" : "pause" });
+}
+
+let toastTimer;
+function toast(text, undo) {
+  $("#toastText").textContent = text;
+  $("#toastUndo").hidden = !undo;
+  $("#toast").classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, undo ? 8000 : 2600);
+}
+
+function hideToast() {
+  $("#toast").classList.remove("on");
 }
 
 function setAppearance(mode) {
@@ -1596,7 +1631,9 @@ document.addEventListener("keydown", (event) => {
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
   if (!typing && (event.key === "ArrowRight" || event.key === " ")) { event.preventDefault(); step(1); }
   if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
+  if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "z") { event.preventDefault(); undoClear(); }
 });
+$("#toastUndo").addEventListener("click", undoClear);
 $("#nextBtn").addEventListener("click", () => step(1));
 $$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
 $("#pageBtn").addEventListener("click", openPage);

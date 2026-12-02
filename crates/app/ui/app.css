@@ -182,6 +182,11 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .slide .txt { position: absolute; inset: 0; display: flex; flex-direction: column; white-space: pre-line; line-height: 1.25; overflow: hidden; }
 .slide .empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3cqw; color: rgba(255,255,255,.35); font-weight: 500; }
 
+.toast { position: fixed; left: 50%; bottom: 52px; transform: translate(-50%, 20px); opacity: 0; z-index: 70; background: var(--accent); color: var(--accent-ink); padding: 10px 12px 10px 16px; border-radius: 12px; display: flex; gap: 12px; align-items: center; font-weight: 560; box-shadow: 0 12px 32px rgba(0,0,0,.35); transition: transform .35s var(--spring), opacity .2s; pointer-events: none; }
+.toast.on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+.toast button { background: rgba(127,127,127,.22); color: inherit; padding: 5px 10px; border-radius: 7px; font-weight: 650; }
+.toast kbd { background: none; border-color: currentColor; color: inherit; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 1ms !important; }
 }
