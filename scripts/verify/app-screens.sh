@@ -4,7 +4,7 @@
 # stream screen with the live words on it; that Clear words takes the words off the audience and stream screens while
 # what is live stays, and Words back returns them; that Freeze holds the screens and says FROZEN; that All screens
 # puts the audience picture on the stage, and off gives it its slides view again; and that clicking a screen's picture
-# opens Setup › Screens
+# opens Setup › Screens, where the stage can be set to show slides with chords
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/engine/src/server/identify_routes\.rs$
 # Paths: ^crates/engine/
@@ -66,5 +66,10 @@ ask single 'd.$("#allTog").click();await d.until(s=>s.all==="false")'
 ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d.$$("[data-goto-screens]")[1].click();await d.until(s=>s.setup&&s.pane==="screens")'
 [ "$(ui mini setup)" = True ] && [ "$(ui mini pane)" = screens ] \
   && ok "clicking a screen's picture opens Setup › Screens" || fail "clicking the Stage picture: $(cat "$evidence/mini.json")"
+
+ask chords 'const pick=d.$("#screenCards select");const option=[...pick.options].find(o=>o.value==="chords");if(!option)throw new Error("no chords choice: "+[...pick.options].map(o=>o.value));pick.value="chords";pick.dispatchEvent(new Event("change"))'
+for _ in $(seq 50); do [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] && break; hold 0.2; done
+[ -z "$(ui chords error)" ] && [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] \
+  && ok "Setup › Screens offers slides with chords for the stage, and picking it sets the stage's look" || fail "the stage's chords choice: engine $(status 's.get("screens")'), app $(cat "$evidence/chords.json")"
 
 finish

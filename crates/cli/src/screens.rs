@@ -48,6 +48,7 @@ pub enum ScreensAction {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Stage {
     Slides,
+    Chords,
     Notes,
     Audience,
     Blank,
@@ -66,6 +67,7 @@ pub fn look(args: &LookArgs, client: &Client) -> Result<String> {
         stream: args.stream,
         stage: args.stage.map(|stage| match stage {
             Stage::Slides => StageShows::Slides,
+            Stage::Chords => StageShows::Chords,
             Stage::Notes => StageShows::Notes,
             Stage::Audience => StageShows::Audience,
             Stage::Blank => StageShows::Blank,

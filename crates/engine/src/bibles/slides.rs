@@ -159,6 +159,7 @@ pub fn slides(
                 text: SlideText::try_from(text).ok()?,
                 theme: theme.id.clone(),
                 background: None,
+                chords: None,
             })
         })
         .collect()

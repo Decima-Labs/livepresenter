@@ -18,8 +18,9 @@ static PREVIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 type Asked = Result<Query<StageQuery>, QueryRejection>;
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
-/// The words to draw in place of the live ones: the slide's, then the next slide's.
-type Words = (Option<SlideText>, Option<SlideText>);
+/// The words to draw in place of the live ones: the slide's, the next slide's, then the slide's
+/// with its chords.
+type Words = (Option<SlideText>, Option<SlideText>, Option<SlideText>);
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
     router
@@ -54,7 +55,7 @@ async fn frame(State(shared): State<Shared>, asked: Asked) -> Response {
         Err(response) => return *response,
     };
     match view(&shared, timer, None).await {
-        Ok(view) => super::frame(&shared, Shot::Stage(view)).await,
+        Ok(view) => super::frame(&shared, Shot::Stage(Box::new(view))).await,
         Err(response) => response,
     }
 }
@@ -70,9 +71,9 @@ async fn preview(State(shared): State<Shared>, body: Body) -> Response {
             "one stage preview is drawn at a time; try again once the other finishes",
         );
     };
-    let words = (preview.current, preview.next);
+    let words = (preview.current, preview.next, preview.chords);
     match view(&shared, preview.timer, Some(words)).await {
-        Ok(view) => super::frame(&shared, Shot::Stage(view)).await,
+        Ok(view) => super::frame(&shared, Shot::Stage(Box::new(view))).await,
         Err(response) => response,
     }
 }
@@ -102,17 +103,21 @@ async fn view(
         ));
     }
     let state = ask(&shared.proxy, None, UserEvent::State).await?;
-    let (current, next) = match (instead, &state.live) {
+    let (current, next, chords) = match (instead, &state.live) {
         (Some(given), _) => given,
-        (None, Live::Text { text, .. }) => (Some(text.clone()), None),
+        (None, Live::Text { text, .. }) => (Some(text.clone()), None, None),
         (None, Live::Cue { cue, index, slide }) => {
             let next = cue_slides(shared, cue).ok().and_then(|slides| {
                 let at = usize::try_from(*index).ok()?.checked_add(1)?;
                 words(slides.get(at)?)
             });
-            (words(slide), next)
+            let chords = match slide {
+                Slide::Text { chords, .. } => chords.clone(),
+                Slide::Page { .. } | Slide::Video { .. } => None,
+            };
+            (words(slide), next, chords)
         }
-        (None, Live::Nothing) => (None, None),
+        (None, Live::Nothing) => (None, None, None),
     };
     let timer = state
         .timers
@@ -122,6 +127,7 @@ async fn view(
     Ok(StageView {
         current,
         next,
+        chords,
         timer,
         clock,
         shows: state.screens.look.stage,
