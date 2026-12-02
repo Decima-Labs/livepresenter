@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/layouts.sh [--bin <dir>]: launches the built engine on a scratch home, stores a layout of a shape, a picture, fixed text and the words through the CLI, reads, updates and deletes it, and proves bad layouts, videos and missing pictures, unscoped tokens, MCP, a restart and hand-written layouts files are handled"
+usage="usage: scripts/verify/layouts.sh [--bin <dir>]: launches the built engine on a scratch home, stores a layout of a shape, a picture, fixed text and the words through the CLI, reads, updates and deletes it, and proves bad layouts, videos and missing pictures, unscoped tokens, a preview flood, MCP, a restart and hand-written layouts files are handled"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -162,6 +162,22 @@ expect reader-delete 5 "(scope_missing)" "a library:read token can't delete a la
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 expect viewer-list 5 "(scope_missing)" "a live:view token can't read the layouts (exit 5)" --token "$viewer" layout list
 
+preview_body="{\"layout\":{\"id\":\"flood\",\"name\":\"Flood\",\"items\":[$shape,$words]}}"
+flood_pids=()
+for n in $(seq 30); do
+  curl -s -o "$evidence/flood-$n.json" -w '%{http_code}\n' --max-time 120 -X POST -H "Authorization: Bearer $reader" -H 'Content-Type: application/json' --data-binary "$preview_body" "http://127.0.0.1:$port/v1/library/layout-preview" > "$evidence/flood-$n.code" &
+  flood_pids+=("$!")
+done
+sleep 0.5
+frame_code="$(curl -s -o "$evidence/flood-frame.png" -w '%{http_code} %{time_total}' --max-time 30 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/screens/audience/frame.png")"
+wait "${flood_pids[@]}"
+drawn="$(cat "$evidence"/flood-*.code | grep -c '^200$')"
+busy="$(grep -l '"preview_busy"' "$evidence"/flood-*.json 2>/dev/null | wc -l | tr -d ' ')"
+[ "$drawn" -ge 1 ] && [ $((drawn + busy)) = 30 ] && [ "$busy" -ge 20 ] \
+  && ok "a library:read token flooding previews gets one drawn at a time and the rest refused with preview_busy ($drawn drawn, $busy refused)" || fail "the preview flood: $drawn drawn, $busy refused, codes $(cat "$evidence"/flood-*.code | sort | uniq -c | tr '\n' ' ')"
+[ "${frame_code%% *}" = 200 ] && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) < 3 else 1)' "${frame_code#* }" \
+  && ok "the audience screen answers within 3 seconds during the preview flood ($frame_code)" || fail "the audience screen during the preview flood: $frame_code"
+
 "$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log" < /dev/null
 agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
 python3 -I - > "$evidence/mcp.in" <<'PY'
@@ -178,6 +194,30 @@ import json, sys
 r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
 print([l["id"] for l in json.loads(r[1]["result"]["content"][0]["text"])["layouts"]])' "$evidence/mcp.out" 2>> "$log")"
 [ "$mcp" = "['welcome']" ] && ok "an assistant reads the layouts through MCP" || fail "MCP layouts: $mcp $(head -c 300 "$evidence/mcp.err")"
+python3 -I - "$(layout made "Made by an assistant" "$shape,$words")" > "$evidence/mcp-edit.in" <<'PY'
+import json, sys
+made = json.loads(sys.argv[1])
+moved = dict(made, name="Moved by an assistant", items=made["items"][1:])
+calls = [("layout", {"id": "welcome"}), ("layout_add", {"layout": made}), ("layout_update", {"layout": moved}),
+         ("layout_delete", {"id": "made"}), ("layout", {"id": "made"})]
+for n, (name, arguments) in enumerate(calls, 1):
+    print(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments}}))
+PY
+"$cli" mcp serve --token "$agent" < "$evidence/mcp-edit.in" > "$evidence/mcp-edit.out" 2> "$evidence/mcp-edit.err"
+"$cli" layout show welcome > "$evidence/show-welcome.json" 2>> "$log" < /dev/null
+mcp="$(python3 -I - "$evidence/mcp-edit.out" "$evidence/show-welcome.json" <<'PY'
+import json, sys
+r = {m["id"]: m.get("result", m) for m in map(json.loads, open(sys.argv[1]))}
+text = lambda n: r[n]["content"][0]["text"]
+fine = (json.loads(text(1)) == json.load(open(sys.argv[2])),
+        json.loads(text(2))["id"] == "made",
+        [i["content"]["kind"] for i in json.loads(text(3))["items"]] == ["words"],
+        json.loads(text(4))["name"] == "Moved by an assistant",
+        r[5].get("isError") is True and "(layout_not_found)" in text(5))
+print(" ".join(map(str, fine)))
+PY
+)"
+[ "$mcp" = "True True True True True" ] && ok "an assistant reads, adds, changes and deletes a layout through MCP, as layout show sees it" || fail "MCP layout editing: $mcp $(head -c 300 "$evidence/mcp-edit.out") $(head -c 300 "$evidence/mcp-edit.err")"
 
 layout spare "Spare" "$words" > "$files/stdin"
 expect add-spare 0 '"id":"spare"' "a second layout is stored" layout add
