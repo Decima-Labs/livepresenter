@@ -137,6 +137,12 @@ impl Client {
         }
     }
 
+    /// Where the engine answers, such as `http://127.0.0.1:1025`, for a remote to be pointed at.
+    #[must_use]
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     pub fn health(&self) -> Result<Health, ClientError> {
         Ok(accept(
             self.agent
@@ -278,6 +284,10 @@ impl Client {
 
     pub fn sync_now(&self) -> Result<crate::sync::SyncPass, ClientError> {
         self.post_json(routes::SYNC_NOW, &serde_json::json!({}))
+    }
+
+    pub fn sync_code(&self) -> Result<crate::sync::SyncCode, ClientError> {
+        self.get_json(routes::SYNC_CODE)
     }
 
     pub fn sync_leave(&self) -> Result<crate::sync::SyncStatus, ClientError> {

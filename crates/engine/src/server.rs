@@ -30,7 +30,7 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Rewind, ScreenOp, Shot, Ticket, TimerOp, UserEvent};
 use crate::bibles::{Bibles, Missing};
-use crate::decklink::{DeckLink, Refusal, Role};
+use crate::decklink::{DeckLink, Permit, Refusal, Role, Withdrawn};
 use crate::layouts::Layouts;
 use crate::macros::Macros;
 use crate::media::{self, Media};
@@ -829,7 +829,11 @@ async fn decklink_audience(
     decklink_answer(
         shared
             .decklink
-            .choose(Role::Audience, Some(choice.into()))
+            .choose(
+                Role::Audience,
+                Some(choice.into()),
+                permit(&shared, &caller),
+            )
             .await,
     )
 }
@@ -842,7 +846,12 @@ async fn decklink_audience_off(
         return refusal;
     }
     tracing::info!(by = caller.id, "turning the DeckLink audience output off");
-    decklink_answer(shared.decklink.choose(Role::Audience, None).await)
+    decklink_answer(
+        shared
+            .decklink
+            .choose(Role::Audience, None, permit(&shared, &caller))
+            .await,
+    )
 }
 
 async fn decklink_overlay(
@@ -861,7 +870,7 @@ async fn decklink_overlay(
     decklink_answer(
         shared
             .decklink
-            .choose(Role::Overlay, Some(choice.into()))
+            .choose(Role::Overlay, Some(choice.into()), permit(&shared, &caller))
             .await,
     )
 }
@@ -877,7 +886,12 @@ async fn decklink_overlay_off(
         by = caller.id,
         "turning the DeckLink Words Overlay output off"
     );
-    decklink_answer(shared.decklink.choose(Role::Overlay, None).await)
+    decklink_answer(
+        shared
+            .decklink
+            .choose(Role::Overlay, None, permit(&shared, &caller))
+            .await,
+    )
 }
 
 async fn decklink_profile(
@@ -893,7 +907,12 @@ async fn decklink_profile(
         Err(response) => return *response,
     };
     tracing::info!(by = caller.id, "changing a DeckLink card's profile");
-    decklink_answer(shared.decklink.profile(choice).await)
+    decklink_answer(
+        shared
+            .decklink
+            .profile(choice, permit(&shared, &caller))
+            .await,
+    )
 }
 
 fn decklink_answer<T: serde::Serialize>(answer: Result<T, Refusal>) -> Response {
@@ -903,7 +922,32 @@ fn decklink_answer<T: serde::Serialize>(answer: Result<T, Refusal>) -> Response 
         Err(Refusal::Failed(why)) => problem(ProblemCode::DecklinkFailed, &why),
         Err(Refusal::Store(why)) => problem(ProblemCode::DecklinkStoreFailed, &why),
         Err(Refusal::Unfinished(why)) => problem(ProblemCode::DecklinkUnfinished, &why),
+        Err(Refusal::Withdrawn(why @ Withdrawn::Disarmed)) => {
+            problem(ProblemCode::AiNotArmed, &why.to_string())
+        }
+        Err(Refusal::Withdrawn(why @ Withdrawn::Revoked)) => {
+            problem(ProblemCode::Unauthorized, &why.to_string())
+        }
     }
+}
+
+/// What the DeckLink worker checks again just before it makes the caller's change.
+fn permit(shared: &Shared, caller: &Caller) -> Permit {
+    let (shared, caller) = (shared.clone(), caller.clone());
+    Permit(Box::new(move || {
+        withdrawn(&shared, &caller, Scope::OutputsAdmin)
+    }))
+}
+
+/// Whether the caller lost the right to `scope` while its request waited its turn.
+fn withdrawn(shared: &Shared, caller: &Caller, scope: Scope) -> Result<(), Withdrawn> {
+    if !shared.tokens.holds(&caller.id) {
+        return Err(Withdrawn::Revoked);
+    }
+    if unarmed_agent(shared, caller, scope).is_some() {
+        return Err(Withdrawn::Disarmed);
+    }
+    Ok(())
 }
 
 fn scope_missing(caller: &Caller, scope: Scope) -> Response {
@@ -1069,6 +1113,15 @@ async fn run(
         "command received"
     );
     let turn = Arc::clone(&shared.live).lock_owned().await;
+    match withdrawn(&shared, &caller, command.required_scope()) {
+        Ok(()) => {}
+        Err(why @ Withdrawn::Disarmed) => {
+            return problem(ProblemCode::AiNotArmed, &why.to_string());
+        }
+        Err(why @ Withdrawn::Revoked) => {
+            return problem(ProblemCode::Unauthorized, &why.to_string());
+        }
+    }
     match command {
         Command::Live(LiveCmd::Play(_)) => play(shared, turn).await,
         Command::Live(LiveCmd::Seek(to)) => seek(shared, turn, to.position_ms).await,

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/sync.sh [--bin <dir>]: launches two built engines on two scratch homes, starts a shared library in a scratch folder from the first with sync create and joins it from the second with sync join, and proves the code is shown once and never written to the folder or a log, the key file is private, a wrong or malformed code, a second library, a linked library folder, an agent and a device token are refused with nothing changed, and joining survives a restart and leave forgets it"
+usage="usage: scripts/verify/sync.sh [--bin <dir>]: launches two built engines on two scratch homes, starts a shared library in a scratch folder from the first with sync create and joins it from the second with sync join, and proves the code is shown once and never written to the folder or a log, the key file is private, a wrong or malformed code, a second library, a linked library folder, an agent and a device token are refused with nothing changed, sync code shows the code only to a person's admin token, and joining survives a restart and leave forgets it"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -143,6 +143,15 @@ stdin="$files/code-lower" expect "$home_b" agent-join 5 "" "an assistant's token
 [ -e "$home_b/sync.json" ] && fail "a refused token's join wrote sync.json" || ok "no refused token changed anything"
 
 stdin="$files/code-lower" expect "$home_b" join 0 "\"library\":\"$library\"" "engine B joins with the code, typed in lower case" sync join --folder "$shared"
+LIVEPRESENTER_HOME="$home_b" "$cli" tokens new "Lobby screen" --kind human --scope live:view > "$files/viewer.json" 2>> "$log"
+viewer="$(field "$files/viewer.json" token 2>/dev/null)"
+expect "$home_b" code-device 5 "(people_only)" "a device's admin token can't show the library's code (exit 5)" --token "$device" sync code
+expect "$home_b" code-agent 5 "" "an assistant's token can't show the library's code (exit 5)" --token "$agent" sync code
+expect "$home_b" code-viewer 5 "(scope_missing)" "a live:view token can't show the library's code (exit 5)" --token "$viewer" sync code
+grep -qiE '"code" *: *"[a-z0-9]' "$evidence"/code-{device,agent,viewer}.out && fail "a refused token was given the code" || ok "no refused token saw the code"
+LIVEPRESENTER_HOME="$home_b" "$cli" sync code > "$files/code-again.json" 2>> "$log"
+[ "$(field "$files/code-again.json" code 2>/dev/null | tr -d ' -' | tr 'A-Z' 'a-z')" = "$(tr -d ' -\n' < "$files/code-lower")" ] \
+  && ok "a person's admin token shows the same code again" || fail "sync code with a person's admin token: $(head -c 200 "$log")"
 device_a="$(field "$evidence/status-on.out" device 2>/dev/null)"
 device_b="$(field "$evidence/join.out" device 2>/dev/null)"
 [ -n "$device_b" ] && [ "$device_a" != "$device_b" ] && ok "each engine has its own device id" || fail "device ids: A $device_a, B $device_b"

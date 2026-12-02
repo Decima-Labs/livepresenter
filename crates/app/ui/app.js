@@ -248,8 +248,19 @@ function unchanged(part, ...inputs) {
   return false;
 }
 
+// Case and accents don't matter, so "cafe" finds "Café".
+function folded(text) {
+  return String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+function matches(...texts) {
+  const find = folded($("#find").value.trim());
+  return !find || texts.some((text) => folded(text).includes(find));
+}
+
 function renderShelf() {
-  if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue))) return;
+  const find = $("#find").value.trim();
+  if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), find)) return;
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
   const shelf = app.library[app.shelf];
@@ -258,23 +269,30 @@ function renderShelf() {
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
   else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf])];
   else if (app.shelf === "playlists") {
-    rows = shelf.list.flatMap((playlist) => [
-      el("div", { className: "seg" }, playlist.name),
-      ...(playlist.items.length
-        ? playlist.items.map((cue) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media"))
-        : [el("div", { className: "small seg" }, "Nothing in it yet")]),
-    ]);
+    rows = shelf.list.flatMap((playlist) => {
+      const items = matches(playlist.name) ? playlist.items : playlist.items.filter((cue) => matches(cueLabel(cue)));
+      if (!items.length && find) return [];
+      return [
+        el("div", { className: "seg" }, playlist.name),
+        ...(items.length
+          ? items.map((cue) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media"))
+          : [el("div", { className: "small seg" }, "Nothing in it yet")]),
+      ];
+    });
   } else if (app.shelf === "songs") {
-    rows = shelf.list.map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
+    rows = shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
+      .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
   } else if (app.shelf === "media") {
-    rows = shelf.list.map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)));
+    rows = shelf.list.filter((item) => matches(item.name))
+      .map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)));
   } else {
-    rows = shelf.list.map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
+    rows = shelf.list.filter((bible) => matches(bible.name, bible.id)).map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
       current: app.pick.kind === "bible" && app.pick.bible === bible.id,
       live: liveCue()?.cue.kind === "scripture" && liveCue().cue.bible === bible.id,
       onPick: () => pickBible(bible.id),
     }));
   }
+  if (shelf?.list?.length && !rows.length) rows = [emptyState("Nothing matches", `Nothing on this shelf has \u201c${find}\u201d in it.`)];
   $("#shelf").replaceChildren(...rows);
 }
 
@@ -296,7 +314,8 @@ function renderPick() {
   const up = app.link === "up";
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
-    const card = el("button", { className: `card${i === liveIndex ? " is-live" : ""}`, type: "button", disabled: !up || app.sending },
+    const mark = i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "";
+    const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slide(face.text, themeById(face.theme)),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
     card.dataset.index = String(i);
@@ -379,6 +398,7 @@ function renderLink() {
   $("#linkText").textContent = chip;
   $("#footText").textContent = foot;
   $("#link").dataset.state = app.link;
+  renderSyncFoot();
 }
 
 function renderThemes() {
@@ -1065,8 +1085,7 @@ async function poll() {
 }
 
 function renderSyncFoot() {
-  const sync = app.sync?.fault ? null : app.sync?.status;
-  if (sync === undefined) return;
+  const sync = app.link !== "up" || app.sync?.fault ? null : app.sync?.status ?? null;
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   let text = "Everything runs on this Mac";
   if (sync === null) text = "Library sync: unknown";
@@ -1076,10 +1095,55 @@ function renderSyncFoot() {
   const conflict = sync?.state === "on" ? sync.conflicts[0] : undefined;
   if (conflict && Date.now() - Date.parse(conflict.at) < 86400000) {
     const whose = conflict.kept === sync.device ? "this Mac's" : "another Mac's";
-    text += ` · ${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${whose} edit was kept`;
+    // The verdict goes before the title, so a long title can't push it out of sight or fake it.
+    text += ` · Kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two Macs at once`;
   }
   $("#syncText").textContent = text;
   $("#syncText").dataset.state = sync?.state ?? "unknown";
+  renderSyncChip(sync, at);
+}
+
+// The header chip shows only while this Mac shares a library; sync off is the normal case and says
+// nothing there. Whatever it says, the show runs from this Mac, so a stopped pass is a warning only.
+function renderSyncChip(sync, at) {
+  const on = sync?.state === "on";
+  $("#syncChip").hidden = sync !== null && !on;
+  if ($("#syncChip").hidden && !$("#syncPop").hidden) closeSyncPop();
+  const pass = on ? sync.last_pass : null;
+  const state = sync === null ? "unknown" : !pass ? "soon" : pass.problem ? "stopped" : "synced";
+  const dot = { unknown: "dot off", soon: "dot off", stopped: "dot warn", synced: "dot" }[state];
+  $("#syncDot").className = $("#popDot").className = dot;
+  $("#syncChip").dataset.state = state;
+  $("#syncChipText").textContent = { unknown: "Sync unknown", soon: "Syncing soon", stopped: "Sync stopped · show is safe", synced: "Synced" }[state];
+  $("#popTitle").textContent = {
+    unknown: "Can't read sync",
+    soon: "First pass soon",
+    stopped: pass && `Sync stopped at ${at(pass.at)}`,
+    synced: pass && `Synced at ${at(pass.at)}`,
+  }[state];
+  const did = pass?.done ? ` Last pass sent ${pass.done.pushed} and took in ${pass.done.applied}.` : "";
+  $("#popBody").textContent = {
+    unknown: faultText(app.sync?.fault) || "The engine didn't say.",
+    soon: "This Mac shares its library through a folder; the engine syncs it on its own.",
+    stopped: `${pass?.problem ?? ""} Nothing on screen depends on it; the next pass tries again.`,
+    synced: `Songs, services and themes match the other Macs.${did}`,
+  }[state];
+  const recent = on ? sync.conflicts.filter((conflict) => Date.now() - Date.parse(conflict.at) < 86400000) : [];
+  $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
+    el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)));
+}
+
+function openSyncPop() {
+  const chip = $("#syncChip").getBoundingClientRect();
+  $("#syncPop").style.top = `${chip.bottom + 8}px`;
+  $("#syncPop").style.left = `${Math.max(8, Math.min(window.innerWidth - 348, chip.right - 340))}px`;
+  $("#syncPop").hidden = false;
+  $("#syncChip").setAttribute("aria-expanded", "true");
+}
+
+function closeSyncPop() {
+  $("#syncPop").hidden = true;
+  $("#syncChip").setAttribute("aria-expanded", "false");
 }
 
 // Returns the fault when the engine refused it or couldn't be reached, else null.
@@ -1132,9 +1196,17 @@ function chooseAppearance(mode) {
 
 function setMode(mode) {
   app.mode = mode;
+  if (mode !== "setup") hideCode();
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
+}
+
+// The pairing code shows only while someone is looking at it.
+function hideCode() {
+  if (!app.sync?.code) return;
+  app.sync.code = null;
+  renderSync();
 }
 
 function showPane(pane) {
@@ -1142,7 +1214,10 @@ function showPane(pane) {
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
   if (pane === "ccli") loadUsage();
+  hideCode();
   if (pane === "cloud") loadSync();
+  if (pane === "remote") loadRemotes();
+  else hideKey();
 }
 
 // The first day of this quarter on this Mac's clock, as the engine writes days.
@@ -1181,22 +1256,31 @@ function renderUsage() {
       el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
 }
 
+// A request in flight answers for itself, so a refresh landing meanwhile is dropped rather than
+// writing an older state over what that request brings back.
 async function loadSync() {
+  if (app.sync?.busy) return;
+  const asked = app.syncAsked;
+  let read;
   try {
-    app.sync = { ...app.sync, status: await invoke("sync_status"), fault: null };
+    read = { status: await invoke("sync_status"), fault: null, error: null };
   } catch (fault) {
-    app.sync = { ...app.sync, fault };
+    read = { fault };
   }
+  if (app.sync?.busy || app.syncAsked !== asked) return;
+  app.sync = { ...app.sync, ...read };
   renderSync();
 }
 
 // One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
 async function syncDo(work) {
   if (app.sync?.busy) return;
+  app.syncAsked = (app.syncAsked ?? 0) + 1;
   app.sync = { ...app.sync, busy: true, error: null, leaving: false };
   renderSync();
   try {
-    Object.assign(app.sync, await work());
+    const done = await work();
+    Object.assign(app.sync, done);
   } catch (fault) {
     app.sync.error = fault;
   }
@@ -1228,12 +1312,112 @@ function syncJoin(event) {
   });
 }
 
+async function pickFolder(field) {
+  try {
+    // A loop drives the app headless, so the debug-only drive harness may stand in for the picker.
+    const folder = await (window.__drive?.pickFolder ?? (() => invoke("pick_folder")))();
+    if (folder) $(`#${field}`).value = folder;
+  } catch (fault) {
+    app.sync.error = fault;
+    renderSync();
+  }
+}
+
+function syncShowCode() {
+  syncDo(async () => ({ code: (await invoke("sync_code")).code }));
+}
+
 function syncNow() {
-  syncDo(async () => ({ pass: await invoke("sync_now") }));
+  syncDo(async () => ({ pass: await invoke("sync_now"), status: await invoke("sync_status") }));
 }
 
 function syncLeave() {
   syncDo(async () => ({ status: await invoke("sync_leave"), code: null, pass: null }));
+}
+
+// Direction and invisible marks in a name could make it read as another, so they show as escapes.
+function marksShown(text) {
+  return text.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, (mark) => `\\u{${mark.codePointAt(0).toString(16).toUpperCase()}}`);
+}
+
+async function loadRemotes() {
+  try {
+    app.remote = { ...app.remote, ...(await invoke("remotes")), fault: null, error: null };
+  } catch (fault) {
+    app.remote = { ...app.remote, fault };
+  }
+  renderRemotes();
+}
+
+// One request at a time; a fault shows under the pane and leaves the list as it was.
+async function remoteDo(work) {
+  if (app.remote?.busy) return;
+  app.remote = { ...app.remote, busy: true, error: null };
+  renderRemotes();
+  try {
+    Object.assign(app.remote, await work());
+  } catch (fault) {
+    app.remote.error = fault;
+  }
+  app.remote.busy = false;
+  renderRemotes();
+}
+
+function remoteAdd(event) {
+  event.preventDefault();
+  const name = $("#remoteName").value;
+  const control = $("#remoteControl").value === "control";
+  remoteDo(async () => {
+    const minted = await invoke("remote_add", { name, control });
+    $("#remoteName").value = "";
+    return { minted, revoking: null, tokens: [...(app.remote.tokens ?? []), minted.info] };
+  });
+}
+
+function remoteRevoke(id) {
+  remoteDo(async () => ({ tokens: (await invoke("remote_revoke", { id })).tokens, revoking: null }));
+}
+
+// A new key shows only while someone is looking at it.
+function hideKey() {
+  if (!app.remote?.minted) return;
+  app.remote.minted = null;
+  renderRemotes();
+}
+
+const GRANTS = { human: "A person", device: "A remote", agent: "An AI agent" };
+
+function grantText(grant) {
+  const scopes = grant.scopes ?? [];
+  const does = scopes.includes("live:control") ? "runs the screens" : scopes.includes("live:view") ? "only watches" : scopes.join(", ") || "can do nothing";
+  return `${GRANTS[grant.kind] ?? grant.kind} that ${does}`;
+}
+
+function renderRemotes() {
+  const remote = app.remote;
+  const loaded = !!remote?.address;
+  emptyInto("remote", remote?.fault ? ["Can't read the remotes", faultText(remote.fault)] : !loaded ? ["Reading the remotes", ""] : null);
+  $("#remoteFacts").hidden = !loaded;
+  $("#remoteAddress").textContent = remote?.address ?? "";
+  $("#remoteNew").hidden = !remote?.minted;
+  $("#remoteNewName").textContent = remote?.minted ? `Key for ${remote.minted.info.name}` : "";
+  $("#remoteKey").textContent = remote?.minted?.token ?? "";
+  $("#remoteForm").hidden = !loaded;
+  $("#remoteAdd").disabled = !!remote?.busy;
+  sheetError($("#remoteErr"), remote?.error ?? null);
+  const tokens = remote?.tokens ?? [];
+  $("#remoteList").hidden = !loaded;
+  $("#remoteList").replaceChildren(...(!tokens.length ? [el("div", {}, el("span", { className: "v grow" }, "No remote has a key yet."))] : tokens.map((token) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, token.name), el("span", { className: "v" }, grantText(token.grant)));
+    row.dataset.token = token.id;
+    if (remote.revoking === token.id) {
+      row.append(el("button", { className: "btn sm danger", type: "button", disabled: !!remote.busy, textContent: "Take the key back", onclick: () => remoteRevoke(token.id) }),
+        el("button", { className: "btn sm", type: "button", textContent: "Keep", onclick: () => { remote.revoking = null; renderRemotes(); } }));
+    } else {
+      row.append(el("button", { className: "btn sm", type: "button", disabled: !!remote.busy, textContent: "Revoke", onclick: () => { remote.revoking = token.id; renderRemotes(); } }));
+    }
+    return row;
+  })));
 }
 
 function renderSync() {
@@ -1248,14 +1432,14 @@ function renderSync() {
   $("#syncPass").textContent = !sync?.pass ? "Syncs on its own while the engine runs."
     : `Sent ${sync.pass.pushed}, took in ${sync.pass.applied}` + (sync.pass.refused ? `, skipped ${sync.pass.refused} it couldn't use` : "") + ".";
   $("#startForm").hidden = $("#joinForm").hidden = !status || on;
-  for (const button of ["#syncStart", "#syncJoin", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
+  for (const button of ["#syncStart", "#syncJoin", "#syncShowCode", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
   sheetError($("#cloudErr"), sync?.error ?? null);
   renderSyncFoot();
   const fact = (k, v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, v));
   $("#cloudFacts").hidden = !status;
   $("#cloudFacts").replaceChildren(...(!status ? [] : status.state === "on" ? [
     fact("Status", "On. Edits sync through the folder."),
-    fact("Folder", el("code", {}, status.folder)),
+    fact("Folder", el("code", {}, marksShown(status.folder))),
     fact("This Mac", status.device),
     fact("Library", status.library),
   ] : [
@@ -1313,6 +1497,18 @@ for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
     if (app.link === "up") loadLibrary();
   });
 }
+$("#find").addEventListener("input", renderShelf);
+$("#find").addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !$("#find").value) return;
+  event.preventDefault();
+  $("#find").value = "";
+  renderShelf();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "f" || !(event.metaKey || event.ctrlKey) || document.querySelector("dialog[open]") || app.mode !== "run") return;
+  event.preventDefault();
+  $("#find").select();
+});
 $("#ref").addEventListener("input", () => {
   const passage = parsePassage($("#ref").value);
   app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage } : null;
@@ -1322,10 +1518,15 @@ $("#clearAll").addEventListener("click", clearAll);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
+$("#syncShowCode").addEventListener("click", syncShowCode);
+$$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
+$("#remoteForm").addEventListener("submit", remoteAdd);
+$("#remoteKeyDone").addEventListener("click", hideKey);
+$$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
 $("#leaveYes").addEventListener("click", syncLeave);
-$("#codeDone").addEventListener("click", () => { app.sync.code = null; renderSync(); });
+$("#codeDone").addEventListener("click", hideCode);
 $("#clearWords").addEventListener("click", toggleWords);
 $("#freezeTog").addEventListener("click", () => {
   if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
@@ -1365,16 +1566,33 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", (
 }));
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+  // Escape closes the sync popover first, so dismissing it never clears the screens.
+  if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
   if (event.key === "Escape") clearAll();
-  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
-  if (!typing && event.key === "ArrowRight") { event.preventDefault(); step(1); }
+  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
+  // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
+  if (!typing && (event.key === "ArrowRight" || event.key === " ")) { event.preventDefault(); step(1); }
   if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
 });
 $("#nextBtn").addEventListener("click", () => step(1));
+$$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
 $("#pageBtn").addEventListener("click", openPage);
 $("#pageShow").addEventListener("click", showPage);
 $("#timersBtn").addEventListener("click", openTimers);
 $("#timerChip").addEventListener("click", openTimers);
+$("#syncChip").addEventListener("click", (event) => {
+  event.stopPropagation();
+  if ($("#syncPop").hidden) openSyncPop();
+  else closeSyncPop();
+});
+$("#popSettings").addEventListener("click", () => {
+  closeSyncPop();
+  setMode("setup");
+  showPane("cloud");
+});
+document.addEventListener("click", (event) => {
+  if (!$("#syncPop").hidden && !event.target.closest("#syncPop, #syncChip")) closeSyncPop();
+});
 $("#macrosBtn").addEventListener("click", openMacros);
 $("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
 $("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });

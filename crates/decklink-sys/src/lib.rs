@@ -544,7 +544,12 @@ impl Shim {
     }
 
     /// The profiles card `group` offers, exactly one of them active; empty when it has no choice.
-    pub fn profiles(&mut self, group: u64) -> Result<Vec<CardProfile>, EnumerateError> {
+    /// Card `group`'s profiles, checked against the `outputs` the card has now.
+    pub fn profiles(
+        &mut self,
+        group: u64,
+        outputs: u32,
+    ) -> Result<Vec<CardProfile>, EnumerateError> {
         let total = call_profile_count(self.profile_count, group);
         let total = match u32::try_from(total) {
             Ok(total) if total <= MAX_PROFILES => total,
@@ -589,6 +594,21 @@ impl Shim {
                 why: format!("{active} of its profiles are active, not one"),
             });
         }
+        if let Some((index, active)) = listed
+            .iter()
+            .zip(0..)
+            .find_map(|(listed, index)| listed.active.then_some((index, listed.profile)))
+            && active.outputs() != outputs
+        {
+            return Err(EnumerateError::MalformedProfile {
+                card: group,
+                index,
+                why: format!(
+                    "it is active with {} outputs, but the card has {outputs}",
+                    active.outputs()
+                ),
+            });
+        }
         Ok(listed)
     }
 
@@ -622,6 +642,12 @@ impl Shim {
         if raw.reference != REFERENCE_LOCKED && raw.reference_mode != 0 {
             return malformed("it names a reference mode without being locked".into());
         }
+        if [raw.completed, raw.late, raw.dropped]
+            .iter()
+            .any(|&count| count > MOST_FRAMES)
+        {
+            return malformed("a frame count is past any a card could reach".into());
+        }
         Ok(Health {
             reference,
             completed: raw.completed,
@@ -631,6 +657,8 @@ impl Shim {
     }
 }
 
+/// The largest count a JSON client reads exactly, and over 4,000 years of frames at 60 a second.
+const MOST_FRAMES: u64 = (1 << 53) - 1;
 const REFERENCE_UNSUPPORTED: u32 = 0;
 const REFERENCE_NONE: u32 = 1;
 const REFERENCE_UNLOCKED: u32 = 2;

@@ -14,7 +14,7 @@ mod pass;
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
 use livepresenter_api::sync::{
-    LIBRARY_FOLDER, SyncConflict, SyncCreated, SyncLastPass, SyncPass, SyncStatus,
+    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncLastPass, SyncPass, SyncStatus,
 };
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
@@ -186,7 +186,7 @@ impl Sharing {
         if let Some(joined) = &state.joined {
             return Err(Refusal::On(joined.library.clone()));
         }
-        let (folder, parent) = open_folder(folder)?;
+        let (folder, parent) = open_folder(folder, self.path.parent())?;
         match rustix::fs::mkdirat(&parent, LIBRARY_FOLDER, Mode::from_raw_mode(0o755)) {
             Ok(()) => {}
             Err(Errno::EXIST) => {
@@ -245,7 +245,7 @@ impl Sharing {
             return Err(Refusal::On(joined.library.clone()));
         }
         let key = key_from_code(typed)?;
-        let (folder, parent) = open_folder(folder)?;
+        let (folder, parent) = open_folder(folder, self.path.parent())?;
         let header = read_header(&open_library(&parent)?)?;
         if !holds_key(&key, &header) {
             return Err(Refusal::WrongCode(
@@ -262,6 +262,19 @@ impl Sharing {
         Ok(joined.status())
     }
 
+    /// The code create showed, again: a create whose answer was lost still turned sync on.
+    pub fn code(&self) -> Result<SyncCode, Refusal> {
+        let state = self.lock();
+        let joined = state.joined.as_ref().ok_or(Refusal::Off)?;
+        let key = unhex::<KEY_BYTES>(&joined.key).ok_or_else(|| {
+            Refusal::Store(anyhow::anyhow!(
+                "the key in {} isn't one this engine wrote",
+                self.path.display()
+            ))
+        })?;
+        Ok(SyncCode { code: code(&key) })
+    }
+
     /// Forgets the key; the library on this engine and in the folder stay as they are.
     pub fn leave(&self) -> Result<SyncStatus, Refusal> {
         let mut state = self.lock();
@@ -269,6 +282,7 @@ impl Sharing {
             return Err(Refusal::Off);
         }
         self.save(&mut state, None)?;
+        *self.report.lock().unwrap_or_else(PoisonError::into_inner) = Report::default();
         Ok(SyncStatus::Off)
     }
 
@@ -335,7 +349,8 @@ impl Joined {
 
 /// The folder with no links left in its path, so the library stays where it was made even if a
 /// link along the way is later pointed elsewhere, and a handle to it.
-fn open_folder(folder: &str) -> Result<(PathBuf, OwnedFd), Refusal> {
+/// The engine's own home is refused, since no other Mac syncs it.
+fn open_folder(folder: &str, home: Option<&Path>) -> Result<(PathBuf, OwnedFd), Refusal> {
     let missing = || Refusal::Folder("that folder doesn't exist on this Mac".into());
     if !Path::new(folder).is_absolute() {
         return Err(Refusal::Folder(
@@ -343,12 +358,28 @@ fn open_folder(folder: &str) -> Result<(PathBuf, OwnedFd), Refusal> {
         ));
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let handle = rustix::fs::open(folder, flags, Mode::empty()).map_err(|_| missing())?;
+    let handle = rustix::fs::open(folder, flags, Mode::empty()).map_err(|error| match error {
+        Errno::NOENT => missing(),
+        Errno::ACCESS | Errno::PERM => Refusal::Folder(
+            "LivePresenter isn't allowed to read that folder; allow it in System Settings › Privacy & Security".into(),
+        ),
+        Errno::NOTDIR => Refusal::Folder("that's a file, not a folder".into()),
+        Errno::NAMETOOLONG => Refusal::Folder("that folder's path is too long".into()),
+        error => Refusal::Folder(format!("couldn't open that folder: {error}")),
+    })?;
     let resolved = rustix::fs::getpath(&handle)
         .ok()
         .and_then(|path| path.into_string().ok())
         .ok_or_else(missing)?;
-    Ok((PathBuf::from(resolved), handle))
+    let resolved = PathBuf::from(resolved);
+    if let Some(home) = home.and_then(|home| fs::canonicalize(home).ok())
+        && resolved.starts_with(&home)
+    {
+        return Err(Refusal::Folder(
+            "that's inside LivePresenter's own folder, which no other Mac syncs; pick a folder in iCloud Drive, Dropbox or a shared drive".into(),
+        ));
+    }
+    Ok((resolved, handle))
 }
 
 /// Everything in the library's folder is reached through this handle, never by path, so a link or
@@ -456,6 +487,9 @@ fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
         return Err(foreign());
     }
     let header: Header = parse_own_file(&bytes).map_err(|_| foreign())?;
+    if header.format < FORMAT {
+        return Err(foreign());
+    }
     if header.format != FORMAT {
         return Err(Refusal::Folder(format!(
             "that library was made by a newer LivePresenter (format {}); update this one first",

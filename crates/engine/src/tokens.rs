@@ -106,6 +106,11 @@ impl Tokens {
         })
     }
 
+    /// Whether the token with `id` still works.
+    pub fn holds(&self, id: &str) -> bool {
+        id == LOCAL_ID || self.lock().tokens.values().any(|info| info.id == id)
+    }
+
     pub fn list(&self) -> TokenList {
         let mut tokens: Vec<TokenInfo> = self.lock().tokens.values().cloned().collect();
         tokens.sort_by_key(|info| (info.created_unix, info.id.clone()));

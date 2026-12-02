@@ -27,6 +27,7 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         )
         .route(routes::SYNC_CREATE, admin(post(create)))
         .route(routes::SYNC_JOIN, admin(post(join)))
+        .route(routes::SYNC_CODE, admin(get(code)))
         .route(
             routes::SYNC_NOW,
             guarded(Access::Scope(Scope::LibraryWrite), post(now)),
@@ -94,6 +95,11 @@ async fn join(
         sync.join(&join.folder, &join.code)
     })
     .await
+}
+
+async fn code(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
+    tracing::info!(by = caller.id, "showing the shared library's code");
+    off_thread(shared.sync.clone(), Sharing::code).await
 }
 
 async fn leave(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {

@@ -268,7 +268,7 @@ impl ProblemCode {
     const fn output_title(self) -> &'static str {
         match self {
             Self::DecklinkChoiceRefused => {
-                "No DeckLink output offers that connection, mode and format; nothing was changed"
+                "The DeckLink card or output can't take that change; nothing was changed"
             }
             Self::DecklinkFailed => {
                 "The DeckLink card couldn't make that change; nothing was changed"

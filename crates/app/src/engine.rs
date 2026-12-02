@@ -5,11 +5,13 @@
     reason = "tauri hands commands their arguments by value"
 )]
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use livepresenter_api::auth::{Grant, MintedToken, NewToken, TokenInfo, TokenList, TokenName};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleList, Cue, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList, MediaSummary, PlaylistList,
@@ -20,10 +22,10 @@ use livepresenter_api::messages::MessageList;
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
-use livepresenter_api::sync::{SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
+use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::usage::UsageList;
-use livepresenter_api::{Command, State, ThemeList, home};
+use livepresenter_api::{Command, Scope, State, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 
@@ -106,6 +108,14 @@ pub enum Fault {
     Unreadable {
         detail: String,
     },
+    /// The folder picker couldn't open or gave a path the engine can't take.
+    NoPicker {
+        detail: &'static str,
+    },
+    /// A name the operator typed that the engine wouldn't take.
+    BadName {
+        detail: String,
+    },
 }
 
 fn unreadable(detail: impl ToString) -> Fault {
@@ -168,6 +178,48 @@ impl Engine {
     }
 }
 
+/// Where a remote such as Companion points, and the keys remotes hold now.
+#[derive(Debug, Serialize)]
+pub struct Remotes {
+    address: String,
+    tokens: Vec<TokenInfo>,
+}
+
+#[tauri::command(async)]
+pub fn remotes(engine: tauri::State<'_, Engine>) -> Result<Remotes, Fault> {
+    let client = engine.client()?;
+    Ok(Remotes {
+        tokens: client.tokens()?.tokens,
+        address: client.base().to_owned(),
+    })
+}
+
+/// A key for a remote: one that runs the screens, or one that only watches them.
+#[tauri::command(async)]
+pub fn remote_add(
+    engine: tauri::State<'_, Engine>,
+    name: String,
+    control: bool,
+) -> Result<MintedToken, Fault> {
+    let name = TokenName::try_from(name.trim().to_owned()).map_err(|error| Fault::BadName {
+        detail: error.to_string(),
+    })?;
+    let scopes = if control {
+        BTreeSet::from([Scope::LiveView, Scope::LiveControl])
+    } else {
+        BTreeSet::from([Scope::LiveView])
+    };
+    Ok(engine.client()?.mint(&NewToken {
+        name,
+        grant: Grant::Device { scopes },
+    })?)
+}
+
+#[tauri::command(async)]
+pub fn remote_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<TokenList, Fault> {
+    Ok(engine.client()?.revoke(&id)?)
+}
+
 #[tauri::command(async)]
 pub fn live(engine: tauri::State<'_, Engine>) -> Result<State, Fault> {
     Ok(engine.client()?.state()?)
@@ -216,9 +268,40 @@ pub fn sync_create(
     Ok(engine.client()?.sync_create(&create)?)
 }
 
+/// The Mac's own folder picker, for the folder sync goes through. A headless run never opens it,
+/// since nothing a loop starts may put a window on screen.
+#[tauri::command]
+pub async fn pick_folder() -> Result<Option<String>, Fault> {
+    let headless = std::env::var_os(livepresenter_api::HEADLESS_ENV)
+        .is_some_and(|value| !value.is_empty() && value != "0");
+    if headless {
+        return Err(Fault::NoPicker {
+            detail: "the folder picker doesn't open in a headless run",
+        });
+    }
+    let Some(picked) = rfd::AsyncFileDialog::new()
+        .set_title("Choose the folder to sync through")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    match picked.path().to_str() {
+        Some(path) => Ok(Some(path.to_owned())),
+        None => Err(Fault::NoPicker {
+            detail: "that folder's path isn't valid text; rename it or pick another",
+        }),
+    }
+}
+
 #[tauri::command(async)]
 pub fn sync_join(engine: tauri::State<'_, Engine>, join: SyncJoin) -> Result<SyncStatus, Fault> {
     Ok(engine.client()?.sync_join(&join)?)
+}
+
+#[tauri::command(async)]
+pub fn sync_code(engine: tauri::State<'_, Engine>) -> Result<SyncCode, Fault> {
+    Ok(engine.client()?.sync_code()?)
 }
 
 #[tauri::command(async)]

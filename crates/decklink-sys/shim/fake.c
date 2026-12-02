@@ -39,6 +39,11 @@
  * health and leaving the frame file as it was. An output's reference is none on a card with SDI and
  * unsupported on one without, unless LIVEPRESENTER_DECKLINK_FAKE_REFERENCE says "unlocked",
  * "locked:CODE" with a four-letter mode code, or "bogus" for a value outside the ABI.
+ * LIVEPRESENTER_DECKLINK_FAKE_HEALTH_SECONDS makes each health reading take that long, and each
+ * reading's number is written to health.calls beside the frames. LIVEPRESENTER_DECKLINK_FAKE_LIE
+ * stands in for a card that lies: "profile" reports the active profile as four half duplex,
+ * "activate" says yes to a profile without changing it, "huge" counts more frames than a card
+ * could, and "backwards" counts fewer frames each reading.
  *
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
  * Add -DLP_FAKE_ABI=N to build one that claims another ABI version.
@@ -457,9 +462,15 @@ int32_t lp_dl_profile_count(uint64_t group_id) {
     return profile_total;
 }
 
+static int lie(const char *what) {
+    const char *lie = getenv("LIVEPRESENTER_DECKLINK_FAKE_LIE");
+    return lie != NULL && strcmp(lie, what) == 0;
+}
+
 int32_t lp_dl_profile_get(uint32_t index, lp_dl_profile *out) {
     if (out == NULL || index >= (uint32_t)profile_total) return LP_DL_ERR_OUT_OF_RANGE;
     *out = profiles[index];
+    if (out->active && lie("profile")) out->profile_id = LP_DL_PROFILE_FOUR_HALF;
     return LP_DL_OK;
 }
 
@@ -470,6 +481,7 @@ int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id) {
     int count = offered_profiles(cards[c].subs, offered);
     for (int i = 0; i < count; i++) {
         if (offered[i] != profile_id) continue;
+        if (lie("activate")) return LP_DL_OK;
         uint32_t keeps = (profile_id >> 24) - '0';
         for (int e = 0; e < endpoint_total; e++) {
             if (endpoints[e].group_id == group_id && endpoints[e].sub_device_index >= keeps) {
@@ -485,6 +497,19 @@ int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id) {
 int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out) {
     int i = find(persistent_id);
     if (i < 0 || out == NULL || !outputs[i].running) return LP_DL_ERR_FAILED;
+    static unsigned long long calls;
+    calls++;
+    char path[1024];
+    const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
+    if (dir != NULL && snprintf(path, sizeof path, "%s/health.calls", dir) < (int)sizeof path) {
+        FILE *file = fopen(path, "w");
+        if (file != NULL) {
+            fprintf(file, "%llu\n", calls);
+            fclose(file);
+        }
+    }
+    const char *slow = getenv("LIVEPRESENTER_DECKLINK_FAKE_HEALTH_SECONDS");
+    if (slow != NULL) sleep((unsigned)atoi(slow));
     memset(out, 0, sizeof *out);
     const char *reference = getenv("LIVEPRESENTER_DECKLINK_FAKE_REFERENCE");
     uint32_t sdi = LP_DL_CONNECTION_SDI | LP_DL_CONNECTION_OPTICAL_SDI;
@@ -500,5 +525,7 @@ int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out) {
     }
     out->completed = outputs[i].frames;
     out->dropped = outputs[i].dropped;
+    if (lie("huge")) out->completed = UINT64_MAX;
+    if (lie("backwards")) out->completed = 1000000 - calls * 1000;
     return LP_DL_OK;
 }
