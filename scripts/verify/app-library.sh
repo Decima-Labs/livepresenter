@@ -91,6 +91,11 @@ grep -m1 '"tag":"frame-song-px"' "$report" > "$evidence/frame-song-px.json"
 python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1])); sys.exit(0 if f["w"]==1920 and f["h"]==1080 and f["lit"]>2000 else 1)' "$evidence/frame-song-px.json" 2>> "$log" \
   && ok "the picture of the screen is the engine's own 1920x1080 frame, with the live slide's words drawn on it: $(cat "$evidence/frame-song-px.json")" \
   || fail "the program picture: $(cat "$evidence/frame-song-px.json" 2>/dev/null) $(ui frame-song frameW)"
+# A picture the engine doesn't answer for, as on a busy Mac, is asked for again rather than left blank.
+ask frame-retry 'const U=window.Uint8Array;let failed=0;const end=Date.now()+10000;window.Uint8Array=new Proxy(U,{construct(t,a,n){if(a[0] instanceof ArrayBuffer&&a[0].byteLength>1000&&failed<6&&Date.now()<end){failed++;throw new Error("busy")}return Reflect.construct(t,a,n)}});d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1,5000);await d.until(()=>failed>=6||Date.now()>end,11000);window.Uint8Array=U;await d.until(s=>s.frameW>0,20000);d.report({tag:"frame-retry-failed",failed})'
+grep -m1 '"tag":"frame-retry-failed"' "$report" > "$evidence/frame-retry-failed.json"
+[ "$(ui frame-retry live)" = 1 ] && [ "$(ui frame-retry frameW)" = 1920 ] && [ "$(ui frame-retry-failed failed)" -ge 3 ] \
+  && ok "when the engine doesn't answer for the screen's picture, the app asks again and shows it" || fail "the picture after a failed fetch: $(cat "$evidence/frame-retry.json") $(cat "$evidence/frame-retry-failed.json")"
 
 ask services "$(shelf playlists)"
 [ "$(ui services groups)" = '["Evening", "Nothing in it yet", "Sunday Morning"]' ] \

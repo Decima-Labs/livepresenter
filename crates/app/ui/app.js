@@ -1217,12 +1217,14 @@ async function pngUrl(command) {
 }
 
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
-async function loadFrame(shows) {
+async function loadFrame(key, shows) {
   let url;
   app.frameLoading = true;
   try {
     url = await pngUrl("frame");
   } catch {
+    // A picture a busy engine didn't answer for is asked for again on the next poll.
+    if (app.frameFor === key) app.frameFor = "";
     return;
   } finally {
     app.frameLoading = false;
@@ -1314,7 +1316,7 @@ function followLive() {
   const key = frameKey();
   if (describeLive(app.live) && app.frameFor !== key && !app.frameLoading) {
     app.frameFor = key;
-    loadFrame(liveKey());
+    loadFrame(key, liveKey());
   }
   const cue = liveCue()?.cue;
   if (app.liveSlidesFor !== cueKey(cue)) {
