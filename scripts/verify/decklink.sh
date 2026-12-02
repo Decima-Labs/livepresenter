@@ -116,6 +116,29 @@ else
   expect_unavailable bundled "no DeckLink shim at $bin/liblivepresenter_decklink.dylib" "no shim beside the engine"
 fi
 expect_unavailable no-driver "Desktop Video isn't installed" "a machine without Desktop Video" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
+# The real shim beside an engine signed as the release signs it: hardened, with its entitlements.
+real="$shims/real"
+mkdir -m 755 "$real"
+cp "$engine" "$real/livepresenterd"
+if ! "$root/scripts/decklink-shim.sh" "$real/liblivepresenter_decklink.dylib" 2>> "$evidence/cc.log"; then
+  fail "the real shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"
+elif ! { codesign -f -s - "$real/liblivepresenter_decklink.dylib" && codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entitlements" "$real/livepresenterd"; } 2>> "$log"; then
+  fail "couldn't sign the engine with scripts/engine.entitlements"
+else
+  tested="$engine"
+  engine="$real/livepresenterd"
+  if [ ! -e /Library/Frameworks/DeckLinkAPI.framework ]; then
+    expect_unavailable real "Desktop Video isn't installed" "a hardened engine with the real shim on a Mac without Desktop Video"
+  elif start_engine real; then
+    list real
+    why="$(field "$evidence/real.out" unavailable 2>/dev/null)"
+    [ -s "$evidence/real.out" ] && { [ -z "$why" ] || [ "$why" = None ]; } && ok "a hardened engine loads the real shim with Desktop Video and lists $(field "$evidence/real.out" cards | head -c 200)" || fail "the real shim with Desktop Video: $(head -c 300 "$evidence/real.out")"
+    stop_engine
+  else
+    fail "the real shim: the engine didn't start; $(tail -c 300 "$evidence/engine-real.log")"
+  fi
+  engine="$tested"
+fi
 expect_unavailable abi "speaks ABI version 1, but this engine needs 5" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
 expect_unavailable partial "has no lp_dl_endpoint_count" "a shim missing a function" LIVEPRESENTER_DECKLINK_SHIM="$shims/partial.dylib"
 expect_unavailable text "couldn't load the DeckLink shim" "a file that isn't a library" LIVEPRESENTER_DECKLINK_SHIM="$shims/text.dylib"
