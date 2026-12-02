@@ -17,38 +17,38 @@ sent() { "$cli" output decklink audience show 2>> "$log" < /dev/null | python3 -
 # pick <feed> <field> <value>: sets one picker the way a click does.
 pick() { printf '{const p=d.$("#dlForm [data-feed=%s] [data-field=%s]");p.value="%s";p.dispatchEvent(new Event("change"));}' "$1" "$2" "$3"; }
 
-ask opened 'await d.until(s=>s.link==="up",8000);d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=decklink]").click();await d.until(s=>s.pane&&s.card.includes("Mini")&&s.foot.includes("no DeckLink"),8000)'
+ask opened 'await d.until(s=>s.link==="up");d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=decklink]").click();await d.until(s=>s.pane&&s.card.includes("Mini")&&s.foot.includes("no DeckLink"))'
 [ "$(ui opened card | tr , "\\n" | sed "s/^ //" | LC_ALL=C sort | paste -sd, -)" = "DeckLink 8K Pro,DeckLink Duo 2,Mini Monitor YUV" ] && [ "$(ui opened audienceOutputs)" = 8 ] && [ "$(ui opened overlayOutputs)" = 3 ] \
   && [ "$(ui opened audience)" = "///|" ] && [ "$(ui opened overlay)" = "///|" ] \
   && ok "Setup › DeckLink names each card, offers all seven outputs for the audience and only the two that key for the words overlay, and sends nothing yet" || fail "the DeckLink pane: $(cat "$evidence/opened.json")"
 
-ask send "$(pick audience output $first)$(pick audience mode Hp59)$(pick overlay output $second)$(pick overlay mode Hp59)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.audience.includes("|Sending")&&s.overlay.includes("|Sending"),10000)'
+ask send "$(pick audience output $first)$(pick audience mode Hp59)$(pick overlay output $second)$(pick overlay mode Hp59)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.audience.includes("|Sending")&&s.overlay.includes("|Sending"))'
 [ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ "$(sent overlay)" = "$second/sdi/Hp59/external" ] && [ -e "$frames/$first.frame" ] && [ -e "$frames/$second.frame" ] \
   && [[ "$(ui send audience)" == "$first/sdi/Hp59/|Sending"* ]] && [[ "$(ui send overlay)" == "$second/sdi/Hp59/external|Sending"* ]] \
   && ok "Save sends the audience screen and the keyed words overlay out of the outputs, connector and format picked, and each says it is sending: $(ui send overlay)" \
   || fail "sending: engine audience $(sent audience) overlay $(sent overlay), app $(cat "$evidence/send.json")"
 
-ask outputs 'await d.until(s=>s.foot.includes("fill + key"),8000);d.$(".snav [data-pane=screens]").click();await d.until(s=>s.sends.includes("fill + key"),8000)'
+ask outputs 'await d.until(s=>s.foot.includes("fill + key"));d.$(".snav [data-pane=screens]").click();await d.until(s=>s.sends.includes("fill + key"))'
 [ "$(ui outputs foot)" = "Audience · DeckLink Duo 2 (1) SDI | Words overlay · DeckLink Duo 2 (2) fill + key" ] \
   && [ "$(ui outputs sends)" = "audience=Sends to DeckLink Duo 2 (1) SDI | stream=Sends to DeckLink Duo 2 (2) fill + key | stage=" ] \
   && [ "$(ui opened foot)" = "Audience · no DeckLink or NDI | Words overlay · no DeckLink or NDI" ] \
   && ok "the footer and the Screens cards say which DeckLink output each screen goes out on: $(ui outputs foot)" || fail "where each screen goes: before $(ui opened foot), after $(cat "$evidence/outputs.json")"
-ask back 'd.$(".snav [data-pane=decklink]").click();await d.until(s=>s.pane,3000)'
-ask stop "$(pick overlay output '')"'d.$("#dlForm").requestSubmit();await d.until(s=>s.overlay==="///|",10000)'
+ask back 'd.$(".snav [data-pane=decklink]").click();await d.until(s=>s.pane)'
+ask stop "$(pick overlay output '')"'d.$("#dlForm").requestSubmit();await d.until(s=>s.overlay==="///|")'
 [ "$(sent overlay)" = None ] && [ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ ! -e "$frames/$second.frame" ] \
   && ok "Not sent and Save stops only the words overlay" || fail "stopping the overlay: engine overlay $(sent overlay) audience $(sent audience), app $(cat "$evidence/stop.json")"
 
-ask refused "$(pick overlay output $first)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.err!=="",10000)'
+ask refused "$(pick overlay output $first)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.err!=="")'
 [ "$(sent overlay)" = None ] && [ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ -n "$(ui refused err)" ] && [[ "$(ui refused audience)" == "$first/"*"|Sending"* ]] \
   && ok "the overlay on the audience screen's own output shows the engine's refusal and the audience screen carries on: $(ui refused err)" || fail "the refused overlay: engine overlay $(sent overlay), app $(cat "$evidence/refused.json")"
 
 "$cli" output decklink audience off > /dev/null 2>> "$log" < /dev/null
-ask follows 'await d.until(s=>s.audience.endsWith("|"),8000)'
+ask follows 'await d.until(s=>s.audience.endsWith("|"))'
 [[ "$(ui follows audience)" == *"|" ]] && ok "an output stopped elsewhere stops saying it is sending" || fail "the pane after an outside stop: $(cat "$evidence/follows.json")"
 
 stop "$engine_pid"
 start_engine LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
-ask nodriver 'await d.until(s=>s.link==="up",8000);d.$(".snav [data-pane=ndi]").click();d.$(".snav [data-pane=decklink]").click();await d.until(s=>s.card.includes("Desktop Video"),8000)'
+ask nodriver 'await d.until(s=>s.link==="up");d.$(".snav [data-pane=ndi]").click();d.$(".snav [data-pane=decklink]").click();await d.until(s=>s.card.includes("Desktop Video"))'
 [[ "$(ui nodriver card)" == *"Desktop Video isn't installed"* ]] && [ "$(ui nodriver audienceOutputs)" = 1 ] && [ "$(ui nodriver overlayOutputs)" = 1 ] \
   && ok "without Desktop Video the pane says so and offers no output" || fail "the pane without Desktop Video: $(cat "$evidence/nodriver.json")"
 

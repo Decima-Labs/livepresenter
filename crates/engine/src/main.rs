@@ -13,6 +13,7 @@ mod ndi;
 mod pptx;
 mod render;
 mod server;
+mod settings;
 mod shelf;
 mod songs;
 mod sync;
@@ -113,6 +114,9 @@ fn main() -> Result<()> {
             sync: sync::Sharing::open(
                 home.dir().join(livepresenter_api::home::SYNC_FILE),
                 home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
+            )?,
+            settings: settings::Store::open(
+                home.dir().join(livepresenter_api::home::SETTINGS_FILE),
             )?,
             engine_file: home.engine_file(),
             decklink,

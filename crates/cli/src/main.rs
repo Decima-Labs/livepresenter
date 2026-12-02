@@ -103,6 +103,9 @@ enum Action {
     /// Sharing the library with other engines through a folder this Mac syncs
     #[command(subcommand)]
     Sync(sync::SyncAction),
+    /// The operator's settings, kept across restarts
+    #[command(subcommand)]
+    Settings(SettingsAction),
     /// Whether the engine is up
     Health,
     /// Run any command written as JSON, read from standard input when not given
@@ -149,6 +152,18 @@ enum MediaAction {
     Missing,
     /// Point everything naming a missing media id at an item the library holds
     Relink { from: String, to: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum SettingsAction {
+    /// Print them as JSON
+    Show,
+    /// Replace them; a setting left out goes back to its default
+    Set {
+        /// At most this many verses on a Bible slide; left out, as many as fit
+        #[arg(long)]
+        verses_per_slide: Option<std::num::NonZeroU8>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -605,6 +620,10 @@ fn run(action: Action, client: &Client) -> Result<String> {
         }
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
+        Action::Settings(SettingsAction::Show) => serde_json::to_string(&client.settings()?)?,
+        Action::Settings(SettingsAction::Set { verses_per_slide }) => serde_json::to_string(
+            &client.settings_set(&livepresenter_api::settings::Settings { verses_per_slide })?,
+        )?,
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,

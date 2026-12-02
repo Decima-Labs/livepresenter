@@ -9,14 +9,15 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 
 # status <expr>: evaluates a Python expression over the engine's live state, as `s`.
 status() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1]), ensure_ascii=False))' "$1"; }
-close() { printf 'for(const d of d.$$("dialog[open]"))d.close();await d.until(s=>!s.pageOpen&&!s.timersOpen,3000);'; }
+close() { printf 'for(const d of d.$$("dialog[open]"))d.close();await d.until(s=>!s.pageOpen&&!s.timersOpen);'; }
 fill() { printf 'd.type("#msgFields input[data-blank=%s]",%s);' "$1" "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$2")"; }
-# stage_lit <tag>: reports the size of the Stage picture and how many of its pixels are near white.
-stage_lit() { printf 'await d.until(s=>s.stage==="shown",5000);const i=d.$("#miniStage img"),c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;d.report({tag:"%s-px",w:i.naturalWidth,h:i.naturalHeight,lit});' "$1"; }
+# stage_lit <tag> [<test of lit>]: waits up to 30 s for the Stage picture's count of near-white
+# pixels to pass the test, then reports its size and that count.
+stage_lit() { printf 'await d.until(s=>s.stage==="shown");const count=()=>{const i=d.$("#miniStage img");if(!i||!i.naturalWidth)return [0,0,0];const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;return [i.naturalWidth,i.naturalHeight,lit]};const end=Date.now()+30000;let [w,h,lit]=count();while(!(w>0&&%s)&&Date.now()<end){await d.hold(100);[w,h,lit]=count()}d.report({tag:"%s-px",w,h,lit});' "${2:-true}" "$1"; }
 px() { grep -m1 "\"tag\":\"$1-px\"" "$report" | python3 -I -c 'import json,sys; f=json.load(sys.stdin); print(f["w"], f["h"], f["lit"])'; }
 press() { printf 'd.$$("#timerList > div").find(r=>r.dataset.timer==="%s").querySelector("[data-act=%s]").click();' "$1" "$2"; }
 
-ask page-empty 'await d.until(s=>s.link==="up",8000);d.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.msgEmpty!=="Loading",5000)'
+ask page-empty 'await d.until(s=>s.link==="up");d.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.msgEmpty!=="Loading")'
 [ "$(ui page-empty msgEmpty)" = "No messages yet" ] && [ "$(ui page-empty showDisabled)" = True ] \
   && ok "Page a parent with no stored messages says so, and how to add one" || fail "empty Page a parent: $(cat "$evidence/page-empty.json")"
 ask page-closed "$(close)"
@@ -24,7 +25,7 @@ ask page-closed "$(close)"
 "$cli" message add child-page "Child page" "Parent of {Child}, please come to {Room}" > /dev/null 2>> "$log"
 "$cli" message add fire "Fire drill" "A fire drill starts soon. Please stay seated" > /dev/null 2>> "$log"
 
-ask page 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===2,5000)'
+ask page 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===2)'
 [ "$(ui page kinds)" = '["Child page", "Fire drill"]' ] && [ "$(ui page picked)" = "Child page" ] && [ "$(ui page fields)" = '["Child", "Room"]' ] && [ "$(ui page showDisabled)" = True ] \
   && ok "Page a parent lists the stored messages and asks for each blank of the first, with Show held back until they're filled" \
   || fail "Page a parent: $(cat "$evidence/page.json")"
@@ -36,31 +37,31 @@ ask page-full "$(fill Room Nursery)"
 
 ask stage-clear "$(stage_lit stage-clear)"
 "$cli" live show "Welcome to the morning service" > /dev/null 2>> "$log"
-ask stage-words 'await new Promise(z=>setTimeout(z,2500));'"$(stage_lit stage-words)"
 read -r w h clear_lit < <(px stage-clear)
+ask stage-words "$(stage_lit stage-words "lit>${clear_lit:-0}+2000")"
 read -r _ _ words_lit < <(px stage-words)
 [ "$w $h" = "1920 1080" ] && [ "${words_lit:-0}" -gt $(( ${clear_lit:-0} + 2000 )) ] \
   && ok "the Stage picture is the engine's 1920x1080 stage screen, and the live words appear on it: $clear_lit lit pixels clear, $words_lit with words" \
   || fail "the Stage picture: ${w}x$h, $clear_lit lit clear, $words_lit with words"
-ask page-esc 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await new Promise(z=>setTimeout(z,600))'
+ask page-esc 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.hold(600)'
 [ "$(status 's["live"]["type"]')" = '"text"' ] \
   && ok "Esc inside the sheet doesn't clear the screens" || fail "Esc in the sheet cleared the screens: $(status 's["live"]')"
 
-ask paged 'd.$("#pageShow").click();await d.until(s=>!s.pageOpen&&s.banner!=="",5000)'
+ask paged 'd.$("#pageShow").click();await d.until(s=>!s.pageOpen&&s.banner!=="")'
 [ "$(status 's.get("message",{}).get("text")')" = '"Parent of A42, please come to Nursery"' ] && [ "$(ui paged banner)" = "Parent of A42, please come to Nursery" ] \
   && ok "Show message puts it over the screens, closes the sheet and the live column shows it" \
   || fail "showing the message: engine $(status 's.get("message")'), app $(cat "$evidence/paged.json")"
 
-ask unpaged 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F6",bubbles:true,cancelable:true}));await d.until(s=>s.banner==="",5000)'
+ask unpaged 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F6",bubbles:true,cancelable:true}));await d.until(s=>s.banner==="")'
 [ "$(status 's.get("message")')" = null ] && [ "$(ui unpaged banner)" = "" ] && [ "$(status 's["live"]["type"]')" = '"text"' ] \
   && ok "F6, the Clear Message key, clears the message and leaves the words under it" || fail "taking it down: engine $(status 's')"
 
-ask fire 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===2,5000);d.$$("#msgKinds button")[1].click();await d.until(s=>s.picked==="Fire drill",3000)'
+ask fire 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===2);d.$$("#msgKinds button")[1].click();await d.until(s=>s.picked==="Fire drill")'
 [ "$(ui fire fields)" = '[]' ] && [ "$(ui fire showDisabled)" = False ] \
   && ok "a message with no blanks can be shown at once" || fail "a message with no blanks: $(cat "$evidence/fire.json")"
 ask fire-closed "$(close)"
 
-ask timers-empty 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerEmpty!=="Loading",5000)'
+ask timers-empty 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerEmpty!=="Loading")'
 [ "$(ui timers-empty timerEmpty)" = "No timers yet" ] && [ "$(ui timers-empty chip)" = "" ] \
   && ok "the Timers sheet with none stored says so, and the header shows no timer" || fail "empty Timers: $(cat "$evidence/timers-empty.json")"
 ask timers-closed "$(close)"
@@ -68,24 +69,24 @@ ask timers-closed "$(close)"
 "$cli" timer add main "Main" --countdown 5:00 > /dev/null 2>> "$log"
 "$cli" timer add up "Count up" --count-up > /dev/null 2>> "$log"
 
-ask timers 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerRows.length===2,5000)'
+ask timers 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerRows.length===2)'
 [ "$(ui timers timerRows)" = '["Main / Counts down from 5:00", "Count up / Counts up from zero"]' ] && [ "$(ui timers timerActs)" = '["Start", "Start"]' ] \
   && ok "the Timers sheet lists each timer with what it counts" || fail "Timers: $(cat "$evidence/timers.json")"
 
-ask started "$(press main start_timer)"'await d.until(s=>s.chip.startsWith("Main ")&&s.timerActs[0]==="Stop+Reset",5000)'
+ask started "$(press main start_timer)"'await d.until(s=>s.chip.startsWith("Main ")&&s.timerActs[0]==="Stop+Reset")'
 [ "$(status '[t["timer"] for t in s.get("timers",[]) if t["running"]]')" = '["main"]' ] && [[ "$(ui started chip)" =~ ^Main\ 4:5[0-9]$|^Main\ 5:00$ ]] \
   && ok "Start runs the countdown in the engine, and the header shows it counting: $(ui started chip)" \
   || fail "starting a timer: engine $(status 's.get("timers")'), app $(cat "$evidence/started.json")"
 
-ask stage-tick 'const was=d.snap("").stageTail;if(!was||!await d.until(s=>s.stageTail!==was,6000))throw "it held still"'
+ask stage-tick 'const was=d.snap("").stageTail;if(!was)throw "the stage had no clock";await d.until(s=>s.stageTail!==was)'
 [ -n "$(ui stage-tick stageTail)" ] && [ -z "$(ui stage-tick error)" ] \
   && ok "the Stage picture follows the running timer" || fail "the Stage picture held still while a timer ran: $(cat "$evidence/stage-tick.json")"
 
-ask stopped "$(press main stop_timer)"'await d.until(s=>s.timerActs[0]==="Carry on+Reset",5000)'
+ask stopped "$(press main stop_timer)"'await d.until(s=>s.timerActs[0]==="Carry on+Reset")'
 [ "$(status '[t["running"] for t in s.get("timers",[]) if t["timer"]=="main"]')" = '[false]' ] && [ "$(ui stopped chip)" != "" ] \
   && ok "Stop holds it where it is, and it can be carried on" || fail "stopping a timer: engine $(status 's.get("timers")'), app $(cat "$evidence/stopped.json")"
 
-ask reset "$(press main reset_timer)"'await d.until(s=>s.chip===""&&s.timerActs[0]==="Start",5000)'
+ask reset "$(press main reset_timer)"'await d.until(s=>s.chip===""&&s.timerActs[0]==="Start")'
 [ "$(status 's.get("timers",[])')" = '[]' ] && [ "$(ui reset chip)" = "" ] \
   && ok "Reset takes it off the stage and out of the header" || fail "resetting a timer: engine $(status 's.get("timers")'), app $(cat "$evidence/reset.json")"
 ask reset-closed "$(close)"

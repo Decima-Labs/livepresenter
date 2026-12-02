@@ -55,12 +55,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -287,10 +282,7 @@ expect show-deleted 3 "theme_not_found" "words can't be shown in a deleted theme
 refused_start() {
   "$engine" --home "$home" > "$evidence/engine-$1.log" 2>&1 &
   local pid=$!
-  for i in $(seq 1 100); do
-    kill -0 "$pid" 2>/dev/null || { wait "$pid"; return $?; }
-    sleep 0.1
-  done
+  wait_gone "$pid" && { wait "$pid"; return $?; }
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   return 0
 }

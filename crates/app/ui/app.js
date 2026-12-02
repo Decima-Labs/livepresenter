@@ -13,9 +13,9 @@ const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
 const SHELF_EMPTY = {
   playlists: ["No playlists yet", "Make one with New playlist below, then open a song, passage or picture and choose Add to playlist."],
-  songs: ["No songs yet", "Add one with livepresenter song add."],
+  songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Songs from ProPresenter, and pick all your .pro files at once."],
   bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
-  media: ["No media yet", "Import a video, image or presentation with livepresenter media import."],
+  media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
 };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
   + "1Kgs:1_Kings 2Kgs:2_Kings 1Chr:1_Chronicles 2Chr:2_Chronicles Ezra Neh:Nehemiah Esth:Esther Job Ps:Psalms Prov:Proverbs "
@@ -396,6 +396,12 @@ async function loadLibrary() {
   app.libraryLoading = true;
   const answers = await Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf] }), (fault) => ({ fault }))));
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
+  const settings = await invoke("settings").catch(() => null);
+  if (settings) {
+    app.settings = settings;
+    const per = $(`#perSlide [data-per="${settings.verses_per_slide ?? ""}"]`) ?? $('#perSlide [data-per=""]');
+    $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === per)));
+  }
   app.loaded += 1;
   app.libraryLoading = false;
   renderShelf();
@@ -710,7 +716,33 @@ async function openMacros() {
   renderMacros();
 }
 
-const IMPORT_KINDS = { usr: "songselect", txt: "songselect", pro: "propresenter", pptx: "pptx" };
+const IMPORT_KINDS = {
+  usr: "songselect", txt: "songselect", pro: "propresenter", pptx: "pptx",
+  png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
+  mp4: "video", mov: "video", m4v: "video",
+};
+// What each choice under Import lets the file picker show.
+const IMPORT_ACCEPT = {
+  pro: ".pro",
+  songselect: ".usr,.txt",
+  pptx: ".pptx",
+  media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
+};
+const MEDIA_SHEET = {
+  pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist."],
+  image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
+  video: ["Import a video", "Video", "It goes in Media, ready to play or add to a playlist."],
+};
+
+function importKind(name) {
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  return IMPORT_KINDS[ext] ?? "songselect";
+}
+
+// Pictures and video share the media limit a PowerPoint has.
+function importLimit(kind) {
+  return app.importLimits[kind] ?? app.importLimits.pptx;
+}
 
 // "verse-1" reads as "Verse 1".
 function arrangement(song) {
@@ -912,11 +944,10 @@ function renderEditor() {
 // importing the same lyrics twice adds nothing.
 async function importIntoSong(file) {
   const e = app.edit;
-  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
-  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  const kind = importKind(file.name);
   $("#edImportErr").hidden = true;
   try {
-    if (kind === "pptx") throw { detail: "A PowerPoint goes into Media; this takes a SongSelect or ProPresenter song file" };
+    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect or ProPresenter song file" };
     app.importLimits ??= await invoke("import_limits");
     if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
     const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
@@ -1031,16 +1062,16 @@ function mediaIdFor(stem) {
 }
 
 async function importPicked(file) {
-  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
-  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  const kind = importKind(file.name);
   app.importLimits ??= await invoke("import_limits");
-  const limit = app.importLimits[kind];
+  const limit = importLimit(kind);
   const tooBig = file.size > limit
     ? { kind: "unreadable", detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(limit)}` }
     : null;
-  const read = !tooBig && kind !== "pptx";
+  const media = kind in MEDIA_SHEET;
+  const read = !tooBig && !media;
   app.importing = { name: file.name, size: file.size, kind, file: tooBig ? null : file, bytes: read ? new Uint8Array(await file.arrayBuffer()) : null, preview: null, fault: tooBig, busy: false };
-  if (kind === "pptx") {
+  if (media) {
     sheetError($("#pptxErr"), tooBig);
     $("#sheetPptx").showModal();
     renderImport();
@@ -1065,7 +1096,10 @@ function renderImport() {
   const ready = app.link === "up" && !imp.busy;
   if ($("#sheetPptx").open) {
     $("#pptxFileName").textContent = imp.name;
-    $("#pptxFileSize").textContent = `PowerPoint presentation · ${megabytes(imp.size)}`;
+    const [head, what, why] = MEDIA_SHEET[imp.kind];
+    $("#pptxH").textContent = head;
+    $("#pptxWhy").textContent = why;
+    $("#pptxFileSize").textContent = `${what} · ${megabytes(imp.size)}`;
     $("#pptxImport").disabled = !ready || !imp.file;
     $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
   }
@@ -1106,6 +1140,60 @@ async function importNow(store, sheet, err, shelf, cueFor) {
     imp.busy = false;
     renderImport();
   }
+}
+
+// Several files picked at once go in one after another, each saying how it went. A song that's
+// already in the library is left as it is, so importing a whole folder twice changes nothing.
+async function importBatch(files) {
+  const rows = files.map((file) => ({ file, name: file.name, kind: importKind(file.name), said: "Waiting", ok: null }));
+  app.batch = { rows, running: true };
+  $("#sheetBatch").showModal();
+  renderBatch();
+  try {
+    app.importLimits ??= await invoke("import_limits");
+  } catch (fault) {
+    for (const row of rows) Object.assign(row, { said: faultText(fault), ok: false });
+  }
+  for (const row of rows.filter((r) => r.ok === null)) {
+    row.said = "Importing…";
+    renderBatch();
+    try {
+      if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
+      if (row.kind in MEDIA_SHEET) {
+        await importDeck(row);
+        Object.assign(row, { said: "Added to Media", ok: "media" });
+      } else {
+        const bytes = new Uint8Array(await row.file.arrayBuffer());
+        const headers = { headers: { "x-format": row.kind } };
+        const { song, exists } = await invoke("song_file", bytes, headers);
+        if (exists) Object.assign(row, { said: `${song.title} is already in Songs, so it was left as it is`, ok: "songs" });
+        else Object.assign(row, { said: `Added ${(await invoke("song_file_import", bytes, headers)).title} to Songs`, ok: "songs" });
+      }
+    } catch (fault) {
+      Object.assign(row, { said: faultText(fault), ok: false });
+    }
+    renderBatch();
+  }
+  app.batch.running = false;
+  const landed = rows.find((r) => r.ok)?.ok;
+  if (landed) app.shelf = landed;
+  await loadLibrary();
+  renderBatch();
+}
+
+function renderBatch() {
+  const batch = app.batch;
+  if (!batch || !$("#sheetBatch").open) return;
+  const done = batch.rows.filter((r) => r.ok !== null);
+  const good = done.filter((r) => r.ok).length;
+  const n = batch.rows.length;
+  $("#batchH").textContent = batch.running ? `Importing ${done.length + 1} of ${n}` : `Imported ${good} of ${n} files`;
+  $("#batchList").replaceChildren(...batch.rows.map((row) => {
+    const line = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
+    line.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
+    return line;
+  }));
+  $("#batchDone").disabled = batch.running;
 }
 
 const THEME_SAMPLE = "Holy, holy, holy\nLord God Almighty";
@@ -2638,6 +2726,10 @@ $("#ref").addEventListener("keydown", (event) => {
 for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
+  if (group !== "#perSlide") return;
+  const { verses_per_slide: _, ...rest } = app.settings ?? {};
+  const settings = { ...rest, ...(button.dataset.per ? { verses_per_slide: Number(button.dataset.per) } : {}) };
+  invoke("settings_set", { settings }).then((kept) => { app.settings = kept; }, (fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", clearAll);
 $("#startForm").addEventListener("submit", syncStart);
@@ -2748,8 +2840,22 @@ $("#plCreate").addEventListener("click", createPlaylist);
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
-$("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
-$("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });
+$("#importBtn").addEventListener("click", () => $("#sheetImportPick").showModal());
+for (const button of document.querySelectorAll("#impKinds [data-import]")) {
+  button.addEventListener("click", () => {
+    $("#sheetImportPick").close();
+    const input = $("#importFile");
+    input.accept = IMPORT_ACCEPT[button.dataset.import];
+    input.value = "";
+    input.click();
+  });
+}
+$("#importFile").addEventListener("change", () => {
+  const files = [...$("#importFile").files];
+  if (files.length > 1) importBatch(files);
+  else if (files.length) importPicked(files[0]);
+});
+$("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
 $("#songImport").addEventListener("click", () => importNow(
   (imp) => imp.preview?.exists ? invoke("song_replace", { song: imp.preview.song }) : invoke("song_file_import", imp.bytes, { headers: { "x-format": imp.kind } }),
   "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
@@ -2781,7 +2887,7 @@ document.addEventListener("click", (event) => {
   if (link) openLink(link.dataset.link);
 });
 invoke("app_version").then((version) => { $("#aboutVersion").textContent = version; }, () => {});
-$("#ccliImport").addEventListener("click", () => $("#importFile").click());
+$("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMPORT_ACCEPT.songselect; $("#importFile").click(); });
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
