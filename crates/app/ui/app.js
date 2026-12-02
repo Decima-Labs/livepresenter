@@ -71,6 +71,8 @@ const app = {
   // The file the operator picked to import: { name, size, kind, bytes, preview, fault, busy }.
   importing: null,
   mode: "run",
+  usage: null,
+  sync: null,
   pane: "screens",
   msgPick: null,
   msgValues: {},
@@ -1062,17 +1064,9 @@ async function poll() {
   }
 }
 
-async function loadSync() {
-  try {
-    app.sync = await invoke("sync_status");
-  } catch {
-    app.sync = null;
-  }
-  renderSync();
-}
-
-function renderSync() {
-  const sync = app.sync;
+function renderSyncFoot() {
+  const sync = app.sync?.fault ? null : app.sync?.status;
+  if (sync === undefined) return;
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   let text = "Everything runs on this Mac";
   if (sync === null) text = "Library sync: unknown";
@@ -1115,7 +1109,8 @@ async function send(command) {
 function showWords() {
   const text = $("#words").value.trim();
   if (!text || $("#showBtn").disabled) return;
-  send({ area: "live", type: "show_text", text, ...(app.themeId ? { theme: app.themeId } : {}) });
+  const layout = $("#layoutPick").value;
+  send({ area: "live", type: "show_text", text, ...(app.themeId ? { theme: app.themeId } : {}), ...(layout ? { layout } : {}) });
 }
 
 function clearAll() {
@@ -1146,6 +1141,127 @@ function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
+  if (pane === "ccli") loadUsage();
+  if (pane === "cloud") loadSync();
+}
+
+// The first day of this quarter on this Mac's clock, as the engine writes days.
+function quarterStart(now = new Date()) {
+  const month = Math.floor(now.getMonth() / 3) * 3 + 1;
+  return `${now.getFullYear()}-${String(month).padStart(2, "0")}-01`;
+}
+
+async function loadUsage() {
+  try {
+    app.usage = { uses: (await invoke("usage")).uses };
+  } catch (fault) {
+    app.usage = { fault };
+  }
+  renderUsage();
+}
+
+// Each song shown live this quarter, with its CCLI number and the days it was shown.
+function renderUsage() {
+  const from = quarterStart();
+  const uses = (app.usage?.uses ?? []).filter((use) => use.day >= from);
+  const songs = new Map();
+  for (const use of uses) {
+    const song = songs.get(use.song) ?? { title: use.title, ccli: use.ccli, days: 0 };
+    song.days += 1;
+    songs.set(use.song, song);
+  }
+  $("#ccliFrom").textContent = from;
+  $("#ccliCount").textContent = !app.usage ? "Reading the log" : app.usage.fault ? "Unknown"
+    : `${songs.size} song${songs.size === 1 ? "" : "s"} shown since ${from}`;
+  emptyInto("usage", !app.usage ? null : app.usage.fault ? ["Can't read the usage log", faultText(app.usage.fault)]
+    : !songs.size ? ["No songs shown this quarter", "A song is logged here the first time each day it goes live."] : null);
+  $("#usageList").hidden = !songs.size;
+  $("#usageList").replaceChildren(...[...songs.values()].sort((a, b) => b.days - a.days || a.title.localeCompare(b.title)).map((song) =>
+    el("div", {}, el("span", { className: "k grow" }, song.title),
+      el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
+}
+
+async function loadSync() {
+  try {
+    app.sync = { ...app.sync, status: await invoke("sync_status"), fault: null };
+  } catch (fault) {
+    app.sync = { ...app.sync, fault };
+  }
+  renderSync();
+}
+
+// One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
+async function syncDo(work) {
+  if (app.sync?.busy) return;
+  app.sync = { ...app.sync, busy: true, error: null, leaving: false };
+  renderSync();
+  try {
+    Object.assign(app.sync, await work());
+  } catch (fault) {
+    app.sync.error = fault;
+  }
+  app.sync.busy = false;
+  renderSync();
+}
+
+function syncStart(event) {
+  event.preventDefault();
+  const folder = $("#startFolder").value.trim();
+  if (!folder) return;
+  syncDo(async () => {
+    const created = await invoke("sync_create", { create: { folder } });
+    $("#startFolder").value = "";
+    return { status: created.status, code: created.code, pass: null };
+  });
+}
+
+function syncJoin(event) {
+  event.preventDefault();
+  const folder = $("#joinFolder").value.trim();
+  const code = $("#joinCode").value.trim();
+  if (!folder || !code) return;
+  syncDo(async () => {
+    const status = await invoke("sync_join", { join: { folder, code } });
+    $("#joinFolder").value = "";
+    $("#joinCode").value = "";
+    return { status, pass: null };
+  });
+}
+
+function syncNow() {
+  syncDo(async () => ({ pass: await invoke("sync_now") }));
+}
+
+function syncLeave() {
+  syncDo(async () => ({ status: await invoke("sync_leave"), code: null, pass: null }));
+}
+
+function renderSync() {
+  const sync = app.sync;
+  const status = sync?.status;
+  emptyInto("cloud", sync?.fault ? ["Can't read sync", faultText(sync.fault)] : !status ? ["Reading sync", ""] : null);
+  const on = status?.state === "on";
+  $("#cloudCode").hidden = !sync?.code;
+  $("#syncCode").textContent = sync?.code ?? "";
+  $("#cloudOn").hidden = !on;
+  $("#leaveAsk").hidden = !sync?.leaving;
+  $("#syncPass").textContent = !sync?.pass ? "Syncs on its own while the engine runs."
+    : `Sent ${sync.pass.pushed}, took in ${sync.pass.applied}` + (sync.pass.refused ? `, skipped ${sync.pass.refused} it couldn't use` : "") + ".";
+  $("#startForm").hidden = $("#joinForm").hidden = !status || on;
+  for (const button of ["#syncStart", "#syncJoin", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
+  sheetError($("#cloudErr"), sync?.error ?? null);
+  renderSyncFoot();
+  const fact = (k, v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, v));
+  $("#cloudFacts").hidden = !status;
+  $("#cloudFacts").replaceChildren(...(!status ? [] : status.state === "on" ? [
+    fact("Status", "On. Edits sync through the folder."),
+    fact("Folder", el("code", {}, status.folder)),
+    fact("This Mac", status.device),
+    fact("Library", status.library),
+  ] : [
+    fact("Status", "Off. This Mac keeps its library to itself."),
+    fact("Turn it on", "Start a shared library in a folder this Mac syncs, such as Dropbox or iCloud Drive, or join one another Mac started."),
+  ]));
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
@@ -1203,6 +1319,13 @@ $("#ref").addEventListener("input", () => {
   loadSlides(app.pick.cue);
 });
 $("#clearAll").addEventListener("click", clearAll);
+$("#startForm").addEventListener("submit", syncStart);
+$("#joinForm").addEventListener("submit", syncJoin);
+$("#syncNow").addEventListener("click", syncNow);
+$("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
+$("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
+$("#leaveYes").addEventListener("click", syncLeave);
+$("#codeDone").addEventListener("click", () => { app.sync.code = null; renderSync(); });
 $("#clearWords").addEventListener("click", toggleWords);
 $("#freezeTog").addEventListener("click", () => {
   if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
@@ -1266,6 +1389,7 @@ $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle
 for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
 for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
+$("#ccliImport").addEventListener("click", () => $("#importFile").click());
 
 setAppearance(localStorage.getItem("appearance"));
 renderLink();

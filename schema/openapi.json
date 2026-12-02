@@ -5594,6 +5594,54 @@
         "summary": "Read one theme",
         "x-cli": "theme show",
         "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "theme_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Theme"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Theme"
+                }
+              }
+            },
+            "description": "The theme as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace an imported theme; the id in the body must be the one in the path, and the starter themes can't be replaced",
+        "x-cli": "theme update",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/timers": {

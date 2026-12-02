@@ -20,8 +20,9 @@ use livepresenter_api::messages::MessageList;
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
-use livepresenter_api::sync::SyncStatus;
+use livepresenter_api::sync::{SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
+use livepresenter_api::usage::UsageList;
 use livepresenter_api::{Command, State, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
@@ -156,7 +157,7 @@ impl Engine {
     }
 
     /// A fresh client each call, so the app finds an engine that started or restarted after it.
-    fn client(&self) -> Result<Client, Fault> {
+    pub(crate) fn client(&self) -> Result<Client, Fault> {
         let home = self.home.as_deref().ok_or(Fault::NoHome)?;
         let token = match &self.token {
             Token::Local => None,
@@ -198,6 +199,39 @@ pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
 }
 
 #[tauri::command(async)]
+pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
+    Ok(engine.client()?.usage()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_status(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_status()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_create(
+    engine: tauri::State<'_, Engine>,
+    create: SyncCreate,
+) -> Result<SyncCreated, Fault> {
+    Ok(engine.client()?.sync_create(&create)?)
+}
+
+#[tauri::command(async)]
+pub fn sync_join(engine: tauri::State<'_, Engine>, join: SyncJoin) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_join(&join)?)
+}
+
+#[tauri::command(async)]
+pub fn sync_now(engine: tauri::State<'_, Engine>) -> Result<SyncPass, Fault> {
+    Ok(engine.client()?.sync_now()?)
+}
+
+#[tauri::command(async)]
+pub fn sync_leave(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
+    Ok(engine.client()?.sync_leave()?)
+}
+
+#[tauri::command(async)]
 pub fn songs(engine: tauri::State<'_, Engine>) -> Result<SongList, Fault> {
     Ok(engine.client()?.songs()?)
 }
@@ -210,11 +244,6 @@ pub fn playlists(engine: tauri::State<'_, Engine>) -> Result<PlaylistList, Fault
 #[tauri::command(async)]
 pub fn bibles(engine: tauri::State<'_, Engine>) -> Result<BibleList, Fault> {
     Ok(engine.client()?.bibles()?)
-}
-
-#[tauri::command(async)]
-pub fn sync_status(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault> {
-    Ok(engine.client()?.sync_status()?)
 }
 
 #[tauri::command(async)]
