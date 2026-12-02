@@ -115,6 +115,9 @@
 ^crates/(app|api|engine|cli)/	app-sync.sh
 ^Cargo\.(toml|lock)$	app-sync.sh
 ^scripts/verify/(app-sync\.sh|app_drive\.sh|windows\.swift)$	app-sync.sh
+^crates/(app|api|engine|cli)/	app-looks.sh
+^Cargo\.(toml|lock)$	app-looks.sh
+^scripts/verify/(app-looks\.sh|app_drive\.sh|windows\.swift)$	app-looks.sh
 ^crates/(engine|api|cli|mcp)/	screens.sh
 ^Cargo\.(toml|lock)$	screens.sh
 ^scripts/(verify/(screens\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	screens.sh
