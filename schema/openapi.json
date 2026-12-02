@@ -2282,6 +2282,7 @@
           "timer_store_failed",
           "timer_cant_hold",
           "bible_busy",
+          "preview_busy",
           "bible_bundled",
           "macro_not_found",
           "macro_exists",

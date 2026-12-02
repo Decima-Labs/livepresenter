@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/layouts.sh [--bin <dir>]: launches the built engine on a scratch home, stores a layout of a shape, a picture, fixed text and the words through the CLI, reads, updates and deletes it, and proves bad layouts, videos and missing pictures, unscoped tokens, MCP, a restart and hand-written layouts files are handled"
+usage="usage: scripts/verify/layouts.sh [--bin <dir>]: launches the built engine on a scratch home, stores a layout of a shape, a picture, fixed text and the words through the CLI, reads, updates and deletes it, and proves bad layouts, videos and missing pictures, unscoped tokens, a preview flood, MCP, a restart and hand-written layouts files are handled"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -161,6 +161,22 @@ expect reader-delete 5 "(scope_missing)" "a library:read token can't delete a la
 "$cli" tokens new "Stage display" --kind device --scope live:view > "$evidence/mint-viewer.out" 2>&1 < /dev/null
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 expect viewer-list 5 "(scope_missing)" "a live:view token can't read the layouts (exit 5)" --token "$viewer" layout list
+
+preview_body="{\"layout\":{\"id\":\"flood\",\"name\":\"Flood\",\"items\":[$shape,$words]}}"
+flood_pids=()
+for n in $(seq 30); do
+  curl -s -o "$evidence/flood-$n.json" -w '%{http_code}\n' --max-time 120 -X POST -H "Authorization: Bearer $reader" -H 'Content-Type: application/json' --data-binary "$preview_body" "http://127.0.0.1:$port/v1/library/layout-preview" > "$evidence/flood-$n.code" &
+  flood_pids+=("$!")
+done
+sleep 0.5
+frame_code="$(curl -s -o "$evidence/flood-frame.png" -w '%{http_code} %{time_total}' --max-time 30 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/screens/audience/frame.png")"
+wait "${flood_pids[@]}"
+drawn="$(cat "$evidence"/flood-*.code | grep -c '^200$')"
+busy="$(grep -l '"preview_busy"' "$evidence"/flood-*.json 2>/dev/null | wc -l | tr -d ' ')"
+[ "$drawn" -ge 1 ] && [ $((drawn + busy)) = 30 ] && [ "$busy" -ge 20 ] \
+  && ok "a library:read token flooding previews gets one drawn at a time and the rest refused with preview_busy ($drawn drawn, $busy refused)" || fail "the preview flood: $drawn drawn, $busy refused, codes $(cat "$evidence"/flood-*.code | sort | uniq -c | tr '\n' ' ')"
+[ "${frame_code%% *}" = 200 ] && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) < 3 else 1)' "${frame_code#* }" \
+  && ok "the audience screen answers within 3 seconds during the preview flood ($frame_code)" || fail "the audience screen during the preview flood: $frame_code"
 
 "$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log" < /dev/null
 agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"

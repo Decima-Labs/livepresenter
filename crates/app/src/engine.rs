@@ -17,7 +17,7 @@ use livepresenter_api::auth::{
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleList, Cue, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList, MediaSummary, PlaylistList,
-    SlideList, SongList,
+    SlideList, SongId, SongList,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::MacroList;
@@ -395,6 +395,12 @@ pub fn sync_leave(engine: tauri::State<'_, Engine>) -> Result<SyncStatus, Fault>
 #[tauri::command(async)]
 pub fn songs(engine: tauri::State<'_, Engine>) -> Result<SongList, Fault> {
     Ok(engine.client()?.songs()?)
+}
+
+/// One song with its sections and arrangement, so the slides can be labelled by group.
+#[tauri::command(async)]
+pub fn song(engine: tauri::State<'_, Engine>, id: SongId) -> Result<Song, Fault> {
+    Ok(engine.client()?.song(&id)?)
 }
 
 #[tauri::command(async)]
