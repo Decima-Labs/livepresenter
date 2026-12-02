@@ -268,9 +268,9 @@ ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length=
 
 "$cli" settings show > "$evidence/settings-one.json" 2>> "$log"
 start_app per-kept
-ask per-kept 'await d.until(s=>s.link==="up"&&s.per==="1",8000)'
-ask per-fit 'd.$("#perSlide [data-per=\"\"]").click();await d.until(s=>s.per==="",3000)'
-for _ in $(seq 1 50); do [ "$("$cli" settings show 2>> "$log")" = '{}' ] && break; sleep 0.1; done
+ask per-kept 'await d.until(s=>s.link==="up"&&s.per==="1")'
+ask per-fit 'd.$("#perSlide [data-per=\"\"]").click();await d.until(s=>s.per==="")'
+wait_for 'the engine to clear Per slide' '[ "$("$cli" settings show 2>> "$log")" = "{}" ]'
 [ "$(cat "$evidence/settings-one.json")" = '{"verses_per_slide":1}' ] && [ "$(ui per-kept per)" = 1 ] && [ "$("$cli" settings show 2>> "$log")" = '{}' ] \
   && ok "Per slide is kept in the engine's settings: 1 verse comes back pressed after a restart, and As many as fit clears it" \
   || fail "Per slide setting: the engine kept $(cat "$evidence/settings-one.json"), after a restart the app pressed $(ui per-kept per), then $("$cli" settings show 2>&1)"
