@@ -6,7 +6,7 @@ use crate::SlideText;
 use crate::library::{Cue, LayoutId};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
-use crate::screens::{self, ClearStageNote, Freeze, SetLook, StageNote, Unfreeze};
+use crate::screens::{self, ClearStageNote, Freeze, SetLook, SetTransition, StageNote, Unfreeze};
 use crate::theme::ThemeId;
 use crate::timers::TimerRef;
 
@@ -72,6 +72,7 @@ pub enum LiveCmd {
     Freeze(Freeze),
     Unfreeze(Unfreeze),
     SetLook(SetLook),
+    SetTransition(SetTransition),
     StageNote(StageNote),
     ClearStageNote(ClearStageNote),
 }
@@ -193,6 +194,7 @@ impl Kind {
             Self::Live(LiveKind::Freeze) => screens::FREEZE,
             Self::Live(LiveKind::Unfreeze) => screens::UNFREEZE,
             Self::Live(LiveKind::SetLook) => screens::SET_LOOK,
+            Self::Live(LiveKind::SetTransition) => screens::SET_TRANSITION,
             Self::Live(LiveKind::StageNote) => screens::STAGE_NOTE,
             Self::Live(LiveKind::ClearStageNote) => screens::CLEAR_STAGE_NOTE,
             Self::Live(LiveKind::ShowText) => Operation {
@@ -309,6 +311,7 @@ impl Kind {
                 LiveKind::Freeze => LiveCmd::Freeze(serde_json::from_str(body)?),
                 LiveKind::Unfreeze => LiveCmd::Unfreeze(serde_json::from_str(body)?),
                 LiveKind::SetLook => LiveCmd::SetLook(serde_json::from_str(body)?),
+                LiveKind::SetTransition => LiveCmd::SetTransition(serde_json::from_str(body)?),
                 LiveKind::StageNote => LiveCmd::StageNote(serde_json::from_str(body)?),
                 LiveKind::ClearStageNote => LiveCmd::ClearStageNote(serde_json::from_str(body)?),
             }),
@@ -335,6 +338,7 @@ impl Kind {
             Self::Live(LiveKind::Freeze) => generator.subschema_for::<Freeze>(),
             Self::Live(LiveKind::Unfreeze) => generator.subschema_for::<Unfreeze>(),
             Self::Live(LiveKind::SetLook) => generator.subschema_for::<SetLook>(),
+            Self::Live(LiveKind::SetTransition) => generator.subschema_for::<SetTransition>(),
             Self::Live(LiveKind::StageNote) => generator.subschema_for::<StageNote>(),
             Self::Live(LiveKind::ClearStageNote) => generator.subschema_for::<ClearStageNote>(),
         }

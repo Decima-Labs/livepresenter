@@ -1,13 +1,15 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use livepresenter_api::NdiFeed;
 use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
-use livepresenter_api::screens::{Layers, Look, NoteText, SetLook, StageShows};
+use livepresenter_api::screens::{
+    Layers, Look, MovingScreen, NoteText, SetLook, SetTransition, StageShows, Transition,
+};
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use livepresenter_api::timers::Timer;
@@ -16,7 +18,7 @@ use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
@@ -65,8 +67,12 @@ pub enum ScreenOp {
     Freeze,
     Unfreeze,
     Look(SetLook),
+    Transition(SetTransition),
     Note(Option<NoteText>),
 }
+
+/// How often a moving screen is drawn while it goes from one slide to the next.
+const TRANSITION_FRAME: Duration = Duration::from_millis(33);
 
 /// The screen to capture; the stage's comes with what it would show on its slides or notes.
 #[derive(Debug)]
@@ -169,6 +175,8 @@ impl Ticket {
 pub struct App {
     ready: Option<oneshot::Sender<()>>,
     audience_window: bool,
+    /// Cuts between slides whatever each screen's transition says.
+    cut: bool,
     screen: Option<Screen>,
     state: State,
     clocks: Clocks,
@@ -205,10 +213,12 @@ impl App {
         decklink: Arc<Feed>,
         ndi: Ndi,
         looping: Arc<AtomicBool>,
+        cut: bool,
     ) -> Self {
         Self {
             ready: Some(ready),
             audience_window,
+            cut,
             screen: None,
             state: State::default(),
             clocks: Clocks::default(),
@@ -257,7 +267,11 @@ impl App {
             return;
         }
         if let Some(screen) = &mut self.screen {
-            screen.renderer.set_live(&self.state.live, &scene);
+            screen.renderer.set_live(
+                &self.state.live,
+                &scene,
+                (!self.cut).then_some(&self.state.screens),
+            );
             screen.redraw(
                 &self.decklink,
                 &self.ndi,
@@ -275,14 +289,17 @@ impl App {
         let Some(renderer) = &mut self.preview else {
             return Err("the preview renderer isn't there".to_owned());
         };
-        renderer.set_live(live, scene);
+        renderer.set_live(live, scene, None);
         renderer
             .capture(
-                Draw::Feed(Layers {
-                    slide: true,
-                    media: true,
-                    message: false,
-                }),
+                Draw::Feed(
+                    Layers {
+                        slide: true,
+                        media: true,
+                        message: false,
+                    },
+                    None,
+                ),
                 None,
             )
             .map_err(|e| format!("{e:#}"))
@@ -299,7 +316,11 @@ impl App {
                     && let Some(screen) = &mut self.screen
                 {
                     if let Some(scene) = held.shown {
-                        screen.renderer.set_live(&self.state.live, &scene);
+                        screen.renderer.set_live(
+                            &self.state.live,
+                            &scene,
+                            (!self.cut).then_some(&*screens),
+                        );
                     }
                     if let Some(frame) = held.frame {
                         screen.renderer.show_picture(&frame);
@@ -307,6 +328,13 @@ impl App {
                 }
             }
             ScreenOp::Look(change) => screens.look = screens.look.with(change),
+            ScreenOp::Transition(change) => {
+                let transition = Transition {
+                    kind: change.kind,
+                    ms: change.ms.unwrap_or_default(),
+                };
+                screens.transitions = screens.transitions.with(change.screen, transition);
+            }
             ScreenOp::Note(note) => screens.note = note,
         }
         self.state.screens.frozen = self.held.is_some();
@@ -331,16 +359,19 @@ impl App {
             return Err("the audience screen isn't open".to_owned());
         };
         let draw = match shot {
-            Shot::Audience => Draw::Feed(look.audience),
-            Shot::Stream => Draw::Feed(look.stream),
+            Shot::Audience => Draw::Feed(look.audience, Some(MovingScreen::Audience)),
+            Shot::Stream => Draw::Feed(look.stream, Some(MovingScreen::Stream)),
             Shot::Stage(view) => match look.stage {
                 StageShows::Slides | StageShows::Notes => Draw::Stage(view),
-                StageShows::Audience => Draw::Feed(look.audience),
-                StageShows::Blank => Draw::Feed(Layers {
-                    slide: false,
-                    media: false,
-                    message: false,
-                }),
+                StageShows::Audience => Draw::Feed(look.audience, None),
+                StageShows::Blank => Draw::Feed(
+                    Layers {
+                        slide: false,
+                        media: false,
+                        message: false,
+                    },
+                    None,
+                ),
             },
         };
         screen
@@ -431,9 +462,13 @@ impl Screen {
             let label = naming.and_then(|it| it.decklink(role));
             let named = label.as_deref();
             let drawn = match role {
-                Role::Audience => self
-                    .renderer
-                    .capture_bgra(width, height, look.audience, named),
+                Role::Audience => self.renderer.capture_bgra(
+                    width,
+                    height,
+                    look.audience,
+                    MovingScreen::Audience,
+                    named,
+                ),
                 Role::Overlay => self
                     .renderer
                     .capture_overlay(width, height, look.stream, named),
@@ -455,13 +490,20 @@ impl Screen {
             let label = naming.and_then(|it| it.ndi(feed));
             let named = label.as_deref();
             let drawn = match feed {
-                NdiFeed::Audience => {
-                    self.renderer
-                        .capture_bgra(width, height, look.audience, named)
-                }
-                NdiFeed::Stream => self
-                    .renderer
-                    .capture_bgra(width, height, look.stream, named),
+                NdiFeed::Audience => self.renderer.capture_bgra(
+                    width,
+                    height,
+                    look.audience,
+                    MovingScreen::Audience,
+                    named,
+                ),
+                NdiFeed::Stream => self.renderer.capture_bgra(
+                    width,
+                    height,
+                    look.stream,
+                    MovingScreen::Stream,
+                    named,
+                ),
                 NdiFeed::Overlay => {
                     self.renderer
                         .capture_overlay(width, height, look.stream, named)
@@ -483,6 +525,23 @@ impl Screen {
 }
 
 impl ApplicationHandler<UserEvent> for App {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        if screen.renderer.moving() {
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + TRANSITION_FRAME));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.screen.is_some() {
             return;

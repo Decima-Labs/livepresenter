@@ -301,6 +301,21 @@ code=$?
 grep -qF "(media_tools_missing)" "$evidence/mixed.err" && grep -qF "ffprobe isn't licensed under the LGPL" "$evidence/mixed.err" && [ ! -e "$scratch/mixed-home/media/red" ] \
   && ok "the LGPL ffmpeg beside a GPL ffprobe is refused: media_tools_missing, naming ffprobe" || fail "a GPL ffprobe: exit $code $(head -c 300 "$evidence/mixed.err")"
 stop_engine
+relative="$scratch/relative-run"
+setup mkdir -p "$relative"
+for tool in ffmpeg ffprobe; do
+  setup_to "$relative/$tool" printf '#!/bin/sh\ntouch "%s/ran"\ncase "$2" in -L) echo "GNU Lesser General Public License";; esac\n' "$relative"
+  setup chmod +x "$relative/$tool"
+done
+here="$PWD"
+cd "$relative" || exit 1
+start_engine "$scratch/relative-home" "." engine-relative
+cd "$here" || exit 1
+"$cli" --home "$scratch/relative-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/relative.err"
+code=$?
+grep -qF "(media_tools_missing)" "$evidence/relative.err" && grep -qF "not a full path" "$evidence/relative.err" && [ ! -e "$relative/ran" ] \
+  && ok "a relative LIVEPRESENTER_FFMPEG_DIR is refused and nothing in the engine's working folder runs" || fail "a relative FFmpeg folder: exit $code, ran: $([ -e "$relative/ran" ] && echo yes || echo no) $(head -c 300 "$evidence/relative.err")"
+stop_engine
 start_engine "$scratch/bare-home" "$scratch/nowhere" engine-bare
 "$cli" --home "$scratch/bare-home" media import "$files/red.png" --id red > /dev/null 2> "$evidence/bare.err"
 code=$?
