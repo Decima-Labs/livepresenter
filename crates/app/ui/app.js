@@ -41,6 +41,10 @@ const app = {
   pollsSinceLibrary: 0,
   // Each shelf is null until it loads, then { list } or { fault }.
   library: { playlists: null, songs: null, bibles: null, media: null },
+  // The media ids the library lacks that something still names, or null until the engine answers.
+  missingMedia: null,
+  // The playlist the operator was last told has missing media, so opening it again doesn't repeat it.
+  warnedPlaylist: null,
   libraryLoading: false,
   shelf: "playlists",
   // What the middle column shows: typed words, a cue's slides, or a Bible to pick a passage from.
@@ -255,10 +259,26 @@ function slideFace(s) {
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }
 
+// What's wrong with a cue before it goes live, as { label, why }, or null when nothing is.
+function cueWarning(cue) {
+  if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
+    return { label: "Missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again." };
+  }
+  return null;
+}
+
+function warnBadge(warning) {
+  return el("span", { className: "warn-badge", title: warning.why }, warning.label);
+}
+
+function playlistWarnings(playlist) {
+  return playlist.items.filter((cue) => cueWarning(cue)).length;
+}
+
 // "John 3:16-18", "Ps 23", "1 John 1:9": a book by its OSIS id, its name or the start of its name.
-function row(key, title, meta, { current, live, onPick }) {
+function row(key, title, meta, { current, live, onPick, warning = null }) {
   const button = el("button", { className: `item${live ? " is-live" : ""}`, type: "button", "aria-current": String(current) },
-    el("span", { className: "t" }, title), el("span", { className: "m" }, meta));
+    el("span", { className: "t" }, title), el("span", { className: "m" }, meta), ...(warning ? [warnBadge(warning)] : []));
   button.dataset.key = key;
   button.addEventListener("click", onPick);
   return button;
@@ -272,6 +292,7 @@ function cueRow(cue, meta, from = null) {
     current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
     live: cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
     onPick: () => pickCue(cue, from),
+    warning: cueWarning(cue),
   });
 }
 
@@ -312,8 +333,11 @@ function renderShelf() {
       const all = playlist.items.map((cue, at) => ({ cue, at }));
       const items = matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
       if (!items.length && find) return [];
+      const warned = playlistWarnings(playlist);
+      const head = el("div", { className: "seg" }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
+      head.dataset.playlist = playlist.id;
       return [
-        el("div", { className: "seg" }, playlist.name),
+        head,
         ...(items.length
           ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media", { playlist: playlist.id, at }))
           : [el("div", { className: "small seg" }, "Nothing in it yet")]),
@@ -375,10 +399,13 @@ function renderPick() {
   }));
   let empty = null;
   if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
+  else if (cueWarning(cue)) empty = ["File missing", cueWarning(cue).why];
   else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
   else if (list && !list.length) empty = ["No slides", "There's nothing in it to show."];
   else if (!list) empty = ["Opening", ""];
   $("#cueEmpty").hidden = !empty;
+  $("#relinkBtn").hidden = !cueWarning(cue);
+  $("#relinkBtn").disabled = !up;
   if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
 }
 
@@ -408,8 +435,22 @@ async function loadSlides(cue) {
 
 function pickCue(cue, from = null) {
   app.pick = { kind: "cue", cue, from };
+  warnPlaylist(from?.playlist ?? null);
   renderShelf();
   loadSlides(cue);
+}
+
+// Opening a playlist with missing media says so once, before the service reaches the gap.
+function warnPlaylist(id) {
+  const playlist = id ? named("playlists", id) : null;
+  const count = playlist ? playlistWarnings(playlist) : 0;
+  if (!count) {
+    if (app.warnedPlaylist === id) app.warnedPlaylist = null;
+    return;
+  }
+  if (app.warnedPlaylist === id) return;
+  app.warnedPlaylist = id;
+  toast(`${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`);
 }
 
 function pickBible(bible) {
@@ -432,8 +473,12 @@ function pickWords() {
 async function loadLibrary() {
   if (app.libraryLoading) return;
   app.libraryLoading = true;
-  const answers = await Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf] }), (fault) => ({ fault }))));
+  const [answers, missing] = await Promise.all([
+    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf] }), (fault) => ({ fault })))),
+    invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
+  ]);
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
+  app.missingMedia = missing;
   const settings = await invoke("settings").catch(() => null);
   if (settings) {
     app.settings = settings;
@@ -1087,6 +1132,27 @@ async function importDeck(imp) {
       await loadLibrary();
     }
   }
+}
+
+// Imports the picked file under the missing item's own id, so every playlist, layout and macro
+// naming it finds it again.
+async function relinkPicked(cue, file) {
+  if (!file || !cueWarning(cue)) return;
+  const name = labelFor(file.name.replace(/\.[^.]*$/, ""));
+  $("#relinkBtn").disabled = true;
+  let item;
+  try {
+    await sendPicked(file);
+    item = await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": cue.media, "x-name": encodeURIComponent(name) } });
+  } catch (fault) {
+    showError(faultText(fault));
+    $("#relinkBtn").disabled = false;
+    return;
+  }
+  showError(null);
+  await loadLibrary();
+  if (cueKey(app.pick.cue) === cueKey(cue)) loadSlides(cue);
+  toast(`Relinked ${item.name}`);
 }
 
 function mediaIdFor(stem) {
@@ -2826,6 +2892,11 @@ $("#importFile").addEventListener("change", () => {
   else if (files.length) importPicked(files[0]);
 });
 $("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
+$("#relinkBtn").addEventListener("click", () => {
+  $("#relinkFile").value = "";
+  $("#relinkFile").click();
+});
+$("#relinkFile").addEventListener("change", () => relinkPicked(app.pick.cue, $("#relinkFile").files[0]));
 $("#songImport").addEventListener("click", () => importNow(
   (imp) => imp.preview?.exists ? invoke("song_replace", { song: imp.preview.song }) : invoke("song_file_import", imp.bytes, { headers: { "x-format": imp.kind } }),
   "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
