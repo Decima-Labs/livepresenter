@@ -122,3 +122,6 @@
 ^Cargo\.(toml|lock)$	layout-draw.sh
 ^scripts/(verify/(layout-draw\.sh|png_stats\.py)|lgpl-ffmpeg\.sh)$	layout-draw.sh
 ^scripts/(release|notarized|verify/signing)\.sh$	signing.sh
+^crates/(engine|api|cli|mcp|decklink-sys)/	ndi.sh
+^Cargo\.(toml|lock)$	ndi.sh
+^scripts/verify/ndi\.sh$	ndi.sh
