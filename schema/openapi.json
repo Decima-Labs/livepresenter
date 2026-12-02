@@ -5154,7 +5154,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "A picture's or presentation's first page, fitted inside 640 by 360 with its shape kept; a video has none",
+        "summary": "A picture's or presentation's first page, or a video's picture about a second in, fitted inside 640 by 360 with its shape kept",
         "x-cli": "media thumbnail",
         "x-scope": "library:read"
       }

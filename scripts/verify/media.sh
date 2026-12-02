@@ -82,6 +82,7 @@ make -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 make -f lavfi -i color=c=0x0000FF:s=5000x3000 -frames:v 1 -c:v mjpeg -q:v 3 "$files/wide.jpg"
 make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
 make -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.avi"
+make -f lavfi -i "color=c=black:s=1280x720:r=30:d=2[a];color=c=0x0000FF:s=1280x720:r=30:d=2[b];[a][b]overlay=enable='gte(t,0.5)'" -c:v h264_videotoolbox -b:v 2M "$files/dusk.mp4"
 setup_to "$files/list.m3u8" printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'
 setup_to "$files/notes.txt" printf 'not a picture\n'
 setup cp "$files/green.mp4" "$files/green-no-extension"
@@ -187,12 +188,15 @@ code2=$?
 "$cli" media thumbnail red --out "$evidence/thumb-red.png" > /dev/null 2> "$evidence/thumb-red.err" \
   && [ "$(size "$evidence/thumb-red.png")" = 640x360 ] && near "$(centre "$evidence/thumb-red.png")" ff0000 \
   && ok "a picture already inside 640x360 comes back at its own size" || fail "the small picture's thumbnail: $(head -c 300 "$evidence/thumb-red.err") size $(size "$evidence/thumb-red.png" 2>&1)"
-"$cli" media thumbnail green --out "$evidence/thumb-green.png" > /dev/null 2> "$evidence/thumb-green.err"
-code=$?
+import dusk.mp4 dusk
+"$cli" --token "$reader" media thumbnail dusk --out "$evidence/thumb-dusk.png" > /dev/null 2> "$evidence/thumb-dusk.err" \
+  && [ "$(size "$evidence/thumb-dusk.png")" = 640x360 ] && near "$(centre "$evidence/thumb-dusk.png")" 0000ff \
+  && ok "a video's thumbnail is its picture a second in, past a black opening, at 640x360" || fail "the video's thumbnail: $(head -c 300 "$evidence/thumb-dusk.err") size $(size "$evidence/thumb-dusk.png" 2>&1) centre $(centre "$evidence/thumb-dusk.png" 2>&1)"
+"$cli" media delete dusk > /dev/null 2>> "$log"
 "$cli" media thumbnail nothing-here --out "$evidence/thumb-none.png" > /dev/null 2> "$evidence/thumb-none.err"
-code2=$?
-[ "$code" = 1 ] && grep -qF "(media_unreadable)" "$evidence/thumb-green.err" && [ "$code2" = 3 ] && grep -qF "(media_not_found)" "$evidence/thumb-none.err" \
-  && ok "a video has no thumbnail (media_unreadable) and a missing item is media_not_found (exit 3)" || fail "thumbnails refused: video exit $code $(head -c 200 "$evidence/thumb-green.err"), missing exit $code2 $(head -c 200 "$evidence/thumb-none.err")"
+code=$?
+[ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/thumb-none.err" \
+  && ok "a missing item has no thumbnail (media_not_found, exit 3)" || fail "a missing item's thumbnail: exit $code $(head -c 200 "$evidence/thumb-none.err")"
 
 "$cli" media delete red > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
   && ok "media delete removes the item and its folder" || fail "delete: $(head -c 300 "$evidence/delete.json") $(head -c 300 "$evidence/delete.err")"
