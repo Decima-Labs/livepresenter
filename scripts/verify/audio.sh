@@ -1,12 +1,12 @@
 #!/bin/bash
 # Proves: Imports a 440 Hz tone as AAC and a 1000 Hz tone as FLAC, which the library keeps as sound with their length,
-# while a video with a soundtrack is never taken for sound, and plays them as walk-in music into a file in place of the
-# speakers: the first plays alone, then dissolves into the second over the crossfade asked for with both at equal power
-# half way, with no gap from first sound to last, and `--once` ends after the second; a one-track list starts again
-# after its end; a stop ends it at once and the decoders go; the sound items survive a restart; a sound item is refused
-# as a cue, a thumbnail, a layout picture and a relink target; play refuses an empty list, a crossfade over 10000 ms, a
-# picture, an unknown id, a body that isn't a JSON object, a `live:view` token and an unarmed assistant, while
-# `live:view` may read what is playing
+# while a video with a soundtrack is never taken for sound, and plays them as walk-in music into a file in place of the speakers:
+# the first plays alone, then dissolves into the second over the crossfade asked for with both at equal power half
+# way, with no gap from first sound to last, and `--once` ends after the second; a stop fades the music out over the
+# time asked for and the decoders go; a one-track list starts again after its end; a stop with no fade ends it at
+# once; the sound items survive a restart; a sound item is refused as a cue, a thumbnail, a layout picture and a
+# relink target; play refuses an empty list, a fade over 10000 ms, a picture, an unknown id, a body that isn't a JSON
+# object, a `live:view` token and an unarmed assistant, while `live:view` may read what is playing
 # Owns: ^crates/engine/src/server/media_routes\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|server/audio_routes\.rs)$
 # Owns: ^crates/cli/src/audio\.rs$
@@ -15,7 +15,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that a one-track list repeats and stop ends it, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"
+usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that stop fades out over its fade, that a one-track list repeats, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -118,7 +118,7 @@ code=$?
   && ok "a missing picture can't be relinked to a sound item (exit 1) and stays missing" || fail "relinking to a sound item: exit $code $(head -c 300 "$evidence/relink.err") $(head -c 300 "$evidence/missing.json")"
 "$cli" media import "$files/pic.png" --id pic > /dev/null 2>> "$log" || fail "importing pic.png again"
 
-playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False}" \
+playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False, 'fading_out': False}" \
   && ok "audio status says nothing plays before a play" || fail "status before a play: $(head -c 300 "$evidence/status-idle.json")"
 
 # Two tones in turn, played once.
@@ -153,14 +153,41 @@ EOF
 [ $? = 0 ] && ok "the first tone plays alone, dissolves into the second over 1 s at equal power, and the second plays out, with no gap ($(cat "$evidence/once.txt"))" \
   || fail "the mix: $(cat "$evidence/once.txt")"
 
-# A one-track list starts again after its end, until a stop ends it at once.
+# A stop fades the music out.
+from="$(size)"
+"$cli" audio play low high --crossfade-ms 0 > /dev/null 2>> "$log"
+wait_for "a second into the music" "playing fading \"(r['playing'] or {}).get('position_ms', 0) > 1000\"" 'cat "$evidence/status-fading.json"' || fail "the music didn't play"
+"$cli" audio stop --fade-ms 1000 > "$evidence/stop.json" 2> "$evidence/stop.err"
+holds "$evidence/stop.json" "r['fading_out'] is True and r['playing']['media'] == 'low'" && ok "audio stop replies that the music is fading out" \
+  || fail "audio stop: $(head -c 300 "$evidence/stop.json") $(head -c 300 "$evidence/stop.err")"
+wait_for "the fade to end" "playing faded \"r['playing'] is None\"" 'cat "$evidence/status-faded.json"' || fail "the music never stopped"
+wait_for "the decoders to go" '[ -z "$(decoders)" ]' decoders || fail "decoders left after the fade: $(decoders)"
+ended="$(size)"
+hold 0.5
+[ "$(size)" = "$ended" ] && ok "nothing more is written after the fade" || fail "the sink grew after the fade: $ended then $(size)"
+tones fade "$from"
+python3 -I - "$evidence/tones-fade.json" > "$evidence/fade.txt" 2>> "$log" <<'EOF'
+import json, sys
+w = json.load(open(sys.argv[1]))["windows"]
+heard = [x["ms"] for x in w if x["peak"] > 0.02]
+solo = [x["peak"] for x in w if x["ms"] >= heard[0] + 500][0]
+loud = [x["ms"] for x in w if x["peak"] > solo * 0.95]
+fade = heard[-1] + 50 - loud[-1]
+peaks = [x["peak"] for x in w if loud[-1] <= x["ms"] <= heard[-1]]
+falling = all(b <= a + 0.01 for a, b in zip(peaks, peaks[1:]))
+print(f"fade {fade} ms, falling {falling}, ending at {peaks[-1] / solo:.2f} of full")
+sys.exit(0 if 800 <= fade <= 1150 and falling and peaks[-1] < solo * 0.1 else 1)
+EOF
+[ $? = 0 ] && ok "the music fades out over 1 s ($(cat "$evidence/fade.txt"))" || fail "the fade: $(cat "$evidence/fade.txt")"
+
+# A one-track list starts again after its end, until a stop with no fade ends it at once.
 "$cli" audio play high --crossfade-ms 0 > /dev/null 2>> "$log"
 hold 1.5
 wait_for --within 15 "the track to come round again" "playing again \"(r['playing'] or {}).get('position_ms', 99999) < 1000\"" 'cat "$evidence/status-again.json"' \
   && ok "a one-track list starts again after its end" || fail "the single track didn't repeat"
-"$cli" audio stop > "$evidence/cut.json" 2>> "$log"
-holds "$evidence/cut.json" "r['playing'] is None" && playing cut "r['playing'] is None" && ok "a stop ends the music at once" \
-  || fail "audio stop: $(head -c 300 "$evidence/cut.json") $(head -c 300 "$evidence/status-cut.json")"
+"$cli" audio stop --fade-ms 0 > "$evidence/cut.json" 2>> "$log"
+holds "$evidence/cut.json" "r['playing'] is None" && playing cut "r['playing'] is None" && ok "a stop with no fade ends the music at once" \
+  || fail "audio stop --fade-ms 0: $(head -c 300 "$evidence/cut.json") $(head -c 300 "$evidence/status-cut.json")"
 wait_for "the decoders to go" '[ -z "$(decoders)" ]' decoders || fail "decoders left after a stop: $(decoders)"
 
 # Refusals.
@@ -178,6 +205,7 @@ refused() {
 }
 refused empty 422 "1 to 200" "an empty list answers 422" /v1/audio/play '{"media":[]}'
 refused long-fade 422 "10000" "a crossfade over 10000 ms answers 422" /v1/audio/play '{"media":["low"],"crossfade_ms":10001}'
+refused long-stop 422 "10000" "a fade-out over 10000 ms answers 422" /v1/audio/stop '{"fade_ms":10001}'
 refused picture 422 "media_unreadable" "a picture answers 422, media_unreadable" /v1/audio/play '{"media":["low","pic"]}'
 refused unknown 404 "media_not_found" "an id the library lacks answers 404" /v1/audio/play '{"media":["low","nope"]}'
 refused not-object 422 "a JSON object" "a body that isn't an object answers 422" /v1/audio/play '["low"]'

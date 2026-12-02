@@ -1,6 +1,8 @@
 use anyhow::Result;
 use clap::Subcommand;
-use livepresenter_api::audio::{AudioPlay, AudioStop, CROSSFADE_DEFAULT_MS, FADE_MAX_MS, FadeMs};
+use livepresenter_api::audio::{
+    AudioPlay, AudioStop, CROSSFADE_DEFAULT_MS, FADE_DEFAULT_MS, FADE_MAX_MS, FadeMs,
+};
 use livepresenter_api::client::Client;
 use livepresenter_api::library::MediaId;
 
@@ -20,8 +22,12 @@ pub enum AudioAction {
         #[arg(long)]
         once: bool,
     },
-    /// Stop the walk-in music
-    Stop,
+    /// Fade the walk-in music out and stop it
+    Stop {
+        /// How long the fade takes, in milliseconds, up to 10000; 0 stops at once
+        #[arg(long, default_value_t = FADE_DEFAULT_MS, value_parser = clap::value_parser!(u32).range(..=i64::from(FADE_MAX_MS)))]
+        fade_ms: u32,
+    },
 }
 
 pub fn run(action: AudioAction, client: &Client) -> Result<String> {
@@ -42,6 +48,11 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
             };
             serde_json::to_string(&client.audio_play(&play)?)?
         }
-        AudioAction::Stop => serde_json::to_string(&client.audio_stop(&AudioStop {})?)?,
+        AudioAction::Stop { fade_ms } => {
+            let stop = AudioStop {
+                fade_ms: FadeMs::try_from(fade_ms)?,
+            };
+            serde_json::to_string(&client.audio_stop(&stop)?)?
+        }
     })
 }

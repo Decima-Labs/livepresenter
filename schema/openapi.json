@@ -97,6 +97,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "fading_out": {
+            "description": "Whether the music is fading out after a stop.",
+            "type": "boolean"
+          },
           "media": {
             "description": "The list playing; empty when nothing is.",
             "items": {
@@ -122,13 +126,21 @@
         "required": [
           "media",
           "crossfade_ms",
-          "repeat"
+          "repeat",
+          "fading_out"
         ],
         "type": "object"
       },
       "AudioStop": {
         "additionalProperties": false,
-        "description": "Stops the music; no fields yet.",
+        "description": "How long the music takes to fade out.",
+        "properties": {
+          "fade_ms": {
+            "$ref": "#/components/schemas/FadeMs",
+            "default": 2000,
+            "description": "2000 if left out; 0 stops at once."
+          }
+        },
         "type": "object"
       },
       "AudioTrack": {
@@ -4670,7 +4682,7 @@
                 }
               }
             },
-            "description": "The music has stopped"
+            "description": "The music is fading out, or stopped"
           },
           "default": {
             "content": {
@@ -4683,7 +4695,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Stop the walk-in music",
+        "summary": "Fade the walk-in music out and stop it",
         "x-cli": "audio stop",
         "x-scope": "live:control"
       }

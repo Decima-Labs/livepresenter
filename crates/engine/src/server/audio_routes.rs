@@ -1,5 +1,5 @@
 //! Walk-in music: sound items from the media library played in turn, each dissolving into the
-//! next, until stopped.
+//! next, until stopped with a fade.
 
 use std::time::Duration;
 
@@ -103,14 +103,15 @@ async fn stop(
     if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
         return refusal;
     }
-    let _: AudioStop = match object_body(body) {
+    let request: AudioStop = match object_body(body) {
         Ok(request) => request,
         Err(response) => return *response,
     };
+    let fade = Duration::from_millis(u32::from(request.fade_ms).into());
     let audio = shared.audio.clone();
-    match tokio::task::spawn_blocking(move || audio.stop()).await {
+    match tokio::task::spawn_blocking(move || audio.stop(fade)).await {
         Ok(status) => {
-            tracing::info!(by = caller.id, "walk-in music stopped");
+            tracing::info!(by = caller.id, "walk-in music stopping");
             Json(status).into_response()
         }
         Err(_) => problem(ProblemCode::AudioFailed, "the music player stopped"),
