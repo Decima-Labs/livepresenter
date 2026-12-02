@@ -21,6 +21,7 @@ pub mod playlists;
 pub mod problem;
 pub mod propresenter;
 pub mod screens;
+pub mod settings;
 pub mod songs;
 pub mod songselect;
 pub mod stage;
@@ -62,6 +63,7 @@ pub mod routes {
     pub const AUDIENCE_FRAME: &str = "/v1/screens/audience/frame.png";
     pub const STAGE: &str = "/v1/screens/stage";
     pub const STAGE_FRAME: &str = "/v1/screens/stage/frame.png";
+    pub const STAGE_PREVIEW: &str = "/v1/screens/stage/preview.png";
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
     pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
     pub const OPENAPI: &str = "/v1/openapi.json";
@@ -92,6 +94,9 @@ pub mod routes {
     pub const BIBLE_SEARCH: &str = "/v1/library/bibles/{id}/search";
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
+    pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
+    pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
+    pub const MEDIA_RELINK: &str = "/v1/library/media-relink";
     pub const SLIDES: &str = "/v1/library/slides";
     pub const MESSAGES: &str = "/v1/library/messages";
     pub const MESSAGE: &str = "/v1/library/messages/{id}";
@@ -102,6 +107,7 @@ pub mod routes {
     pub const LAYOUTS: &str = "/v1/library/layouts";
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
     pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
+    pub const SETTINGS: &str = "/v1/settings";
     pub const SYNC: &str = "/v1/sync";
     pub const SYNC_CREATE: &str = "/v1/sync/create";
     pub const SYNC_JOIN: &str = "/v1/sync/join";
@@ -126,6 +132,7 @@ pub mod home {
     pub const LAYOUTS_FILE: &str = "layouts.json";
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const NDI_FILE: &str = "ndi.json";
+    pub const SETTINGS_FILE: &str = "settings.json";
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";
     pub const MEDIA_DIR: &str = "media";

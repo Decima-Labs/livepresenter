@@ -14,7 +14,9 @@ use std::sync::{Mutex, PoisonError};
 use livepresenter_api::auth::{
     Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
 };
-use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported};
+use livepresenter_api::bible::{
+    BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported, BibleLookup, BibleVerses,
+};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
@@ -25,6 +27,7 @@ use livepresenter_api::macros::MacroList;
 use livepresenter_api::messages::MessageList;
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
+use livepresenter_api::settings::Settings;
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
@@ -412,6 +415,19 @@ pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
 }
 
 #[tauri::command(async)]
+pub fn settings(engine: tauri::State<'_, Engine>) -> Result<Settings, Fault> {
+    Ok(engine.client()?.settings()?)
+}
+
+#[tauri::command(async)]
+pub fn settings_set(
+    engine: tauri::State<'_, Engine>,
+    settings: Settings,
+) -> Result<Settings, Fault> {
+    Ok(engine.client()?.settings_set(&settings)?)
+}
+
+#[tauri::command(async)]
 pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
     Ok(engine.client()?.usage()?)
 }
@@ -666,6 +682,17 @@ pub fn bibles(engine: tauri::State<'_, Engine>) -> Result<BibleList, Fault> {
     Ok(engine.client()?.bibles()?)
 }
 
+/// The passage a typed reference names, read by the engine so the app takes every form the CLI
+/// and MCP take, such as "jn 3 16".
+#[tauri::command(async)]
+pub fn bible_lookup(
+    engine: tauri::State<'_, Engine>,
+    bible: BibleId,
+    lookup: BibleLookup,
+) -> Result<BibleVerses, Fault> {
+    Ok(engine.client()?.bible_lookup(&bible, &lookup)?)
+}
+
 #[tauri::command(async)]
 pub fn media(engine: tauri::State<'_, Engine>) -> Result<MediaList, Fault> {
     Ok(engine.client()?.media()?)
@@ -682,6 +709,18 @@ pub fn slides(engine: tauri::State<'_, Engine>, cue: Cue) -> Result<SlideList, F
 pub fn frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
         engine.client()?.audience_frame()?,
+    ))
+}
+
+/// A picture or presentation in Media, shrunk to the engine's thumbnail size, as PNG bytes like
+/// `frame`.
+#[tauri::command(async)]
+pub fn media_thumbnail(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+) -> Result<tauri::ipc::Response, Fault> {
+    Ok(tauri::ipc::Response::new(
+        engine.client()?.media_thumbnail(&id)?,
     ))
 }
 

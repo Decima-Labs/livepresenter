@@ -13,9 +13,9 @@ const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
 const SHELF_EMPTY = {
   playlists: ["No playlists yet", "Make one with New playlist below, then open a song, passage or picture and choose Add to playlist."],
-  songs: ["No songs yet", "Add one with livepresenter song add."],
+  songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Songs from ProPresenter, and pick all your .pro files at once."],
   bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
-  media: ["No media yet", "Import a video, image or presentation with livepresenter media import."],
+  media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
 };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
   + "1Kgs:1_Kings 2Kgs:2_Kings 1Chr:1_Chronicles 2Chr:2_Chronicles Ezra Neh:Nehemiah Esth:Esther Job Ps:Psalms Prov:Proverbs "
@@ -47,6 +47,8 @@ const app = {
   pick: { kind: "words" },
   slides: null,
   slidesTicket: 0,
+  refTicket: 0,
+  refFault: null,
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
@@ -216,19 +218,6 @@ function slideFace(s) {
 }
 
 // "John 3:16-18", "Ps 23", "1 John 1:9": a book by its OSIS id, its name or the start of its name.
-function parsePassage(input) {
-  const m = /^\s*((?:[1-3]\s*)?[a-z][a-z .]*?)\.?\s*(\d{1,3})(?:\s*:\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?)?\s*$/i.exec(input);
-  if (!m) return null;
-  const squash = (text) => text.toLowerCase().replace(/[\s.]/g, "");
-  const token = squash(m[1]);
-  const book = BOOKS.find((b) => squash(b.id) === token || squash(b.name) === token)
-    ?? (token.length >= 2 ? BOOKS.find((b) => squash(b.name).startsWith(token)) : undefined);
-  if (!book) return null;
-  const passage = { book: book.id, chapter: Number(m[2]) };
-  if (m[3]) passage.verses = { first: Number(m[3]), last: Number(m[4] ?? m[3]) };
-  return passage;
-}
-
 function row(key, title, meta, { current, live, onPick }) {
   const button = el("button", { className: `item${live ? " is-live" : ""}`, type: "button", "aria-current": String(current) },
     el("span", { className: "t" }, title), el("span", { className: "m" }, meta));
@@ -311,7 +300,7 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, $("#ref").value.trim() !== "")) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -347,7 +336,7 @@ function renderPick() {
     return card;
   }));
   let empty = null;
-  if (bible && !cue) empty = $("#ref").value.trim() ? ["Not a passage", "Try a book, chapter and verses, like John 3:16-18."] : ["Type a reference", "Like John 3:16-18 or Ps 23."];
+  if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
   else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
   else if (list && !list.length) empty = ["No slides", "There's nothing in it to show."];
   else if (!list) empty = ["Opening", ""];
@@ -387,6 +376,8 @@ function pickCue(cue, from = null) {
 
 function pickBible(bible) {
   app.pick = { kind: "bible", bible, cue: null };
+  app.refTicket += 1;
+  app.refFault = null;
   $("#ref").value = "";
   renderShelf();
   loadSlides(null);
@@ -405,6 +396,12 @@ async function loadLibrary() {
   app.libraryLoading = true;
   const answers = await Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf] }), (fault) => ({ fault }))));
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
+  const settings = await invoke("settings").catch(() => null);
+  if (settings) {
+    app.settings = settings;
+    const per = $(`#perSlide [data-per="${settings.verses_per_slide ?? ""}"]`) ?? $('#perSlide [data-per=""]');
+    $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === per)));
+  }
   app.loaded += 1;
   app.libraryLoading = false;
   renderShelf();
@@ -718,7 +715,33 @@ async function openMacros() {
   renderMacros();
 }
 
-const IMPORT_KINDS = { usr: "songselect", txt: "songselect", pro: "propresenter", pptx: "pptx" };
+const IMPORT_KINDS = {
+  usr: "songselect", txt: "songselect", pro: "propresenter", pptx: "pptx",
+  png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
+  mp4: "video", mov: "video", m4v: "video",
+};
+// What each choice under Import lets the file picker show.
+const IMPORT_ACCEPT = {
+  pro: ".pro",
+  songselect: ".usr,.txt",
+  pptx: ".pptx",
+  media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
+};
+const MEDIA_SHEET = {
+  pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist."],
+  image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
+  video: ["Import a video", "Video", "It goes in Media, ready to play or add to a playlist."],
+};
+
+function importKind(name) {
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  return IMPORT_KINDS[ext] ?? "songselect";
+}
+
+// Pictures and video share the media limit a PowerPoint has.
+function importLimit(kind) {
+  return app.importLimits[kind] ?? app.importLimits.pptx;
+}
 
 // "verse-1" reads as "Verse 1".
 function arrangement(song) {
@@ -765,6 +788,7 @@ function openEditor() {
   app.edit = {
     song,
     theme: song.theme ?? app.slides.list[0]?.theme ?? null,
+    background: song.background ?? null,
     sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
     arrangement: song.arrangement ?? null,
     at: [0, 0],
@@ -788,7 +812,7 @@ function editedSong() {
     .map((s) => ({ id: s.id, text: s.slides.map((t) => t.trim().replace(/\n\s*\n/g, "\n")).filter(Boolean).join("\n\n") }))
     .filter((s) => s.text);
   const kept = new Set(sections.map((s) => s.id));
-  const song = { ...e.song, sections, theme: e.theme ?? undefined };
+  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
   return song;
 }
@@ -897,6 +921,17 @@ function renderEditor() {
     button.addEventListener("click", () => { e.theme = t.id; renderEditor(); saveEdit(); });
     return button;
   }));
+  const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
+  $("#edBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
+    const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
+    if (item.id) {
+      const picture = el("img", { alt: "" });
+      mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
+      button.prepend(picture);
+    }
+    button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
+    return button;
+  }));
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
@@ -907,11 +942,10 @@ function renderEditor() {
 // importing the same lyrics twice adds nothing.
 async function importIntoSong(file) {
   const e = app.edit;
-  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
-  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  const kind = importKind(file.name);
   $("#edImportErr").hidden = true;
   try {
-    if (kind === "pptx") throw { detail: "A PowerPoint goes into Media; this takes a SongSelect or ProPresenter song file" };
+    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect or ProPresenter song file" };
     app.importLimits ??= await invoke("import_limits");
     if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
     const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
@@ -1026,16 +1060,16 @@ function mediaIdFor(stem) {
 }
 
 async function importPicked(file) {
-  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
-  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  const kind = importKind(file.name);
   app.importLimits ??= await invoke("import_limits");
-  const limit = app.importLimits[kind];
+  const limit = importLimit(kind);
   const tooBig = file.size > limit
     ? { kind: "unreadable", detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(limit)}` }
     : null;
-  const read = !tooBig && kind !== "pptx";
+  const media = kind in MEDIA_SHEET;
+  const read = !tooBig && !media;
   app.importing = { name: file.name, size: file.size, kind, file: tooBig ? null : file, bytes: read ? new Uint8Array(await file.arrayBuffer()) : null, preview: null, fault: tooBig, busy: false };
-  if (kind === "pptx") {
+  if (media) {
     sheetError($("#pptxErr"), tooBig);
     $("#sheetPptx").showModal();
     renderImport();
@@ -1060,7 +1094,10 @@ function renderImport() {
   const ready = app.link === "up" && !imp.busy;
   if ($("#sheetPptx").open) {
     $("#pptxFileName").textContent = imp.name;
-    $("#pptxFileSize").textContent = `PowerPoint presentation · ${megabytes(imp.size)}`;
+    const [head, what, why] = MEDIA_SHEET[imp.kind];
+    $("#pptxH").textContent = head;
+    $("#pptxWhy").textContent = why;
+    $("#pptxFileSize").textContent = `${what} · ${megabytes(imp.size)}`;
     $("#pptxImport").disabled = !ready || !imp.file;
     $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
   }
@@ -1101,6 +1138,60 @@ async function importNow(store, sheet, err, shelf, cueFor) {
     imp.busy = false;
     renderImport();
   }
+}
+
+// Several files picked at once go in one after another, each saying how it went. A song that's
+// already in the library is left as it is, so importing a whole folder twice changes nothing.
+async function importBatch(files) {
+  const rows = files.map((file) => ({ file, name: file.name, kind: importKind(file.name), said: "Waiting", ok: null }));
+  app.batch = { rows, running: true };
+  $("#sheetBatch").showModal();
+  renderBatch();
+  try {
+    app.importLimits ??= await invoke("import_limits");
+  } catch (fault) {
+    for (const row of rows) Object.assign(row, { said: faultText(fault), ok: false });
+  }
+  for (const row of rows.filter((r) => r.ok === null)) {
+    row.said = "Importing…";
+    renderBatch();
+    try {
+      if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
+      if (row.kind in MEDIA_SHEET) {
+        await importDeck(row);
+        Object.assign(row, { said: "Added to Media", ok: "media" });
+      } else {
+        const bytes = new Uint8Array(await row.file.arrayBuffer());
+        const headers = { headers: { "x-format": row.kind } };
+        const { song, exists } = await invoke("song_file", bytes, headers);
+        if (exists) Object.assign(row, { said: `${song.title} is already in Songs, so it was left as it is`, ok: "songs" });
+        else Object.assign(row, { said: `Added ${(await invoke("song_file_import", bytes, headers)).title} to Songs`, ok: "songs" });
+      }
+    } catch (fault) {
+      Object.assign(row, { said: faultText(fault), ok: false });
+    }
+    renderBatch();
+  }
+  app.batch.running = false;
+  const landed = rows.find((r) => r.ok)?.ok;
+  if (landed) app.shelf = landed;
+  await loadLibrary();
+  renderBatch();
+}
+
+function renderBatch() {
+  const batch = app.batch;
+  if (!batch || !$("#sheetBatch").open) return;
+  const done = batch.rows.filter((r) => r.ok !== null);
+  const good = done.filter((r) => r.ok).length;
+  const n = batch.rows.length;
+  $("#batchH").textContent = batch.running ? `Importing ${done.length + 1} of ${n}` : `Imported ${good} of ${n} files`;
+  $("#batchList").replaceChildren(...batch.rows.map((row) => {
+    const line = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
+    line.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
+    return line;
+  }));
+  $("#batchDone").disabled = batch.running;
 }
 
 const THEME_SAMPLE = "Holy, holy, holy\nLord God Almighty";
@@ -1495,11 +1586,18 @@ async function playPause() {
   send({ area: "live", type: "play" });
 }
 
-async function pngUrl(command) {
-  const bytes = new Uint8Array(await invoke(command));
+async function pngUrl(command, args) {
+  const bytes = new Uint8Array(await invoke(command, args));
   let binary = "";
   for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return `data:image/png;base64,${btoa(binary)}`;
+}
+
+// The editor redraws on every click, so each picture is fetched once per run rather than per redraw.
+const mediaThumbs = new Map();
+function mediaThumb(id) {
+  if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch(() => null));
+  return mediaThumbs.get(id);
 }
 
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
@@ -1681,6 +1779,12 @@ function linkFrom(fault) {
     case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "up";
     default: return "lost";
   }
+}
+
+function refEmpty(fault) {
+  if (fault?.kind === "refused" && fault.status === 404) return ["Not in this translation", faultText(fault)];
+  if (fault && fault.kind !== "refused" && typeof fault !== "string") return ["Can't open it", faultText(fault)];
+  return ["Not a passage", fault ? faultText(fault) : "Try a book, chapter and verses, like John 3:16-18."];
 }
 
 function faultText(fault) {
@@ -1917,6 +2021,7 @@ function setMode(mode) {
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
+  if (mode === "setup" && app.pane === "screens") loadNeeds();
 }
 
 // The pairing code shows only while someone is looking at it.
@@ -1924,6 +2029,46 @@ function hideCode() {
   if (!app.sync?.code) return;
   app.sync.code = null;
   renderSync();
+}
+
+// Each output that needs software LivePresenter can't ship, with where to get it; an output whose
+// check fails says nothing here, since the engine's own status already shows it is down.
+const NEEDS = [
+  {
+    what: "SDI output through a DeckLink card",
+    read: async () => (await invoke("decklink")).report.unavailable,
+    missing: "Desktop Video isn't installed",
+    install: "Blackmagic Desktop Video",
+    from: "https://www.blackmagicdesign.com/support/family/capture-and-playback",
+  },
+  {
+    what: "NDI output to the network",
+    read: async () => {
+      const { runtime } = await invoke("ndi");
+      return runtime.available ? null : runtime.problem;
+    },
+    missing: "the NDI runtime isn't installed",
+    install: "the NDI runtime",
+    from: "https://ndi.link/NDIRedistV6Apple",
+  },
+];
+
+async function loadNeeds() {
+  app.needs = await Promise.all(NEEDS.map((need) => need.read().then((why) => ({ need, why }), () => ({ need, why: null }))));
+  renderNeeds();
+}
+
+function renderNeeds() {
+  const rows = (app.needs ?? []).filter(({ why }) => why).flatMap(({ need, why }) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, need.what), el("span", { className: "v" }, why));
+    if (!why.includes(need.missing)) return [row];
+    const link = el("code", {}, need.from);
+    const copy = el("button", { type: "button", className: "btn sm" }, "Copy");
+    copy.addEventListener("click", () => navigator.clipboard.writeText(need.from));
+    return [row, el("div", {}, el("span", { className: "v grow" }, `Install ${need.install}, free from `, link), copy)];
+  });
+  $("#outputNeeds").replaceChildren(...rows);
+  $("#outputNeeds").hidden = !rows.length;
 }
 
 // The page names a link, never a URL, so only the app's own list of pages can open.
@@ -2147,6 +2292,7 @@ function showPane(pane) {
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
   if (pane === "ccli") loadUsage();
+  if (pane === "screens") loadNeeds();
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);
@@ -2474,17 +2620,42 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   $("#find").select();
 });
-function pickPassage() {
-  const passage = parsePassage($("#ref").value);
+// The engine reads the reference, so the box takes every form the CLI does, such as "jn 3 16".
+async function pickPassage() {
+  const ticket = ++app.refTicket;
+  const reference = $("#ref").value.trim();
+  let passage = null;
+  let fault = null;
+  if (reference) {
+    try {
+      passage = (await invoke("bible_lookup", { bible: app.pick.bible, lookup: { reference } })).passage;
+    } catch (error) {
+      fault = error;
+    }
+  }
+  if (ticket !== app.refTicket) return;
+  app.refFault = fault;
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
   app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
+// Enter only opens the passage; a slide goes live when clicked, so a stray Enter in a service
+// never changes the screens.
+$("#ref").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  if (event.metaKey || event.ctrlKey) { if (app.pick.cue) openPlaylistSheet(app.pick.cue); }
+  else pickPassage();
+});
 for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
+  if (group !== "#perSlide") return;
+  const { verses_per_slide: _, ...rest } = app.settings ?? {};
+  const settings = { ...rest, ...(button.dataset.per ? { verses_per_slide: Number(button.dataset.per) } : {}) };
+  invoke("settings_set", { settings }).then((kept) => { app.settings = kept; }, (fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", clearAll);
 $("#startForm").addEventListener("submit", syncStart);
@@ -2595,8 +2766,22 @@ $("#plCreate").addEventListener("click", createPlaylist);
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
-$("#importBtn").addEventListener("click", () => { $("#importFile").value = ""; $("#importFile").click(); });
-$("#importFile").addEventListener("change", () => { const file = $("#importFile").files[0]; if (file) importPicked(file); });
+$("#importBtn").addEventListener("click", () => $("#sheetImportPick").showModal());
+for (const button of document.querySelectorAll("#impKinds [data-import]")) {
+  button.addEventListener("click", () => {
+    $("#sheetImportPick").close();
+    const input = $("#importFile");
+    input.accept = IMPORT_ACCEPT[button.dataset.import];
+    input.value = "";
+    input.click();
+  });
+}
+$("#importFile").addEventListener("change", () => {
+  const files = [...$("#importFile").files];
+  if (files.length > 1) importBatch(files);
+  else if (files.length) importPicked(files[0]);
+});
+$("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
 $("#songImport").addEventListener("click", () => importNow(
   (imp) => imp.preview?.exists ? invoke("song_replace", { song: imp.preview.song }) : invoke("song_file_import", imp.bytes, { headers: { "x-format": imp.kind } }),
   "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
@@ -2628,7 +2813,7 @@ document.addEventListener("click", (event) => {
   if (link) openLink(link.dataset.link);
 });
 invoke("app_version").then((version) => { $("#aboutVersion").textContent = version; }, () => {});
-$("#ccliImport").addEventListener("click", () => $("#importFile").click());
+$("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMPORT_ACCEPT.songselect; $("#importFile").click(); });
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));

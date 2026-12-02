@@ -65,12 +65,7 @@ start_engine() {
   env "$@" "$engine" --home "$home" >> "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
   local i
-  for i in $(seq 1 150); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || return 1
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 stop_engine() {
@@ -82,12 +77,8 @@ stop_engine() {
 # Reads `output ndi show` into $evidence/$1.out once the runtime has finished loading.
 show() {
   local name="$1"
-  for _ in $(seq 1 50); do
-    "$cli" output ndi show > "$evidence/$name.out" 2> "$evidence/$name.err" || return 1
-    [[ "$(field "$evidence/$name.out" runtime problem 2>/dev/null)" != *"still loading"* ]] && return 0
-    sleep 0.1
-  done
-  return 1
+  wait_for "NDI's runtime to load" '! "$cli" output ndi show > "$evidence/$name.out" 2> "$evidence/$name.err" || [[ "$(field "$evidence/$name.out" runtime problem 2>/dev/null)" != *"still loading"* ]]' 'cat "$evidence/$name.out"'
+  field "$evidence/$name.out" runtime > /dev/null 2>&1 && [[ "$(field "$evidence/$name.out" runtime problem 2>/dev/null)" != *"still loading"* ]]
 }
 
 # Starts the engine with the given environment, reads the status and checks it is unavailable
@@ -175,15 +166,12 @@ last_frame() { grep "^frame $1 " "$2" 2>/dev/null | tail -1 | sed "s/^frame $1 /
 frames_sent() { grep -c "^frame $1 " "$2" 2>/dev/null; }
 # Waits up to 5 s for the newest frame of `name` to match the glob `want`, and prints it.
 wait_frame() {
-  local name="$1" want="$2" runtime_log="$3" got=""
-  for _ in $(seq 1 50); do
-    got="$(last_frame "$name" "$runtime_log")"
-    # shellcheck disable=SC2053
-    [[ "$got" == $want ]] && { echo "$got"; return 0; }
-    sleep 0.1
-  done
+  local name="$1" want="$2" runtime_log="$3" got
+  wait_for "NDI source $name to send $want" '[[ "$(last_frame "$name" "$runtime_log")" == $want ]]' 'last_frame "$name" "$runtime_log"' 2> /dev/null
+  got="$(last_frame "$name" "$runtime_log")"
   echo "${got:-no frame}"
-  return 1
+  # shellcheck disable=SC2053
+  [[ "$got" == $want ]]
 }
 count() { sed -n "s/.* $1=\([0-9]*\).*/\1/p" <<< "$2"; }
 senders() { python3 -I -c 'import json,sys; print(" ".join("%s=%s:%d" % (s["feed"], s["name"], s["receivers"]) for s in json.load(open(sys.argv[1]))["senders"]))' "$1"; }
@@ -222,7 +210,7 @@ if start_engine send LP_FAKE_NDI_LOG="$sent" LP_FAKE_NDI_CONNECTIONS=2 LIVEPRESE
     && ok "the overlay follows the stream look and goes fully clear when it shows nothing ($got)" || fail "the overlay with the stream showing none: $got"
   "$cli" live look --stream slide,media,message > /dev/null 2>> "$log"
   before="$(frames_sent "Main Hall" "$sent")"
-  sleep 2.5
+  wait_for "the still screen to be sent again twice" '[ "$(frames_sent "Main Hall" "$sent")" -ge $((before + 2)) ]' 'frames_sent "Main Hall" "$sent"'
   after="$(frames_sent "Main Hall" "$sent")"
   [ "$((after - before))" -ge 2 ] && ok "a still screen is sent again each second for receivers that join late ($before then $after frames)" || fail "resending a still screen: $before then $after frames"
   show send-receivers
@@ -258,7 +246,7 @@ PY
   before="$(frames_sent "Main Hall" "$sent")"
   start=$(python3 -I -c 'import time; print(time.monotonic())')
   "$cli" live show "After the burst" > /dev/null 2>> "$log"
-  until [ "$(frames_sent "Main Hall" "$sent")" -gt "$before" ] || python3 -I -c "import sys,time; sys.exit(0 if time.monotonic() - $start > 5 else 1)"; do sleep 0.05; done
+  until [ "$(frames_sent "Main Hall" "$sent")" -gt "$before" ] || python3 -I -c "import sys,time; sys.exit(0 if time.monotonic() - $start > 5 else 1)"; do hold 0.05; done
   took=$(python3 -I -c "import time; print(round(time.monotonic() - $start, 2))")
   [ "$(cat "$evidence/burst.out")" = done ] && python3 -I -c "import sys; sys.exit(0 if $took < 0.6 else 1)" \
     && ok "after 640 PUTs that change nothing, new words still reach NDI in ${took}s" || fail "after a burst of unchanged PUTs the words took ${took}s: $(head -c 300 "$evidence/burst.out")"

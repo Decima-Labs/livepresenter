@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"
+usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, with and without a background picture, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -12,6 +12,7 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
 source "$root/scripts/verify/setup_step.sh"
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "songs: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 bin="$(cd "$bin" && pwd)" || { echo "songs: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -51,14 +52,9 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 
 start_engine() {
   local name="$1"
-  "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
+  LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -112,6 +108,26 @@ want="Lanterns on the harbour wall@lyrics|Tide is turning, hear the call@lyrics|
 "$cli" frame --out "$evidence/frame-cue.png" > /dev/null 2>> "$log"
 python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-cue.png" > "$evidence/frame-cue.json" 2>> "$log"
 [ "$(field "$evidence/frame-cue.json" background 2>/dev/null)" = "#0b1d3a" ] && [ "$(field "$evidence/frame-cue.json" ink_pixels 2>/dev/null)" -gt 4000 ] && ok "the audience frame shows the words on the lyrics background: $(cat "$evidence/frame-cue.json")" || fail "the cue frame: $(cat "$evidence/frame-cue.json")"
+# backdrop_frame <name>: puts the song's third slide live and reads the audience frame as $evidence/frame-<name>.json.
+backdrop_frame() {
+  "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2 > "$evidence/cue-$1.json" 2>> "$log"
+  "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-$1.png" > "$evidence/frame-$1.json" 2>> "$log"
+}
+# near <#rrggbb> <rrggbb>: the two colours are within a few steps on every channel.
+near() { python3 -I -c 'import sys; a,b=(bytes.fromhex(x.lstrip("#")) for x in sys.argv[1:]); sys.exit(0 if all(abs(x-y)<=6 for x,y in zip(a,b)) else 1)' "$1" "$2"; }
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i color=c=0xC03020:s=640x360 -frames:v 1 "$files/backdrop.png"
+setup_to "$files/song-backdrop.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["background"]="backdrop"; print(json.dumps(s))' "$files/song.json"
+expect import-backdrop 0 '"id":"backdrop"' "a picture for a song's background imports into the media library" media import "$files/backdrop.png" --id backdrop
+expect update-backdrop 0 '"background":"backdrop"' "song update gives the song a background picture" song update "$files/song-backdrop.json"
+backdrop_frame backdrop
+[ "$(field "$evidence/cue-backdrop.json" live slide background 2>/dev/null)" = backdrop ] && near "$(field "$evidence/frame-backdrop.json" background 2>/dev/null)" c03020 && [ "$(field "$evidence/frame-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
+  && ok "the song's background picture shows behind its words: $(cat "$evidence/frame-backdrop.json")" || fail "the song's background: $(head -c 300 "$evidence/cue-backdrop.json") $(cat "$evidence/frame-backdrop.json")"
+expect delete-backdrop 0 "" "the background picture is deleted from the media library" media delete backdrop
+backdrop_frame no-backdrop
+[ "$(field "$evidence/frame-no-backdrop.json" background 2>/dev/null)" = "#0b1d3a" ] && [ "$(field "$evidence/frame-no-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
+  && ok "with its background picture deleted, the song still goes live, on the theme's colour" || fail "the song without its background: $(head -c 300 "$evidence/cue-no-backdrop.json") $(cat "$evidence/frame-no-backdrop.json")"
+expect update-plain 0 "" "song update takes the background off again" song update "$files/song.json"
 expect cue-past 3 "(slide_not_found)" "cueing past the last slide exits 3, slide_not_found" live cue '{"kind":"song","song":"harbour-lights"}' --slide 5
 
 expect update 0 '"theme":"announcements"' "song update replaces the song" song update "$files/song-updated.json"

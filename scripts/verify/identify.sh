@@ -105,7 +105,7 @@ left() { cut -d' ' -f2 <<< "$1"; }
 digest() { cut -d' ' -f3 <<< "$1"; }
 outputs=(audience stream stage decklink)
 
-for _ in $(seq 1 50); do [ -s "$scratch/frames/$card.frame" ] && [ "$(head -c 40 "$scratch/frames/$card.frame" | head -1 | wc -w)" -ge 7 ] && break; sleep 0.1; done
+wait_for "the card's first frame" '[ -s "$scratch/frames/$card.frame" ] && [ "$(head -c 40 "$scratch/frames/$card.frame" | head -1 | wc -w)" -ge 7 ]'
 for output in "${outputs[@]}"; do
   printf -v "before_$output" %s "$(shot "before-$output" "$output")"
   was="before_$output"

@@ -1081,16 +1081,22 @@
             "type": "integer"
           },
           "frames_dropped": {
-            "description": "Frames the card never showed.",
+            "description": "Frames the card never showed; null when the card can't say, which is never the same as none.",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "frames_late": {
-            "description": "Frames shown, but late.",
+            "description": "Frames shown, but late; null when the card can't say, which is never the same as none.",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "reference": {
             "$ref": "#/components/schemas/Reference"
@@ -1105,9 +1111,7 @@
         },
         "required": [
           "reference",
-          "frames_completed",
-          "frames_late",
-          "frames_dropped"
+          "frames_completed"
         ],
         "type": "object"
       },
@@ -1948,6 +1952,47 @@
         ],
         "type": "object"
       },
+      "MediaRelink": {
+        "additionalProperties": false,
+        "description": "Points everything naming the missing `from` at `to`, an item the library holds.",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "to": {
+            "$ref": "#/components/schemas/MediaId"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "MediaRelinked": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "to": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "uses": {
+            "description": "What now names `to` in its place.",
+            "items": {
+              "$ref": "#/components/schemas/MediaUse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "uses"
+        ],
+        "type": "object"
+      },
       "MediaSummary": {
         "additionalProperties": false,
         "properties": {
@@ -1976,6 +2021,83 @@
           "kind"
         ],
         "type": "object"
+      },
+      "MediaUse": {
+        "description": "Where a playlist, layout or macro names a media item.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A playlist's cue, counting from 0.",
+            "properties": {
+              "at": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "playlist",
+                "type": "string"
+              },
+              "playlist": {
+                "$ref": "#/components/schemas/PlaylistId"
+              }
+            },
+            "required": [
+              "kind",
+              "playlist",
+              "at"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A picture a layout places, counting its items from 0.",
+            "properties": {
+              "item": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "layout",
+                "type": "string"
+              },
+              "layout": {
+                "$ref": "#/components/schemas/LayoutId"
+              }
+            },
+            "required": [
+              "kind",
+              "layout",
+              "item"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A macro's step that shows a cue, counting from 0.",
+            "properties": {
+              "kind": {
+                "const": "macro",
+                "type": "string"
+              },
+              "macro": {
+                "$ref": "#/components/schemas/MacroId"
+              },
+              "step": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "macro",
+              "step"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Message": {
         "additionalProperties": false,
@@ -2047,6 +2169,41 @@
         "required": [
           "token",
           "info"
+        ],
+        "type": "object"
+      },
+      "MissingMedia": {
+        "additionalProperties": false,
+        "description": "A media id the library doesn't hold, and everything that still names it.",
+        "properties": {
+          "media": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "uses": {
+            "items": {
+              "$ref": "#/components/schemas/MediaUse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "media",
+          "uses"
+        ],
+        "type": "object"
+      },
+      "MissingMediaList": {
+        "additionalProperties": false,
+        "properties": {
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingMedia"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "missing"
         ],
         "type": "object"
       },
@@ -2473,6 +2630,7 @@
           "layout_exists",
           "layout_library_full",
           "layout_store_failed",
+          "settings_store_failed",
           "decklink_choice_refused",
           "decklink_failed",
           "decklink_store_failed",
@@ -2484,7 +2642,8 @@
           "decklink_unfinished",
           "ndi_choice_refused",
           "ndi_unavailable",
-          "ndi_store_failed"
+          "ndi_store_failed",
+          "media_not_missing"
         ],
         "type": "string"
       },
@@ -2658,6 +2817,23 @@
         ],
         "type": "object"
       },
+      "Settings": {
+        "additionalProperties": false,
+        "description": "The operator's choices, kept in the engine's home across restarts.",
+        "properties": {
+          "verses_per_slide": {
+            "description": "At most this many verses on a slide when a Bible passage is opened; without it, as many as\nfit.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ShapeKind": {
         "enum": [
           "rectangle",
@@ -2759,6 +2935,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "background": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A picture from the media library behind the words, over the theme's colour."
+              },
               "kind": {
                 "const": "text",
                 "type": "string"
@@ -2854,6 +3041,17 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "background": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
               },
               {
                 "type": "null"
@@ -3043,6 +3241,46 @@
         "required": [
           "text"
         ],
+        "type": "object"
+      },
+      "StagePreview": {
+        "additionalProperties": false,
+        "description": "Words to draw on the stage screen as the people on stage would see them, for any slide and\nnot only the live one. The look, the note, the timer and the clock are the live ones.",
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slide's words; left out, the stage shows no words."
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next slide's words; left out, there is no next slide."
+          },
+          "timer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimerId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timer to show; left out, the first started one."
+          }
+        },
         "type": "object"
       },
       "StageShows": {
@@ -5019,6 +5257,46 @@
         "x-scope": "library:read"
       }
     },
+    "/v1/library/media-relink": {
+      "post": {
+        "operationId": "media_relink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaRelink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaRelinked"
+                }
+              }
+            },
+            "description": "What now names the item"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Point every playlist cue, layout picture and macro step naming a missing media id at an item the library holds",
+        "x-cli": "media relink",
+        "x-scope": "library:write"
+      }
+    },
     "/v1/library/media/{id}": {
       "delete": {
         "operationId": "media_delete",
@@ -5117,6 +5395,48 @@
         "summary": "Add a video or image to the media library, sent as the body; the engine decides which it is from the file itself",
         "x-cli": "media import",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/library/media/{id}/thumbnail.png": {
+      "get": {
+        "operationId": "media_thumbnail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The thumbnail"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "A picture's or presentation's first page, or a video's picture about a second in, fitted inside 640 by 360 with its shape kept",
+        "x-cli": "media thumbnail",
+        "x-scope": "library:read"
       }
     },
     "/v1/library/messages": {
@@ -5273,6 +5593,36 @@
         "summary": "Replace a message; the id in the body must be the one in the path",
         "x-cli": "message update",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/library/missing-media": {
+      "get": {
+        "operationId": "missing_media",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingMediaList"
+                }
+              }
+            },
+            "description": "The missing media"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the media ids that playlists, layouts and macros name but the library doesn't hold, with each place that names them",
+        "x-cli": "media missing",
+        "x-scope": "library:read"
       }
     },
     "/v1/library/playlists": {
@@ -7248,6 +7598,47 @@
         "x-scope": "live:view"
       }
     },
+    "/v1/screens/stage/preview.png": {
+      "post": {
+        "operationId": "stage_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagePreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The drawn stage screen"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Draw the stage screen for any slide's words, without changing what is live",
+        "x-cli": "stage preview",
+        "x-scope": "live:view"
+      }
+    },
     "/v1/screens/stream/frame.png": {
       "get": {
         "operationId": "stream_frame",
@@ -7277,6 +7668,74 @@
         "summary": "Capture the stream screen as it looks now",
         "x-cli": "frame --screen stream",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/settings": {
+      "get": {
+        "operationId": "settings_show",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "The settings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read the operator's settings, such as how many verses a Bible slide holds",
+        "x-cli": "settings show",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "settings_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "The settings, as kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace the operator's settings; they are kept across restarts",
+        "x-cli": "settings set",
+        "x-scope": "library:write"
       }
     },
     "/v1/sync": {

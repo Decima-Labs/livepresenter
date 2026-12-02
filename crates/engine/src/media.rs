@@ -14,7 +14,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
-    Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MediaId, MediaKind, MediaList, MediaSummary, Slide,
+    Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_THUMBNAIL_HEIGHT, MEDIA_THUMBNAIL_WIDTH,
+    MediaId, MediaKind, MediaList, MediaSummary, Slide,
 };
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -32,6 +33,7 @@ pub const PAGE_MAX_HEIGHT: u32 = 2160;
 /// A page's PNG is never larger than its pixels stored with no compression at all.
 const PAGE_FILE_MAX_BYTES: u64 = 40 * 1024 * 1024;
 const SOURCE: &str = "source";
+const POSTER_AT: Duration = Duration::from_secs(1);
 const STAGING_PREFIX: &str = ".import-";
 
 #[derive(Debug)]
@@ -191,6 +193,51 @@ impl Media {
             .with_context(|| format!("{} is missing", path.display()))?;
         decode_page(&bytes, width, height)
             .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
+    }
+
+    /// The item's first page, or a video's poster, shrunk to fit inside the thumbnail box, each
+    /// pixel of a page the average of the ones it covers so fine lines and words don't break up.
+    pub fn thumbnail(&self, id: &MediaId) -> Result<Picture> {
+        if self.lock().items.get(id).map(|item| item.kind) == Some(MediaKind::Video) {
+            return self.poster(id);
+        }
+        let page = self.page(id, 0)?;
+        let (width, height) = fit(
+            page.width,
+            page.height,
+            MEDIA_THUMBNAIL_WIDTH,
+            MEDIA_THUMBNAIL_HEIGHT,
+        );
+        Ok(shrink(&page, width, height))
+    }
+
+    /// A video's picture a second in, past the black many clips open on, or halfway through a
+    /// shorter one, fitted inside the thumbnail box.
+    fn poster(&self, id: &MediaId) -> Result<Picture> {
+        let tools = self.tools()?;
+        let source = self.folder(id).join(SOURCE);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            bail!("{id}'s original isn't the file LivePresenter kept");
+        }
+        let probe = tools.probe(&source)?;
+        let at = probe
+            .seconds
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map_or(POSTER_AT, |seconds| {
+                POSTER_AT.min(Duration::from_secs_f64(seconds / 2.0))
+            });
+        let (width, height) = fit(
+            probe.width,
+            probe.height,
+            MEDIA_THUMBNAIL_WIDTH,
+            MEDIA_THUMBNAIL_HEIGHT,
+        );
+        let rgba = tools.still(&source, at, width, height)?;
+        Ok(Picture {
+            width,
+            height,
+            rgba,
+        })
     }
 
     /// Starts decoding a video item for the screens at no more than the canvas's size, `from` a
@@ -538,6 +585,43 @@ fn decode_page(bytes: &[u8], width: u32, height: u32) -> Result<Picture> {
         height,
         rgba,
     })
+}
+
+fn shrink(page: &Picture, width: u32, height: u32) -> Picture {
+    let (from_width, from_height) = (page.width as usize, page.height as usize);
+    let (to_width, to_height) = (width as usize, height as usize);
+    let span = |at: usize, to: usize, from: usize| {
+        let start = at * from / to;
+        (start, ((at + 1) * from / to).max(start + 1))
+    };
+    let stride = from_width * 4;
+    let mut rgba = Vec::with_capacity(to_width * to_height * 4);
+    for y in 0..to_height {
+        let (top, bottom) = span(y, to_height, from_height);
+        for x in 0..to_width {
+            let (left, right) = span(x, to_width, from_width);
+            let mut sum = [0u64; 4];
+            let mut count = 0u64;
+            for row in top..bottom {
+                let line = page
+                    .rgba
+                    .get(row * stride + left * 4..row * stride + right * 4)
+                    .unwrap_or_default();
+                for pixel in line.chunks_exact(4) {
+                    for (total, &value) in sum.iter_mut().zip(pixel) {
+                        *total += u64::from(value);
+                    }
+                    count += 1;
+                }
+            }
+            rgba.extend(sum.map(|total| u8::try_from(total / count.max(1)).unwrap_or(u8::MAX)));
+        }
+    }
+    Picture {
+        width,
+        height,
+        rgba,
+    }
 }
 
 fn page_file(page: u32) -> String {

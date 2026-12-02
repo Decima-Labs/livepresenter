@@ -119,6 +119,7 @@ impl Songs {
                 .map(|text| Slide::Text {
                     text,
                     theme: theme.clone(),
+                    background: song.background.clone(),
                 })
                 .collect(),
         )
@@ -171,6 +172,15 @@ impl Songs {
 
     pub fn playlist_create(&self, playlist: Playlist) -> Result<Playlist, StoreError> {
         self.playlists.add(playlist)
+    }
+
+    /// Changes the playlist in place; `change` refusing leaves it as it was.
+    pub fn playlist_change(
+        &self,
+        id: &PlaylistId,
+        change: impl FnOnce(&mut Playlist) -> Result<(), StoreError>,
+    ) -> Result<Playlist, StoreError> {
+        self.playlists.change(id, change)
     }
 
     pub fn playlist_delete(&self, id: &PlaylistId) -> Result<Playlist, StoreError> {
