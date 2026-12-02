@@ -315,12 +315,15 @@ function renderPick() {
   const live = liveCue();
   const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
+  const groups = slideGroups(app.slides?.song, list);
+  $("#cueArr").hidden = !groups;
+  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => groupChip(id)));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
     const mark = i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "";
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slide(face.text, themeById(face.theme)),
-      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
+      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), (face.text ?? "").split("\n")[0]));
     card.dataset.index = String(i);
     card.addEventListener("click", () => send({ area: "live", type: "show_cue", cue, slide: i }));
     return card;
@@ -343,7 +346,12 @@ async function loadSlides(cue) {
   if (!cue) return;
   let slides;
   try {
-    slides = { list: (await invoke("slides", { cue })).slides };
+    // The song only labels the slides by group, so a song that can't be read still opens.
+    const [list, song] = await Promise.all([
+      invoke("slides", { cue }),
+      cue.kind === "song" ? invoke("song", { id: cue.song }).catch(() => null) : null,
+    ]);
+    slides = { list: list.slides, song };
   } catch (fault) {
     slides = { fault };
   }
@@ -600,6 +608,29 @@ async function openMacros() {
 const IMPORT_KINDS = { usr: "songselect", txt: "songselect", pro: "propresenter", pptx: "pptx" };
 
 // "verse-1" reads as "Verse 1".
+function arrangement(song) {
+  return song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id);
+}
+
+// Each slide's group, the way the engine lays a song out: its arrangement, each section split at
+// blank lines. Null when that doesn't account for every slide, so no slide is mislabelled.
+function slideGroups(song, list) {
+  if (!song || !list) return null;
+  const groups = arrangement(song).flatMap((id) => {
+    const text = song.sections.find((s) => s.id === id)?.text ?? "";
+    return text.split("\n\n").filter((chunk) => chunk.trim()).map(() => id);
+  });
+  return groups.length === list.length ? groups : null;
+}
+
+function groupChip(id, className = "") {
+  const label = sectionLabel(id);
+  const kind = /^verse/i.test(label) ? "verse" : /^(chorus|bridge|tag)/i.exec(label)?.[1].toLowerCase() ?? "other";
+  const chip = el("span", { className }, label);
+  chip.style.setProperty("--gc", `var(--g-${kind})`);
+  return chip;
+}
+
 function sectionLabel(id) {
   const words = id.replaceAll("-", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
