@@ -211,6 +211,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .tc.rem { color: var(--text); }
 .ploptions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ploptions .seg-ctl { flex: none; }
+#perField .lab { font-size: 12px; color: var(--text-3); }
 .ploptions .seg-ctl button { flex: none; padding: 4px 12px; }
 .ploptions .seg-ctl button:disabled { opacity: .45; }
 .tc { font: 600 13px var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); min-width: 54px; text-align: center; }

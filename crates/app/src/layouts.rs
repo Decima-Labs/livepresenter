@@ -5,8 +5,9 @@
     reason = "tauri hands commands their arguments by value"
 )]
 
-use livepresenter_api::layouts::{Layout, LayoutList, LayoutPreview};
-use livepresenter_api::library::LayoutId;
+use livepresenter_api::BODY_MAX_BYTES;
+use livepresenter_api::layouts::{LAYOUTS_MAX, Layout, LayoutList, LayoutPreview};
+use livepresenter_api::library::{LIBRARY_ID_MAX_CHARS, LayoutId};
 
 use crate::engine::{Engine, Fault};
 
@@ -15,27 +16,91 @@ pub fn layouts(engine: tauri::State<'_, Engine>) -> Result<LayoutList, Fault> {
     Ok(engine.client()?.layouts()?)
 }
 
-/// Stores `layout`: it replaces the stored layout with its id, or is added when there is none.
-/// The draft is parsed here so a refusal reads as its reason alone, as the engine's do.
+/// Stores `layout`. A new one (`opened` left out) takes the first free id from its own, so two
+/// names that read alike never land on one layout. An opened one is stored only while the engine
+/// still holds it as it was opened, so a change or a delete made elsewhere isn't undone unseen.
+/// Drafts are parsed here so a refusal reads as its reason alone, as the engine's do.
 #[tauri::command(async)]
 pub fn layout_save(
     engine: tauri::State<'_, Engine>,
     layout: serde_json::Value,
+    opened: Option<serde_json::Value>,
 ) -> Result<Layout, Fault> {
-    let layout: Layout = serde_json::from_value(layout).map_err(|error| Fault::Unreadable {
-        detail: error.to_string(),
-    })?;
+    let mut layout: Layout = parse(layout)?;
+    let opened: Option<Layout> = opened.map(parse).transpose()?;
+    fits(&layout)?;
     let client = engine.client()?;
-    let stored = client
-        .layouts()?
-        .layouts
-        .iter()
-        .any(|known| known.id == layout.id);
-    Ok(if stored {
-        client.layout_update(&layout)?
-    } else {
-        client.layout_add(&layout)?
+    let stored = client.layouts()?.layouts;
+    let Some(opened) = opened else {
+        layout.id = free_id(&layout.id, &stored)?;
+        return Ok(client.layout_add(&layout)?);
+    };
+    if layout.id != opened.id {
+        return Err(refused("a layout keeps the id it was opened with"));
+    }
+    match stored.iter().find(|known| known.id == opened.id) {
+        None => Err(refused(
+            "this layout was deleted elsewhere since you opened it, so it wasn't saved",
+        )),
+        Some(known) if *known != opened => Err(refused(
+            "this layout was changed elsewhere since you opened it, so it wasn't saved; open it again to see the change",
+        )),
+        Some(_) => Ok(client.layout_update(&layout)?),
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(draft: serde_json::Value) -> Result<T, Fault> {
+    serde_json::from_value(draft).map_err(|error| Fault::Unreadable {
+        detail: error.to_string(),
     })
+}
+
+fn refused(detail: &str) -> Fault {
+    Fault::Refused {
+        status: 409,
+        code: None,
+        detail: detail.to_owned(),
+    }
+}
+
+/// Refuses a draft too big for the engine to take, saying what to shorten.
+fn fits(body: &impl serde::Serialize) -> Result<(), Fault> {
+    let bytes = serde_json::to_vec(body).map_or(usize::MAX, |bytes| bytes.len());
+    if bytes <= BODY_MAX_BYTES {
+        return Ok(());
+    }
+    Err(Fault::Refused {
+        status: 413,
+        code: None,
+        detail: format!(
+            "this layout is {} KB, over the {} KB the engine takes; shorten its text boxes",
+            bytes.div_ceil(1024),
+            BODY_MAX_BYTES / 1024
+        ),
+    })
+}
+
+/// `wanted` if no stored layout has it, else the first of `wanted-2`, `wanted-3` and on that is
+/// free.
+fn free_id(wanted: &LayoutId, stored: &[Layout]) -> Result<LayoutId, Fault> {
+    let free = |id: &LayoutId| stored.iter().all(|known| known.id != *id);
+    if free(wanted) {
+        return Ok(wanted.clone());
+    }
+    for n in 2..=LAYOUTS_MAX + 1 {
+        let suffix = format!("-{n}");
+        let base: String = wanted
+            .to_string()
+            .chars()
+            .take(LIBRARY_ID_MAX_CHARS - suffix.len())
+            .collect();
+        if let Ok(id) = LayoutId::try_from(format!("{base}{suffix}"))
+            && free(&id)
+        {
+            return Ok(id);
+        }
+    }
+    Err(refused("every id this layout's name gives is taken"))
 }
 
 #[tauri::command(async)]
@@ -47,8 +112,10 @@ pub fn layout_delete(engine: tauri::State<'_, Engine>, id: LayoutId) -> Result<L
 #[tauri::command(async)]
 pub fn layout_preview(
     engine: tauri::State<'_, Engine>,
-    preview: LayoutPreview,
+    preview: serde_json::Value,
 ) -> Result<tauri::ipc::Response, Fault> {
+    let preview: LayoutPreview = parse(preview)?;
+    fits(&preview)?;
     Ok(tauri::ipc::Response::new(
         engine.client()?.layout_preview(&preview)?,
     ))

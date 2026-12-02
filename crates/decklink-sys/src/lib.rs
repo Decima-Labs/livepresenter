@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 use libloading::Library;
 
+pub mod ndi;
+mod signer;
+
 pub const ABI_VERSION: u32 = 5;
 pub const MAX_ENDPOINTS: u32 = 256;
 pub const MAX_MODES: u32 = 256;
@@ -398,6 +401,12 @@ impl Shim {
     pub fn load(path: &Path) -> Result<Self, LoadError> {
         let real = trusted_path(path)?;
         let path = real.as_path();
+        if hardened_runtime() {
+            signer::signed_like_this_process(path).map_err(|why| LoadError::Unsafe {
+                path: path.to_path_buf(),
+                why,
+            })?;
+        }
         let library = open(path)?;
         let abi_version: AbiVersionFn = symbol(&library, path, "lp_dl_abi_version")?;
         let found = call_abi_version(abi_version);
@@ -674,7 +683,7 @@ const fn outcome(code: i32) -> Result<(), OutputError> {
 /// Resolves the path and refuses the shim unless only this user, root or an administrator could
 /// have changed the file or any folder above it. The resolved path is what gets loaded, so a
 /// symlink can't be repointed between this check and the load.
-fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
+pub(crate) fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
     let refuse = |why| {
         Err(LoadError::Unsafe {
             path: path.to_path_buf(),
