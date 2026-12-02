@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod audio;
 mod backups;
 mod bibles;
 mod bundles;
@@ -12,6 +13,7 @@ mod macros;
 mod media;
 mod messages;
 mod ndi;
+mod openlyrics;
 mod planning_center;
 mod pptx;
 mod render;

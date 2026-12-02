@@ -5,6 +5,10 @@
 # theme updates it in place, a theme file imports and then replaces, and a file that isn't a theme says why. USFM
 # books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a
 # translation can be is refused unread.
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
 loop=app-looks
 usage="usage: scripts/verify/app-looks.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives Setup's Themes and Bibles panes: changing a starter theme saves a new one and leaves the starter alone, its Outline and Glow switches save those effects and show them in the preview, changing your own theme updates it in place, a theme file imports and then replaces, a file that isn't a theme says why, USFM books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const btn=(s)=>{const e=$(s);return e?(e.disabled?"off:":"on:")+e.textContent:""};return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,grid:$$("#themeGrid .theme").map(b=>b.dataset.theme+"="+b.lastChild.textContent).join("; "),theme:!!($("#sheetTheme")||{}).open,themeH:text("#themeH"),themeFile:shown("#themeFrom"),themeSave:btn("#themeSave"),themeNote:text("#themeNote"),themeEmpty:shown("#themeEmpty"),themeErr:shown("#themeErr"),themeFx:(($("#themePrev .txt")||{style:{}}).style.textShadow||"")+"|"+(($("#themePrev .txt")||{style:{}}).style.webkitTextStroke||""),biblesPane:!!$("#pane-bibles")&&!$("#pane-bibles").hidden,bibles:$$("#bibleList > div").map(r=>r.textContent).join("; "),bibleEmptyPane:shown("#biblePaneEmpty"),bible:!!($("#sheetBible")||{}).open,bibleKind:text("#bibleFileKind"),bibleImport:btn("#bibleImport"),bibleEmpty:shown("#bibleEmpty"),bibleErr:shown("#bibleErr"),toast:text("#toastText")}'

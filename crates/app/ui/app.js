@@ -915,7 +915,7 @@ async function openMacros() {
 }
 
 const IMPORT_KINDS = {
-  usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect",
+  usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
   pro: "propresenter", pptx: "pptx",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video",
@@ -923,7 +923,7 @@ const IMPORT_KINDS = {
 // What each choice under Import lets the file picker show.
 const IMPORT_ACCEPT = {
   pro: ".pro",
-  songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd",
+  songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml",
   pptx: ".pptx",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
 };
@@ -1127,10 +1127,12 @@ function renderEditor() {
     button.addEventListener("click", () => { e.theme = t.id; renderEditor(); saveEdit(); });
     return button;
   }));
-  const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
+  const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
   $("#edBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
     if (item.id) {
+      button.dataset.media = item.id;
+      if (item.kind === "video") button.title = "Plays on a loop behind the words";
       const picture = el("img", { alt: "" });
       mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
       button.prepend(picture);
@@ -1151,7 +1153,7 @@ async function importIntoSong(file) {
   const kind = importKind(file.name);
   $("#edImportErr").hidden = true;
   try {
-    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro or ProPresenter song file" };
+    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro, OpenLyrics or ProPresenter song file" };
     app.importLimits ??= await invoke("import_limits");
     if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
     const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
@@ -1331,10 +1333,11 @@ function renderImport() {
   if (!$("#sheetSong").open) return;
   const pro = imp.kind === "propresenter";
   const chordpro = !pro && /\.(cho|chordpro|chopro|crd)$/i.test(imp.name);
+  const openlyrics = !pro && /\.xml$/i.test(imp.name);
   const song = imp.preview?.song;
-  $("#songH").textContent = pro ? "Import a ProPresenter file" : chordpro ? "Import a ChordPro song" : "Import a SongSelect file";
+  $("#songH").textContent = pro ? "Import a ProPresenter file" : chordpro ? "Import a ChordPro song" : openlyrics ? "Import an OpenLyrics song" : "Import a SongSelect file";
   $("#songFileName").textContent = imp.name;
-  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords kept off the slides" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
+  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords kept off the slides" : openlyrics ? "OpenLyrics song, chords kept off the slides" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
   emptyInto("song", imp.fault ? ["Can't import it", faultText(imp.fault)] : !song ? ["Reading the file", ""] : null);
   const fact = (k, ...v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, ...v));
   const order = song ? (song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id)) : [];
@@ -3012,9 +3015,6 @@ function renderSetup() {
 }
 
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
-$("#words").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); showWords(); }
-});
 $("#showBtn").addEventListener("click", showWords);
 $("#wordsBtn").addEventListener("click", pickWords);
 for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
@@ -3025,17 +3025,6 @@ for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
   });
 }
 $("#find").addEventListener("input", renderShelf);
-$("#find").addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !$("#find").value) return;
-  event.preventDefault();
-  $("#find").value = "";
-  renderShelf();
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "f" || !(event.metaKey || event.ctrlKey) || document.querySelector("dialog[open]") || app.mode !== "run") return;
-  event.preventDefault();
-  $("#find").select();
-});
 // The engine reads the reference, so the box takes every form the CLI does, such as "jn 3 16".
 async function pickPassage() {
   const ticket = ++app.refTicket;
@@ -3057,14 +3046,6 @@ async function pickPassage() {
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
-// Enter only opens the passage; a slide goes live when clicked, so a stray Enter in a service
-// never changes the screens.
-$("#ref").addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
-  event.preventDefault();
-  if (event.metaKey || event.ctrlKey) { if (app.pick.cue) openPlaylistSheet(app.pick.cue); }
-  else pickPassage();
-});
 for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
@@ -3117,28 +3098,85 @@ $("#scrub").addEventListener("pointerup", (event) => {
   seekTo(scrubAt(event));
 });
 $("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
-$("#scrub").addEventListener("keydown", (event) => {
-  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-  event.preventDefault();
-  event.stopPropagation();
-  seekTo(videoNow() + (event.key === "ArrowRight" ? 5000 : -5000));
-});
 $$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
   if (!button.disabled) send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
 }));
+// Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
+// the sheet can't drift from what the keys do. An `anywhere` key works while typing in a box; a
+// `field` key works only in that box.
+const KEYS = [
+  // ProPresenter's clear keys.
+  { group: "Clear", keys: ["Escape", "F1"], label: "Clear all", run: clearAll, anywhere: true },
+  { group: "Clear", keys: ["F2"], label: "Clear slide", run: toggleWords, anywhere: true },
+  { group: "Clear", keys: ["F3"], label: "Clear media", run: clearMedia, anywhere: true },
+  { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true },
+  { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true },
+  { group: "Clear", keys: ["z"], label: "Undo the last clear", run: undoClear },
+  // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
+  // presentation clicker sends Page Down and Page Up.
+  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide", run: () => step(1) },
+  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1) },
+  { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
+  { group: "Help", keys: ["Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: true },
+  { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
+  { group: "Words box", field: "#words", keys: ["Mod+Enter"], label: "Show the words", run: showWords },
+  // Enter only opens the passage; a slide goes live when clicked, so a stray Enter in a service
+  // never changes the screens.
+  { group: "Bible reference", field: "#ref", keys: ["Enter"], label: "Open the passage", run: pickPassage },
+  { group: "Bible reference", field: "#ref", keys: ["Mod+Enter"], label: "Add the passage to a playlist", run: () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); } },
+  { group: "Video", field: "#scrub", keys: ["ArrowRight"], label: "Forward 5 seconds", run: () => seekTo(videoNow() + 5000), own: true },
+  { group: "Video", field: "#scrub", keys: ["ArrowLeft"], label: "Back 5 seconds", run: () => seekTo(videoNow() - 5000), own: true },
+];
+
+function keyMatches(event, spec) {
+  const mod = spec.startsWith("Mod+");
+  const key = mod ? spec.slice(4) : spec;
+  if (mod !== (event.metaKey || event.ctrlKey)) return false;
+  if (key.length === 1 && !mod && event.altKey) return false;
+  return key.length === 1 ? event.key.toLowerCase() === key : event.key === key;
+}
+
+function keyFor(event, field, typing) {
+  return KEYS.find((k) => (k.field ?? null) === field && k.keys.some((spec) => keyMatches(event, spec)) && (field || k.anywhere || !typing) && (!k.when || k.when()));
+}
+
+const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "Return" };
+function keyCap(spec) {
+  const mod = spec.startsWith("Mod+");
+  const key = mod ? spec.slice(4) : spec;
+  return (mod ? "⌘" : "") + (KEY_CAPS[key] ?? key.toUpperCase());
+}
+
+function openShortcuts() {
+  const rows = [];
+  let group = null;
+  for (const k of KEYS) {
+    if (k.group !== group) rows.push(el("div", {}, el("span", { className: "k" }, (group = k.group))));
+    const caps = k.keys.flatMap((spec, n) => [...(n ? [" or "] : []), el("kbd", {}, keyCap(spec))]);
+    rows.push(el("div", {}, el("span", { className: "grow" }, k.label), el("span", { className: "v" }, ...caps)));
+  }
+  $("#keysList").replaceChildren(...rows);
+  if (!$("#sheetKeys").open) $("#sheetKeys").showModal();
+}
+
+for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
+  $(field).addEventListener("keydown", (event) => {
+    const k = keyFor(event, field, true);
+    if (!k) return;
+    event.preventDefault();
+    if (k.own) event.stopPropagation();
+    k.run();
+  });
+}
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
-  // ProPresenter's clear keys: F1 Clear All, F2 Clear Slide, F3 Clear Media, F6 Clear Message, and F12 Logo.
-  const clears = { Escape: clearAll, F1: clearAll, F2: toggleWords, F3: clearMedia, F12: toggleLogo, F6: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); } };
-  if (clears[event.key]) { event.preventDefault(); clears[event.key](); return; }
   const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || event.target.isContentEditable;
-  // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
-  // A presentation clicker sends Page Down and Page Up.
-  if (!typing && ["ArrowRight", " ", "PageDown"].includes(event.key)) { event.preventDefault(); step(1); }
-  if (!typing && ["ArrowLeft", "PageUp"].includes(event.key)) { event.preventDefault(); step(-1); }
-  if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "z") { event.preventDefault(); undoClear(); }
+  const k = keyFor(event, null, typing);
+  if (!k) return;
+  event.preventDefault();
+  k.run();
 });
 $("#toastUndo").addEventListener("click", undoClear);
 $("#editBtn").addEventListener("click", openEditor);

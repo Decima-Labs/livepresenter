@@ -5,6 +5,8 @@
 # no chord, tab or comment line reaches the words and that the chords are kept beside them, then cues one live. A song
 # whose chords don't hold its words is refused. It refuses a ChordPro file with no title, one
 # with no words, words hiding a bidi override and a file over 32 KiB, each without quoting the file
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/chordpro.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up ChordPro songs through the CLI, cues one, and proves chords are kept out of the words but kept in the song, and malformed or hostile files are refused without their words echoed back"

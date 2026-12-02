@@ -88,6 +88,7 @@ pub enum ProblemCode {
     NdiUnavailable,
     NdiStoreFailed,
     MediaNotMissing,
+    AudioFailed,
     BundleIncomplete,
     BundleTooLarge,
     PlaceholderCue,
@@ -187,7 +188,8 @@ impl ProblemCode {
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
             | Self::NdiUnavailable
-            | Self::PlanningCenterUnreachable => 503,
+            | Self::PlanningCenterUnreachable
+            | Self::AudioFailed => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -296,6 +298,7 @@ impl ProblemCode {
             Self::TimerCantHold
             | Self::BibleBundled
             | Self::MediaNotMissing
+            | Self::AudioFailed
             | Self::PlaceholderCue
             | Self::PlanningCenterOff
             | Self::PlanningCenterRefused
@@ -327,6 +330,7 @@ impl ProblemCode {
             Self::PlanningCenterUnreachable => {
                 "Planning Center couldn't be reached or gave an answer the engine can't read; try again shortly"
             }
+            Self::AudioFailed => "The music couldn't start; anything already playing plays on",
             _ => "The Planning Center token couldn't be saved; nothing was changed",
         }
     }

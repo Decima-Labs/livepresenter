@@ -5,6 +5,10 @@
 # good token connects with the church's name, its secret going into the Keychain and into no file, log or answer,
 # that every request sends a User-Agent and the API version, that `disconnect` takes the token out of the Keychain,
 # and that the engine won't start pointed at a Planning Center that isn't loopback
+# Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_routes\.rs)$
+# Owns: ^crates/cli/src/planning_center\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/planning-center.sh [--bin <dir>]: launches the built engine against a stand-in Planning Center and drives connecting a token and disconnecting"

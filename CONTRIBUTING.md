@@ -50,7 +50,7 @@ A change is proven by driving the real build on made-up data and keeping the evi
 
 Each loop opens with a `# Proves:` comment saying what it drives and what it checks. A change to a loop says so there, in the loop's own file, not here.
 
-`scripts/verify/map.tsv` maps changed paths to the loops they need. Each changed path takes the first row it matches: loop names, `*` for every loop, or `-` for none. Narrow rows go above the broad ones for the same crate, and name every loop that can reach that code, the app's startup included. Shared code (the crates the engine depends on, `Cargo.lock`, the toolchain) and the selector itself (`pre-pr.sh`, `scripts/check/loops.py`) run every loop, and so do a path no row matches, a symlink and a rename's old path. A change to `map.tsv` runs `repo-rules.sh`, which checks the map, and the loops of the rows it adds or alters; a row it makes `*` runs every loop. The repo rules refuse a file with no row, a loop whose own script doesn't run it, a helper whose row misses a loop that reads it, and a Rust file on a narrow row that takes the whole router or sets a fallback, since that reaches every route. `scripts/pre-pr.sh --plan` lists the loops your commit would run. A new feature brings a loop, or a new step in an existing one, and a map row. Before you rely on a loop, break the code it covers and watch the loop fail.
+Each loop names the paths it drives in its own header, under `# Proves:`: `# Paths:` lines of regexes. A changed path runs every loop whose `# Paths:` match it. A file that only some of those loops need, such as the layouts routes, is claimed with `# Owns:` by each loop that does need it, and then runs only those. A loop also runs when its own script changes, and when a helper in `scripts/verify/` that it reads changes. `SHARED` in `scripts/check/loops.py` lists the paths that run every loop (the crates the engine depends on, `Cargo.lock`, the toolchain and the selector itself), and `UNTESTED` the docs and lint settings that run none; a path nothing names, a symlink and a name with a line break run every loop too. Each path takes the loops of the headers before and after your change, so narrowing a header beside a code change still runs what it named. The repo rules refuse a file nothing names, a loop with no `# Paths:`, a `scripts/verify/map.tsv` (the old shared list every pull request collided on), and a Rust file only some of its crate's loops name that takes the whole router or sets a fallback, since that reaches every route. `scripts/pre-pr.sh --plan` lists the loops your commit would run. A new feature brings a loop, or a new step in an existing one; a new file goes in the `# Paths:` of the loops that drive it. Before you rely on a loop, break the code it covers and watch the loop fail.
 
 ## Before you push
 
@@ -65,7 +65,7 @@ It needs a clean tree and checks exactly what you committed. It runs:
 - rustfmt, then clippy and a build of only the crates you changed and the crates that depend on them;
 - `cargo deny` and `cargo audit` when dependencies change;
 - when the API or CLI changes, the schema drift check and a check that every operation in `schema/openapi.json` has its `livepresenter` command;
-- the loops `map.tsv` names for the paths you changed.
+- the loops whose headers name the paths you changed.
 
 Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on that exact commit. Once it passes, `pre-pr.sh` pushes your branch and posts a `pre-pr` success status on that commit.
 
