@@ -16,19 +16,20 @@ use livepresenter_api::auth::{
 };
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
-    BibleList, Cue, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList, MediaSummary, PlaylistList,
-    SlideList, SongId, SongList,
+    BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
+    MediaSummary, Playlist, PlaylistId, PlaylistList, SlideList, SongId, SongList,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::MacroList;
 use livepresenter_api::messages::MessageList;
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::timers::TimerList;
 use livepresenter_api::usage::{UsageList, csv};
-use livepresenter_api::{Command, DeckLinkReport, Scope, State, ThemeList, home};
+use livepresenter_api::{Command, Scope, State, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 
@@ -111,7 +112,7 @@ pub enum Fault {
     Unreadable {
         detail: String,
     },
-    /// The folder picker or save dialog couldn't open, or gave a path that can't be used.
+    /// The folder picker, save dialog or browser couldn't open, or gave a path that can't be used.
     NoPicker {
         detail: &'static str,
     },
@@ -269,6 +270,58 @@ pub fn send(engine: tauri::State<'_, Engine>, command: Command) -> Result<State,
 }
 
 #[tauri::command(async)]
+pub fn ndi(engine: tauri::State<'_, Engine>) -> Result<livepresenter_api::NdiStatus, Fault> {
+    Ok(engine.client()?.ndi()?)
+}
+
+#[tauri::command(async)]
+pub fn ndi_choose(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::NdiChoice,
+) -> Result<livepresenter_api::NdiStatus, Fault> {
+    Ok(engine.client()?.ndi_choose(&choice)?)
+}
+
+#[derive(serde::Serialize)]
+pub struct DeckLink {
+    report: livepresenter_api::DeckLinkReport,
+    status: livepresenter_api::DeckLinkStatus,
+}
+
+#[tauri::command(async)]
+pub fn decklink(engine: tauri::State<'_, Engine>) -> Result<DeckLink, Fault> {
+    let client = engine.client()?;
+    Ok(DeckLink {
+        report: client.decklink()?,
+        status: client.decklink_status()?,
+    })
+}
+
+#[tauri::command(async)]
+pub fn decklink_audience(
+    engine: tauri::State<'_, Engine>,
+    choice: Option<livepresenter_api::DeckLinkAudienceChoice>,
+) -> Result<livepresenter_api::DeckLinkStatus, Fault> {
+    let client = engine.client()?;
+    Ok(match choice {
+        Some(choice) => client.decklink_audience(&choice)?,
+        None => client.decklink_audience_off()?,
+    })
+}
+
+#[tauri::command(async)]
+pub fn decklink_overlay(
+    engine: tauri::State<'_, Engine>,
+    choice: Option<livepresenter_api::DeckLinkOverlayChoice>,
+) -> Result<livepresenter_api::DeckLinkStatus, Fault> {
+    let client = engine.client()?;
+    Ok(match choice {
+        Some(choice) => client.decklink_overlay(&choice)?,
+        None => client.decklink_overlay_off()?,
+    })
+}
+
+#[tauri::command(async)]
 pub fn themes(engine: tauri::State<'_, Engine>) -> Result<ThemeList, Fault> {
     Ok(engine.client()?.themes()?)
 }
@@ -286,11 +339,6 @@ pub fn timers(engine: tauri::State<'_, Engine>) -> Result<TimerList, Fault> {
 #[tauri::command(async)]
 pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
     Ok(engine.client()?.macros()?)
-}
-
-#[tauri::command(async)]
-pub fn decklink(engine: tauri::State<'_, Engine>) -> Result<DeckLinkReport, Fault> {
-    Ok(engine.client()?.decklink()?)
 }
 
 #[tauri::command(async)]
@@ -328,6 +376,51 @@ pub async fn save_csv(name: String, csv: String) -> Result<bool, Fault> {
         detail: "the report couldn't be written there; pick another folder",
     })?;
     Ok(true)
+}
+
+/// A web page the app links to. The page names one of these, never a URL, so a page script can't
+/// send the browser anywhere else.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Link {
+    Source,
+    Ndi,
+    NdiRuntime,
+}
+
+impl Link {
+    const fn url(self) -> &'static str {
+        match self {
+            Self::Source => "https://github.com/Decima-Labs/livepresenter",
+            Self::Ndi => "https://ndi.video",
+            Self::NdiRuntime => "https://ndi.link/NDIRedistV6Apple",
+        }
+    }
+}
+
+/// Opens a page in the Mac's browser. A headless run never does, since nothing a loop starts may
+/// put a window on screen.
+#[tauri::command(async)]
+pub fn open_link(link: Link) -> Result<(), Fault> {
+    if headless() {
+        return Err(Fault::NoPicker {
+            detail: "links don't open in a headless run",
+        });
+    }
+    match std::process::Command::new("/usr/bin/open")
+        .arg(link.url())
+        .status()
+    {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(Fault::NoPicker {
+            detail: "the browser didn't open the page",
+        }),
+    }
+}
+
+#[tauri::command]
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
 }
 
 fn headless() -> bool {
@@ -406,6 +499,96 @@ pub fn song(engine: tauri::State<'_, Engine>, id: SongId) -> Result<Song, Fault>
 #[tauri::command(async)]
 pub fn playlists(engine: tauri::State<'_, Engine>) -> Result<PlaylistList, Fault> {
     Ok(engine.client()?.playlists()?)
+}
+
+/// Lowercase letters, digits and single dashes from a name, as a playlist id's stem.
+fn id_stem(name: &str) -> String {
+    let mut stem = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            stem.push(c);
+        } else if !stem.is_empty() && !stem.ends_with('-') {
+            stem.push('-');
+        }
+        if stem.len() >= LIBRARY_ID_MAX_CHARS - 4 {
+            break;
+        }
+    }
+    let stem = stem.trim_end_matches('-');
+    if stem.is_empty() {
+        "playlist".to_owned()
+    } else {
+        stem.to_owned()
+    }
+}
+
+/// Makes a playlist from the name the operator typed, holding `items`, with an id made from the
+/// name that no playlist has yet, so the operator never sees or picks an id.
+#[tauri::command(async)]
+pub fn playlist_create(
+    engine: tauri::State<'_, Engine>,
+    name: String,
+    items: Vec<Cue>,
+) -> Result<Playlist, Fault> {
+    let name = Label::try_from(name.trim().to_owned()).map_err(|error| Fault::BadName {
+        detail: format!("a playlist's name: {error}"),
+    })?;
+    let client = engine.client()?;
+    let taken: BTreeSet<String> = client
+        .playlists()?
+        .playlists
+        .into_iter()
+        .map(|playlist| playlist.id.into())
+        .collect();
+    let stem = id_stem(name.as_str());
+    let id = (1..=taken.len() + 1)
+        .map(|n| {
+            if n == 1 {
+                stem.clone()
+            } else {
+                format!("{stem}-{n}")
+            }
+        })
+        .find(|id| !taken.contains(id))
+        .unwrap_or_default();
+    let id = PlaylistId::try_from(id).map_err(|error| Fault::BadName {
+        detail: error.to_string(),
+    })?;
+    Ok(client.playlist_create(&Playlist { id, name, items })?)
+}
+
+/// Puts a song, passage or media item in a playlist, at the end unless `at` says where.
+#[tauri::command(async)]
+pub fn playlist_add(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    cue: Cue,
+    at: Option<u32>,
+) -> Result<Playlist, Fault> {
+    Ok(engine
+        .client()?
+        .playlist_add(&id, &PlaylistAdd { cue, at })?)
+}
+
+#[tauri::command(async)]
+pub fn playlist_remove(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    at: u32,
+) -> Result<Playlist, Fault> {
+    Ok(engine.client()?.playlist_remove(&id, at)?)
+}
+
+#[tauri::command(async)]
+pub fn playlist_move(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    from: u32,
+    to: u32,
+) -> Result<Playlist, Fault> {
+    Ok(engine
+        .client()?
+        .playlist_move(&id, PlaylistMove { from, to })?)
 }
 
 #[tauri::command(async)]
