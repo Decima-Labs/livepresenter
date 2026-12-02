@@ -32,6 +32,7 @@ macro_rules! handler {
             engine::sync_code,
             engine::sync_leave,
             engine::songs,
+            engine::song,
             engine::playlists,
             engine::bibles,
             engine::media,
