@@ -118,6 +118,12 @@ expect run-stops 3 "step 2 of 3 (live_start_timer)" "a macro whose second step n
 grep -qF "(timer_not_found)" "$evidence/run-stops.err" && ok "the refused step's own problem comes back" || fail "the refused step's problem: $(head -c 300 "$evidence/run-stops.err")"
 seen="$(live after-stops)"
 [ "$seen" = "Before|-|-" ] && ok "the step before the refused one stays done and the one after never ran ($seen)" || fail "after a refused step the live state is $seen"
+setup_to "$files/stdin" printf '%s' '[{"area":"live","type":"show_text","text":"After"}]'
+expect update-stops 0 '"name":"Stops fixed"' "macro update replaces a macro's name and commands" macro update stops "Stops fixed"
+: > "$files/stdin"
+"$cli" macro run stops > /dev/null 2>> "$log" < /dev/null
+seen="$(live after-update)"
+[ "$seen" = "After|-|-" ] && ok "the updated macro runs its new commands, not its old ones ($seen)" || fail "after the updated macro the live state is $seen"
 store plays "Plays" '[{"area":"live","type":"clear"},{"area":"live","type":"play"}]'
 expect run-plays 4 "step 2 of 2 (live_play)" "a macro playing with no video live is refused at that step (exit 4)" macro run plays
 expect run-missing 3 "(macro_not_found)" "running a macro that isn't stored exits 3" macro run nowhere

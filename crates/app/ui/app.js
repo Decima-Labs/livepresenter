@@ -1445,6 +1445,17 @@ function chooseAppearance(mode) {
   setAppearance(mode || null);
 }
 
+function setThumbs(size) {
+  if (size) {
+    document.documentElement.dataset.thumbs = size;
+    localStorage.setItem("thumbs", size);
+  } else {
+    delete document.documentElement.dataset.thumbs;
+    localStorage.removeItem("thumbs");
+  }
+  for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.setAttribute("aria-pressed", String(button.dataset.thumbs === (size ?? "")));
+}
+
 function setMode(mode) {
   app.mode = mode;
   if (mode !== "setup") {
@@ -1463,11 +1474,71 @@ function hideCode() {
   renderSync();
 }
 
+// The page names a link, never a URL, so only the app's own list of pages can open.
+async function openLink(link) {
+  $("#linkErr").hidden = true;
+  try {
+    await invoke("open_link", { link });
+  } catch (fault) {
+    $("#linkErr").textContent = faultText(fault);
+    $("#linkErr").hidden = false;
+  }
+}
+
+const NDI_FEEDS = ["audience", "stream", "overlay"];
+
+// fill puts the engine's names in the fields; a refresh leaves what the operator is typing alone.
+async function loadNdi(fill) {
+  try {
+    app.ndi = await invoke("ndi");
+  } catch (fault) {
+    app.ndi = { fault };
+  }
+  renderNdi(fill);
+}
+
+function renderNdi(fill) {
+  const ndi = app.ndi;
+  if (!ndi) return;
+  if (ndi.fault) {
+    $("#ndiRuntime").textContent = faultText(ndi.fault);
+    $("#ndiGet").hidden = true;
+    return;
+  }
+  $("#ndiRuntime").textContent = ndi.runtime.available ? ndi.runtime.version ?? "Installed" : ndi.runtime.problem ?? "Not installed";
+  $("#ndiGet").hidden = ndi.runtime.available;
+  $("#ndiNotice").textContent = ndi.notice;
+  for (const feed of NDI_FEEDS) {
+    const row = $(`#ndiForm [data-feed=${feed}]`);
+    const sender = ndi.senders.find((s) => s.feed === feed);
+    if (fill) row.querySelector("input").value = sender?.name ?? "";
+    row.querySelector("[data-state]").textContent = !sender ? "" : sender.problem ?? (sender.receivers === 1 ? "1 receiver" : `${sender.receivers} receivers`);
+  }
+}
+
+async function ndiSave(event) {
+  event.preventDefault();
+  const choice = {};
+  for (const feed of NDI_FEEDS) {
+    const name = $(`#ndiForm [data-feed=${feed}] input`).value.trim();
+    if (name) choice[feed] = name;
+  }
+  $("#ndiErr").hidden = true;
+  try {
+    app.ndi = await invoke("ndi_choose", { choice });
+    renderNdi(true);
+  } catch (fault) {
+    $("#ndiErr").textContent = faultText(fault);
+    $("#ndiErr").hidden = false;
+  }
+}
+
 function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
   if (pane === "ccli") loadUsage();
+  if (pane === "ndi") loadNdi(true);
   hideCode();
   if (pane === "cloud") loadSync();
   if (pane === "remote") loadRemotes();
@@ -1894,13 +1965,22 @@ $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle
 for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
 for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("[data-link]");
+  if (link) openLink(link.dataset.link);
+});
+invoke("app_version").then((version) => { $("#aboutVersion").textContent = version; }, () => {});
 $("#ccliImport").addEventListener("click", () => $("#importFile").click());
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
+for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
+setThumbs(localStorage.getItem("thumbs"));
 renderLink();
 renderLive();
 renderThemes();
 renderShelf();
 poll();
 setInterval(poll, POLL_MS);
+setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
+$("#ndiForm").addEventListener("submit", ndiSave);
