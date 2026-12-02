@@ -23,7 +23,47 @@ pub enum SyncStatus {
         device: String,
         /// The folder holding the library.
         folder: String,
+        /// The last pass since the engine started, or None before its first.
+        last_pass: Option<SyncLastPass>,
+        /// Items two engines changed at once, newest first, the last 20. Each kept one edit
+        /// and dropped the other, on every engine alike.
+        conflicts: Vec<SyncConflict>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncLastPass {
+    /// When it finished, as an RFC 3339 time.
+    pub at: String,
+    /// What it did, or None when it stopped first.
+    pub done: Option<SyncPass>,
+    /// Why it stopped; the next pass tries again.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncKind {
+    Song,
+    Playlist,
+    Theme,
+}
+
+/// One item two engines changed before either saw the other's edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncConflict {
+    pub kind: SyncKind,
+    pub id: String,
+    /// The song's title, or the playlist's or theme's name, as it ended up; None once deleted.
+    pub title: Option<String>,
+    /// The engine whose edit every engine now holds.
+    pub kept: String,
+    /// The engine whose edit was dropped; it is gone unless someone makes it again.
+    pub dropped: String,
+    /// When this engine saw it, as an RFC 3339 time.
+    pub at: String,
 }
 
 /// Starts a new shared library in a folder this Mac syncs.
