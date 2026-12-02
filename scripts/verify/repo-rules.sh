@@ -58,6 +58,7 @@ plant "secret" "gitleaks found a secret" "crates/cli/src/planted.txt" "github_to
 plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_token = \"$token\""
 
 plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#!/bin/bash\nengine=target/debug/livepresenterd\n"$engine" --home "$home" &'
+plant "loop with no build named" "say which packages it runs" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenterd" --home "$home" &'
 plant "audience window in a loop" "never opens a window" "scripts/verify/text-slide.sh" '"$engine" --home "$home" --audience-window &'
 
 plant "echoed rejection" "quotes what the caller sent" "crates/engine/src/server/song_routes.rs" 'fn planted(r: &axum::extract::rejection::JsonRejection) -> String { r.body_text() }'
@@ -135,6 +136,26 @@ guard() {
   git -C "$scratch" clean -qfd
   git -C "$scratch" switch -q main
 }
+# pre-pr must build what the changed loops run into the tree's own target/debug, whatever target dir
+# the shell names, or the loops would prove a binary from before the change.
+printf '#!/bin/bash\nprintf "%%s|%%s\\n" "$CARGO_TARGET_DIR" "$*" >> "%s/cargo.log"\n' "$guards" > "$guards/cargo"
+chmod +x "$guards/cargo"
+git -C "$scratch" switch -q -C guard-build main
+echo "# guard build" >> "$scratch/scripts/verify/media-video.sh"
+echo "# guard build" >> "$scratch/scripts/verify/app-library.sh"
+git -C "$scratch" commit -q --no-verify -am "Change two loops for the build guard"
+rm -f "${guards:?}/cargo.log"
+(cd "$scratch" && CARGO_TARGET_DIR="$scratch/elsewhere" PATH="$guards:$PATH" scripts/pre-pr.sh) > "$evidence/guard-build.log" 2>&1
+built="$(grep '|build ' "$guards/cargo.log" 2>/dev/null)"
+if [ "$(grep -c . <<< "$built")" = 1 ] && [[ "$built" == "$(git -C "$scratch" rev-parse --show-toplevel)/target|build --locked "* && "$built" == *" -p livepresenter-engine"* && "$built" == *" -p livepresenter-cli"* && "$built" == *" -p livepresenter-app"* ]]; then
+  note "ok   pre-pr builds every package the changed loops run, into the tree's own target dir"
+else
+  note "FAIL pre-pr's build for media-video and app-library: ${built:-none} (want $scratch/target, engine, cli and app)"
+  failures=$((failures + 1))
+fi
+git -C "$scratch" reset -q --hard HEAD
+git -C "$scratch" clean -qfd
+git -C "$scratch" switch -q main
 guard "a commit while pre-pr runs" race "HEAD moved"
 guard "an edit while pre-pr runs" dirty "the tree changed"
 
