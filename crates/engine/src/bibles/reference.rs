@@ -1,4 +1,4 @@
-//! Reads the references people type, such as "John 3:16-18", "1 Cor 13", "Ps 23.1" or "Jude 3",
+//! Reads the references people type, such as "John 3:16-18", "jn 3 16", "1 Cor 13", "Ps 23.1" or "Jude 3",
 //! into a passage. A fault never quotes the reference.
 
 use livepresenter_api::library::{Number, Passage, Verses};
@@ -43,18 +43,32 @@ pub fn parse(reference: &str) -> Result<Passage, ReferenceError> {
         (false, _) => (name, numbers),
     };
     let book = books::by_name(name.trim()).ok_or(ReferenceError::Book)?;
-    let numbers: String = numbers
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| if c == '.' { ':' } else { c })
-        .map(|c| {
-            if c == '\u{2013}' || c == '\u{2014}' {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
+    // ProPresenter reads "jn 3 16" as John 3:16, so a space between two numbers stands for the
+    // colon when none is written.
+    let spaced = !numbers.contains([':', '.']);
+    let mut gap = false;
+    let mut written = String::new();
+    for c in numbers.trim().chars() {
+        if c.is_whitespace() {
+            gap = true;
+            continue;
+        }
+        if gap
+            && spaced
+            && c.is_ascii_digit()
+            && written.ends_with(|p: char| p.is_ascii_digit())
+            && !written.contains([':', '-'])
+        {
+            written.push(':');
+        }
+        gap = false;
+        written.push(match c {
+            '.' => ':',
+            '\u{2013}' | '\u{2014}' => '-',
+            c => c,
+        });
+    }
+    let numbers = written;
     let one_chapter = books::has_one_chapter(book);
     let (start, end) = match numbers.split_once('-') {
         Some((start, end)) => (start, Some(end)),
