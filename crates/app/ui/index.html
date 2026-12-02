@@ -164,6 +164,7 @@
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
+      <button type="button" data-pane="about" aria-current="false">About</button>
     </nav>
     <div class="scroll">
       <section class="spane" id="pane-screens">
@@ -232,6 +233,16 @@
         <div class="kvlist boxed">
           <div><span class="k grow">Operator screen</span><span class="v"><span class="seg-ctl" role="group" aria-label="Appearance" id="lookSeg"><button type="button" data-appearance="">Match the Mac</button><button type="button" data-appearance="dark">Dark</button><button type="button" data-appearance="light">Light</button></span></span></div>
         </div>
+      </section>
+      <section class="spane" id="pane-about" hidden>
+        <h1>About</h1>
+        <p class="lead">Free presentation software for churches, from Up2Live.</p>
+        <div class="kvlist boxed" id="aboutFacts">
+          <div><span class="k grow">Version</span><span class="v" id="aboutVersion"></span></div>
+          <div><span class="k grow">Licence</span><span class="v">Apache License 2.0</span></div>
+          <div><span class="k grow">Source</span><span class="v"><button class="btn sm" type="button" data-link="source">github.com/Decima-Labs/livepresenter</button></span></div>
+        </div>
+        <span class="err" id="linkErr" role="alert" hidden></span>
       </section>
     </div>
   </main>
