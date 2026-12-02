@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song at once the edit synced last wins on both, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, and that a restart pushes nothing again"
+usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song at once the edit synced last wins on both, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, that a restart pushes nothing again, and that sync status, on the CLI and through MCP, names each item two engines changed at once with whose edit was kept, and no conflict for one-sided or identical edits"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -83,6 +83,9 @@ records() { find "$items" -type f -name '*.lpsync' 2>/dev/null | sort; }
 written_since() { records | comm -13 "$1" -; }
 title() { LIVEPRESENTER_HOME="$1" "$cli" song show harbour-lights 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["title"])' 2>/dev/null; }
 mode() { stat -f %Lp "$1" 2>/dev/null || echo none; }
+# conflicts <home>: how many conflicts sync status lists, then the newest's kind, title, kept and dropped.
+conflicts() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["conflicts"]; print(len(c), *([c[0][k] for k in ("kind","title","kept","dropped")] if c else []))'; }
+song_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
 
 pid_a="$(start_engine a "$home_a")" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
 pid_b="$(start_engine b "$home_b")" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
@@ -139,6 +142,7 @@ for take in 1 2; do
 done
 expect "$home_b" pull-two 0 "$(passed 0 2 0)" "an engine that missed two edits to one song takes both in one pass" sync now
 [ "$(title "$home_b")" = "Harbour Lights, take 2" ] && ok "and ends with the later" || fail "after two edits engine B has '$(title "$home_b")'"
+[ "$(conflicts "$home_a")" = 0 ] && [ "$(conflicts "$home_b")" = 0 ] && ok "edits made one side at a time show no conflict" || fail "conflicts before any concurrent edit: A $(conflicts "$home_a"), B $(conflicts "$home_b")"
 
 for side in a b; do
   python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]="Harbour Lights ("+sys.argv[2]+")"; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$side" "$files/song-$side.json"
@@ -154,9 +158,55 @@ title_b="$(title "$home_b")"
 echo "A: $title_a; B: $title_b" > "$evidence/concurrent.txt"
 [ "$title_a" = "Harbour Lights (b)" ] && [ "$title_b" = "$title_a" ] && ok "when two engines edit one song at once, the edit synced last wins on both" || fail "after concurrent edits A has '$title_a', B has '$title_b'"
 expect "$home_a" settled 0 "$(passed 0 0 0)" "after converging, a pass changes nothing" sync now
+device_a="$(LIVEPRESENTER_HOME="$home_a" "$cli" sync status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["device"])')"
+device_b="$(LIVEPRESENTER_HOME="$home_b" "$cli" sync status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["device"])')"
+want="1 song Harbour Lights (b) $device_b $device_a"
+[ "$(conflicts "$home_a")" = "$want" ] && [ "$(conflicts "$home_b")" = "$want" ] && ok "both engines' sync status names the song, keeping B's edit over A's" || fail "after concurrent edits A lists '$(conflicts "$home_a")', B '$(conflicts "$home_b")', want '$want'"
+
+song_as tie-a "Harbour Lights (tie a)"
+song_as tie-b "Harbour Lights (tie b)"
+on "$home_a" song update "$files/song-tie-a.json"
+on "$home_b" song update "$files/song-tie-b.json"
+records > "$files/before-tie"
+on "$home_a" sync now
+mkdir -p "$files/hidden"
+written_since "$files/before-tie" > "$files/tie-a"
+while IFS= read -r record; do mv "$record" "$files/hidden/"; done < "$files/tie-a"
+on "$home_b" sync now
+while IFS= read -r record; do mv "$files/hidden/$(basename "$record")" "$record"; done < "$files/tie-a"
+on "$home_a" sync now
+on "$home_b" sync now
+if [[ "$device_a" > "$device_b" ]]; then kept="$device_a" dropped="$device_b" side=a; else kept="$device_b" dropped="$device_a" side=b; fi
+want="2 song Harbour Lights (tie $side) $kept $dropped"
+[ "$(title "$home_a")" = "Harbour Lights (tie $side)" ] && [ "$(title "$home_b")" = "Harbour Lights (tie $side)" ] && [ "$(conflicts "$home_a")" = "$want" ] && [ "$(conflicts "$home_b")" = "$want" ] \
+  && ok "two edits that each went out before the other was seen settle on the higher engine's, and both list it" || fail "after the tie A has '$(title "$home_a")' and lists '$(conflicts "$home_a")', B '$(title "$home_b")' and '$(conflicts "$home_b")', want '$want'"
+
+song_as same "Harbour Lights (same)"
+on "$home_a" song update "$files/song-same.json"
+on "$home_b" song update "$files/song-same.json"
+on "$home_a" sync now
+expect "$home_b" same 0 "$(passed 0 0 0)" "the same edit made on both engines is taken as it is, with nothing written back" sync now
+[ "$(conflicts "$home_b" | cut -d' ' -f1)" = 2 ] && ok "and isn't a conflict" || fail "after the same edit B lists '$(conflicts "$home_b")'"
+python3 -I - > "$evidence/mcp.in" <<'PY'
+import json
+for message in [
+    {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "loop", "version": "1"}}},
+    {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sync_status", "arguments": {}}},
+]:
+    print(json.dumps(message))
+PY
+LIVEPRESENTER_HOME="$home_a" "$cli" mcp install --name "Booth assistant" > "$files/install.json" 2>> "$log" < /dev/null
+agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
+LIVEPRESENTER_HOME="$home_a" "$cli" mcp serve --token "$agent" < "$evidence/mcp.in" > "$evidence/mcp.out" 2> "$evidence/mcp.err"
+mcp="$(python3 -I -c '
+import json, sys
+r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
+s = json.loads(r[1]["result"]["content"][0]["text"])
+print(len(s["conflicts"]), s["conflicts"][0]["title"], s["last_pass"]["done"] is not None)' "$evidence/mcp.out" 2>> "$log")"
+[ "$mcp" = "2 Harbour Lights (tie $side) True" ] && ok "an assistant reads the conflicts and the last pass through MCP" || fail "MCP sync_status: $mcp $(head -c 300 "$evidence/mcp.err")"
 
 latest="$(records | grep -F "$song_dir/" | tail -1)"
-device_a="$(LIVEPRESENTER_HOME="$home_a" "$cli" sync status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["device"])')"
+title_b="$(title "$home_b")"
 python3 -I -c 'import sys; b=bytearray(open(sys.argv[1],"rb").read()); b[len(b)//2]^=1; open(sys.argv[2],"wb").write(b)' "$latest" "$song_dir/$device_a-90.lpsync"
 expect "$home_b" tampered 0 "$(passed 0 0 1)" "a record with one byte flipped is refused" sync now
 [ "$(title "$home_b")" = "$title_b" ] && ok "and engine B's song is unchanged" || fail "the tampered record changed the song to '$(title "$home_b")'"

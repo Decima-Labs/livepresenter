@@ -44,6 +44,7 @@ enum Reading {
     Timers,
     Macros,
     Layouts,
+    SyncStatus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +73,7 @@ impl Tool {
             Reading::Timers,
             Reading::Macros,
             Reading::Layouts,
+            Reading::SyncStatus,
         ]
         .into_iter()
         .map(Self::Read)
@@ -98,6 +100,7 @@ impl Tool {
             Self::Read(Reading::Timers) => "timers",
             Self::Read(Reading::Macros) => "macros",
             Self::Read(Reading::Layouts) => "layouts",
+            Self::Read(Reading::SyncStatus) => "sync_status",
             Self::Command(kind) => kind.operation().id,
             Self::Song(tool) => tool.name(),
             Self::Playlist(tool) => tool.name(),
@@ -141,6 +144,9 @@ impl Tool {
             Self::Read(Reading::Layouts) => {
                 read("List the layouts: where a slide's words, fixed text, shapes and pictures sit")
             }
+            Self::Read(Reading::SyncStatus) => read(
+                "Say whether the library syncs through a shared folder, how the last pass went, and which items two engines changed at once and whose edit was kept",
+            ),
             Self::Read(Reading::Macros) => read(
                 "List the stored macros, each a list of commands that live_run_macro runs in order",
             ),
@@ -380,6 +386,7 @@ fn call(
                 Reading::Timers => as_text(client.timers()),
                 Reading::Macros => as_text(client.macros()),
                 Reading::Layouts => as_text(client.layouts()),
+                Reading::SyncStatus => as_text(client.sync_status()),
                 Reading::Stage => as_text(client.stage(None)),
                 Reading::AudienceFrame => as_image(client.audience_frame()),
                 Reading::StreamFrame => as_image(client.stream_frame()),
