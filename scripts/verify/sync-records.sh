@@ -255,7 +255,9 @@ on "$home_a" sync now
 on "$home_b" sync now
 on "$home_b" sync now
 [ "$(title "$home_b")" = "Harbour Lights (through the junk)" ] && ok "10,000 junk files sorted ahead of every item hold a change back one pass, not for good" || fail "behind the junk engine B has '$(title "$home_b")'"
+state_was="$(stat -f %Fm "$home_b/sync-state.json")"
 expect "$home_b" junk-read 0 "$(passed 0 0 0)" "and junk already read isn't read again" sync now
+[ "$(stat -f %Fm "$home_b/sync-state.json")" = "$state_was" ] && ok "and a pass that finds nothing new leaves the sync state file untouched" || fail "an idle pass rewrote sync-state.json"
 
 python3 -I -c '
 import os, sys
@@ -289,6 +291,22 @@ on "$home_low" sync now
 [ "$(title "$home_high" tide)" = "Tide, rewritten" ] && [ "$(title "$home_low" tide)" = "Tide, rewritten" ] \
   && ok "and its rebuilt state takes the other engine's newer edit rather than writing its old copy over it" || fail "after the rebuild engine $high has '$(title "$home_high" tide)', the other '$(title "$home_low" tide)'"
 
+tide_as two "Tide, twice"
+tide_as three "Tide, three times"
+tide_as four "Tide, four times"
+on "$home_a" song update "$files/tide-two.json"
+on "$home_a" sync now
+on "$home_a" song update "$files/tide-three.json"
+on "$home_a" sync now
+on "$home_b" song update "$files/tide-three.json"
+on "$home_b" sync now
+listed="$(conflicts "$home_a" | cut -d' ' -f1)"
+on "$home_b" song update "$files/tide-four.json"
+on "$home_b" sync now
+on "$home_a" sync now
+[ "$(title "$home_a" tide)" = "Tide, four times" ] && [ "$(conflicts "$home_a" | cut -d' ' -f1)" = "$listed" ] \
+  && ok "an engine whose unsent edit matches the newest of two records it takes sends its next edit with no conflict" || fail "after the matching edit engine A has '$(title "$home_a" tide)' and lists $(conflicts "$home_a" | cut -d' ' -f1) conflicts, $listed before"
+
 home_d="$(mktemp -d "${TMPDIR:-/tmp}/records-home-d.XXXXXX")"
 cp -R "$home_b/." "$home_d/"
 rm -f "$home_d/engine.json"
@@ -297,7 +315,14 @@ tide_as b "Tide from B"
 tide_as d "Tide from D"
 on "$home_b" song update "$files/tide-b.json"
 on "$home_d" song update "$files/tide-d.json"
-for home in "$home_b" "$home_d" "$home_a" "$home_b" "$home_d"; do on "$home" sync now; done
+records > "$files/before-twins"
+on "$home_b" sync now
+mkdir -p "$files/hidden"
+written_since "$files/before-twins" > "$files/from-b"
+while IFS= read -r record; do mv "$record" "$files/hidden/"; done < "$files/from-b"
+on "$home_d" sync now
+while IFS= read -r record; do mv "$files/hidden/$(basename "$record")" "$record"; done < "$files/from-b"
+for home in "$home_a" "$home_b" "$home_d"; do on "$home" sync now; done
 twins="$(title "$home_a" tide); $(title "$home_b" tide); $(title "$home_d" tide)"
 [[ "$twins" == "Tide from B; Tide from B; Tide from B" || "$twins" == "Tide from D; Tide from D; Tide from D" ]] \
   && ok "two engines sharing one device id each edit a song, and all three engines settle on one of the edits" || fail "with twin device ids A, B and D have: $twins"
