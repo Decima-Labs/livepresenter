@@ -247,6 +247,8 @@ picks "a docs-only change" "" 'echo planted >> README.md'
 picks "a path no row matches" every 'mkdir -p planted && echo planted > planted/notes.txt'
 picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
 picks "the map narrowed beside a change" every 'grep -v "^\^crates/engine/	" scripts/verify/map.tsv > map.new && mv map.new scripts/verify/map.tsv && echo "// planted" >> crates/engine/src/render.rs'
+picks "one map row changed" "app-layouts.sh layout-draw.sh layouts.sh repo-rules.sh themes.sh " 'sed -i "" "/^\^crates\/cli\/src\/layouts/s/\$/ themes.sh/" scripts/verify/map.tsv'
+picks "a map row made shared" every 'sed -i "" "/^\^crates\/cli\/src\/layouts/s/	.*/	*/" scripts/verify/map.tsv'
 picks "an engine file renamed onto the layouts row" "$(grep '^\^crates/engine/	' "$scratch/scripts/verify/map.tsv" | cut -f2 | tr ' ' '\n' | cat - <(tr ' ' '\n' <<<"$layouts_only") | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 picks "a symlink on the layouts row" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
