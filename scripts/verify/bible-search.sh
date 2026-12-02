@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "bible-search: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,8 +20,8 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/bible-search/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/bible-search-home.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/bible-search-home.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -44,8 +45,8 @@ trap cleanup EXIT
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>>"$log"; }
 
-mkdir -p "$home/bibles"
-python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup mkdir -p "$home/bibles"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 for _ in $(seq 1 300); do
@@ -54,7 +55,7 @@ for _ in $(seq 1 300); do
   sleep 0.1
 done
 [ -f "$home/engine.json" ] && ok "engine ready with a made-up translation (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n' > "$home/marks.usfm"
+setup_to "$home/marks.usfm" printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n'
 "$cli" bible import --id marks --name "Loop marks" --license "Made up for this loop" "$home/marks.usfm" > /dev/null 2>> "$log"
 
 expect() {

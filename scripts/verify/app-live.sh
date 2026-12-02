@@ -37,7 +37,7 @@ ask followed 'await d.until(s=>s.program==="Sent from elsewhere",5000)'
   || fail "after the CLI showed other words the app shows $(cat "$evidence/followed.json")"
 
 "$cli" theme export lyrics --out "$scratch/late.json" > /dev/null 2>> "$log"
-python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="late-theme", name="Late Theme", background="#a01010"); json.dump(v, open(sys.argv[1],"w"))' "$scratch/late.json"
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="late-theme", name="Late Theme", background="#a01010"); json.dump(v, open(sys.argv[1],"w"))' "$scratch/late.json"
 "$cli" theme import "$scratch/late.json" > /dev/null 2>> "$log"
 "$cli" live show "In a theme added later" --theme late-theme > /dev/null 2>> "$log"
 ask late 'await d.until(s=>s.themes.includes("late-theme")&&s.whatsonText.includes("Late Theme"),5000)'
@@ -72,7 +72,7 @@ proxy_pid=$!
 for _ in $(seq 1 50); do [ -f "$slow/engine.json" ] && break; sleep 0.1; done
 start_app slow "LIVEPRESENTER_HOME=$slow"
 ask slowready 'await d.until(s=>s.program==="Words before a slow read",8000)'
-touch "$slow/slow"
+setup touch "$slow/slow"
 for _ in $(seq 1 50); do [ -f "$slow/reading" ] && break; sleep 0.1; done
 ask slowpoll 'const badge=d.$("#onair"),seen=[badge.textContent];const watch=new MutationObserver(()=>{if(seen.at(-1)!==badge.textContent)seen[seen.length]=badge.textContent});watch.observe(badge,{childList:true,characterData:true,subtree:true});d.$("#clearAll").click();await new Promise(z=>setTimeout(z,3000));watch.disconnect();const at=seen.indexOf("CLEAR");d.report({tag:"slowpoll-seen",seen,cleared:at>=0,relapsed:at>=0&&seen.slice(at).includes("LIVE")})'
 grep -m1 '"tag":"slowpoll-seen"' "$report" > "$evidence/slowpoll-seen.json"

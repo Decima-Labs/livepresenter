@@ -11,6 +11,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
 bin="$(cd "$bin" && pwd)" || { echo "songs: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -19,9 +20,9 @@ for binary in "$engine" "$cli"; do
 done
 
 evidence="$root/evidence/songs/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$evidence"
-home="$(mktemp -d "${TMPDIR:-/tmp}/songs-home.XXXXXX")"
-files="$(mktemp -d "${TMPDIR:-/tmp}/songs-files.XXXXXX")"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/songs-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/songs-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
@@ -74,7 +75,7 @@ expect() {
 }
 
 # Made-up words, so the loop never carries a copyrighted lyric.
-python3 -I - "$files" <<'PY'
+setup python3 -I - "$files" <<'PY'
 import json, sys
 song = {
     "id": "harbour-lights", "title": "Harbour Lights", "ccli": 1234567,
@@ -199,25 +200,25 @@ stop_engine
 start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }
 expect after-restart 0 '"theme":"announcements"' "the updated song survives a restart" song show harbour-lights
 
-printf '\n' >> "$home/songs.json"
+setup_append "$home/songs.json" printf '\n'
 before="$(shasum -a 256 < "$home/songs.json")"
 expect hand-edited 1 "(song_store_failed)" "a hand edit to the songs file makes a write fail rather than lose it" song add "$files/other.json"
 [ "$(shasum -a 256 < "$home/songs.json")" = "$before" ] && ok "the hand-edited songs file is untouched" || fail "the hand-edited songs file was overwritten"
 
 stop_engine
-cp "$home/songs.json" "$files/real-songs.json"
+setup cp "$home/songs.json" "$files/real-songs.json"
 rm -f "$home/songs.json"
-printf '{"songs":[{"id":"x","title":"%s"' "$marker" > "$files/broken.json"
-ln -s "$files/broken.json" "$home/songs.json"
+setup_to "$files/broken.json" printf '{"songs":[{"id":"x","title":"%s"' "$marker"
+setup ln -s "$files/broken.json" "$home/songs.json"
 start_engine symlink && fail "the engine started with a symlinked songs file" || true
 stop_engine
 grep -qF "is a symlink" "$evidence/engine-symlink.log" && ! grep -qF "$marker" "$evidence/engine-symlink.log" && ok "a symlinked songs file stops the engine, quoting nothing from it" || fail "symlinked songs file: $(tail -c 300 "$evidence/engine-symlink.log")"
 rm -f "$home/songs.json"
-cp "$files/broken.json" "$home/songs.json"
+setup cp "$files/broken.json" "$home/songs.json"
 start_engine broken && fail "the engine started with a broken songs file" || true
 stop_engine
 grep -qF "move it aside" "$evidence/engine-broken.log" && ! grep -qF "$marker" "$evidence/engine-broken.log" && ok "a broken songs file stops the engine with the fix, quoting nothing from it" || fail "broken songs file: $(tail -c 300 "$evidence/engine-broken.log")"
-cp "$files/real-songs.json" "$home/songs.json"
+setup cp "$files/real-songs.json" "$home/songs.json"
 start_engine third || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-third.log")"; exit 1; }
 
 expect delete 0 '"id":"harbour-lights"' "song delete returns the deleted song" song delete harbour-lights

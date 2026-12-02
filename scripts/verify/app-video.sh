@@ -6,8 +6,8 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 files="$scratch/files"
-mkdir -p "$files"
-"$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=60" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4" || { note "couldn't make test media"; exit 2; }
+setup mkdir -p "$files"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=60" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4"
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
 "$cli" media import "$files/clip.mp4" --id clip --name "Harbour clip" > /dev/null 2>> "$log" || fail "importing the video"
 

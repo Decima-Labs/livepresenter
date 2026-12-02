@@ -5,8 +5,8 @@ snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{con
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 files="$scratch/files"
-mkdir -p "$files"
-python3 -I - "$files" <<'PY'
+setup mkdir -p "$files"
+setup python3 -I - "$files" <<'PY'
 import os, sys
 d = sys.argv[1]
 def put(name, data):
@@ -44,7 +44,7 @@ def group(gid, name, cid):
 put("plain.pro", ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + group("G-2", "Chorus", "C-2")
     + cue("C-1", "First made-up line") + cue("C-2", "A made-up refrain"))
 PY
-python3 -I "$root/scripts/verify/make_pptx.py" good "$files/deck.pptx" || { note "couldn't make the deck"; exit 2; }
+setup python3 -I "$root/scripts/verify/make_pptx.py" good "$files/deck.pptx"
 
 start_engine
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -77,11 +77,11 @@ ask pro 'd.$("#sheetSong").close();'"$(pick "$files/plain.pro" "Plain Order.pro"
 [ "$(stored song list)" = "plain-order quiet-sails" ] && [ "$(ui pro heading)" = "Import a ProPresenter file" ] && [ -z "$(ui pro error)" ] \
   && ok "a ProPresenter file previews and imports the same way" || fail "the ProPresenter import: engine $(stored song list), app $(cat "$evidence/pro.json")"
 
-ask notes "$(pick "$files/notes.txt" "notes.txt")"'await d.until(s=>s.song&&s.empty!=="",5000)'
+ask notes "$(pick "$files/notes.txt" "notes.txt")"'await d.until(s=>s.song&&s.empty.includes("import it"),5000)'
 [[ "$(ui notes empty)" == "Can't import it"?* ]] && [ "$(ui notes songBtnOff)" = True ] && [ "$(stored song list)" = "plain-order quiet-sails" ] \
   && ok "a text file that isn't a song says why and can't be imported" || fail "the non-song file: $(cat "$evidence/notes.json")"
 
-ask big 'd.$("#sheetSong").close();const f=new File([new Uint8Array(40000)],"Huge.usr");f.arrayBuffer=()=>{throw new Error("read")};const t=new DataTransfer();t.items.add(f);const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.song&&s.empty!=="",5000)'
+ask big 'd.$("#sheetSong").close();const f=new File([new Uint8Array(40000)],"Huge.usr");f.arrayBuffer=()=>{throw new Error("read")};const t=new DataTransfer();t.items.add(f);const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.song&&s.empty.includes("import it"),5000)'
 [[ "$(ui big empty)" == *"the most this kind of file can be"* ]] && [ "$(ui big songBtnOff)" = True ] \
   && ok "a file bigger than its kind allows is refused before it is read" || fail "the oversized file: $(cat "$evidence/big.json")"
 
