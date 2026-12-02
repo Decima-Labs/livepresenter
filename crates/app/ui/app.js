@@ -125,9 +125,47 @@ function slide(text, theme, emptyText) {
       textAlign: style.align,
       justifyContent: JUSTIFY[style.position] ?? "center",
       padding: cqw(style.margin),
+      ...effectStyle(style.effects, cqw),
     } : { fontSize: cqw(88), textAlign: "center", justifyContent: "center", padding: cqw(120) },
   }, text));
   return box;
+}
+
+// The engine draws effects as copies of the words; the preview comes close with CSS.
+function effectStyle(effects, cqw) {
+  const { shadow, outline, glow } = effects ?? {};
+  const shadows = [
+    shadow && `${cqw(shadow.x)} ${cqw(shadow.y)} 0 ${shadow.color}`,
+    glow && `0 0 ${cqw(glow.radius)} ${glow.color}`,
+  ].filter(Boolean);
+  return {
+    textShadow: shadows.join(", "),
+    webkitTextStroke: outline ? `${cqw(outline.width * 2)} ${outline.color}` : "",
+    paintOrder: outline ? "stroke fill" : "",
+  };
+}
+
+// Each effect's one size, and what turning it on starts with.
+const EFFECTS = {
+  Shadow: { key: "shadow", start: 4, size: (e) => Math.max(Math.abs(e.x), Math.abs(e.y)), make: (n, color) => ({ color, x: n, y: n }) },
+  Outline: { key: "outline", start: 3, size: (e) => e.width, make: (n, color) => ({ color, width: n }) },
+  Glow: { key: "glow", start: 12, size: (e) => e.radius, make: (n, color) => ({ color, radius: n }) },
+};
+
+function setEffect(theme, name, on, size) {
+  const { key, make } = EFFECTS[name];
+  const effects = { ...theme.text.effects };
+  if (on) effects[key] = make(size, effects[key]?.color ?? "#000000");
+  else delete effects[key];
+  if (Object.keys(effects).length) theme.text.effects = effects;
+  else delete theme.text.effects;
+}
+
+function effectSizesFit(theme) {
+  return Object.values(EFFECTS).every(({ key, size }) => {
+    const effect = theme.text.effects?.[key];
+    return !effect || (Number.isInteger(size(effect)) && size(effect) >= 1 && size(effect) <= 40);
+  });
 }
 
 function describeLive(live) {
@@ -1247,6 +1285,12 @@ function fillThemeForm() {
   $("#thFont").value = theme.text.font;
   $("#thSize").value = theme.text.size;
   $("#thMargin").value = theme.text.margin;
+  for (const [name, { key, start, size }] of Object.entries(EFFECTS)) {
+    const effect = theme.text.effects?.[key];
+    $(`#th${name}On`).checked = Boolean(effect);
+    $(`#th${name}`).value = effect ? size(effect) : start;
+    $(`#th${name}`).disabled = !effect;
+  }
 }
 
 function renderThemeSheet() {
@@ -1270,7 +1314,7 @@ function renderThemeSheet() {
   $("#themeNote").textContent = e.mode === "copy" ? "Starter themes stay as they are, so saving keeps your changes as a new theme."
     : replace && file ? "A theme with this id is here already. Importing replaces it."
     : replace ? "Everything shown in this theme changes when you save, including what's on screen now." : "";
-  const sized = theme && Number.isInteger(theme.text.size) && Number.isInteger(theme.text.margin);
+  const sized = theme && Number.isInteger(theme.text.size) && Number.isInteger(theme.text.margin) && effectSizesFit(theme);
   $("#themeSave").disabled = app.link !== "up" || e.busy || !sized || Boolean(e.fault) || !theme.name.trim();
   $("#themeSave").textContent = e.busy ? "Saving…" : file ? (e.exists ? "Replace theme" : "Import theme") : e.mode === "copy" ? "Save as a new theme" : "Save theme";
 }
@@ -2796,6 +2840,11 @@ $("#thSize").addEventListener("input", () => themeInput((t) => { t.text.size = $
 $("#thMargin").addEventListener("input", () => themeInput((t) => { t.text.margin = $("#thMargin").valueAsNumber; }));
 $$("#thAlign [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.align = button.dataset.v; })));
 $$("#thPosition [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.position = button.dataset.v; })));
+for (const name of Object.keys(EFFECTS)) {
+  const effect = () => themeInput((t) => { setEffect(t, name, $(`#th${name}On`).checked, $(`#th${name}`).valueAsNumber); });
+  $(`#th${name}On`).addEventListener("change", () => { $(`#th${name}`).disabled = !$(`#th${name}On`).checked; effect(); });
+  $(`#th${name}`).addEventListener("input", effect);
+}
 $("#themeSave").addEventListener("click", saveTheme);
 $("#bibleImportBtn").addEventListener("click", () => { $("#bibleFile").value = ""; $("#bibleFile").click(); });
 $("#bibleFile").addEventListener("change", () => { const files = [...$("#bibleFile").files]; if (files.length) pickBibleFiles(files); });
