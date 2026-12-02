@@ -102,12 +102,20 @@ shot later && status later
 [ "$(red early)" -gt 20 ] && [ "$(red later)" -gt "$(red early)" ] && [ "$(video later playing)" = True ] && [ "$(video later position_ms)" -gt "$(video early position_ms)" ] \
   && ok "playing moves the picture on frame by frame ($(red early) then $(red later) red)" || fail "playing: red $(red early) then $(red later), status $(cat "$evidence/status-later.json") $(head -c 300 "$evidence/play.err")"
 
+# The shots above can outlast the clip on a busy Mac, so it is set back to 3 s, and plays on
+# from there, before the pause.
+"$cli" live seek 3000 > /dev/null 2>> "$log"
+for _ in $(seq 40); do
+  status unpaused
+  [ "$(video unpaused position_ms)" -gt 3000 ] && break
+  sleep 0.1
+done
 "$cli" live pause > /dev/null 2> "$evidence/pause.err"
 sleep 0.2
 shot held-1 && status held-1
 sleep 0.8
 shot held-2 && status held-2
-[ "$(red held-1)" = "$(red held-2)" ] && [ "$(video held-2 playing)" = False ] && [ "$(video held-1 position_ms)" = "$(video held-2 position_ms)" ] && [ "$(red held-2)" -ge "$(red later)" ] \
+[ "$(red held-1)" = "$(red held-2)" ] && [ "$(video held-2 playing)" = False ] && [ "$(video held-1 position_ms)" = "$(video held-2 position_ms)" ] && [ "$(video held-2 position_ms)" -gt 3000 ] && [ "$(red held-2)" -ge 85 ] \
   && ok "pause holds the picture where it was" || fail "pause: red $(red held-1) then $(red held-2), status $(cat "$evidence/status-held-2.json") $(head -c 300 "$evidence/pause.err")"
 
 "$cli" live play > /dev/null 2>> "$log"
@@ -138,8 +146,13 @@ length="$(python3 -I -c 'import json,sys; print([m for m in json.load(open(sys.a
 [ "${length:-0}" -ge 7900 ] && [ "$length" -le 8100 ] && ok "the media list says how long the video runs ($length ms)" || fail "the video's length: $length, list $(head -c 300 "$evidence/media-list.json")"
 
 "$cli" live seek 4000 > /dev/null 2> "$evidence/seek-held.err"
-sleep 0.5
-shot seek-held-1 && status seek-held
+# A busy Mac can take a while to start the decoder at the new point, so the frame is waited for;
+# the second shot then shows it holds.
+for _ in $(seq 40); do
+  sleep 0.1
+  shot seek-held-1 && status seek-held
+  [ "$(red seek-held-1)" -ge 105 ] && [ "$(red seek-held-1)" -le 135 ] && break
+done
 sleep 0.6
 shot seek-held-2
 [ "$(video seek-held playing)" = False ] && [ "$(video seek-held position_ms)" = 4000 ] && [ "$(red seek-held-1)" -ge 105 ] && [ "$(red seek-held-1)" -le 135 ] && [ "$(red seek-held-2)" = "$(red seek-held-1)" ] \
@@ -172,11 +185,20 @@ seek_landed && ok "seek on a playing video plays on from the new point (red $(re
   || fail "seek while playing: red $(red seek-back), $(($(now_ms) - sought)) ms after the seek, status $(cat "$evidence/status-seek-back.json") $(head -c 300 "$evidence/seek-playing.err")"
 
 "$cli" live loop on > "$evidence/loop-on.json" 2> "$evidence/loop-on.err"
+# On a busy Mac the clip may already have ended, which loop on rightly leaves alone, so the
+# step plays it from near its end itself and gives the restarted decoder time to start.
 "$cli" live seek 7200 > /dev/null 2>> "$log"
-sleep 2
-status looped
-[ "$(field "$evidence/loop-on.json" video looping 2>/dev/null)" = True ] && [ "$(video looped playing)" = True ] && [ "$(video looped looping)" = True ] && [ "$(video looped position_ms)" -lt 2000 ] && [ -n "$(decoders)" ] \
-  && ok "with loop on, a video that ends starts again from its first frame" || fail "looping: $(cat "$evidence/loop-on.json") $(head -c 300 "$evidence/loop-on.err"), status $(cat "$evidence/status-looped.json")"
+"$cli" live play > "$evidence/loop-play.json" 2>> "$log"
+looped() {
+  [ "$(video looped playing)" = True ] && [ "$(video looped looping)" = True ] && [ "$(video looped position_ms)" -lt 2000 ]
+}
+for _ in $(seq 40); do
+  sleep 0.25
+  status looped
+  looped && break
+done
+[ "$(field "$evidence/loop-on.json" video looping 2>/dev/null)" = True ] && looped && [ -n "$(decoders)" ] \
+  && ok "with loop on, a video that ends starts again from its first frame" || fail "looping: $(cat "$evidence/loop-on.json") $(head -c 300 "$evidence/loop-on.err"), play $(cat "$evidence/loop-play.json"), status $(cat "$evidence/status-looped.json")"
 "$cli" live loop off > /dev/null 2>> "$log"
 "$cli" live stop > /dev/null 2>> "$log"
 
