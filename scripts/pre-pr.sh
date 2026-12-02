@@ -23,8 +23,8 @@ fi
 changed="$(git diff --name-only "$base" "$sha")"
 [ -n "$changed" ] || { echo "pre-pr: nothing changed since $base" >&2; exit 1; }
 if ! "$all"; then
-  size="$(git diff --numstat "$base" "$sha" -- . ':!Cargo.lock' ':!schema/' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}')"
-  [ "$size" -le 1000 ] || { echo "pre-pr: this change touches $size lines, not counting Cargo.lock and schema/; split it into pull requests that each do one thing, 1000 lines at most" >&2; exit 1; }
+  size="$(git diff --numstat "$base" "$sha" -- . ':!Cargo.lock' ':!schema/' ':!crates/decklink-sys/shim/sdk/' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}')"
+  [ "$size" -le 1000 ] || { echo "pre-pr: this change touches $size lines, not counting Cargo.lock, schema/ and the vendored DeckLink SDK; split it into pull requests that each do one thing, 1000 lines at most" >&2; exit 1; }
   message="$(mktemp)"
   trap 'rm -f "${message:?}"' EXIT
   while IFS= read -r commit; do
