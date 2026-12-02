@@ -998,16 +998,28 @@ if start_engine withdrawn "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$card
     done
     return 1
   }
+  went_out() { grep -c "goes out on a DeckLink output role=\"the audience screen\" output=\"$eight\"" "$evidence/engine-withdrawn.log"; }
+  # The step proves a request that waited behind the card is checked again at its turn. If the
+  # assistant's request reached the engine only after the person's change had gone out, it never
+  # waited, so that trial proves nothing: undo it and try again before withdrawing anything.
   queue_behind() {
-    local id first queued mine theirs
+    local id first queued mine theirs out try
     id="$(field "$evidence/withdrawn-mint.out" info id 2>/dev/null)"
-    mine="$(choosing local)" theirs="$(choosing "$id")"
-    audience "$1-first" set --output "$eight" --connection sdi --mode Hp59 &
-    first=$!
-    entered local "$mine"
-    agent_audience "$1" "$2" &
-    queued=$!
-    entered "$id" "$theirs"
+    for try in 1 2 3 4 5; do
+      mine="$(choosing local)" theirs="$(choosing "$id")" out="$(went_out)"
+      audience "$1-first" set --output "$eight" --connection sdi --mode Hp59 &
+      first=$!
+      entered local "$mine"
+      agent_audience "$1" "$2" &
+      queued=$!
+      entered "$id" "$theirs"
+      [ "$(went_out)" = "$out" ] && break
+      wait "$first" "$queued"
+      audience "$1-undo" off
+      echo "$1: try $try reached the engine after the card was done" >> "$evidence/withdrawn-tries.log"
+      echo "never queued behind the card in 5 tries" > "$evidence/$1.code"
+      [ "$try" = 5 ] && return
+    done
     "${@:3}" > /dev/null 2>&1 < /dev/null
     wait "$first" "$queued"
     audience "$1-after" show

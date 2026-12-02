@@ -41,6 +41,8 @@
           <h1 id="cueTitle"></h1>
           <div class="meta" id="cueMeta"></div>
         </div>
+        <span class="spacer"></span>
+        <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
       </div>
       <div class="arr" id="cueArr" aria-label="Arrangement" hidden></div>
       <div class="scroll body">
@@ -128,6 +130,28 @@
         <button class="btn" type="button" id="macrosBtn"><svg class="i" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>Macros</button>
         <button class="btn" type="button" id="layoutsBtn"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M7 9h6M7 13h10"/></svg>Layouts</button>
       </div>
+    </aside>
+  </main>
+
+  <main class="view" id="edit" aria-label="Editor" hidden>
+    <section class="col" aria-label="Slides in this song">
+      <div class="colhead"><h2 class="edtitle" id="edTitle"></h2><div class="small" id="edSub"></div></div>
+      <div class="scroll"><div class="elist" id="elist"></div></div>
+      <div class="colfoot"><button class="btn grow sm" type="button" id="addSlide">+ Slide</button><button class="btn grow sm" type="button" id="dupSlide">Duplicate</button></div>
+    </section>
+    <section class="col canvaswrap" aria-label="Slide canvas">
+      <div class="edbar">
+        <span class="small">The slide as the room sees it. Click the words to type.</span>
+        <span class="spacer"></span>
+        <span class="small" id="edSaved" role="status"></span>
+        <button class="btn primary sm" type="button" id="edDone">Done</button>
+      </div>
+      <div class="canvas" id="canvas"></div>
+    </section>
+    <aside class="col insp" aria-label="Slide settings">
+      <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
+      <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
+      <div><h3>Arrangement</h3><div class="arr" id="edArr"></div><p class="small">Groups repeat without copying slides.</p></div>
     </aside>
   </main>
 
