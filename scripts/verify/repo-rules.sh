@@ -67,6 +67,8 @@ plant "XML parsed around the helper" "only through crate::xml::parse" "crates/en
 plant "XML tree through an alias" "only through crate::xml::parse" "crates/engine/src/pptx.rs" $'use roxmltree::Document as Tree;\nfn planted(t: &str) -> bool { Tree::parse(t).is_ok() }'
 plant "XML read with quick-xml" "stream XML only through" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { quick_xml::Reader::from_str(t).read_event().is_ok() }'
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
+plant "old brand in the README" "is from Decima Labs" "README.md" "Free presentation software from UP""2LIVE."
+plant "old brand in a file name" "is from Decima Labs" "crates/app/ui/up""2live.svg" "<svg/>"
 plant "log file" "scratch or generated output" "crates/engine/debug.log" "planted"
 plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000 /dev/zero | tr '\0' 'x')"
 plant "crate with no map row" "no row in scripts/verify/map.tsv matches it" "crates/planted/src/lib.rs" '#![forbid(unsafe_code)]'
