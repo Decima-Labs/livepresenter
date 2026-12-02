@@ -1116,7 +1116,9 @@ fn sixteen_by_nine(mode: &Mode) -> bool {
 fn load_shim() -> Result<Shim, String> {
     let named = std::env::var_os(SHIM_ENV).map(PathBuf::from);
     let named = if named.is_some() && livepresenter_decklink_sys::hardened_runtime() {
-        tracing::warn!("a hardened engine loads only the DeckLink shim beside it; ignoring {SHIM_ENV}");
+        tracing::warn!(
+            "a hardened engine loads only the DeckLink shim beside it; ignoring {SHIM_ENV}"
+        );
         None
     } else {
         named
