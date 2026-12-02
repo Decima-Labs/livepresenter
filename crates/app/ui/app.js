@@ -379,6 +379,7 @@ function renderLink() {
   $("#linkText").textContent = chip;
   $("#footText").textContent = foot;
   $("#link").dataset.state = app.link;
+  renderSyncFoot();
 }
 
 function renderThemes() {
@@ -1065,8 +1066,7 @@ async function poll() {
 }
 
 function renderSyncFoot() {
-  const sync = app.sync?.fault ? null : app.sync?.status;
-  if (sync === undefined) return;
+  const sync = app.link !== "up" || app.sync?.fault ? null : app.sync?.status ?? null;
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   let text = "Everything runs on this Mac";
   if (sync === null) text = "Library sync: unknown";
@@ -1076,7 +1076,8 @@ function renderSyncFoot() {
   const conflict = sync?.state === "on" ? sync.conflicts[0] : undefined;
   if (conflict && Date.now() - Date.parse(conflict.at) < 86400000) {
     const whose = conflict.kept === sync.device ? "this Mac's" : "another Mac's";
-    text += ` · ${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${whose} edit was kept`;
+    // The verdict goes before the title, so a long title can't push it out of sight or fake it.
+    text += ` · Kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two Macs at once`;
   }
   $("#syncText").textContent = text;
   $("#syncText").dataset.state = sync?.state ?? "unknown";
@@ -1192,22 +1193,31 @@ function renderUsage() {
       el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
 }
 
+// A request in flight answers for itself, so a refresh landing meanwhile is dropped rather than
+// writing an older state over what that request brings back.
 async function loadSync() {
+  if (app.sync?.busy) return;
+  const asked = app.syncAsked;
+  let read;
   try {
-    app.sync = { ...app.sync, status: await invoke("sync_status"), fault: null, error: null };
+    read = { status: await invoke("sync_status"), fault: null, error: null };
   } catch (fault) {
-    app.sync = { ...app.sync, fault };
+    read = { fault };
   }
+  if (app.sync?.busy || app.syncAsked !== asked) return;
+  app.sync = { ...app.sync, ...read };
   renderSync();
 }
 
 // One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
 async function syncDo(work) {
   if (app.sync?.busy) return;
+  app.syncAsked = (app.syncAsked ?? 0) + 1;
   app.sync = { ...app.sync, busy: true, error: null, leaving: false };
   renderSync();
   try {
-    Object.assign(app.sync, await work());
+    const done = await work();
+    Object.assign(app.sync, done);
   } catch (fault) {
     app.sync.error = fault;
   }
@@ -1255,7 +1265,7 @@ function syncShowCode() {
 }
 
 function syncNow() {
-  syncDo(async () => ({ pass: await invoke("sync_now") }));
+  syncDo(async () => ({ pass: await invoke("sync_now"), status: await invoke("sync_status") }));
 }
 
 function syncLeave() {
