@@ -1,6 +1,6 @@
 # LivePresenter
 
-Free presentation software for churches, from Up2Live. It puts song lyrics, Bible verses, announcements and words for the livestream on your screens, and it's open source.
+Free presentation software for churches, from Decima Labs. It puts song lyrics, Bible verses, announcements and words for the livestream on your screens, and it's open source.
 
 > **Not ready for Sunday yet.** LivePresenter is early. The first release will appear on the [Releases page](https://github.com/Decima-Labs/livepresenter/releases) when it can run a service, and this page will say how to install it.
 
