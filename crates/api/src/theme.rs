@@ -491,6 +491,17 @@ pub fn starter_pack() -> Vec<Theme> {
             200,
         ),
         theme(
+            "bible-large",
+            "Bible large",
+            [28, 25, 23],
+            [245, 239, 230],
+            FontFamily::Serif,
+            96,
+            Align::Left,
+            Position::Middle,
+            160,
+        ),
+        theme(
             "lower-third",
             "Stream lower third",
             [0, 0, 0],
