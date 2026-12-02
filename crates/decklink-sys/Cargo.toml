@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+core-foundation = "0.10.1"
 exacl = "0.13.0"
 libc = "0.2.191"
 libloading.workspace = true
