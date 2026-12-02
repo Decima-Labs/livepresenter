@@ -196,7 +196,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
 }
 
 function liveCue() {
@@ -724,6 +724,38 @@ function renderEditor() {
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
+}
+
+// A file's slides join the group of the same name, skipping words that group already has, so
+// importing the same lyrics twice adds nothing.
+async function importIntoSong(file) {
+  const e = app.edit;
+  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
+  const kind = IMPORT_KINDS[ext] ?? "songselect";
+  $("#edImportErr").hidden = true;
+  try {
+    if (kind === "pptx") throw { detail: "A PowerPoint goes into Media; this takes a SongSelect or ProPresenter song file" };
+    app.importLimits ??= await invoke("import_limits");
+    if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
+    const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
+    if (app.edit !== e) return;
+    for (const from of song.sections) {
+      let into = e.sections.find((s) => s.id === from.id);
+      if (!into) {
+        into = { id: from.id, slides: [] };
+        e.sections.push(into);
+        if (e.arrangement?.length) e.arrangement = [...e.arrangement, from.id];
+      }
+      for (const text of from.text.split("\n\n").filter((chunk) => chunk.trim())) {
+        if (!into.slides.includes(text)) into.slides.push(text);
+      }
+    }
+    renderEditor();
+    saveEdit();
+  } catch (fault) {
+    $("#edImportErr").textContent = faultText(fault);
+    $("#edImportErr").hidden = false;
+  }
 }
 
 function addSlide(copy) {
@@ -1780,12 +1812,13 @@ document.addEventListener("keydown", (event) => {
 function pickPassage() {
   const passage = parsePassage($("#ref").value);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
-  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}) } : null;
+  const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
+  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
-$$("#perSlide button").forEach((button) => button.addEventListener("click", () => {
-  $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
+  $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
 }));
 $("#clearAll").addEventListener("click", clearAll);
@@ -1851,6 +1884,12 @@ document.addEventListener("keydown", (event) => {
 });
 $("#toastUndo").addEventListener("click", undoClear);
 $("#editBtn").addEventListener("click", openEditor);
+$("#edImport").addEventListener("click", () => $("#edFile").click());
+$("#edFile").addEventListener("change", () => {
+  const [file] = $("#edFile").files;
+  $("#edFile").value = "";
+  if (file) importIntoSong(file);
+});
 $("#edDone").addEventListener("click", closeEditor);
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
