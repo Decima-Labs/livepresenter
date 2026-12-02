@@ -23,7 +23,7 @@
 ^\.gitleaks\.toml$	repo-rules.sh
 ^\.github/	repo-rules.sh
 ^scripts/bundled-bibles\.sh$	library.sh bibles.sh
-^scripts/lgpl-ffmpeg\.sh$	app-library.sh app-layouts.sh app-video.sh media.sh media-pages.sh media-video.sh media-pptx.sh screens.sh layouts.sh layout-draw.sh
+^scripts/lgpl-ffmpeg\.sh$	app-library.sh app-layouts.sh app-video.sh media.sh media-pages.sh media-video.sh media-pptx.sh screens.sh layouts.sh layout-draw.sh songs.sh
 ^scripts/(release|notarized)\.sh$	signing.sh
 ^scripts/(decklink-shim\.sh|engine\.entitlements)$	decklink.sh
 ^scripts/(apply-repo-settings|main-run|setup)\.sh$	-

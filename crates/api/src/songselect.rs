@@ -209,6 +209,7 @@ impl Draft {
             author: label(self.author.as_deref().unwrap_or_default())?,
             copyright: label(self.copyright.as_deref().unwrap_or_default())?,
             theme: None,
+            background: None,
             sections,
             arrangement: if in_order { Vec::new() } else { arrangement },
         })?)
