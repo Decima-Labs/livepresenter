@@ -120,6 +120,10 @@ pub enum Fault {
     NoPicker {
         detail: &'static str,
     },
+    /// The volunteer lock's file couldn't be read or written, or the password was empty.
+    LockStore {
+        detail: String,
+    },
     /// A name the operator typed that the engine wouldn't take.
     BadName {
         detail: String,

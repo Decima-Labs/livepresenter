@@ -314,3 +314,6 @@ svg[hidden] { display: none; }
 .laypreview { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background: #000; }
 #sheetTheme .body, #sheetBible .body, #themeForm { display: flex; flex-direction: column; gap: 14px; }
 #themePrev .slide { border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }
+
+/* A locked app keeps the live controls and hides what changes the library or the setup. */
+:root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #newPlBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }

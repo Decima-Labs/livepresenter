@@ -514,6 +514,7 @@ function storePlaylist(playlist) {
 
 // Add to playlist offers every playlist and a new one; New playlist only makes one.
 function openPlaylistSheet(cue) {
+  if (locked()) return;
   if (app.link !== "up") return;
   app.plFor = cue;
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
@@ -752,6 +753,7 @@ const GROUPS = ["verse-1", "verse-2", "verse-3", "verse-4", "chorus", "bridge", 
 
 // The editor works on each section's slides as a list, so an emptied slide keeps its place while typing.
 function openEditor() {
+  if (locked()) return;
   const song = app.slides.song;
   app.edit = {
     song,
@@ -1925,6 +1927,7 @@ function setThumbs(size) {
 }
 
 function setMode(mode) {
+  if (locked() && mode !== "run") return;
   app.mode = mode;
   if (mode !== "setup") {
     hideCode();
@@ -1933,6 +1936,77 @@ function setMode(mode) {
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
+}
+
+// The app keeps the lock in the engine home, so quitting the app doesn't unlock it.
+function locked() {
+  return app.locked === true;
+}
+
+function renderLock() {
+  const on = locked();
+  if (on) document.documentElement.dataset.locked = "";
+  else delete document.documentElement.dataset.locked;
+  $("#lockChip").hidden = !on;
+  if (on && app.mode === "edit") closeEditor();
+  else if (on && app.mode !== "run") setMode("run");
+}
+
+async function loadLock() {
+  try {
+    app.locked = await invoke("lock_state");
+  } catch {
+    app.locked = false;
+  }
+  renderLock();
+}
+
+function lockSays(selector, why) {
+  $(selector).textContent = why;
+  $(selector).hidden = !why;
+}
+
+async function lockNow(event) {
+  event.preventDefault();
+  const password = $("#lockPass").value;
+  const why = !password ? "Type a password to unlock with." : password !== $("#lockAgain").value ? "The two passwords aren't the same." : "";
+  lockSays("#lockErr", why);
+  if (why) return;
+  try {
+    await invoke("lock_set", { password });
+  } catch (fault) {
+    lockSays("#lockErr", fault.detail ?? "The lock couldn't be saved.");
+    return;
+  }
+  $("#lockPass").value = "";
+  $("#lockAgain").value = "";
+  app.locked = true;
+  renderLock();
+}
+
+function openUnlock() {
+  $("#unlockPass").value = "";
+  lockSays("#unlockErr", "");
+  $("#sheetUnlock").showModal();
+}
+
+async function unlock(event) {
+  event.preventDefault();
+  let opened = false;
+  try {
+    opened = await invoke("lock_open", { password: $("#unlockPass").value });
+  } catch (fault) {
+    lockSays("#unlockErr", fault.detail ?? "The lock couldn't be read.");
+    return;
+  }
+  if (!opened) {
+    lockSays("#unlockErr", "That isn't the password.");
+    $("#unlockPass").select();
+    return;
+  }
+  $("#sheetUnlock").close();
+  app.locked = false;
+  renderLock();
 }
 
 // The pairing code shows only while someone is looking at it.
@@ -2671,6 +2745,10 @@ $("#ccliExport").addEventListener("click", exportUsage);
 setAppearance(localStorage.getItem("appearance"));
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
+$("#lockForm").addEventListener("submit", lockNow);
+$("#lockChip").addEventListener("click", openUnlock);
+$("#unlockForm").addEventListener("submit", unlock);
+loadLock();
 renderLink();
 renderLive();
 renderThemes();
