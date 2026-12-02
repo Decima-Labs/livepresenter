@@ -18,14 +18,14 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
-use crate::render::{Draw, Picture, Renderer, Scene};
+use crate::render::{Capture, Draw, Picture, Renderer, Scene};
 use crate::timers::{Clocks, Outcome};
 
 #[derive(Debug)]
 pub enum UserEvent {
     Show(Live, Scene, Ticket, oneshot::Sender<State>),
     /// Draws a slide offscreen as a PNG, leaving the screens as they are.
-    Preview(Live, Scene, oneshot::Sender<Result<Vec<u8>, String>>),
+    Preview(Live, Scene, oneshot::Sender<Result<Capture, String>>),
     State(oneshot::Sender<State>),
     /// Plays or holds the live video, or leaves it as it is.
     Playback(Option<bool>, Rewind, oneshot::Sender<State>),
@@ -39,7 +39,7 @@ pub enum UserEvent {
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
     Screens(ScreenOp, Ticket, oneshot::Sender<State>),
     /// Captures a screen as its look has it now.
-    Frame(Shot, oneshot::Sender<Result<Vec<u8>, String>>),
+    Frame(Shot, oneshot::Sender<Result<Capture, String>>),
     /// A DeckLink output started or changed size and wants a frame now.
     DeckLinkStarted,
     Shutdown,
@@ -193,7 +193,7 @@ impl App {
         }
     }
 
-    fn preview(&mut self, live: &Live, scene: &Scene) -> Result<Vec<u8>, String> {
+    fn preview(&mut self, live: &Live, scene: &Scene) -> Result<Capture, String> {
         if self.preview.is_none() {
             let renderer = pollster::block_on(Renderer::new(None)).map_err(|e| format!("{e:#}"))?;
             self.preview = Some(renderer);
@@ -203,7 +203,7 @@ impl App {
         };
         renderer.set_live(live, scene);
         renderer
-            .capture_png(Draw::Feed(Layers {
+            .capture(Draw::Feed(Layers {
                 slide: true,
                 media: true,
                 message: false,
@@ -238,7 +238,7 @@ impl App {
         }
     }
 
-    fn capture(&mut self, shot: &Shot) -> Result<Vec<u8>, String> {
+    fn capture(&mut self, shot: &Shot) -> Result<Capture, String> {
         let look = self.state.screens.look;
         let Some(screen) = &mut self.screen else {
             return Err("the audience screen isn't open".to_owned());
@@ -256,10 +256,7 @@ impl App {
                 }),
             },
         };
-        screen
-            .renderer
-            .capture_png(draw)
-            .map_err(|e| format!("{e:#}"))
+        screen.renderer.capture(draw).map_err(|e| format!("{e:#}"))
     }
 
     fn set_message(&mut self, shown: Option<ShownMessage>) {

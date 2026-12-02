@@ -19,7 +19,7 @@ position() { status 's.get("video",{}).get("position_ms",-1)'; }
 now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
 # jumped <before> <since> <after> <by>: whether a playing video went back <by> ms from <before>,
 # allowing for the time it kept playing since <since>, however long a busy Mac took, and for the
-# app counting back from the position it last polled, up to a poll behind.
+# app's count of where the video has got to since its last poll, which trails by that poll's trip.
 jumped() { local ran=$(($(now_ms) - $2)); [ "$3" -ge $(($1 - $4 - 2500)) ] && [ "$3" -le $(($1 - $4 + ran + 1000)) ]; }
 
 ask picked 'await d.until(s=>s.link==="up",8000);d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Harbour clip"),8000);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour clip").click();await d.until(s=>s.player,5000)'
