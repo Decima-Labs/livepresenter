@@ -216,11 +216,28 @@ def fakes_stay_in_loops(files: list[pathlib.Path], problems: list[str]) -> None:
                                 "let the user install the NDI runtime")
 
 
+OLD_BRAND = re.compile("up" + "2" + "live", re.IGNORECASE)
+
+
+def from_decima_labs(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            text = ""
+        for number, line in enumerate([name, *text.splitlines()]):
+            if OLD_BRAND.search(line):
+                where = name if number == 0 else f"{name}:{number}"
+                problems.append(f"{where}: LivePresenter is from Decima Labs; name Decima Labs, or just LivePresenter, "
+                                "instead of the old brand")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_name_their_build,
-                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, every_path_mapped):
+                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, every_path_mapped, from_decima_labs):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)

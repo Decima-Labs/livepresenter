@@ -1,7 +1,7 @@
 #!/bin/bash
 loop=app-live
 usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, puts them back on Z until something else goes live, follows changes made elsewhere, and says so when the engine stops"
-snap='return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent}'
+snap='return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 start_engine
 
@@ -13,6 +13,9 @@ ask connected 'await d.until(s=>s.link==="up"&&s.themes.length>0&&s.whatson==="c
 [ "$(ui connected link)" = up ] && [ "$(ui connected onair)" = CLEAR ] && [ "$(ui connected themes)" = "$want_themes" ] && [ "$(ui connected showDisabled)" = True ] \
   && ok "it finds the engine with its token, shows the screens clear and lists the engine's themes in order: $want_themes" \
   || fail "on connect: want link up, CLEAR, themes $want_themes and Show disabled; got $(cat "$evidence/connected.json")"
+[ "$(ui connected brand)" = "read:LivePresenter shown:LivePresenter" ] \
+  && ok "the top bar names LivePresenter in words, to the eye and to a screen reader, with no other brand" \
+  || fail "the top bar's brand: want read:LivePresenter shown:LivePresenter; got $(ui connected brand)"
 
 words="Grace upon grace"
 ask shown "d.type(\"#words\",\"$words\");d.\$('#themes [data-theme=lyrics]').click();d.\$('#showBtn').click();await d.until(s=>s.onair===\"LIVE\",5000)"

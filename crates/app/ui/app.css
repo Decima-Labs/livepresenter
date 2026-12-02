@@ -53,8 +53,7 @@ kbd { font: 500 11px var(--mono); padding: 1px 5px; border-radius: 4px; border: 
 .app { height: 100vh; min-height: 560px; display: grid; grid-template-rows: 56px 1fr 32px; }
 .top { display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .brand { display: flex; align-items: center; gap: 9px; }
-.u2l { height: 15px; width: auto; display: block; color: var(--text); }
-.brand .prod { font: 700 17px/1 var(--display); font-stretch: 85%; letter-spacing: .01em; text-transform: uppercase; padding-left: 9px; border-left: 1px solid var(--line-2); }
+.wordmark { font: 700 17px/1 var(--display); font-stretch: 85%; letter-spacing: .01em; text-transform: uppercase; }
 .chip { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--raised); color: var(--text-2); font-size: 12px; white-space: nowrap; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--next); flex: none; }
 .dot.off { background: var(--text-3); }
