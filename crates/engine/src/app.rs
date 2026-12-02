@@ -432,6 +432,25 @@ impl App {
         self.state.video.is_some() && self.video.load(Ordering::Acquire) == session
     }
 
+    fn playback(&mut self, playing: Option<bool>, rewind: Rewind, reply: oneshot::Sender<State>) {
+        if let Some(video) = &mut self.state.video {
+            if let Some(playing) = playing {
+                video.playing = playing;
+            }
+            match rewind {
+                Rewind::Hold => {}
+                Rewind::To(position_ms) => video.position_ms = position_ms,
+                Rewind::ToStart(first) => {
+                    video.position_ms = 0;
+                    if let Some(first) = first {
+                        self.show_picture(first);
+                    }
+                }
+            }
+        }
+        let _ = reply.send(self.snapshot());
+    }
+
     fn identify(&mut self, names: Option<Names>, number: u64, reply: oneshot::Sender<()>) {
         match names {
             Some(names) => self.naming = Some((number, names)),
@@ -634,24 +653,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::State(reply) => {
                 let _ = reply.send(self.snapshot());
             }
-            UserEvent::Playback(playing, rewind, reply) => {
-                if let Some(video) = &mut self.state.video {
-                    if let Some(playing) = playing {
-                        video.playing = playing;
-                    }
-                    match rewind {
-                        Rewind::Hold => {}
-                        Rewind::To(position_ms) => video.position_ms = position_ms,
-                        Rewind::ToStart(first) => {
-                            video.position_ms = 0;
-                            if let Some(first) = first {
-                                self.show_picture(first);
-                            }
-                        }
-                    }
-                }
-                let _ = reply.send(self.snapshot());
-            }
+            UserEvent::Playback(playing, rewind, reply) => self.playback(playing, rewind, reply),
             UserEvent::VideoFrame(session, picture, position_ms) => {
                 if self.on_screen(session) {
                     if let Some(video) = &mut self.state.video {
