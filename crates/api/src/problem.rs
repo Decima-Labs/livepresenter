@@ -60,6 +60,7 @@ pub enum ProblemCode {
     TimerStoreFailed,
     TimerCantHold,
     BibleBusy,
+    PreviewBusy,
     BibleBundled,
     MacroNotFound,
     MacroExists,
@@ -79,6 +80,9 @@ pub enum ProblemCode {
     SyncWrongCode,
     SyncStoreFailed,
     DecklinkUnfinished,
+    NdiChoiceRefused,
+    NdiUnavailable,
+    NdiStoreFailed,
 }
 
 impl ProblemCode {
@@ -135,7 +139,8 @@ impl ProblemCode {
             | Self::BibleFileRejected
             | Self::DecklinkChoiceRefused
             | Self::SyncFolderRefused
-            | Self::SyncWrongCode => 422,
+            | Self::SyncWrongCode
+            | Self::NdiChoiceRefused => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -149,14 +154,27 @@ impl ProblemCode {
             | Self::MacroStopped
             | Self::LayoutStoreFailed
             | Self::DecklinkStoreFailed
-            | Self::SyncStoreFailed => 500,
+            | Self::SyncStoreFailed
+            | Self::NdiStoreFailed => 500,
             Self::ShuttingDown
             | Self::MediaToolsMissing
             | Self::MediaBusy
             | Self::BibleBusy
+            | Self::PreviewBusy
             | Self::DecklinkFailed
-            | Self::DecklinkUnfinished => 503,
+            | Self::DecklinkUnfinished
+            | Self::NdiUnavailable => 503,
             Self::RendererTimeout => 504,
+        }
+    }
+
+    fn busy_title(self) -> &'static str {
+        match self {
+            Self::MediaBusy => {
+                "As many files as the engine takes at once are arriving; try again shortly"
+            }
+            Self::BibleBusy => "Another translation is being imported; try again once it finishes",
+            _ => "Another layout preview is being drawn; try again shortly",
         }
     }
 
@@ -212,9 +230,7 @@ impl ProblemCode {
                 "There are as many translations as there can be; delete one first"
             }
             Self::BibleStoreFailed => "The translation couldn't be saved; nothing was changed",
-            Self::MediaBusy => {
-                "As many files as the engine takes at once are arriving; try again shortly"
-            }
+            Self::MediaBusy | Self::BibleBusy | Self::PreviewBusy => self.busy_title(),
             Self::NoVideoLive => "No video is live; cue one first",
             Self::MessageNotFound => "No message has that id",
             Self::MessageExists => "A message already has that id; nothing was changed",
@@ -229,7 +245,6 @@ impl ProblemCode {
             Self::TimerCantHold => {
                 "A time-of-day timer counts to its time and can't be held; reset it to take it away"
             }
-            Self::BibleBusy => "Another translation is being imported; try again once it finishes",
             Self::BibleBundled => {
                 "That translation comes with LivePresenter and can't be replaced or deleted"
             }
@@ -242,6 +257,25 @@ impl ProblemCode {
             Self::LayoutExists => "A layout already has that id; nothing was changed",
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
+            Self::DecklinkChoiceRefused
+            | Self::DecklinkFailed
+            | Self::DecklinkUnfinished
+            | Self::DecklinkStoreFailed => self.output_title(),
+            Self::SyncOn => "This engine already shares a library; leave it first",
+            Self::SyncOff => "This engine doesn't share a library",
+            Self::SyncFolderRefused => {
+                "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
+            }
+            Self::SyncWrongCode => "That isn't the library's code; nothing was changed",
+            Self::SyncStoreFailed => "The sync settings couldn't be saved; nothing was changed",
+            Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
+                self.output_title()
+            }
+        }
+    }
+
+    const fn output_title(self) -> &'static str {
+        match self {
             Self::DecklinkChoiceRefused => {
                 "The DeckLink card or output can't take that change; nothing was changed"
             }
@@ -254,13 +288,11 @@ impl ProblemCode {
             Self::DecklinkStoreFailed => {
                 "The DeckLink settings couldn't be saved; nothing was changed"
             }
-            Self::SyncOn => "This engine already shares a library; leave it first",
-            Self::SyncOff => "This engine doesn't share a library",
-            Self::SyncFolderRefused => {
-                "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
+            Self::NdiUnavailable => {
+                "The NDI runtime isn't installed or didn't load; nothing was changed"
             }
-            Self::SyncWrongCode => "That isn't the library's code; nothing was changed",
-            Self::SyncStoreFailed => "The sync settings couldn't be saved; nothing was changed",
+            Self::NdiStoreFailed => "The NDI settings couldn't be saved; nothing was changed",
+            _ => "Those NDI source names can't be used; nothing was changed",
         }
     }
 }

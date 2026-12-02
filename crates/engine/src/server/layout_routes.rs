@@ -11,18 +11,22 @@ use livepresenter_api::{Live, ProblemCode, Scope, SlideText, ThemeId, routes};
 
 use super::song_routes::refused;
 use super::{Access, Shared, ask, find_theme, guarded, object_body, place, problem};
-use crate::app::UserEvent;
+use crate::app::{Ticket, UserEvent};
 use crate::render::Scene;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
+/// Previews are drawn one at a time on the thread that drives the screens, so a flood of them
+/// from a library reader can't hold up what goes live. Another is refused rather than queued.
+static PREVIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 type Id = Result<Path<String>, PathRejection>;
 
-pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
+pub(super) fn routes() -> Router<Shared> {
     let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
-    router
+    Router::new()
         .route(routes::LAYOUTS, read(get(list)).merge(write(post(add))))
         .route(
             routes::LAYOUT,
@@ -91,6 +95,12 @@ async fn preview(State(shared): State<Shared>, body: Body) -> Response {
     if let Err(response) = stills(&shared, &preview.layout) {
         return *response;
     }
+    let Ok(_turn) = PREVIEWS.try_acquire() else {
+        return problem(
+            ProblemCode::PreviewBusy,
+            "one layout preview is drawn at a time; try again once the other finishes",
+        );
+    };
     let look = match find_theme(&shared, &preview.theme.unwrap_or_else(ThemeId::plain)) {
         Ok(look) => look,
         Err(response) => return *response,
@@ -116,8 +126,9 @@ async fn preview(State(shared): State<Shared>, body: Body) -> Response {
         picture: None,
         placed: Some(placed),
     };
-    match ask(&shared.proxy, None, |reply| {
-        UserEvent::Preview(live, scene, reply)
+    let ticket = Ticket::default();
+    match ask(&shared.proxy, Some(&ticket), |reply| {
+        UserEvent::Preview(live, scene, ticket.clone(), reply)
     })
     .await
     {

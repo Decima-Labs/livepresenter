@@ -91,6 +91,7 @@ async function openLayouts() {
 function editLayout(layout) {
   lay.draft = layout ? structuredClone(layout) : { id: "", name: "", items: [{ frame: { ...KINDS.words.frame }, content: KINDS.words.content() }] };
   lay.saved = Boolean(layout);
+  lay.opened = layout ? structuredClone(layout) : null;
   lay.chosen = lay.draft.items.length ? 0 : -1;
   sheetError($("#layErr"), null);
   renderLayouts();
@@ -293,7 +294,7 @@ async function saveLayout() {
   lay.busy = true;
   renderLayouts();
   try {
-    const stored = await invoke("layout_save", { layout: draft });
+    const stored = await invoke("layout_save", { layout: draft, opened: lay.saved ? lay.opened : null });
     sheetError($("#layErr"), null);
     await loadLayouts();
     editLayout(stored);

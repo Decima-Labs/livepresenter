@@ -1,6 +1,6 @@
 [package]
 name = "livepresenter-decklink-sys"
-description = "Bindings to the Blackmagic DeckLink SDK, loaded at run time. The only crate allowed `unsafe`."
+description = "Bindings to native video SDKs (DeckLink, NDI), loaded at run time. The only crate allowed `unsafe`."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -2,6 +2,9 @@
 //! The one schema every client and the engine share. The Rust types here are the source of
 //! truth; `schema/openapi.json` is generated from them and checked for drift.
 
+/// The largest request body the engine takes.
+pub const BODY_MAX_BYTES: usize = 64 * 1024;
+
 pub mod auth;
 pub mod bible;
 #[cfg(feature = "client")]
@@ -38,8 +41,9 @@ pub use command::{
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
     DeckLinkOutput, DeckLinkOverlay, DeckLinkOverlayChoice, DeckLinkProfile, DeckLinkProfileChoice,
-    DeckLinkReport, DeckLinkStatus, Duplex, Keying, PixelFormat, Profile, Reference,
-    VideoConnection,
+    DeckLinkReport, DeckLinkStatus, Duplex, Keying, NDI_NAME_MAX_BYTES, NDI_NAME_MAX_CHARS,
+    NDI_NAME_RULE, NdiChoice, NdiFeed, NdiRuntime, NdiSender, NdiStatus, PixelFormat, Profile,
+    Reference, VideoConnection, ndi_name_fault, ndi_name_key,
 };
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -68,6 +72,7 @@ pub mod routes {
     pub const DECKLINK_AUDIENCE: &str = "/v1/devices/decklink/audience";
     pub const DECKLINK_OVERLAY: &str = "/v1/devices/decklink/overlay";
     pub const DECKLINK_PROFILE: &str = "/v1/devices/decklink/profile";
+    pub const NDI: &str = "/v1/devices/ndi";
     pub const THEMES: &str = "/v1/library/themes";
     pub const THEME: &str = "/v1/library/themes/{id}";
     pub const SONGS: &str = "/v1/library/songs";
@@ -119,6 +124,7 @@ pub mod home {
     pub const MACROS_FILE: &str = "macros.json";
     pub const LAYOUTS_FILE: &str = "layouts.json";
     pub const DECKLINK_FILE: &str = "decklink.json";
+    pub const NDI_FILE: &str = "ndi.json";
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";
     pub const MEDIA_DIR: &str = "media";
