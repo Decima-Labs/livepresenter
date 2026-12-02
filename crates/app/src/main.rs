@@ -17,6 +17,9 @@ fn main() -> Result<(), tauri::Error> {
     #[cfg(debug_assertions)]
     let builder = builder.invoke_handler(tauri::generate_handler![
         engine::live,
+        engine::remotes,
+        engine::remote_add,
+        engine::remote_revoke,
         engine::send,
         engine::themes,
         engine::messages,
@@ -53,6 +56,9 @@ fn main() -> Result<(), tauri::Error> {
     #[cfg(not(debug_assertions))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         engine::live,
+        engine::remotes,
+        engine::remote_add,
+        engine::remote_revoke,
         engine::send,
         engine::themes,
         engine::messages,
