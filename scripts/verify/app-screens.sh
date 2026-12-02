@@ -9,49 +9,50 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 
 # status <expr>: evaluates a Python expression over the engine's live state, as `s`.
 status() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1]), ensure_ascii=False))' "$1"; }
-# words_lit <tag>: waits for a fresh Words overlay picture, then reports its size and how many of its pixels are near white.
-words_lit() { printf 'await d.until(s=>s.words==="shown",5000);await new Promise(z=>setTimeout(z,2500));const i=d.$("#miniWords img"),c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;d.report({tag:"%s-px",w:i.naturalWidth,h:i.naturalHeight,lit});' "$1"; }
+# words_lit <tag> <test of lit>: waits up to 30 s for the Words overlay picture's count of
+# near-white pixels to pass the test, then reports its size and that count.
+words_lit() { printf 'await d.until(s=>s.words==="shown");const count=()=>{const i=d.$("#miniWords img");if(!i||!i.naturalWidth)return [0,0,0];const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;return [i.naturalWidth,i.naturalHeight,lit]};const end=Date.now()+30000;let [w,h,lit]=count();while(!(w>0&&%s)&&Date.now()<end){await d.hold(100);[w,h,lit]=count()}d.report({tag:"%s-px",w,h,lit});' "$2" "$1"; }
 px() { grep -m1 "\"tag\":\"$1-px\"" "$report" | python3 -I -c 'import json,sys; f=json.load(sys.stdin); print(f["w"], f["h"], f["lit"])'; }
 
-ask idle 'await d.until(s=>s.link==="up"&&s.onair==="CLEAR",8000)'
+ask idle 'await d.until(s=>s.link==="up"&&s.onair==="CLEAR")'
 [ "$(ui idle clearWords)" = "Clear slide" ] && [ "$(ui idle freeze)" = false ] && [ "$(ui idle all)" = false ] && [ "$(ui idle freezeDisabled)" = False ] \
   && ok "the live column has Clear slide, Freeze and All screens, each off" || fail "the screen controls: $(cat "$evidence/idle.json")"
 
 "$cli" live show "Welcome to the morning service" > /dev/null 2>> "$log"
-ask shown 'await d.until(s=>s.onair==="LIVE",5000);'"$(words_lit shown)"
+ask shown 'await d.until(s=>s.onair==="LIVE");'"$(words_lit shown 'lit>2000')"
 read -r w h shown_lit < <(px shown)
 [ "$w $h" = "1920 1080" ] && [ "${shown_lit:-0}" -gt 2000 ] \
   && ok "the Words overlay picture is the engine's 1920x1080 stream screen with the live words on it: $shown_lit lit pixels" \
   || fail "the Words overlay picture: ${w}x$h, $shown_lit lit, app $(cat "$evidence/shown.json")"
 
-ask cleared 'd.$("#clearWords").click();await d.until(s=>s.clearWords==="Slide back",5000);'"$(words_lit cleared)"
+ask cleared 'd.$("#clearWords").click();await d.until(s=>s.clearWords==="Slide back");'"$(words_lit cleared "lit<${shown_lit:-0}/4")"
 read -r _ _ cleared_lit < <(px cleared)
 [ "$(status 's["screens"]["look"]["audience"]["slide"], s["screens"]["look"]["stream"]["slide"], s["screens"]["look"]["audience"]["media"]')" = '[false, false, true]' ] \
   && [ "$(status 's["live"]["type"]')" = '"text"' ] && [[ "$(ui cleared whatson)" == *"words cleared"* ]] && [ "${cleared_lit:-0}" -lt $(( ${shown_lit:-0} / 4 )) ] \
   && ok "Clear slide takes the words off the audience and stream screens, keeps what is live, and the overlay picture empties: $shown_lit to $cleared_lit lit pixels" \
   || fail "Clear slide: engine $(status 's.get("screens")'), $cleared_lit lit, app $(cat "$evidence/cleared.json")"
 
-ask back 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="Clear slide",5000)'
+ask back 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="Clear slide")'
 [ -z "$(ui back error)" ] && [ "$(status 's.get("screens")')" = null ] && [[ "$(ui back whatson)" != *"words cleared"* ]] \
   && ok "F2 again puts the slide back on every screen, as Clear Slide toggles in ProPresenter" || fail "F2 for Slide back: engine $(status 's.get("screens")'), app $(cat "$evidence/back.json")"
 
-ask frozen 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="true"&&s.onair==="FROZEN",5000)'
+ask frozen 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="true"&&s.onair==="FROZEN")'
 [ "$(status 's["screens"]["frozen"]')" = true ] && [[ "$(ui frozen whatson)" == Frozen.* ]] \
   && ok "Freeze holds the screens, and the live column says FROZEN" || fail "Freeze: engine $(status 's.get("screens")'), app $(cat "$evidence/frozen.json")"
 
-ask thawed 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="false"&&s.onair==="LIVE",5000)'
+ask thawed 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="false"&&s.onair==="LIVE")'
 [ -z "$(ui thawed error)" ] && [ "$(status 's.get("screens")')" = null ] \
   && ok "turning Freeze off lets the screens follow again" || fail "unfreezing: engine $(status 's.get("screens")'), app $(cat "$evidence/thawed.json")"
 
-ask all 'd.$("#allTog").click();await d.until(s=>s.all==="true",5000)'
+ask all 'd.$("#allTog").click();await d.until(s=>s.all==="true")'
 [ "$(status 's["screens"]["look"]["stage"]')" = '"audience"' ] \
   && ok "All screens puts the audience picture on the stage" || fail "All screens: engine $(status 's.get("screens")'), app $(cat "$evidence/all.json")"
 
-ask single 'd.$("#allTog").click();await d.until(s=>s.all==="false",5000)'
+ask single 'd.$("#allTog").click();await d.until(s=>s.all==="false")'
 [ -z "$(ui single error)" ] && [ "$(status 's.get("screens")')" = null ] \
   && ok "turning All screens off gives the stage its own slides view again" || fail "All screens off: engine $(status 's.get("screens")'), app $(cat "$evidence/single.json")"
 
-ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d.$$("[data-goto-screens]")[1].click();await d.until(s=>s.setup&&s.pane==="screens",3000)'
+ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d.$$("[data-goto-screens]")[1].click();await d.until(s=>s.setup&&s.pane==="screens")'
 [ "$(ui mini setup)" = True ] && [ "$(ui mini pane)" = screens ] \
   && ok "clicking a screen's picture opens Setup › Screens" || fail "clicking the Stage picture: $(cat "$evidence/mini.json")"
 

@@ -43,7 +43,8 @@
  * reading's number is written to health.calls beside the frames. LIVEPRESENTER_DECKLINK_FAKE_LIE
  * stands in for a card that lies: "profile" reports the active profile as four half duplex,
  * "activate" says yes to a profile without changing it, "huge" counts more frames than a card
- * could, and "backwards" counts fewer frames each reading.
+ * could, and "backwards" counts fewer frames each reading. LIVEPRESENTER_DECKLINK_FAKE_UNCOUNTED
+ * stands in for a card that can't say which frames were late or dropped, as the real shim's is.
  *
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
  * Add -DLP_FAKE_ABI=N to build one that claims another ABI version.
@@ -536,6 +537,7 @@ int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out) {
     }
     out->completed = outputs[i].frames;
     out->dropped = outputs[i].dropped;
+    if (getenv("LIVEPRESENTER_DECKLINK_FAKE_UNCOUNTED") != NULL) out->late = out->dropped = LP_DL_FRAMES_UNKNOWN;
     if (lie("huge")) out->completed = UINT64_MAX;
     if (lie("backwards")) out->completed = 1000000 - calls * 1000;
     return LP_DL_OK;

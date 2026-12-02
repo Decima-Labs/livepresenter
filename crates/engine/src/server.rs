@@ -50,6 +50,7 @@ mod macro_routes;
 mod media_routes;
 mod message_routes;
 mod playlist_routes;
+mod settings_routes;
 mod song_routes;
 mod stage_routes;
 mod sync_routes;
@@ -73,6 +74,7 @@ pub struct Config {
     pub macros: Macros,
     pub layouts: Layouts,
     pub sync: Sharing,
+    pub settings: crate::settings::Store,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub ndi: Ndi,
@@ -116,6 +118,7 @@ struct Shared {
     macros: Arc<Macros>,
     layouts: Arc<Layouts>,
     sync: Arc<Sharing>,
+    settings: Arc<crate::settings::Store>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
@@ -160,6 +163,7 @@ pub fn spawn(
         macros: Arc::new(config.macros),
         layouts: Arc::new(config.layouts),
         sync: Arc::new(config.sync),
+        settings: Arc::new(config.settings),
         player: config.player,
         live: Arc::default(),
         importing: Arc::default(),
@@ -326,6 +330,7 @@ fn router(shared: Shared) -> Router {
     router = router.merge(media_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
+    router = router.merge(settings_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     for kind in Kind::all() {
         router = router.route(
@@ -542,20 +547,11 @@ async fn media_thumbnail(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    match shared.media.slides(&id).as_deref() {
-        None => {
-            return problem(
-                ProblemCode::MediaNotFound,
-                &format!("{id} isn't in the media library"),
-            );
-        }
-        Some([Slide::Page { .. }, ..]) => {}
-        Some(_) => {
-            return problem(
-                ProblemCode::MediaUnreadable,
-                "a video has no thumbnail; pictures and presentations do",
-            );
-        }
+    if shared.media.slides(&id).is_none() {
+        return problem(
+            ProblemCode::MediaNotFound,
+            &format!("{id} isn't in the media library"),
+        );
     }
     let library = Arc::clone(&shared.media);
     let made = tokio::task::spawn_blocking(move || {
@@ -566,6 +562,9 @@ async fn media_thumbnail(
     match made {
         Ok(Ok(png)) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
         Ok(Err(error)) => {
+            if let Some(media::ImportError::NoTools(why)) = error.downcast_ref() {
+                return problem(ProblemCode::MediaToolsMissing, why);
+            }
             tracing::warn!(error = format!("{error:#}"), "couldn't make a thumbnail");
             problem(ProblemCode::MediaUnreadable, "see the engine log")
         }

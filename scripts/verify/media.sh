@@ -56,11 +56,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   LIVEPRESENTER_FFMPEG_DIR="$2" "$engine" --home "$1" > "$evidence/$3.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$1/engine.json" ] && [ "$(field "$1/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ok "engine ready (pid $engine_pid, $3)"; return 0; }
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
+  wait_engine "$engine_pid" "$1" && { ok "engine ready (pid $engine_pid, $3)"; return 0; }
   fail "the engine never started; $(tail -c 300 "$evidence/$3.log")"
   exit 1
 }
@@ -82,6 +78,7 @@ make -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 make -f lavfi -i color=c=0x0000FF:s=5000x3000 -frames:v 1 -c:v mjpeg -q:v 3 "$files/wide.jpg"
 make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
 make -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.avi"
+make -f lavfi -i "color=c=black:s=1280x720:r=30:d=2[a];color=c=0x0000FF:s=1280x720:r=30:d=2[b];[a][b]overlay=enable='gte(t,0.5)'" -c:v h264_videotoolbox -b:v 2M "$files/dusk.mp4"
 setup_to "$files/list.m3u8" printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'
 setup_to "$files/notes.txt" printf 'not a picture\n'
 setup cp "$files/green.mp4" "$files/green-no-extension"
@@ -187,12 +184,15 @@ code2=$?
 "$cli" media thumbnail red --out "$evidence/thumb-red.png" > /dev/null 2> "$evidence/thumb-red.err" \
   && [ "$(size "$evidence/thumb-red.png")" = 640x360 ] && near "$(centre "$evidence/thumb-red.png")" ff0000 \
   && ok "a picture already inside 640x360 comes back at its own size" || fail "the small picture's thumbnail: $(head -c 300 "$evidence/thumb-red.err") size $(size "$evidence/thumb-red.png" 2>&1)"
-"$cli" media thumbnail green --out "$evidence/thumb-green.png" > /dev/null 2> "$evidence/thumb-green.err"
-code=$?
+import dusk.mp4 dusk
+"$cli" --token "$reader" media thumbnail dusk --out "$evidence/thumb-dusk.png" > /dev/null 2> "$evidence/thumb-dusk.err" \
+  && [ "$(size "$evidence/thumb-dusk.png")" = 640x360 ] && near "$(centre "$evidence/thumb-dusk.png")" 0000ff \
+  && ok "a video's thumbnail is its picture a second in, past a black opening, at 640x360" || fail "the video's thumbnail: $(head -c 300 "$evidence/thumb-dusk.err") size $(size "$evidence/thumb-dusk.png" 2>&1) centre $(centre "$evidence/thumb-dusk.png" 2>&1)"
+"$cli" media delete dusk > /dev/null 2>> "$log"
 "$cli" media thumbnail nothing-here --out "$evidence/thumb-none.png" > /dev/null 2> "$evidence/thumb-none.err"
-code2=$?
-[ "$code" = 1 ] && grep -qF "(media_unreadable)" "$evidence/thumb-green.err" && [ "$code2" = 3 ] && grep -qF "(media_not_found)" "$evidence/thumb-none.err" \
-  && ok "a video has no thumbnail (media_unreadable) and a missing item is media_not_found (exit 3)" || fail "thumbnails refused: video exit $code $(head -c 200 "$evidence/thumb-green.err"), missing exit $code2 $(head -c 200 "$evidence/thumb-none.err")"
+code=$?
+[ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/thumb-none.err" \
+  && ok "a missing item has no thumbnail (media_not_found, exit 3)" || fail "a missing item's thumbnail: exit $code $(head -c 200 "$evidence/thumb-none.err")"
 
 "$cli" playlist create service "Service" > /dev/null 2>> "$log"
 "$cli" playlist add service '{"kind":"media","media":"green"}' > /dev/null 2>> "$log"
@@ -267,11 +267,13 @@ for n in 1 2 3 4; do
   curl -s -o /dev/null --limit-rate 100 -H "Authorization: Bearer $token" -H 'Content-Type: application/octet-stream' -H 'Transfer-Encoding: chunked' --data-binary @"$files/noise" "http://127.0.0.1:$port/v1/library/media/slow$n?name=Slow" &
   slow+=($!)
 done
-sleep 1
+wait_for "four slow uploads to connect" '[ "$(lsof -a -p "$(IFS=,; echo "${slow[*]}")" -iTCP -sTCP:ESTABLISHED 2> /dev/null | grep -c ESTABLISHED)" -ge 4 ]'
+hold 1
 code="$(post busy --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/busy?name=Busy")"
 [ "$code" = 503 ] && grep -qF media_busy "$evidence/post-busy.json" && ok "a fifth upload while four crawl in is refused at once: 503 media_busy" || fail "a fifth upload: $code $(head -c 300 "$evidence/post-busy.json")"
-kill "${slow[0]}"; wait "${slow[0]}" 2>/dev/null; sleep 0.5
-code="$(post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast")"
+kill "${slow[0]}"; wait "${slow[0]}" 2>/dev/null
+wait_for "the engine to free the slow upload's place" 'post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast" > "$scratch/fast.code"; [ "$(cat "$scratch/fast.code")" != 503 ]' 'cat "$scratch/fast.code"'
+code="$(cat "$scratch/fast.code")"
 [ "$code" = 200 ] && [ -f "$home/media/fast/page-0.png" ] && ok "an import goes through while slow uploads are still arriving" || fail "an import beside slow uploads: $code $(head -c 300 "$evidence/post-fast.json")"
 kill "${slow[@]:1}" 2>/dev/null; wait "${slow[@]:1}" 2>/dev/null
 stop_engine
@@ -366,8 +368,7 @@ broken() {
   [ -n "${4:-}" ] && rm -rf "${bad:?}/media/${4:?}"
   "$engine" --home "$bad" > "$evidence/broken-$name.log" 2>&1 &
   local pid=$!
-  for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then
+  if ! wait_gone "$pid"; then
     kill "$pid"; wait "$pid" 2>/dev/null
     fail "$what: the engine started"
   else

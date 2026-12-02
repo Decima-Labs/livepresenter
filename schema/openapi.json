@@ -1113,16 +1113,22 @@
             "type": "integer"
           },
           "frames_dropped": {
-            "description": "Frames the card never showed.",
+            "description": "Frames the card never showed; null when the card can't say, which is never the same as none.",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "frames_late": {
-            "description": "Frames shown, but late.",
+            "description": "Frames shown, but late; null when the card can't say, which is never the same as none.",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "reference": {
             "$ref": "#/components/schemas/Reference"
@@ -1137,9 +1143,7 @@
         },
         "required": [
           "reference",
-          "frames_completed",
-          "frames_late",
-          "frames_dropped"
+          "frames_completed"
         ],
         "type": "object"
       },
@@ -2642,6 +2646,7 @@
           "layout_exists",
           "layout_library_full",
           "layout_store_failed",
+          "settings_store_failed",
           "decklink_choice_refused",
           "decklink_failed",
           "decklink_store_failed",
@@ -2868,6 +2873,23 @@
           "screen",
           "kind"
         ],
+        "type": "object"
+      },
+      "Settings": {
+        "additionalProperties": false,
+        "description": "The operator's choices, kept in the engine's home across restarts.",
+        "properties": {
+          "verses_per_slide": {
+            "description": "At most this many verses on a slide when a Bible passage is opened; without it, as many as\nfit.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ShapeKind": {
@@ -3277,6 +3299,46 @@
         "required": [
           "text"
         ],
+        "type": "object"
+      },
+      "StagePreview": {
+        "additionalProperties": false,
+        "description": "Words to draw on the stage screen as the people on stage would see them, for any slide and\nnot only the live one. The look, the note, the timer and the clock are the live ones.",
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slide's words; left out, the stage shows no words."
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next slide's words; left out, there is no next slide."
+          },
+          "timer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimerId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timer to show; left out, the first started one."
+          }
+        },
         "type": "object"
       },
       "StageShows": {
@@ -5489,7 +5551,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "A picture's or presentation's first page, fitted inside 640 by 360 with its shape kept; a video has none",
+        "summary": "A picture's or presentation's first page, or a video's picture about a second in, fitted inside 640 by 360 with its shape kept",
         "x-cli": "media thumbnail",
         "x-scope": "library:read"
       }
@@ -7663,6 +7725,47 @@
         "x-scope": "live:view"
       }
     },
+    "/v1/screens/stage/preview.png": {
+      "post": {
+        "operationId": "stage_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagePreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The drawn stage screen"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Draw the stage screen for any slide's words, without changing what is live",
+        "x-cli": "stage preview",
+        "x-scope": "live:view"
+      }
+    },
     "/v1/screens/stream/frame.png": {
       "get": {
         "operationId": "stream_frame",
@@ -7692,6 +7795,74 @@
         "summary": "Capture the stream screen as it looks now",
         "x-cli": "frame --screen stream",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/settings": {
+      "get": {
+        "operationId": "settings_show",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "The settings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read the operator's settings, such as how many verses a Bible slide holds",
+        "x-cli": "settings show",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "settings_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "The settings, as kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace the operator's settings; they are kept across restarts",
+        "x-cli": "settings set",
+        "x-scope": "library:write"
       }
     },
     "/v1/sync": {

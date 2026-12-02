@@ -163,10 +163,19 @@ impl Tools {
 
     /// The first picture in `file`, scaled to `width` x `height`, as 8-bit RGBA rows.
     pub fn picture(&self, file: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
+        self.still(file, Duration::ZERO, width, height)
+    }
+
+    /// The picture `at` a point in `file`, scaled to `width` x `height`, as 8-bit RGBA rows.
+    pub fn still(&self, file: &Path, at: Duration, width: u32, height: u32) -> Result<Vec<u8>> {
         let mut command = quiet(&self.ffmpeg);
         command
             .args(["-nostdin", "-loglevel", "error"])
-            .args(input_options())
+            .args(input_options());
+        if !at.is_zero() {
+            command.arg("-ss").arg(format!("{:.3}", at.as_secs_f64()));
+        }
+        command
             .arg("-i")
             .arg(file_url(file)?)
             .args(["-map", "0:v:0", "-frames:v", "1", "-vf"])

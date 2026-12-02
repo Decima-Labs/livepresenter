@@ -73,12 +73,7 @@ done
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
-for _ in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
-[ -f "$home/engine.json" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" media import "$files/good.pptx" --id deck > "$evidence/import-deck.json" 2> "$evidence/import-deck.err"
 [ "$(field "$evidence/import-deck.json" kind 2>/dev/null)" = presentation ] && [ -f "$home/media/deck/page-4.png" ] && [ ! -e "$home/media/deck/page-5.png" ] && [ ! -e "$home/media/deck/.picture" ] && [ ! -e "$home/media/deck/source" ] \
@@ -126,21 +121,14 @@ took=$((SECONDS - started))
 
 # drawing <seconds>: whether an import is still being drawn after that many seconds
 drawing() {
-  local _
-  for _ in $(seq 1 $(($1 * 10))); do
-    [ -z "$(find "$home/media" -maxdepth 1 -name '.import-*')" ] && return 1
-    sleep 0.1
-  done
+  ! wait_for --within "$1" "the import to stop drawing" '[ -z "$(find "$home/media" -maxdepth 1 -name ".import-*")" ]' 'find "$home/media" -maxdepth 1 -name ".import-*"' 2> /dev/null
 }
 # started_drawing <id>: starts importing the slow deck as id and prints the CLI's pid once it has been drawing for 2s
 started_drawing() {
   "$cli" media import "$files/pictures.pptx" --id "$1" > "$evidence/import-$1.json" 2> "$evidence/import-$1.err" &
   local caller=$!
-  for _ in $(seq 1 100); do
-    ls -d "$home"/media/.import-*/source > /dev/null 2>&1 && break
-    sleep 0.1
-  done
-  sleep 2
+  wait_for "the import to start drawing" 'ls -d "$home"/media/.import-*/source > /dev/null 2>&1'
+  hold 2
   echo "$caller"
 }
 caller="$(started_drawing hung-up)"
@@ -196,7 +184,7 @@ leftovers="$(find "$home/media" -maxdepth 1 -name '.import-*' | wc -l | tr -d ' 
 caller="$(started_drawing stopping)"
 kill -TERM "$engine_pid"
 stopped=""
-for _ in $(seq 1 50); do kill -0 "$engine_pid" 2>/dev/null || { stopped=yes; break; }; sleep 0.1; done
+wait_for --within 5 "the engine to stop" '! kill -0 "$engine_pid" 2>/dev/null' && stopped=yes
 wait "$caller" 2>/dev/null
 [ -n "$stopped" ] && [ ! -e "$home/media/stopping" ] \
   && ok "the engine stops within 5s of SIGTERM while a deck is being drawn, keeping none of it" || fail "the engine was still running 5s after SIGTERM mid-import"

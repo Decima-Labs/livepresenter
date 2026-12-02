@@ -54,12 +54,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 start_engine() {
   LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 expect() {
@@ -109,27 +104,24 @@ red='{"kind":"media","media":"red"}'
 blue='{"kind":"media","media":"blue"}'
 
 quiet live cue "$red"
-sleep 1
-[ "$(shot first audience)" = "red red red" ] && ok "the first picture settles on the audience screen" || fail "the first picture: $(shot first audience)"
+wait_for "the first picture to settle" '[ "$(shot first audience)" = "red red red" ]' && ok "the first picture settles on the audience screen" || fail "the first picture: $(shot first audience)"
 
 expect dissolve 0 '"audience":{"kind":"dissolve","ms":3000}' "live transition sets the audience screen to a 3 s dissolve" live transition audience dissolve --ms 3000
 expect cut 0 '"stream":{"kind":"cut","ms":500}' "and the stream screen to cut" live transition stream cut
 quiet live cue "$blue"
-sleep 0.6
+hold 0.6
 mid="$(shot dissolving audience)"
 stream="$(shot cut stream)"
 [ "$mid" = "mixed mixed mixed" ] && ok "part way through, the audience screen shows red and blue mixed" || fail "the audience screen part way through a dissolve: $mid"
 [ "$stream" = "blue blue blue" ] && ok "the stream screen cut straight to blue" || fail "the stream screen on cut: $stream"
-sleep 2.8
-[ "$(shot dissolved audience)" = "blue blue blue" ] && ok "once the dissolve is over the audience screen is blue" || fail "after the dissolve: $(shot dissolved audience)"
+wait_for "the dissolve to end" '[ "$(shot dissolved audience)" = "blue blue blue" ]' && ok "once the dissolve is over the audience screen is blue" || fail "after the dissolve: $(shot dissolved audience)"
 
 expect push 0 '"audience":{"kind":"push","ms":3000}' "live transition sets the audience screen to a 3 s push" live transition audience push --ms 3000
 quiet live cue "$red"
-sleep 0.6
+hold 0.6
 pushing="$(shot pushing audience)"
 [ "$(cut -d' ' -f1,3 <<< "$pushing")" = "blue red" ] && ok "part way through a push, the blue picture is going off to the left as red comes in from the right" || fail "the audience screen part way through a push: $pushing"
-sleep 2.8
-[ "$(shot pushed audience)" = "red red red" ] && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
+wait_for "the push to end" '[ "$(shot pushed audience)" = "red red red" ]' && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
 
 expect too-long 2 "" "the CLI refuses a transition over 5000 ms" live transition audience dissolve --ms 5001
 port="$(field "$home/engine.json" port)"

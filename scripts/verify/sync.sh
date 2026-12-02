@@ -57,11 +57,7 @@ start_engine() {
   local name="$1" home="$2" pid
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   pid=$!
-  for _ in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$pid" ] && { echo "$pid"; return 0; }
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-  done
+  wait_engine "$pid" "$home" && { echo "$pid"; return 0; }
   echo "$pid"
   return 1
 }

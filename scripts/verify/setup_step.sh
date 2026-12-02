@@ -56,3 +56,31 @@ setup_into() {
   [ "$code" = 0 ] || setup_failed "$code" "$output" "$*"
   printf -v "$name" '%s' "$output"
 }
+
+# A loaded Mac stretches every wait, so a loop waits for what it needs rather than a fixed time.
+#   wait_for [--within <seconds>] <what> <condition> [<show>]   evaluates the condition every 0.1 s for up to 30 s,
+#       and on timeout prints "waited 30s for <what>; last saw: ..." with <show>, or else the condition, and fails.
+#   hold <seconds>   lets time pass on purpose: a timer runs, a video plays, or nothing must happen.
+wait_for() {
+  local _within=30 _what _condition _show _saw _line _end
+  [ "$1" != --within ] || { _within="$2"; shift 2; }
+  _what="$1" _condition="$2" _show="${3:-}" _end=$((SECONDS + _within))
+  while :; do _saw="$(eval "$_condition" 2>&1)" && return 0; [ "$SECONDS" -lt "$_end" ] || break; sleep 0.1; done
+  [ -z "$_show" ] || _saw="$(eval "$_show" 2>&1)"; _saw="${_saw//$'\n'/ }"; [ "${#_saw}" -le 300 ] || _saw="${_saw:0:300}..."
+  _line="$(date +%H:%M:%S) waited ${_within}s for $_what; last saw: ${_saw:-nothing}"; printf '%s\n' "$_line" >&2
+  [ -z "${log:-}" ] || printf '%s\n' "$_line" >> "$log" 2> /dev/null; return 1
+}
+hold() { sleep "$1"; }
+#   engine_up <pid> <home>    whether the engine <pid> has written itself into <home>/engine.json
+#   wait_engine <pid> <home>  waits up to 60 s for engine_up, and fails at once if the engine exits
+#   wait_gone <pid>           waits for <pid> to exit, and fails if it is still running
+engine_up() { [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$2/engine.json" 2> /dev/null)" = "$1" ]; }
+wait_engine() {
+  local started="$1" at="$2"
+  wait_for --within 60 "engine $started to start" '! kill -0 "$started" 2> /dev/null || engine_up "$started" "$at"' 'ls "$at"'
+  engine_up "$started" "$at"
+}
+wait_gone() {
+  local gone="$1"
+  wait_for "process $gone to exit" '! kill -0 "$gone" 2> /dev/null' 'ps -o stat=,command= -p "$gone"'
+}
