@@ -1,6 +1,8 @@
 "use strict";
 
-const invoke = (command, args, options) => window.__TAURI_INTERNALS__.invoke(command, args, options);
+// A loop drives the app headless, so the debug-only drive harness may stand in for the engine.
+const invoke = (command, args, options) =>
+  (window.__drive?.invoke ?? window.__TAURI_INTERNALS__.invoke)(command, args, options);
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
@@ -742,6 +744,19 @@ function groupChip(id, className = "") {
   return chip;
 }
 
+const EDIT_SCREENS = {
+  audience: "The slide as the room sees it. Click the words to type.",
+  words: "Words only, for the stream's key and fill, shown over a checkerboard where it's clear.",
+};
+const CHECKERBOARD = "repeating-conic-gradient(#3a3d45 0 25%, #24262d 0 50%) 0 0 / 24px 24px";
+
+// The engine always sets the words overlay in the stream lower-third theme's text, over nothing.
+function editLook(e) {
+  if (e.screen !== "words") return themeById(e.theme);
+  const lower = themeById("lower-third");
+  return lower ? { ...lower, background: CHECKERBOARD } : { background: CHECKERBOARD };
+}
+
 const GROUPS = ["verse-1", "verse-2", "verse-3", "verse-4", "chorus", "bridge", "tag"];
 
 // The editor works on each section's slides as a list, so an emptied slide keeps its place while typing.
@@ -755,6 +770,7 @@ function openEditor() {
     at: [0, 0],
     saved: "",
     saving: null,
+    screen: "audience",
   };
   app.edit.sung = editSung();
   setMode("edit");
@@ -853,7 +869,9 @@ function renderEditor() {
     return row;
   }));
   const here = rows[cur];
-  const face = slide(here?.text || " ", theme);
+  const face = slide(here?.text || " ", editLook(e));
+  $("#edScreenNote").textContent = EDIT_SCREENS[e.screen];
+  $$("#edScreens [data-ls]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ls === e.screen)));
   const words = face.querySelector(".txt");
   Object.assign(words, { contentEditable: "true", spellcheck: false });
   words.setAttribute("aria-label", "Slide words");
@@ -1497,7 +1515,12 @@ async function loadFrame(key, shows) {
   } finally {
     app.frameLoading = false;
   }
-  if (liveKey() !== shows) return;
+  // A picture that comes back after live moved on is dropped, and asked for again if live
+  // returns before the next poll, rather than leaving the monitor blank.
+  if (liveKey() !== shows) {
+    if (app.frameFor === key) app.frameFor = "";
+    return;
+  }
   app.frame = { key: shows, url };
   renderLive();
 }
@@ -1531,7 +1554,10 @@ async function loadWords(key, shows) {
   } finally {
     app.wordsLoading = false;
   }
-  if (liveKey() !== shows) return;
+  if (liveKey() !== shows) {
+    if (app.wordsFor === key) app.wordsFor = "";
+    return;
+  }
   app.words = url;
   renderWordsMini();
 }
@@ -2533,6 +2559,12 @@ $("#edFile").addEventListener("change", () => {
   if (file) importIntoSong(file);
 });
 $("#edDone").addEventListener("click", closeEditor);
+$("#edScreens").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-ls]");
+  if (!button || !app.edit) return;
+  app.edit.screen = button.dataset.ls;
+  renderEditor();
+});
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
