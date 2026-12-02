@@ -85,6 +85,7 @@ pub enum ProblemCode {
     NdiUnavailable,
     NdiStoreFailed,
     MediaNotMissing,
+    AudioFailed,
 }
 
 impl ProblemCode {
@@ -167,7 +168,8 @@ impl ProblemCode {
             | Self::PreviewBusy
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
-            | Self::NdiUnavailable => 503,
+            | Self::NdiUnavailable
+            | Self::AudioFailed => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -279,6 +281,7 @@ impl ProblemCode {
             Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
                 self.output_title()
             }
+            Self::AudioFailed => "The music couldn't start; anything already playing plays on",
         }
     }
 

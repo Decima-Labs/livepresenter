@@ -30,6 +30,8 @@ pub const VIDEO_CODECS: [&str; 8] = [
 const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,aac,ogg";
 const SOUND_CODECS: &str =
     "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le";
+/// The mix's samples per second; every decoder and the output run at it, in stereo `f32`.
+pub const SOUND_RATE: u32 = 48_000;
 /// Wider or taller than 8K is refused before any frame is decoded.
 pub const MAX_SIDE: u32 = 8192;
 const MAX_PIXELS: &str = "67108864";
@@ -272,6 +274,38 @@ impl Tools {
                 .and_then(|s| s.parse::<f64>().ok())
                 .and_then(|s| Duration::try_from_secs_f64(s).ok()),
         }))
+    }
+
+    /// Starts decoding `file`'s first audio stream from a point in it, as stereo `f32` samples
+    /// at [`SOUND_RATE`] on the child's standard output.
+    pub fn sound(&self, file: &Path, from: Duration) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-nostdin", "-loglevel", "error"])
+            .args(sound_options())
+            .arg("-ss")
+            .arg(format!("{:.3}", from.as_secs_f64()))
+            .arg("-i")
+            .arg(file_url(file)?)
+            .args(["-map", "0:a:0", "-ac", "2", "-ar"])
+            .arg(SOUND_RATE.to_string())
+            .args(["-f", "f32le", "pipe:1"])
+            .stderr(Stdio::null());
+        command.spawn().context("starting FFmpeg")
+    }
+
+    /// Starts FFmpeg sending stereo `f32` samples at [`SOUND_RATE`], written to its standard
+    /// input, to the Mac's default sound output.
+    pub fn speaker(&self) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-loglevel", "error", "-f", "f32le", "-ac", "2", "-ar"])
+            .arg(SOUND_RATE.to_string())
+            .args(["-i", "pipe:0", "-f", "audiotoolbox", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command.spawn().context("starting FFmpeg's sound output")
     }
 }
 

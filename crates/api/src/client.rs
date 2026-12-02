@@ -193,6 +193,25 @@ impl Client {
         self.png(routes::STREAM_FRAME)
     }
 
+    pub fn audio_status(&self) -> Result<crate::audio::AudioStatus, ClientError> {
+        self.get_json(routes::AUDIO)
+    }
+
+    /// Plays sound items in turn, each dissolving into the next.
+    pub fn audio_play(
+        &self,
+        play: &crate::audio::AudioPlay,
+    ) -> Result<crate::audio::AudioStatus, ClientError> {
+        self.post_json(routes::AUDIO_PLAY, play)
+    }
+
+    pub fn audio_stop(
+        &self,
+        stop: &crate::audio::AudioStop,
+    ) -> Result<crate::audio::AudioStatus, ClientError> {
+        self.post_json(routes::AUDIO_STOP, stop)
+    }
+
     /// Puts each output's name on it for a few seconds.
     pub fn screens_identify(&self) -> Result<crate::screens::Identified, ClientError> {
         self.post_json(routes::SCREENS_IDENTIFY, &serde_json::json!({}))

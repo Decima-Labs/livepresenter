@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod audio;
 mod bibles;
 mod decklink;
 mod ffmpeg;
