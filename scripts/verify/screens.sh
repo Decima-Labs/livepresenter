@@ -11,6 +11,11 @@
 # capture it, an unarmed assistant can't freeze, and an armed one sees the stream frame, freezes, notes the stage,
 # sets its look and unfreezes over MCP. Builds and runs the Freeze, All Screens and Stage Notes macros and checks what
 # each leaves on the screens, and refuses a macro whose note holds a bidi override
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/screens.sh [--bin <dir>]: launches the built engine on a scratch home, freezes the audience and stream screens while the stage follows, sets what the audience, stream and stage screens each show and reads their frames, puts a note on the stage, builds and runs the Freeze, All Screens and Stage Notes macros, and proves bad notes and looks, unscoped tokens and an assistant over MCP are handled"

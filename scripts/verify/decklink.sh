@@ -46,6 +46,10 @@
 # restarted after a doubling wait, the host quits when the engine is killed, and it refuses any socket but its
 # parent's. An engine signed ad hoc loads a self-built shim signed ad hoc, refuses one changed after signing, unsigned
 # or signed by another team, and refuses to start a host program swapped in beside it.
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/(decklink-shim\.sh|engine\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"
@@ -728,6 +732,9 @@ a = json.load(open(sys.argv[1]))["audience"]
 h = a.get("health")
 print("none" if h is None else " ".join(str(h[k]) for k in ("reference", "reference_mode", "frames_completed", "frames_late", "frames_dropped")), a["running"])
 ' "$evidence/$1.out" 2>/dev/null; }
+running_now() { audience running-now show && [ "$(field "$evidence/running-now.out" audience running 2>/dev/null)" = True ]; }
+# A kept output whose start fails at boot is tried again two seconds later, and its last frame file is still there.
+wait_running() { wait_for "the kept audience output to run" running_now 'head -c 300 "$evidence/running-now.out"'; }
 # A loaded Mac sends fewer frames a second, so words go up until the card has dropped two.
 show_until_dropped() {
   local i
@@ -750,7 +757,7 @@ else
   fail "the engine didn't start to read an output's health"
 fi
 if start_engine health-locked "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=locked:Hp59; then
-  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  wait_running
   audience health-locked-show show
   got="$(health_is health-locked-show)"
   [[ "$got" == "locked Hp59 "*" 0 0 True" ]] && ok "an output locked to its reference says so, with the reference's mode, and a fresh start counts no drops ($got)" || fail "a locked output: $got"
@@ -767,7 +774,7 @@ else
   fail "the engine didn't start with a locked reference"
 fi
 if start_engine health-unlocked "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=unlocked; then
-  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  wait_running
   audience health-unlocked-show show
   got="$(health_is health-unlocked-show)"
   [[ "$got" == "unlocked None "*" True" ]] && ok "a reference signal the output isn't locked to shows as unlocked ($got)" || fail "an unlocked reference: $got"
@@ -777,9 +784,9 @@ else
 fi
 # The real shim can't say which frames were late or dropped; an operator reading 0 would trust the output.
 if start_engine health-uncounted "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_UNCOUNTED=1; then
-  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  wait_running
   audience health-uncounted-1 show
-  sleep 1.1
+  hold 1.1
   audience health-uncounted-2 show
   got="$(health_is health-uncounted-1) / $(health_is health-uncounted-2)"
   [[ "$got" == "none None "*" None None True / none None "*" None None True" ]] && ok "late and dropped counts a card can't give show as unknown, never 0, reading after reading ($got)" || fail "uncounted frames: $got"
@@ -788,7 +795,7 @@ else
   fail "the engine didn't start with a card that can't count late or dropped frames"
 fi
 if start_engine health-bogus "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=bogus; then
-  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  wait_running
   audience health-bogus-show show
   got="$(health_is health-bogus-show)"
   [ "$got" = "none True" ] && "$cli" health > /dev/null 2>&1 && grep -q "reference 9 isn't in the ABI" "$evidence/engine-health-bogus.log" && ok "a reference value outside the ABI shows no health, logs why, and the output carries on" || fail "a bogus reference: $got $(grep -i health "$evidence/engine-health-bogus.log" | tail -c 300)"
@@ -798,7 +805,7 @@ else
   fail "the engine didn't start with a bogus reference"
 fi
 if start_engine health-hdmi "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
-  wait_frame "$yuv" "1920 1080 Hp59 2 2 *" > /dev/null
+  wait_running
   audience health-hdmi-show show
   got="$(health_is health-hdmi-show)"
   [[ "$got" == "unsupported None "*" True" ]] && ok "an HDMI-only card says it has no reference input ($got)" || fail "an HDMI-only card's reference: $got"
@@ -834,17 +841,19 @@ else
 fi
 rm -f "${frames:?}/health.calls"
 if start_engine health-readers "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
-  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  wait_running
+  hold 1.1
+  before="$(cat "$frames/health.calls" 2>/dev/null || echo 0)"
   started=$SECONDS
   reads 8 25
-  calls="$(cat "$frames/health.calls" 2>/dev/null)"
-  [ -n "$calls" ] && [ "$calls" -le $((SECONDS - started + 2)) ] && ok "200 status reads read the card's health only $calls times, at most once a second" || fail "200 status reads read the card's health ${calls:-0} times in $((SECONDS - started))s"
+  calls=$(( $(cat "$frames/health.calls" 2>/dev/null || echo 0) - before ))
+  [ "$calls" -ge 1 ] && [ "$calls" -le $((SECONDS - started + 2)) ] && ok "200 status reads read the card's health only $calls times, at most once a second" || fail "200 status reads read the card's health ${calls:-0} times in $((SECONDS - started))s"
   stop_engine
 else
   fail "the engine didn't start to flood health reads"
 fi
 if start_engine health-quiet "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=bogus; then
-  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  wait_running
   for i in 1 2 3; do
     audience "health-quiet-$i" show
     hold 1.1
@@ -856,7 +865,7 @@ else
   fail "the engine didn't start to fail health quietly"
 fi
 if start_engine health-huge "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_LIE=huge; then
-  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  wait_running
   audience health-huge-show show
   got="$(health_is health-huge-show)"
   [ "$got" = "none True" ] && grep -q "past any a card could reach" "$evidence/engine-health-huge.log" && ok "a frame count past any a card could reach shows no health and says why" || fail "a huge frame count: $got $(grep "no DeckLink health" "$evidence/engine-health-huge.log" | tail -c 300)"
@@ -865,7 +874,7 @@ else
   fail "the engine didn't start with a card that counts too many frames"
 fi
 if start_engine health-backwards "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_LIE=backwards; then
-  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  wait_running
   audience health-backwards-1 show
   hold 1.1
   audience health-backwards-2 show

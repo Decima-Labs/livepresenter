@@ -18,6 +18,11 @@
 # `LIVEPRESENTER_FFMPEG_DIR` is refused before anything in the working folder runs, that an HFS+ home saves, and that
 # a media file claiming four billion pages or sizeless pages stops the engine. It also checks that on a disk full to
 # the last block, deleting a video frees its space and saves the library
+# Owns: ^crates/engine/src/server/media_routes\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, thumbnails, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"

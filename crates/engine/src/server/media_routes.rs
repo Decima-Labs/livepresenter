@@ -147,6 +147,12 @@ async fn relink(
             &format!("nothing names {from}; see livepresenter media missing"),
         );
     }
+    if slides.is_empty() {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!("{to} is sound, which plays as walk-in music rather than on a slide"),
+        );
+    }
     let still = matches!(slides.as_slice(), [Slide::Page { .. }, ..]);
     if !still
         && places

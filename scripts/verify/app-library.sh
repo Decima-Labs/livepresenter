@@ -5,8 +5,8 @@
 # title or CCLI number, keeps a service's matching items under its name, says when nothing matches, and empties on
 # Escape without clearing the screens; that picking one opens its slides in order, a song with its arrangement as
 # coloured chips and each slide labelled with its group; that Edit slides opens the song in the editor, where typing
-# on the canvas, + Slide, moving a slide to a new group, picking a theme, a background picture from Media (shown as
-# its thumbnail) or none, and importing a song file into it each save the song to the engine, typing on the slide
+# on the canvas, + Slide, moving a slide to a new group, picking a theme, a background picture or video from Media
+# (shown as its thumbnail) or none, and importing a song file into it each save the song to the engine, typing on the slide
 # that's live says so and reaches the screen, Words overlay shows the words in the stream's lower-third look, a
 # PowerPoint is turned away there, and Done reopens it with the edits; that clicking a slide sends live cue and the
 # engine shows it, marked LIVE in the app with the slide after it marked NEXT; that Space steps to the next slide even
@@ -18,9 +18,14 @@
 # whose picture was deleted is badged Missing on the shelf and on its playlist, opening it says the file is missing
 # and warns once about the playlist, and Relink… with a picked file brings it back under its own id; and that a token
 # without `library:read` still connects with the shelf saying why it's empty
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-library
 usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, the slide marked NEXT, searching a shelf, stepping with Back, Next and Space, and the engine's own picture of the screen"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,per:($("#perSlide [aria-pressed=true]")||{dataset:{}}).dataset.per??null,edScreen:text("#edScreens [aria-pressed=true]"),edNote:text("#edScreenNote"),edLook:(()=>{const t=$("#canvas .txt"),b=$("#canvas .slide");return t&&b?t.style.justifyContent+" "+t.style.fontSize+" "+b.style.background.includes("conic"):""})(),liveNote:shown("#edLiveNote"),newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plErr:text("#plErr"),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),cueWhy:$("#cueEmpty").hidden?"":text("#cueEmptyWhy"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edBgs:$$("#edBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),edBgThumbs:$$("#edBgs img").map(i=>i.naturalWidth),edArr:$$("#edArr span").map(e=>e.textContent),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??""),segBadges:$$("#shelf .seg .warn-badge").map(e=>e.textContent),relink:shown("#relinkBtn"),toast:$("#toast").classList.contains("on")?text("#toastText"):""}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,logoSet:shown("#logoSet")?text("#logoSet"):"",logoSetOff:off("#logoSet"),logoOff:off("#logoBtn"),logoOn:($("#logoBtn")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",per:($("#perSlide [aria-pressed=true]")||{dataset:{}}).dataset.per??null,edScreen:text("#edScreens [aria-pressed=true]"),edNote:text("#edScreenNote"),edLook:(()=>{const t=$("#canvas .txt"),b=$("#canvas .slide");return t&&b?t.style.justifyContent+" "+t.style.fontSize+" "+b.style.background.includes("conic"):""})(),liveNote:shown("#edLiveNote"),newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plErr:text("#plErr"),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),cueWhy:$("#cueEmpty").hidden?"":text("#cueEmptyWhy"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edBgs:$$("#edBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),edBgThumbs:$$("#edBgs img").map(i=>i.naturalWidth),edArr:$$("#edArr span").map(e=>e.textContent),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??""),segBadges:$$("#shelf .seg .warn-badge").map(e=>e.textContent),relink:shown("#relinkBtn"),toast:$("#toast").classList.contains("on")?text("#toastText"):""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -195,6 +200,20 @@ ask find-esc 'd.$("#find").dispatchEvent(new KeyboardEvent("keydown",{key:"Escap
   || fail "searching songs: $(cat "$evidence/find-ccli.json") $(cat "$evidence/find-none.json") $(cat "$evidence/find-esc.json")"
 ask find-back "$(shelf playlists)"
 
+# Logo, F12 as in ProPresenter: a picture from Media chosen with Use as logo goes on every screen
+# with F12, and F12 again takes it off. With no logo chosen, F12 leaves the screens as they are.
+ask logo-none "$(key F12)"'await d.hold(800)'
+no_logo="$(live_is)"
+ask logo-pick "$(shelf media)$(pick "Red card")"'await d.until(s=>s.logoSet==="Use as logo")'
+ask logo-set 'd.$("#logoSet").click();await d.until(s=>s.logoSet==="This is the logo"&&!s.logoOff)'
+ask logo-on "$(key F12)"'await d.until(s=>s.logoOn==="true")'
+logo_up="$(live_is) $("$cli" live status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("cue",{}).get("media",""))')"
+ask logo-off "$(key F12)"'await d.until(s=>s.onair==="CLEAR"&&s.logoOn==="false");'"$(shelf playlists)"
+[ "$no_logo" = "song 4" ] && [ "$(ui logo-none logoOff)" = True ] && [ "$(ui logo-none logoSet)" = "" ] && [ "$(ui logo-pick logoSet)" = "Use as logo" ] && [ "$(ui logo-set logoSetOff)" = True ] \
+  && [ "$logo_up" = "media 0 red" ] && [ "$(live_is)" = "nothing " ] \
+  && ok "Use as logo makes a picture the logo; F12 puts it on every screen and F12 again takes it off, and with none chosen F12 does nothing" \
+  || fail "Logo: with none $no_logo, up $logo_up, after F12 again $(live_is); app $(cat "$evidence/logo-none.json") $(cat "$evidence/logo-set.json") $(cat "$evidence/logo-off.json")"
+
 ask media "$(pick "Red card")"'d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
 "$cli" live status > "$evidence/after-media.json" 2>> "$log"
 [ "$(ui media slides)" = '["1Red card · page 1"]' ] && [ "$(field "$evidence/after-media.json" live slide)" = '{"kind": "page", "media": "red", "page": 0}' ] \
@@ -244,6 +263,8 @@ ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words")'
 
 # song_parts: the song as the engine keeps it, one line per section, then its arrangement and theme.
 song_parts() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print("; ".join("%s=%r" % (x["id"], x["text"]) for x in s["sections"]), s.get("arrangement"), s.get("theme"))'; }
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=1" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/waves.mp4"
+"$cli" media import "$files/waves.mp4" --id waves --name "Waves" > /dev/null 2>> "$log"
 ask edit-open "$(shelf songs)$(pick "Harbour Lights")"'d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1);d.$("#editBtn").click();await d.until(s=>s.edit&&s.edRows.length>0)'
 [ "$(ui edit-open edRows)" = '["Verse 1|Lanterns on the harbour wall\nCalling every boat home", "Verse 1|Tide is turning, hear the call\nNo one sails alone", "Chorus|Bring us in, bring us in\nTo the light upon the shore", "Verse 2|Morning breaks on quiet sails\nRopes are coiled and stowed"]' ] \
   && [ "$(ui edit-open edArr)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] && [ "$(ui edit-open canvas)" = $'Lanterns on the harbour wall\nCalling every boat home' ] \
@@ -271,18 +292,21 @@ ask edit-theme 'd.$$("#edThemes .theme").find(b=>b.getAttribute("aria-pressed")!
 [ -n "$(ui edit-theme edTheme)" ] && [[ "$(song_parts)" == *" $(ui edit-theme edTheme)" ]] \
   && ok "picking a theme saves it for the whole song: $(ui edit-theme edTheme)" || fail "after picking a theme the engine has $(song_parts), the app $(ui edit-theme edTheme)"
 song_background() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("background", "none"))'; }
-ask edit-bg 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Red card").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Red card*")&&s.edBgThumbs[0]>0)'
-[ "$(ui edit-bg edBgs)" = '["None", "Red card*"]' ] && [ "$(ui edit-bg edBgThumbs)" = "[640]" ] && [ "$(song_background)" = red ] \
-  && ok "Background shows each picture in Media as a thumbnail, and picking one saves it for the whole song" || fail "after picking a background the app has $(ui edit-bg edBgs) with thumbnails $(ui edit-bg edBgThumbs) wide, the engine $(song_background)"
+ask edit-bg 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Red card").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Red card*")&&s.edBgThumbs.length===2&&s.edBgThumbs.every(w=>w>0))'
+[ "$(ui edit-bg edBgs)" = '["None", "Red card*", "Waves"]' ] && [ "$(ui edit-bg edBgThumbs)" = "[640, 640]" ] && [ "$(song_background)" = red ] \
+  && ok "Background shows each picture and video in Media as a thumbnail, and picking one saves it for the whole song" || fail "after picking a background the app has $(ui edit-bg edBgs) with thumbnails $(ui edit-bg edBgThumbs) wide, the engine $(song_background)"
+ask edit-bg-video 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Waves").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Waves*"))'
+[ "$(song_background)" = waves ] && ok "picking a video saves it as the song's moving background" || fail "after picking Waves the engine has background $(song_background)"
 ask edit-bg-none 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="None").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("None*"))'
 [ "$(song_background)" = none ] \
   && ok "Background None takes the picture off the song" || fail "after picking None the engine still has background $(song_background)"
+"$cli" media delete waves > /dev/null 2>> "$log"
 # edfile <bytes> <name>: hands a file to the editor's import as the file picker would, without opening it.
 edfile() { printf '{const t=new DataTransfer();t.items.add(new File([new TextEncoder().encode(%s)],%s));const i=d.$("#edFile");i.files=t.files;i.dispatchEvent(new Event("change"))}' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")" "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$2")"; }
 usr=$'[File]\r\nType=SongSelect Import File\r\nVersion=3.0\r\n[S A7000003]\r\nTitle=Harbour Lights\r\nFields=Chorus/tVerse 3\r\nWords=Bring us in, bring us in/nTo the light upon the shore/tGulls are crying over the bay/nLanterns lead the way/t\r\n'
 ask edit-import "$(edfile "$usr" "Harbour Lights.usr")"'await d.until(s=>s.edRows.length===6&&s.saved==="Saved");'"$(edfile "slides" "Deck.pptx")"'await d.until(s=>s.edImportErr!=="")'
 [[ "$(song_parts)" == *"; bridge='New slide'; verse-3='Gulls are crying over the bay\nLanterns lead the way' ['verse-1', 'chorus', 'verse-2', 'chorus', 'bridge', 'verse-3'] "* ]] && [[ "$(song_parts)" == *"; chorus='Bring us in, bring us in\nTo the light upon the shore'; "* ]] \
-  && [ "$(ui edit-import edImportErr)" = "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro or ProPresenter song file" ] \
+  && [ "$(ui edit-import edImportErr)" = "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro, OpenLyrics or ProPresenter song file" ] \
   && ok "Import into this song adds a SongSelect file's new group at the end, skips words the song has, and turns a PowerPoint away" \
   || fail "after importing into the song the engine has $(song_parts), the app $(cat "$evidence/edit-import.json")"
 ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length===7)'

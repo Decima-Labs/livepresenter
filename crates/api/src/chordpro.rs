@@ -184,7 +184,8 @@ impl Parts {
 }
 
 /// A line's words with each `[chord]` taken out and the spaces left behind closed up.
-pub(crate) fn without_chords(line: &str) -> String {
+#[must_use]
+pub fn without_chords(line: &str) -> String {
     let mut words = String::new();
     let mut rest = line;
     while let Some(open) = rest.find('[') {

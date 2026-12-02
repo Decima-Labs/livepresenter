@@ -13,6 +13,9 @@
 # `bible_search` are read-only tools with inline schemas that answer the same and refuse an unknown book or argument.
 # `bible_show` changes the screens: it is refused until a person lets AI run them, leaving them clear, and once armed
 # puts Ps 23:1-2 up labelled `Psalm 23:1-2 LOOP`, refusing an unknown book or a slide past the last
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bible-search.sh [--bin <dir>]: puts a made-up translation in a scratch engine and finds verses in it by reference and by words, through the CLI, raw HTTP and MCP, refusing references and searches it can't read with problem JSON that quotes none of them"

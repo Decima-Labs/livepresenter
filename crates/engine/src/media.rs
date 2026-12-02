@@ -165,6 +165,7 @@ impl Media {
         let item = store.items.get(id)?;
         Some(match item.kind {
             MediaKind::Video => vec![Slide::Video { media: id.clone() }],
+            MediaKind::Audio => Vec::new(),
             MediaKind::Image | MediaKind::Presentation => (0..item.pages)
                 .map(|page| Slide::Page {
                     media: id.clone(),
@@ -172,6 +173,41 @@ impl Media {
                 })
                 .collect(),
         })
+    }
+
+    /// The item as a bundle lists it, with each of its files' names and where it is, or None
+    /// when the library has no such item.
+    pub fn bundled(
+        &self,
+        id: &MediaId,
+    ) -> Option<(
+        livepresenter_api::bundles::BundledMedia,
+        Vec<(String, PathBuf)>,
+    )> {
+        let item = self.lock().items.get(id)?.clone();
+        let folder = self.folder(id);
+        let mut files: Vec<(String, PathBuf)> = (0..item.pages)
+            .map(|page| {
+                let name = page_file(page);
+                let path = folder.join(&name);
+                (name, path)
+            })
+            .collect();
+        if item.kind == MediaKind::Video {
+            files.push((SOURCE.to_owned(), folder.join(SOURCE)));
+        }
+        Some((
+            livepresenter_api::bundles::BundledMedia {
+                id: item.id,
+                name: item.name,
+                kind: item.kind,
+                pages: item.pages,
+                width: item.width,
+                height: item.height,
+                duration_ms: item.duration_ms,
+            },
+            files,
+        ))
     }
 
     /// Reads and decodes one page the engine wrote, refusing one whose size or format isn't
@@ -238,6 +274,27 @@ impl Media {
             height,
             rgba,
         })
+    }
+
+    /// A sound item's original and how long it runs, refusing anything that isn't sound.
+    pub fn sound(&self, id: &MediaId) -> Result<(PathBuf, Option<Duration>), ImportError> {
+        let item = self
+            .lock()
+            .items
+            .get(id)
+            .map(|item| (item.kind, item.duration_ms));
+        let Some((MediaKind::Audio, length)) = item else {
+            return Err(ImportError::Unreadable(format!(
+                "{id} isn't a sound item in the media library"
+            )));
+        };
+        let source = self.folder(id).join(SOURCE);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            return Err(ImportError::Unreadable(format!(
+                "{id}'s original isn't the file LivePresenter kept; import it again"
+            )));
+        }
+        Ok((source, length.map(Duration::from_millis)))
     }
 
     /// Starts decoding a video item for the screens at no more than the canvas's size, `from` a
@@ -340,6 +397,22 @@ impl Media {
             return self.import_presentation(staging, id, name, abandoned);
         }
         let tools = self.tools()?;
+        if let Some(sound) = tools.sound_only(&source).map_err(unreadable)? {
+            return self.keep(
+                staging,
+                Item {
+                    id: id.clone(),
+                    name,
+                    kind: MediaKind::Audio,
+                    pages: 0,
+                    width: 0,
+                    height: 0,
+                    duration_ms: sound
+                        .length
+                        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                },
+            );
+        }
         let probe = tools.probe(&source).map_err(unreadable)?;
         let kind = if probe.format.ends_with("_pipe") {
             if !IMAGE_CODECS.contains(&probe.codec.as_str()) {
@@ -486,7 +559,7 @@ impl Media {
         Ok(summary(&deleted))
     }
 
-    fn tools(&self) -> Result<Tools, ImportError> {
+    pub fn tools(&self) -> Result<Tools, ImportError> {
         self.tools
             .get_or_init(|| {
                 let found = Tools::find();
@@ -532,13 +605,20 @@ fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
     let mut items = BTreeMap::new();
     for item in file.media {
         let id = item.id.clone();
-        if !(1..=MEDIA_PAGES_MAX).contains(&item.pages)
-            || (item.kind != MediaKind::Presentation && item.pages != 1)
-        {
+        let pages_fit = match item.kind {
+            MediaKind::Audio => item.pages == 0,
+            MediaKind::Presentation => (1..=MEDIA_PAGES_MAX).contains(&item.pages),
+            MediaKind::Video | MediaKind::Image => item.pages == 1,
+        };
+        if !pages_fit {
             bail!("{id} has the wrong number of pages");
         }
-        if !(1..=PAGE_MAX_WIDTH).contains(&item.width)
-            || !(1..=PAGE_MAX_HEIGHT).contains(&item.height)
+        if item.kind == MediaKind::Audio && (item.width, item.height) != (0, 0) {
+            bail!("{id} is sound, with no pages");
+        }
+        if item.kind != MediaKind::Audio
+            && (!(1..=PAGE_MAX_WIDTH).contains(&item.width)
+                || !(1..=PAGE_MAX_HEIGHT).contains(&item.height))
         {
             bail!("{id}'s pages aren't 1 to {PAGE_MAX_WIDTH} by 1 to {PAGE_MAX_HEIGHT} pixels");
         }

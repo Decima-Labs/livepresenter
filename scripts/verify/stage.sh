@@ -10,6 +10,9 @@
 # colour, as `stage preview --chords` does, the slides look draws none, and a slide with no chords draws as it always did.
 # `library:read` can't read or capture the stage and `live:view` can; an assistant reads it and sees its frame over
 # MCP
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/stage.sh [--bin <dir>]: launches the built engine on a scratch home, cues a made-up song and starts timers through the CLI, reads the stage screen's live and next words, timer and clock as JSON and as a frame, draws a preview of any slide's words without changing what is live, and proves the last slide, an overrun timer, a chosen timer, bad timer ids, unscoped tokens and an assistant over MCP are handled"

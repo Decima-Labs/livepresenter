@@ -23,12 +23,16 @@ pub enum SongAction {
     Update { file: PathBuf },
     /// Delete a song
     Delete { id: String },
-    /// Add a song from a CCLI lyrics .txt or .usr file, as CCLI gives them to download
+    /// Add a song from a CCLI lyrics .txt or .usr file, as CCLI gives them to download, a `ChordPro`
+    /// song or an `OpenLyrics` .xml song
     Import {
         file: PathBuf,
         /// The id to keep it under; made from its title when left out
         #[arg(long)]
         id: Option<String>,
+        /// Print the song it would add and store nothing
+        #[arg(long)]
+        preview: bool,
     },
     /// Add a song from a ProPresenter 7 .pro file: its words, groups and arrangement
     ImportPro {
@@ -50,10 +54,11 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
         SongAction::Delete { id } => {
             serde_json::to_string(&client.song_delete(&SongId::try_from(id)?)?)?
         }
-        SongAction::Import { file, id } => {
+        SongAction::Import { file, id, preview } => {
             let import = SongImport {
                 file: read_songselect(&file)?,
                 id: id.map(SongId::try_from).transpose()?,
+                preview,
             };
             serde_json::to_string(&client.song_import(&import)?)?
         }

@@ -45,6 +45,7 @@
         <span class="spacer"></span>
         <span class="row" id="plItemCtl" hidden><button class="btn sm" type="button" id="plUp" aria-label="Move up in the playlist">Move up</button><button class="btn sm" type="button" id="plDown" aria-label="Move down in the playlist">Move down</button><button class="btn sm" type="button" id="plRemove">Remove from playlist</button></span>
         <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
+        <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
         <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
       </div>
       <div class="arr" id="cueArr" aria-label="Arrangement" hidden></div>
@@ -126,6 +127,7 @@
       <div class="small" id="nextUp"></div>
       <div class="clears">
         <button class="btn" type="button" id="clearWords" disabled title="Take the slide's words off, keep the background"><span id="clearWordsText">Clear slide</span> <kbd>F2</kbd></button>
+        <button class="btn" type="button" id="logoBtn" disabled>Logo <kbd>F12</kbd></button>
         <button class="btn danger" type="button" id="clearAll" disabled title="Every screen to its blank look (F1 or Esc); Z puts it back">Clear all <kbd>F1</kbd></button>
       </div>
       <div class="toggles">
@@ -164,7 +166,7 @@
       <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
       <div><h3>Background</h3><div class="groups" id="edBgs"></div><p class="small">A picture from Media behind every slide in this song.</p></div>
       <div><h3>Arrangement</h3><div class="arr" id="edArr"></div><p class="small">Groups repeat without copying slides.</p></div>
-      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect, ChordPro or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.cho,.chordpro,.chopro,.crd,.pro" hidden>
+      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect, ChordPro, OpenLyrics or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml,.pro" hidden>
         <p class="small">Adds the file's slides to this song's groups, and any group it lacks at the end.</p><span class="err" id="edImportErr" role="alert" hidden></span></div>
     </aside>
   </main>
@@ -373,12 +375,18 @@
     <div class="body">
       <div class="kvlist" id="impKinds">
         <div><span class="grow"><span class="k">Songs from ProPresenter</span><br><span class="v">Your .pro song files. Pick a whole folder's worth at once.</span></span><button class="btn sm" type="button" data-import="pro">Choose files…</button></div>
-        <div><span class="grow"><span class="k">Songs from SongSelect or ChordPro</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect, or ChordPro songs (.cho), whose chords are kept with the song off the slides.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
+        <div><span class="grow"><span class="k">Songs from SongSelect, ChordPro or OpenLyrics</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect, or ChordPro (.cho) and OpenLyrics (.xml) songs, whose chords are kept with the song off the slides.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
         <div><span class="grow"><span class="k">PowerPoint</span><br><span class="v">A .pptx deck. Each slide comes in as a picture.</span></span><button class="btn sm" type="button" data-import="pptx">Choose files…</button></div>
         <div><span class="grow"><span class="k">Pictures and video</span><br><span class="v">Backgrounds, announcement slides and videos: PNG, JPEG, MP4, MOV and more.</span></span><button class="btn sm" type="button" data-import="media">Choose files…</button></div>
       </div>
     </div>
     <footer><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetKeys" aria-labelledby="keysH">
+    <header><h2 id="keysH">Keyboard shortcuts</h2></header>
+    <div class="body"><div class="kvlist" id="keysList"></div></div>
+    <footer><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetBatch" aria-labelledby="batchH">

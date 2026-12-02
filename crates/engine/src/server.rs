@@ -44,8 +44,10 @@ use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
+mod audio_routes;
 mod backup_routes;
 mod bible_routes;
+mod bundle_routes;
 mod identify_routes;
 mod layout_routes;
 mod macro_routes;
@@ -124,6 +126,7 @@ struct Shared {
     settings: Arc<crate::settings::Store>,
     backups: Arc<crate::backups::Backups>,
     player: Arc<Player>,
+    audio: Arc<crate::audio::Audio>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
     importing: Arc<tokio::sync::Mutex<()>>,
@@ -170,6 +173,7 @@ pub fn spawn(
         settings: Arc::new(config.settings),
         backups: Arc::new(config.backups),
         player: config.player,
+        audio: Arc::default(),
         live: Arc::default(),
         importing: Arc::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
@@ -339,9 +343,11 @@ fn router(shared: Shared) -> Router {
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = router
         .merge(settings_routes::routes())
-        .merge(backup_routes::routes());
+        .merge(backup_routes::routes())
+        .merge(bundle_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
+    router = router.merge(audio_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -557,11 +563,20 @@ async fn media_thumbnail(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    if shared.media.slides(&id).is_none() {
-        return problem(
-            ProblemCode::MediaNotFound,
-            &format!("{id} isn't in the media library"),
-        );
+    match shared.media.slides(&id) {
+        None => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!("{id} isn't in the media library"),
+            );
+        }
+        Some(slides) if slides.is_empty() => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!("{id} is sound, with no picture"),
+            );
+        }
+        Some(_) => {}
     }
     let library = Arc::clone(&shared.media);
     let made = tokio::task::spawn_blocking(move || {
@@ -832,6 +847,10 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             ),
         },
         Cue::Media { media } => match shared.media.slides(media) {
+            Some(slides) if slides.is_empty() => (
+                ProblemCode::InvalidRequest,
+                format!("{media} is sound; play it with livepresenter audio play"),
+            ),
             Some(slides) => return Ok(slides),
             None => (
                 ProblemCode::MediaNotFound,
@@ -1294,7 +1313,13 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         } => Some(song.clone()),
         _ => None,
     };
-    shared.player.stop();
+    let backdrop = moving_background(&shared, &live);
+    let carried = backdrop
+        .as_ref()
+        .is_some_and(|media| shared.player.behind(media));
+    if !carried {
+        shared.player.stop();
+    }
     let ticket = Ticket::default();
     let scene = Scene {
         look,
@@ -1307,9 +1332,44 @@ async fn perform(shared: &Shared, command: Command) -> Response {
             if let Some(song) = song {
                 shared.songs.log_use(&song);
             }
+            if let Some(media) = backdrop.filter(|_| !carried) {
+                play_backdrop(&shared, media).await;
+            }
             Json::<State>(state).into_response()
         }
         Err(response) => response,
+    }
+}
+
+/// The video behind a live slide's words, if its background is one.
+fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
+    let Live::Cue {
+        slide: Slide::Text {
+            background: Some(media),
+            ..
+        },
+        ..
+    } = live
+    else {
+        return None;
+    };
+    let video = matches!(
+        shared.media.slides(media).as_deref(),
+        Some([Slide::Video { .. }])
+    );
+    video.then(|| media.clone())
+}
+
+/// Starts a song's video background looping behind its words. One that won't start leaves its
+/// first frame there, as a picture background would be.
+async fn play_backdrop(shared: &Shared, media: MediaId) {
+    let player = Arc::clone(&shared.player);
+    let start = starter(shared, &media);
+    let started = tokio::task::spawn_blocking(move || player.play_backdrop(&media, start)).await;
+    match started {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "the background video didn't start"),
+        Err(error) => tracing::warn!(%error, "starting the background video stopped"),
     }
 }
 
