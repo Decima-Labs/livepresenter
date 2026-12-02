@@ -8,6 +8,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::chordpro;
 use crate::library::{Label, SongId};
 use crate::songs::{
     ARRANGEMENT_MAX, CCLI_MAX, SECTION_ID_MAX_CHARS, SECTIONS_MAX, Section, SectionId, Song,
@@ -50,6 +51,8 @@ pub enum ImportError {
     Heading,
     #[error("its Fields and Words list a different number of sections")]
     Mismatch,
+    #[error("it reads as ChordPro but has no {{title}} directive, or no words")]
+    NotChordPro,
     #[error("{0}")]
     Song(#[from] SongError),
 }
@@ -67,6 +70,7 @@ impl ImportError {
             Self::Ccli,
             Self::Heading,
             Self::Mismatch,
+            Self::NotChordPro,
         ]
         .iter()
         .map(ToString::to_string)
@@ -123,7 +127,8 @@ pub(crate) fn windows_1252(byte: u8) -> char {
     }
 }
 
-/// Reads a `SongSelect` `.usr` or lyrics `.txt` file, which it tells apart by its first line.
+/// Reads a `SongSelect` `.usr` or lyrics `.txt` file, or a `ChordPro` song, telling them apart by
+/// what they hold.
 ///
 /// # Errors
 /// The file isn't one, or what it holds breaks a rule every song keeps.
@@ -138,6 +143,8 @@ pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
     let draft = if text.trim_start().starts_with("[File]") {
         usr(text)
+    } else if chordpro::is_chordpro(text) {
+        chordpro::chordpro(text)
     } else {
         lyrics(text)
     };
@@ -446,7 +453,7 @@ pub(crate) fn add_paths(
         routes::SONGSELECT_IMPORT.into(),
         json!({ "post": {
             "operationId": "song_import",
-            "summary": "Add a song from a SongSelect .txt or .usr file; one with the id of a song already there is refused",
+            "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
             "x-scope": "library:write",
             "x-cli": "song import",
             "requestBody": { "required": true, "content": { "application/json": {

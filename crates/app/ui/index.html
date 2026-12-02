@@ -73,7 +73,7 @@
             <div class="seg-ctl" role="group" aria-label="When it ends"><button type="button" data-loop="1" aria-pressed="false">Loop</button><button type="button" data-loop="0" aria-pressed="true">Stop at end</button></div>
           </div>
         </div>
-        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span></div>
+        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><input type="file" id="relinkFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx" hidden></div>
       </div>
       <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="spacer"></span><span class="small">Click a slide to put it on every screen</span></div>
     </section>
@@ -164,7 +164,7 @@
       <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
       <div><h3>Background</h3><div class="groups" id="edBgs"></div><p class="small">A picture from Media behind every slide in this song.</p></div>
       <div><h3>Arrangement</h3><div class="arr" id="edArr"></div><p class="small">Groups repeat without copying slides.</p></div>
-      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.pro" hidden>
+      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect, ChordPro or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.cho,.chordpro,.chopro,.crd,.pro" hidden>
         <p class="small">Adds the file's slides to this song's groups, and any group it lacks at the end.</p><span class="err" id="edImportErr" role="alert" hidden></span></div>
     </aside>
   </main>
@@ -337,8 +337,15 @@
       <div class="row" id="msgFields"></div>
       <div id="msgPrevWrap"><div class="lab">On the audience screen</div><div id="msgPrev"></div></div>
       <div class="empty-state" id="msgEmpty" hidden><b id="msgEmptyHead"></b><span id="msgEmptyWhy"></span></div>
+      <div id="msgNew" hidden>
+        <div class="lab">New message</div>
+        <div class="field"><label for="msgNewName">Name</label><input class="input" id="msgNewName" autocomplete="off" spellcheck="false" placeholder="Nursery"></div>
+        <div class="field"><label for="msgNewText">Words</label><input class="input" id="msgNewText" autocomplete="off" spellcheck="false" placeholder="Parent of {Child}, please come to the nursery"></div>
+        <p class="small">Put anything you'll type in each time between braces, like {Child}.</p>
+        <div class="row"><span class="err" id="msgNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="msgSave" disabled>Save message</button></div>
+      </div>
     </div>
-    <footer><span class="err" id="pageErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
+    <footer><span class="err" id="pageErr" role="alert" hidden></span><button class="btn" type="button" id="msgNewBtn" hidden>New message</button><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetPlaylist" aria-labelledby="plH">
@@ -355,7 +362,7 @@
     <div class="body">
       <div class="kvlist" id="impKinds">
         <div><span class="grow"><span class="k">Songs from ProPresenter</span><br><span class="v">Your .pro song files. Pick a whole folder's worth at once.</span></span><button class="btn sm" type="button" data-import="pro">Choose files…</button></div>
-        <div><span class="grow"><span class="k">Songs from SongSelect</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
+        <div><span class="grow"><span class="k">Songs from SongSelect or ChordPro</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect, or ChordPro songs (.cho); chords are left out.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
         <div><span class="grow"><span class="k">PowerPoint</span><br><span class="v">A .pptx deck. Each slide comes in as a picture.</span></span><button class="btn sm" type="button" data-import="pptx">Choose files…</button></div>
         <div><span class="grow"><span class="k">Pictures and video</span><br><span class="v">Backgrounds, announcement slides and videos: PNG, JPEG, MP4, MOV and more.</span></span><button class="btn sm" type="button" data-import="media">Choose files…</button></div>
       </div>
@@ -375,6 +382,12 @@
       <div class="kvlist" id="timerList"></div>
       <div class="empty-state" id="timerEmpty" hidden><b id="timerEmptyHead"></b><span id="timerEmptyWhy"></span></div>
       <p class="small">Started timers show on the stage screen.</p>
+      <div id="timNew">
+        <div class="lab">New timer</div>
+        <div class="seg-ctl" role="group" aria-label="What it counts" id="timKinds"><button type="button" data-kind="countdown">Counts down from</button><button type="button" data-kind="time_of_day">Counts down to</button><button type="button" data-kind="count_up">Counts up</button></div>
+        <div class="row"><input class="input grow" id="timNewName" aria-label="Timer name" placeholder="Service starts" autocomplete="off" spellcheck="false"><input class="input" id="timNewValue" aria-label="How long" placeholder="5:00" size="7" autocomplete="off" spellcheck="false"><button class="btn" type="button" id="timAdd" disabled>Add timer</button></div>
+        <span class="err" id="timNewErr" role="alert" hidden></span>
+      </div>
     </div>
     <footer><span class="err" id="timerErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
@@ -438,6 +451,7 @@
           <label class="field"><span class="lab">Margin</span><input class="input" type="number" id="thMargin" min="0" max="480"></label></div>
         <div class="row"><span class="seg-ctl" role="group" aria-label="Line up the words" id="thAlign"><button type="button" data-v="left">Left</button><button type="button" data-v="center">Centre</button><button type="button" data-v="right">Right</button></span>
           <span class="seg-ctl" role="group" aria-label="Where the words sit" id="thPosition"><button type="button" data-v="top">Top</button><button type="button" data-v="middle">Middle</button><button type="button" data-v="bottom">Bottom</button></span></div>
+        <div class="row" role="group" aria-label="Help the words read over busy video"><label class="field"><span class="lab"><input type="checkbox" id="thShadowOn"> Shadow</span><input class="input" type="number" id="thShadow" min="1" max="40" aria-label="Shadow distance"></label><label class="field"><span class="lab"><input type="checkbox" id="thOutlineOn"> Outline</span><input class="input" type="number" id="thOutline" min="1" max="40" aria-label="Outline width"></label><label class="field"><span class="lab"><input type="checkbox" id="thGlowOn"> Glow</span><input class="input" type="number" id="thGlow" min="1" max="40" aria-label="Glow size"></label></div>
         <p class="small" id="themeNote"></p>
       </div>
     </div>

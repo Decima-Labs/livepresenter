@@ -168,6 +168,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .item:focus-visible { outline-offset: -2px; }
 .item .t { font-weight: 560; line-height: 1.25; }
 .item .m { font-size: 12px; color: var(--text-3); }
+.warn-badge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); font: 600 10.5px var(--sans, inherit); letter-spacing: .02em; text-transform: none; vertical-align: 1px; }
+.item .warn-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
 .item.is-live .t::after { content: "LIVE"; margin-left: 8px; font: 700 10px var(--font); letter-spacing: .06em; color: var(--live-ink); background: var(--live); padding: 2px 5px; border-radius: 4px; vertical-align: 1px; }
 
 .vslides { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--thumb, 200px), 1fr)); gap: 16px; }
@@ -315,6 +317,11 @@ svg[hidden] { display: none; }
 .laypreview { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background: #000; }
 #sheetTheme .body, #sheetBible .body, #themeForm { display: flex; flex-direction: column; gap: 14px; }
 #themePrev .slide { border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }
+
+/* The New message and New timer forms at the foot of their sheets. */
+#msgNew, #timNew { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+#msgNew .lab, #timNew .lab { margin: 0; }
+#timNew .row { align-items: center; flex-wrap: nowrap; }
 
 /* A locked app keeps the live controls and hides what changes the library or the setup. */
 :root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #logoSet, #newPlBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }
