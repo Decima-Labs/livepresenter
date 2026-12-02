@@ -317,6 +317,7 @@ function renderPick() {
   const up = app.link === "up";
   const groups = slideGroups(app.slides?.song, list);
   $("#cueArr").hidden = !groups;
+  $("#editBtn").hidden = !app.slides?.song;
   $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => groupChip(id)));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
@@ -629,6 +630,138 @@ function groupChip(id, className = "") {
   const chip = el("span", { className }, label);
   chip.style.setProperty("--gc", `var(--g-${kind})`);
   return chip;
+}
+
+const GROUPS = ["verse-1", "verse-2", "verse-3", "verse-4", "chorus", "bridge", "tag"];
+
+// The editor works on each section's slides as a list, so an emptied slide keeps its place while typing.
+function openEditor() {
+  const song = app.slides.song;
+  app.edit = {
+    song,
+    theme: song.theme ?? app.slides.list[0]?.theme ?? null,
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
+    arrangement: song.arrangement ?? null,
+    at: [0, 0],
+    saved: "",
+    saving: null,
+  };
+  setMode("edit");
+  renderEditor();
+}
+
+function editRows() {
+  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text })));
+}
+
+function editedSong() {
+  const e = app.edit;
+  // A blank line would split a slide in two, so one slide's words never hold one.
+  const sections = e.sections
+    .map((s) => ({ id: s.id, text: s.slides.map((t) => t.trim().replace(/\n\s*\n/g, "\n")).filter(Boolean).join("\n\n") }))
+    .filter((s) => s.text);
+  const kept = new Set(sections.map((s) => s.id));
+  const song = { ...e.song, sections, theme: e.theme ?? undefined };
+  if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
+  return song;
+}
+
+// Saves run one at a time, and typing during a save queues one more with the latest words.
+function saveEdit(delay = 0) {
+  const e = app.edit;
+  clearTimeout(e.timer);
+  e.saved = "Saving";
+  $("#edSaved").textContent = e.saved;
+  e.timer = setTimeout(async () => {
+    if (e.saving) { e.again = true; return; }
+    e.again = false;
+    e.saving = invoke("song_replace", { song: editedSong() })
+      .then(() => "Saved", (fault) => faultText(fault))
+      .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
+  }, delay);
+}
+
+function renderEditor() {
+  const e = app.edit;
+  const rows = editRows();
+  const theme = themeById(e.theme);
+  const cur = rows.findIndex((r) => r.at[0] === e.at[0] && r.at[1] === e.at[1]);
+  $("#edTitle").textContent = e.song.title;
+  $("#edSub").textContent = `Song · ${rows.length} slide${rows.length === 1 ? "" : "s"}`;
+  $("#elist").replaceChildren(...rows.map((r, i) => {
+    const row = el("button", { className: "erow", type: "button", "aria-current": String(i === cur) },
+      slide(r.text, theme), el("span", {}, groupChip(r.id, "grp"), el("span", { className: "t" }, r.text)));
+    row.addEventListener("click", () => { e.at = r.at; renderEditor(); });
+    return row;
+  }));
+  const here = rows[cur];
+  const face = slide(here?.text || " ", theme);
+  const words = face.querySelector(".txt");
+  Object.assign(words, { contentEditable: "true", spellcheck: false });
+  words.setAttribute("aria-label", "Slide words");
+  words.textContent = here?.text ?? "";
+  words.addEventListener("input", () => {
+    const text = words.innerText.replace(/\n+$/, "");
+    e.sections[e.at[0]].slides[e.at[1]] = text;
+    const row = $$("#elist .erow")[cur];
+    row.querySelector(".t").textContent = text;
+    row.querySelector(".slide").replaceWith(slide(text, theme));
+    saveEdit(400);
+  });
+  $("#canvas").replaceChildren(face);
+  $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
+    const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
+    button.style.setProperty("--gc", groupChip(id).style.getPropertyValue("--gc"));
+    button.addEventListener("click", () => moveSlide(id));
+    return button;
+  }));
+  $("#edThemes").replaceChildren(...app.themes.map((t) => {
+    const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === e.theme) }, slide(here?.text || t.name, t), t.name);
+    button.dataset.theme = t.id;
+    button.addEventListener("click", () => { e.theme = t.id; renderEditor(); saveEdit(); });
+    return button;
+  }));
+  $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
+  $("#addSlide").disabled = $("#dupSlide").disabled = !here;
+  $("#edSaved").textContent = e.saved;
+}
+
+function addSlide(copy) {
+  const e = app.edit;
+  const [si, i] = e.at;
+  const section = e.sections[si];
+  section.slides.splice(i + 1, 0, copy ? section.slides[i] : "New slide");
+  e.at = [si, i + 1];
+  renderEditor();
+  saveEdit();
+}
+
+// A slide moved to a group the song doesn't have yet starts that group, and plays at the end.
+function moveSlide(id) {
+  const e = app.edit;
+  const [si, i] = e.at;
+  if (e.sections[si].id === id) return;
+  const [text] = e.sections[si].slides.splice(i, 1);
+  let to = e.sections.findIndex((s) => s.id === id);
+  if (to < 0) {
+    e.sections.push({ id, slides: [] });
+    to = e.sections.length - 1;
+    if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
+  }
+  e.sections[to].slides.push(text);
+  if (!e.sections[si].slides.length) {
+    e.sections.splice(si, 1);
+    if (e.arrangement) e.arrangement = e.arrangement.filter((a) => e.sections.some((s) => s.id === a));
+    if (to > si) to -= 1;
+  }
+  e.at = [to, e.sections[to].slides.length - 1];
+  renderEditor();
+  saveEdit();
+}
+
+function closeEditor() {
+  setMode("run");
+  if (app.pick.kind === "cue") loadSlides(app.pick.cue);
 }
 
 function sectionLabel(id) {
@@ -1672,13 +1805,17 @@ document.addEventListener("keydown", (event) => {
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
   if (event.key === "Escape") clearAll();
-  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
+  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || event.target.isContentEditable;
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked.
   if (!typing && (event.key === "ArrowRight" || event.key === " ")) { event.preventDefault(); step(1); }
   if (!typing && event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
   if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "z") { event.preventDefault(); undoClear(); }
 });
 $("#toastUndo").addEventListener("click", undoClear);
+$("#editBtn").addEventListener("click", openEditor);
+$("#edDone").addEventListener("click", closeEditor);
+$("#addSlide").addEventListener("click", () => addSlide(false));
+$("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
 $$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
 $("#pageBtn").addEventListener("click", openPage);
