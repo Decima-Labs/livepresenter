@@ -42,14 +42,14 @@ pub struct Audio {
 
 #[derive(Debug)]
 struct Walk {
-    stop: Sender<()>,
+    stop: Sender<u64>,
     thread: JoinHandle<()>,
     status: Arc<Mutex<AudioStatus>>,
 }
 
 impl Walk {
     fn end(self) {
-        let _ = self.stop.send(());
+        let _ = self.stop.send(0);
         let _ = self.thread.join();
     }
 }
@@ -88,6 +88,7 @@ impl Audio {
             media: tracks.iter().map(|track| track.media.clone()).collect(),
             crossfade_ms: u32::try_from(crossfade.as_millis()).unwrap_or(u32::MAX),
             repeat,
+            fading_out: false,
         }));
         let (stop, stops) = mpsc::channel();
         let mixer = Mixer {
@@ -112,11 +113,22 @@ impl Audio {
         Ok(started)
     }
 
-    pub fn stop(&self) -> AudioStatus {
-        if let Some(walk) = lock(&self.now).take() {
-            walk.end();
+    /// Fades the music out over `fade`, or ends it at once for none.
+    pub fn stop(&self, fade: Duration) -> AudioStatus {
+        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        if fade.is_zero() {
+            if let Some(walk) = now.take() {
+                walk.end();
+            }
+            return AudioStatus::default();
         }
-        AudioStatus::default()
+        let Some(walk) = now.as_ref().filter(|walk| !walk.thread.is_finished()) else {
+            return AudioStatus::default();
+        };
+        let _ = walk.stop.send(frames(fade));
+        let mut status = lock(&walk.status);
+        status.fading_out = true;
+        status.clone()
     }
 }
 
@@ -140,20 +152,34 @@ struct Mixer {
 }
 
 impl Mixer {
-    fn run(mut self, mut out: Output, stops: &Receiver<()>) {
+    fn run(mut self, mut out: Output, stops: &Receiver<u64>) {
         let clock = Instant::now();
         let mut written: u64 = 0;
+        let mut fade: Option<(u64, u64)> = None;
         let mut mix = [0.0_f32; SAMPLES];
         let mut bytes = Vec::with_capacity(SAMPLES * 4);
         loop {
-            if !matches!(stops.try_recv(), Err(TryRecvError::Empty)) {
-                break;
+            match stops.try_recv() {
+                Ok(0) | Err(TryRecvError::Disconnected) => break,
+                Ok(frames) => {
+                    fade.get_or_insert((frames, frames));
+                }
+                Err(TryRecvError::Empty) => {}
             }
-            if self.next.is_none() && self.crossfade_due() {
+            if fade.is_none() && self.next.is_none() && self.crossfade_due() {
                 self.next = self.start_after(self.current.index);
             }
             mix.fill(0.0);
             let ended = self.fill(&mut mix);
+            if let Some((total, left)) = fade.as_mut() {
+                for frame in mix.chunks_exact_mut(2) {
+                    let gain = ratio(*left, *total);
+                    for sample in frame {
+                        *sample *= gain;
+                    }
+                    *left = left.saturating_sub(1);
+                }
+            }
             bytes.clear();
             for sample in mix {
                 bytes.extend_from_slice(&sample.to_le_bytes());
@@ -164,7 +190,7 @@ impl Mixer {
             }
             written += CHUNK as u64;
             self.report();
-            if ended {
+            if ended || fade.is_some_and(|(_, left)| left == 0) {
                 break;
             }
             let due = clock + Duration::from_millis(written * 1000 / u64::from(SOUND_RATE));
