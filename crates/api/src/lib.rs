@@ -6,6 +6,7 @@
 pub const BODY_MAX_BYTES: usize = 64 * 1024;
 
 pub mod auth;
+pub mod backups;
 pub mod bible;
 pub mod bundles;
 mod chordpro;
@@ -111,6 +112,8 @@ pub mod routes {
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
     pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
     pub const SETTINGS: &str = "/v1/settings";
+    pub const BACKUPS: &str = "/v1/backups";
+    pub const BACKUP_RESTORE: &str = "/v1/backups/restore";
     pub const SYNC: &str = "/v1/sync";
     pub const SYNC_CREATE: &str = "/v1/sync/create";
     pub const SYNC_JOIN: &str = "/v1/sync/join";
@@ -136,6 +139,7 @@ pub mod home {
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const NDI_FILE: &str = "ndi.json";
     pub const SETTINGS_FILE: &str = "settings.json";
+    pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";
     pub const MEDIA_DIR: &str = "media";
