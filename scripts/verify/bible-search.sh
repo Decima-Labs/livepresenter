@@ -49,12 +49,7 @@ setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
-for _ in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
-[ -f "$home/engine.json" ] && ok "engine ready with a made-up translation (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+wait_engine "$engine_pid" "$home" && ok "engine ready with a made-up translation (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 setup_to "$home/marks.usfm" printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n'
 "$cli" bible import --id marks --name "Loop marks" --license "Made up for this loop" "$home/marks.usfm" > /dev/null 2>> "$log"
 

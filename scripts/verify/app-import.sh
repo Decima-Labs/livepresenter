@@ -53,58 +53,58 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 pick() { printf 'const b=Uint8Array.from(atob("%s"),c=>c.charCodeAt(0)),t=new DataTransfer();t.items.add(new File([b],"%s"));const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));' "$(base64 < "$1" | tr -d '\n')" "$2"; }
 stored() { "$cli" "$@" | python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(" ".join(sorted(i["id"] for i in next(iter(v.values())))))'; }
 
-ask idle 'await d.until(s=>s.link==="up"&&s.importBtn,8000)'
+ask idle 'await d.until(s=>s.link==="up"&&s.importBtn)'
 [ "$(ui idle importBtn)" = True ] && ok "the library column has an Import button" || fail "the Import button: $(cat "$evidence/idle.json")"
 
-ask usr "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.facts!=="",5000)'
+ask usr "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.facts!=="")'
 [ "$(ui usr facts)" = "Title=Quiet Sails; Groups found=Verse 1ChorusVerse 2Chorus; Slides=3 slides; Already in library?=No. It comes in as a new song." ] \
   && [ "$(ui usr kind)" = "SongSelect lyrics file · CCLI 7000002" ] && [ "$(ui usr songBtn)" = "Import song" ] && [ "$(ui usr songBtnOff)" = False ] && [ "$(stored song list)" = "" ] \
   && ok "a picked SongSelect file shows its title, CCLI number, groups and slides, and nothing is stored yet" || fail "the SongSelect preview: $(cat "$evidence/usr.json")"
 
-ask usr-in 'd.$("#songImport").click();await d.until(s=>!s.song&&s.cue==="Quiet Sails",8000)'
+ask usr-in 'd.$("#songImport").click();await d.until(s=>!s.song&&s.cue==="Quiet Sails")'
 [ "$(stored song list)" = quiet-sails ] && [ "$(ui usr-in shelf)" = songs ] \
   && ok "Import song stores it and opens it in Songs" || fail "importing the SongSelect file: engine $(stored song list), app $(cat "$evidence/usr-in.json")"
 
-ask again "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.facts!=="",5000)'
+ask again "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.facts!=="")'
 [[ "$(ui again facts)" == *"Already in library?=Yes."* ]] && [ "$(ui again songBtn)" = "Replace song" ] \
   && ok "picking a song that is already stored offers to replace it" || fail "the second pick: $(cat "$evidence/again.json")"
 
-ask replace 'd.$("#sheetSong").close();'"$(pick "$files/quiet-new.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.songBtn==="Replace song",5000);d.$("#songImport").click();await d.until(s=>!s.song,8000)'
+ask replace 'd.$("#sheetSong").close();'"$(pick "$files/quiet-new.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.songBtn==="Replace song");d.$("#songImport").click();await d.until(s=>!s.song)'
 [ "$("$cli" song show quiet-sails | python3 -I -c 'import json,sys; print(" | ".join(s["text"] for s in json.load(sys.stdin)["sections"]))')" = $'New made-up words\nFor the same song' ] \
   && ok "Replace song puts the picked file's words in place of the stored ones" || fail "replacing the song: engine $("$cli" song show quiet-sails), app $(cat "$evidence/replace.json")"
 
-ask pro 'd.$("#sheetSong").close();'"$(pick "$files/plain.pro" "Plain Order.pro")"'await d.until(s=>s.song&&s.facts!=="",5000);d.$("#songImport").click();await d.until(s=>!s.song&&s.cue==="Plain Order",8000)'
+ask pro 'd.$("#sheetSong").close();'"$(pick "$files/plain.pro" "Plain Order.pro")"'await d.until(s=>s.song&&s.facts!=="");d.$("#songImport").click();await d.until(s=>!s.song&&s.cue==="Plain Order")'
 [ "$(stored song list)" = "plain-order quiet-sails" ] && [ "$(ui pro heading)" = "Import a ProPresenter file" ] && [ -z "$(ui pro error)" ] \
   && ok "a ProPresenter file previews and imports the same way" || fail "the ProPresenter import: engine $(stored song list), app $(cat "$evidence/pro.json")"
 
-ask notes "$(pick "$files/notes.txt" "notes.txt")"'await d.until(s=>s.song&&s.empty.includes("import it"),5000)'
+ask notes "$(pick "$files/notes.txt" "notes.txt")"'await d.until(s=>s.song&&s.empty.includes("import it"))'
 [[ "$(ui notes empty)" == "Can't import it"?* ]] && [ "$(ui notes songBtnOff)" = True ] && [ "$(stored song list)" = "plain-order quiet-sails" ] \
   && ok "a text file that isn't a song says why and can't be imported" || fail "the non-song file: $(cat "$evidence/notes.json")"
 
-ask big 'd.$("#sheetSong").close();const f=new File([new Uint8Array(40000)],"Huge.usr");f.arrayBuffer=()=>{throw new Error("read")};const t=new DataTransfer();t.items.add(f);const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.song&&s.empty.includes("import it"),5000)'
+ask big 'd.$("#sheetSong").close();const f=new File([new Uint8Array(40000)],"Huge.usr");f.arrayBuffer=()=>{throw new Error("read")};const t=new DataTransfer();t.items.add(f);const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.song&&s.empty.includes("import it"))'
 [[ "$(ui big empty)" == *"the most this kind of file can be"* ]] && [ "$(ui big songBtnOff)" = True ] \
   && ok "a file bigger than its kind allows is refused before it is read" || fail "the oversized file: $(cat "$evidence/big.json")"
 
 ask sign 'try{await window.__TAURI_INTERNALS__.invoke("media_file_import",new Uint8Array([80,75]),{headers:{"x-id":"signed","x-name":"Deck%+5"}})}catch(e){throw new Error(JSON.stringify(e))}'
 [[ "$(ui sign error)" == *"no readable x-name"* ]] && ok "a percent escape with a sign in it is refused, not read as a control character" || fail "the signed escape: $(cat "$evidence/sign.json")"
 
-ask deck 'd.$("#sheetSong").close();'"$(pick "$files/deck.pptx" "Advent Week 2.pptx")"'await d.until(s=>s.pptx&&s.pptxFile!=="",5000)'
+ask deck 'd.$("#sheetSong").close();'"$(pick "$files/deck.pptx" "Advent Week 2.pptx")"'await d.until(s=>s.pptx&&s.pptxFile!=="")'
 [ "$(ui deck pptxFile)" = "Advent Week 2.pptx" ] && [[ "$(ui deck pptxSize)" == "PowerPoint presentation · "*KB ]] \
   && ok "a picked PowerPoint shows its name and size" || fail "the PowerPoint sheet: $(cat "$evidence/deck.json")"
 
-ask deck-in 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&s.cue==="Advent Week 2",12000)'
+ask deck-in 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&s.cue==="Advent Week 2")'
 [ "$("$cli" media list | python3 -I -c 'import json,sys; print(" ".join(f"{m["id"]}:{m["name"]}:{m["kind"]}" for m in json.load(sys.stdin)["media"]))')" = "advent-week-2:Advent Week 2:presentation" ] && [ "$(ui deck-in shelf)" = media ] \
   && ok "Add to Media imports the PowerPoint under its own name and opens it" || fail "importing the PowerPoint: engine $("$cli" media list), app $(cat "$evidence/deck-in.json")"
 
 media() { "$cli" media list | python3 -I -c 'import json,sys; print(" ".join(f"{m["id"]}:{len(m["name"])}:{m["name"][:12]}" for m in json.load(sys.stdin)["media"] if m["id"]!="advent-week-2"))'; }
 deck="$(base64 < "$files/deck.pptx" | tr -d '\n')"
 # The deck's own arrayBuffer throws, so the step only passes when the app reads it in pieces.
-ask unread 'const b=Uint8Array.from(atob("'"$deck"'"),c=>c.charCodeAt(0)),f=new File([b],"\u202e"+"Long ".repeat(60)+".pptx");f.arrayBuffer=()=>{throw new Error("read whole")};const t=new DataTransfer();t.items.add(f);const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.pptx&&s.pptxFile!=="",5000);d.$("#pptxImport").click();await d.until(s=>!s.pptx,12000)'
+ask unread 'const b=Uint8Array.from(atob("'"$deck"'"),c=>c.charCodeAt(0)),f=new File([b],"\u202e"+"Long ".repeat(60)+".pptx");f.arrayBuffer=()=>{throw new Error("read whole")};const t=new DataTransfer();t.items.add(f);const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.pptx&&s.pptxFile!=="");d.$("#pptxImport").click();await d.until(s=>!s.pptx)'
 [ "$(media)" = "long-long-long-long-long-long-long-long-long-long-long-l:199:Long Long Lo" ] \
   && ok "a deck goes in pieces, never read whole, and a name too long or with invisible characters is cleaned to fit" || fail "the long, bidi-named deck: engine $(media), app $(cat "$evidence/unread.json")"
 
 "$cli" media import "$files/deck.pptx" --id sermon-notes --name "Other" > /dev/null 2>> "$log" < /dev/null
-ask taken "$(pick "$files/deck.pptx" "Sermon Notes.pptx")"'await d.until(s=>s.pptx&&s.pptxFile!=="",5000);d.$("#pptxImport").click();await d.until(s=>!s.pptx,12000)'
+ask taken "$(pick "$files/deck.pptx" "Sermon Notes.pptx")"'await d.until(s=>s.pptx&&s.pptxFile!=="");d.$("#pptxImport").click();await d.until(s=>!s.pptx)'
 [[ " $(media) " == *" sermon-notes:5:Other "* ]] && [[ " $(media) " == *" sermon-notes-2:12:Sermon Notes "* ]] \
   && ok "a deck whose id was taken behind the app's back goes in under the next free id" || fail "the taken id: engine $(media), app $(cat "$evidence/taken.json")"
 

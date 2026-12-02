@@ -1,6 +1,6 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/verify/repo-rules.sh: copies the repo to a scratch folder, plants one broken rule at a time and proves the commit hook refuses each, and that a loop's setup write that fails stops it with \"setup failed: <error>\""
+usage="usage: scripts/verify/repo-rules.sh: copies the repo to a scratch folder, plants one broken rule at a time and proves the commit hook refuses each, and that a loop's setup write that fails stops it with \"setup failed: <error>\", and that wait_for outlasts a slow step"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)" || exit 2
 evidence="$root/evidence/repo-rules/$(date +%Y%m%d-%H%M%S)-$$"
@@ -80,6 +80,9 @@ plant "unchecked setup write in a loop" "a setup write that fails" "scripts/veri
 plant "unchecked setup write in a loop's helper" "a setup write that fails" "scripts/verify/sync-records.sh" $'planted_as() { python3 -I -c \'import sys; open(sys.argv[1], "w")\' "$files/x"; }'
 plant "unchecked mktemp in a loop" "a mktemp that fails" "scripts/verify/text-slide.sh" 'planted="$(mktemp -d)"'
 plant "setup step with no helper sourced" "source scripts/verify/setup_step.sh" "scripts/verify/planted-setup.sh" $'#!/bin/bash\nsetup mkdir -p planted'
+plant "fixed sleep in a loop" "a fixed sleep is too short" "scripts/verify/text-slide.sh" 'for _ in $(seq 1 50); do [ -f "$home/engine.json" ] && break; sleep 0.1; done'
+plant "until with its own deadline" "d.until takes no deadline" "scripts/verify/app-live.sh" "ask planted 'await d.until(s=>s.rows.map(r=>r.t).includes(\"x\"),5000)'"
+plant "timer of a loop's own in the app" "not a timer of its own" "scripts/verify/app-library.sh" "ask planted 'await new Promise(z=>setTimeout(z,300))'"
 
 # A loop whose setup write fails stops there, naming the error, rather than checking what isn't there.
 stops() {
@@ -101,6 +104,23 @@ stops "a write past what the disk holds" "File too large" setup python3 -I -c 'o
 stops "a helper's write past what the disk holds" "File too large" eval 'as() { setup python3 -I -c "open(\"big.json\", \"w\").write(\"x\" * 100000)"; }; as'
 stops "an append past what the disk holds" "killed by SIGXFSZ" setup_append big.json head -c 100000 /dev/zero
 stops "a mktemp in a missing folder" "mkdtemp failed" setup_into made mktemp -d missing/home.XXXXXX
+
+# A wait outlasts a slow step on a loaded Mac, and one that runs out says what it last saw.
+waits() {
+  local label="$1" expect="$2" status="$3"
+  shift 3
+  local out="$evidence/waits-${label// /-}.log"
+  (cd "$evidence" && log="$out.steps" bash -c 'source "$0/scripts/verify/setup_step.sh"; ready=$((SECONDS + 6)); "$@"' "$scratch" "$@") > "$out" 2>&1
+  local got=$?
+  if [ "$got" = "$status" ] && grep -q -- "$expect" "$out"; then
+    note "ok   $label: $(grep -m1 -- "$expect" "$out" | cut -c1-200)"
+  else
+    note "FAIL $label: exit $got, $(tail -c 300 "$out")"
+    failures=$((failures + 1))
+  fi
+}
+waits "a step slower than a fixed 5 s" "ready after" 0 eval 'wait_for "the slow step" "[ \$SECONDS -ge \$ready ]" && echo "ready after $SECONDS s"'
+waits "a step that never comes" "waited 2s for the missing step; last saw: still loading" 1 wait_for --within 2 "the missing step" 'echo still loading; false'
 
 subject() {
   local label="$1" message="$2"

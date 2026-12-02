@@ -78,12 +78,7 @@ for tool in ffmpeg ffprobe; do
 done
 LIVEPRESENTER_FFMPEG_DIR="$scratch/ffmpeg" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
-for _ in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
-[ -f "$home/engine.json" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 "$cli" media import "$files/ramp.mp4" --id ramp > /dev/null 2>> "$log" || fail "importing ramp.mp4"
 
 "$cli" live play > /dev/null 2> "$evidence/play-nothing.err"
@@ -94,11 +89,12 @@ cue ramp && shot poster && status poster
   && ok "a cued video waits on its first frame, not playing" || fail "cued video: centre $(at "$evidence/frame-poster.png" 960 540) status $(cat "$evidence/status-poster.json")"
 
 "$cli" live play > /dev/null 2> "$evidence/play.err"
-sleep 1
+wait_for "FFmpeg to start decoding" 'pgrep -f "hwaccel videotoolbox.*file:$home/media/ramp/" > /dev/null' decoders
+hold 1
 shot early && status early
 pgrep -lf "hwaccel videotoolbox.*file:$home/media/ramp/" > "$evidence/decoder.txt" 2>&1 \
   && ok "FFmpeg decodes the video with VideoToolbox" || fail "no VideoToolbox decoder while playing: $(decoders | head -3)"
-sleep 0.6
+hold 0.6
 shot later && status later
 [ "$(red early)" -gt 20 ] && [ "$(red later)" -gt "$(red early)" ] && [ "$(video later playing)" = True ] && [ "$(video later position_ms)" -gt "$(video early position_ms)" ] \
   && ok "playing moves the picture on frame by frame ($(red early) then $(red later) red)" || fail "playing: red $(red early) then $(red later), status $(cat "$evidence/status-later.json") $(head -c 300 "$evidence/play.err")"
@@ -106,38 +102,30 @@ shot later && status later
 # The shots above can outlast the clip on a busy Mac, so it is set back to 3 s, and plays on
 # from there, before the pause.
 "$cli" live seek 3000 > /dev/null 2>> "$log"
-for _ in $(seq 40); do
-  status unpaused
-  [ "$(video unpaused position_ms)" -gt 3000 ] && break
-  sleep 0.1
-done
+wait_for "the video to play on past 3 s" 'status unpaused; [ "$(video unpaused position_ms)" -gt 3000 ]' 'cat "$evidence/status-unpaused.json"'
 "$cli" live pause > /dev/null 2> "$evidence/pause.err"
-sleep 0.2
+hold 0.2
 shot held-1 && status held-1
-sleep 0.8
+hold 0.8
 shot held-2 && status held-2
 [ "$(red held-1)" = "$(red held-2)" ] && [ "$(video held-2 playing)" = False ] && [ "$(video held-1 position_ms)" = "$(video held-2 position_ms)" ] && [ "$(video held-2 position_ms)" -gt 3000 ] && [ "$(red held-2)" -ge 85 ] \
   && ok "pause holds the picture where it was" || fail "pause: red $(red held-1) then $(red held-2), status $(cat "$evidence/status-held-2.json") $(head -c 300 "$evidence/pause.err")"
 
 "$cli" live play > /dev/null 2>> "$log"
-sleep 0.6
+hold 0.6
 shot resumed && status resumed
 [ "$(red resumed)" -gt "$(red held-2)" ] && [ "$(video resumed position_ms)" -gt "$(video held-2 position_ms)" ] \
   && ok "play after pause carries on from the held frame" || fail "resume: red $(red held-2) then $(red resumed), status $(cat "$evidence/status-resumed.json")"
 
 "$cli" live stop > /dev/null 2> "$evidence/stop.err"
-sleep 0.5
+wait_for "the video to stop" 'status stopped; [ "$(video stopped position_ms)" = 0 ] && [ -z "$(decoders)" ]' 'cat "$evidence/status-stopped.json"; decoders'
 shot stopped && status stopped
 [ "$(red stopped)" -lt 20 ] && [ "$(video stopped playing)" = False ] && [ "$(video stopped position_ms)" = 0 ] && [ -z "$(decoders)" ] \
   && ok "stop goes back to the first frame and ends the decoder" || fail "stop: red $(red stopped), status $(cat "$evidence/status-stopped.json"), decoders $(decoders) $(head -c 300 "$evidence/stop.err")"
 
 "$cli" live play > /dev/null 2>> "$log"
-for _ in $(seq 1 150); do
-  status end
-  [ "$(video end playing)" = False ] && break
-  sleep 0.1
-done
-sleep 0.3
+wait_for "the video to end" 'status end; [ "$(video end playing)" = False ]' 'cat "$evidence/status-end.json"'
+wait_for "the decoder to end" '[ -z "$(decoders)" ]' decoders
 shot end
 [ "$(video end playing)" = False ] && [ "$(video end position_ms)" -gt 7500 ] && [ "$(red end)" -gt 200 ] && [ -z "$(decoders)" ] \
   && ok "a video played to its end stops on its last frame" || fail "the end: red $(red end), status $(cat "$evidence/status-end.json"), decoders $(decoders)"
@@ -149,18 +137,14 @@ length="$(python3 -I -c 'import json,sys; print([m for m in json.load(open(sys.a
 "$cli" live seek 4000 > /dev/null 2> "$evidence/seek-held.err"
 # A busy Mac can take a while to start the decoder at the new point, so the frame is waited for;
 # the second shot then shows it holds.
-for _ in $(seq 40); do
-  sleep 0.1
-  shot seek-held-1 && status seek-held
-  [ "$(red seek-held-1)" -ge 105 ] && [ "$(red seek-held-1)" -le 135 ] && break
-done
-sleep 0.6
+wait_for "the frame at 4 s" 'shot seek-held-1 && status seek-held; [ "$(red seek-held-1)" -ge 105 ] && [ "$(red seek-held-1)" -le 135 ]' 'red seek-held-1'
+hold 0.6
 shot seek-held-2
 [ "$(video seek-held playing)" = False ] && [ "$(video seek-held position_ms)" = 4000 ] && [ "$(red seek-held-1)" -ge 105 ] && [ "$(red seek-held-1)" -le 135 ] && [ "$(red seek-held-2)" = "$(red seek-held-1)" ] \
   && ok "seek on a stopped video shows that point's frame and holds it (red $(red seek-held-1))" || fail "seek while held: red $(red seek-held-1) then $(red seek-held-2), status $(cat "$evidence/status-seek-held.json") $(head -c 300 "$evidence/seek-held.err")"
 
 "$cli" live play > /dev/null 2>> "$log"
-sleep 0.6
+hold 0.6
 shot seek-on && status seek-on
 [ "$(video seek-on playing)" = True ] && [ "$(video seek-on position_ms)" -gt 4000 ] && [ "$(red seek-on)" -gt "$(red seek-held-2)" ] \
   && ok "play after a seek carries on from that point" || fail "play after seek: red $(red seek-on), status $(cat "$evidence/status-seek-on.json")"
@@ -177,11 +161,7 @@ seek_landed() {
   [ "$(video seek-back playing)" = True ] && [ "${pos:-0}" -ge 2500 ] && [ "$pos" -le $((2500 + $(now_ms) - sought + 200)) ] \
     && [ "${red:-0}" -ge 75 ] && [ "$red" -le $((pos * 3 / 100 + 5)) ]
 }
-for _ in $(seq 40); do
-  shot seek-back && status seek-back
-  seek_landed && break
-  sleep 0.1
-done
+wait_for "the seek to land" 'shot seek-back && status seek-back; seek_landed' 'red seek-back; cat "$evidence/status-seek-back.json"'
 seek_landed && ok "seek on a playing video plays on from the new point (red $(red seek-back))" \
   || fail "seek while playing: red $(red seek-back), $(($(now_ms) - sought)) ms after the seek, status $(cat "$evidence/status-seek-back.json") $(head -c 300 "$evidence/seek-playing.err")"
 
@@ -193,21 +173,18 @@ seek_landed && ok "seek on a playing video plays on from the new point (red $(re
 looped() {
   [ "$(video looped playing)" = True ] && [ "$(video looped looping)" = True ] && [ "$(video looped position_ms)" -lt 2000 ]
 }
-for _ in $(seq 40); do
-  sleep 0.25
-  status looped
-  looped && break
-done
+wait_for "the video to loop" 'status looped; looped' 'cat "$evidence/status-looped.json"'
 [ "$(field "$evidence/loop-on.json" video looping 2>/dev/null)" = True ] && looped && [ -n "$(decoders)" ] \
   && ok "with loop on, a video that ends starts again from its first frame" || fail "looping: $(cat "$evidence/loop-on.json") $(head -c 300 "$evidence/loop-on.err"), play $(cat "$evidence/loop-play.json"), status $(cat "$evidence/status-looped.json")"
 "$cli" live loop off > /dev/null 2>> "$log"
 "$cli" live stop > /dev/null 2>> "$log"
 
 "$cli" live play > /dev/null 2>> "$log"
-sleep 0.5
+hold 0.5
 "$cli" live show "After the video" > /dev/null 2>> "$log"
 shot words-1
-sleep 0.5
+hold 0.5
+wait_for "the decoder to end" '[ -z "$(decoders)" ]' decoders
 shot words-2 && status words
 looks words-1 4 4 000000 && looks words-2 4 4 000000 && [ "$(red words-2)" -lt 20 ] && [ -z "$(field "$evidence/status-words.json" video 2>/dev/null)" ] && [ -z "$(decoders)" ] \
   && ok "words shown during a video replace it and its decoder ends" || fail "words over a video: corners $(at "$evidence/frame-words-1.png" 4 4) $(at "$evidence/frame-words-2.png" 4 4), status $(cat "$evidence/status-words.json"), decoders $(decoders)"
@@ -222,7 +199,7 @@ printf '%s\n' "$init" \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"live_play","arguments":{}}}' \
   > "$evidence/mcp-play.in"
 "$cli" mcp serve --token "$agent" < "$evidence/mcp-play.in" > "$evidence/mcp-play.out" 2> "$evidence/mcp-play.err"
-sleep 0.5
+hold 0.5
 printf '%s\n' "$init" \
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"live_pause","arguments":{}}}' \
   '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"live_stop","arguments":{}}}' \
@@ -235,9 +212,9 @@ mcp="$(python3 -I "$root/scripts/verify/mcp_video.py" "$evidence/mcp-play.out" "
 rss() { echo $(( $(ps -o rss= -p "$engine_pid" 2>/dev/null || echo 0) / 1024 )); }
 "$cli" media import "$files/big.mp4" --id big > /dev/null 2>> "$log" || fail "importing big.mp4"
 cue big && "$cli" live play > /dev/null 2>> "$log"
-sleep 1
+hold 1
 before="$(rss)"
-sleep 3
+hold 3
 after="$(rss)"
 "$cli" live stop > /dev/null 2>> "$log"
 [ "$before" -gt 0 ] && [ $((after - before)) -lt 150 ] \
@@ -249,7 +226,7 @@ decoder_mib() { ps -o rss= -p "$(pgrep -d, -f "file:$home/media/$1/" || echo 0)"
 cue gap && "$cli" live play > /dev/null 2>> "$log"
 peak=0
 for _ in $(seq 1 8); do
-  sleep 0.25
+  hold 0.25
   now="$(decoder_mib gap)"
   [ "$now" -gt "$peak" ] && peak="$now"
   [ "$peak" -gt 500 ] && break
@@ -261,7 +238,7 @@ rm -f "${home:?}/media/big/source" && mkfifo "$home/media/big/source"
 cue big
 "$cli" live play > /dev/null 2> "$evidence/play-fifo.err" &
 player=$!
-sleep 1
+hold 1
 started=$(date +%s)
 "$cli" live show "Notice" > /dev/null 2> "$evidence/show-fifo.err"
 shown=$?
@@ -271,12 +248,11 @@ wait "$player"
   && ok "a video whose original was swapped for a pipe is refused at once, and words still go live" || fail "a pipe in place of a video's original: show took ${took}s (exit $shown), play said $(head -c 300 "$evidence/play-fifo.err")"
 
 cue ramp && "$cli" live play > /dev/null 2>> "$log"
-sleep 0.5
+hold 0.5
 "$cli" media delete ramp > /dev/null 2>> "$log"
 "$cli" live stop > /dev/null 2> "$evidence/stop-deleted.err"
 stopped=$?
-sleep 0.3
-status stop-deleted
+wait_for "the deleted video to stop" 'status stop-deleted; [ "$(video stop-deleted position_ms)" = 0 ] && [ -z "$(decoders)" ]' 'cat "$evidence/status-stop-deleted.json"; decoders'
 [ "$stopped" -eq 0 ] && [ "$(video stop-deleted playing)" = False ] && [ "$(video stop-deleted position_ms)" = 0 ] && [ -z "$(decoders)" ] \
   && ok "stop ends a video deleted while it played" || fail "stop after deleting the playing video: exit $stopped, status $(cat "$evidence/status-stop-deleted.json"), decoders $(decoders) $(head -c 300 "$evidence/stop-deleted.err")"
 
@@ -300,10 +276,10 @@ queued() {
   touch "$scratch/slow"
   "$cli" live play > /dev/null 2>> "$log" &
   local person=$!
-  sleep 1
+  hold 1
   LIVEPRESENTER_TOKEN="$queued" "$cli" live show "Queued words" > "$evidence/$name.out" 2>&1 &
   local assistant=$!
-  sleep 1
+  hold 1
   "$@" > /dev/null 2>> "$log" < /dev/null
   wait "$assistant"
   wait "$person"
