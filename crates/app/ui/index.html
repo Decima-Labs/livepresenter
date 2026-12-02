@@ -166,6 +166,7 @@
   <main class="view setup" id="setup" aria-label="Setup" hidden>
     <nav class="col snav" aria-label="Setup sections">
       <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
+      <button type="button" data-pane="decklink" aria-current="false">DeckLink</button>
       <button type="button" data-pane="ndi" aria-current="false">NDI</button>
       <div class="sep"></div>
       <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
@@ -180,6 +181,21 @@
         <h1>Screens &amp; outputs</h1>
         <p class="lead">Choose what each screen shows. Changes go out live, and nothing goes black while you change them.</p>
         <div class="screens" id="screenCards"></div>
+      </section>
+      <section class="spane" id="pane-decklink" hidden>
+        <h1>DeckLink</h1>
+        <p class="lead">Send the audience screen out of a Blackmagic DeckLink card over SDI or HDMI, and the words overlay with its key for a vision mixer.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Card</span><span class="v" id="dlCard"></span></div>
+        </div>
+        <form class="kvlist boxed" id="dlForm">
+          <div data-feed="audience"><span class="k grow">Audience</span><span class="v small" data-state></span>
+            <select class="input" data-field="output" aria-label="The DeckLink output the audience screen goes to"></select><select class="input" data-field="connection" aria-label="The audience output's connector"></select><select class="input" data-field="mode" aria-label="The audience output's video format"></select></div>
+          <div data-feed="overlay"><span class="k grow">Words overlay</span><span class="v small" data-state></span>
+            <select class="input" data-field="output" aria-label="The DeckLink output the words overlay goes to"></select><select class="input" data-field="connection" aria-label="The overlay output's connector"></select><select class="input" data-field="mode" aria-label="The overlay output's video format"></select><select class="input" data-field="keying" aria-label="How the card keys the words"></select></div>
+          <div><span class="v grow small">Pick an output to send a screen; pick Not sent to stop.</span><button class="btn sm primary" type="submit" id="dlSave">Save</button></div>
+        </form>
+        <span class="err" id="dlErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-ndi" hidden>
         <h1>NDI</h1>
