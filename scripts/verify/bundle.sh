@@ -214,6 +214,41 @@ done
 setup mkdir -p "$scratch/bin-ro"
 "$mounted/LivePresenter.app/Contents/MacOS/livepresenter" install --dir "$scratch/bin-ro" > /dev/null 2> "$evidence/install-ro.err"
 [ $? -ne 0 ] && grep -q "drag LivePresenter to Applications" "$evidence/install-ro.err" && [ -z "$(ls -A "$scratch/bin-ro")" ] && ok "install from a read-only disk image says to drag the app to Applications, and links nothing" || fail "install from a disk image: $(cat "$evidence/install-ro.err")"
+setup mkdir -p "$scratch/shared-acl"
+setup chmod +a "everyone allow add_file,delete_child" "$scratch/shared-acl"
+"$cli" install --dir "$scratch/shared-acl" > /dev/null 2> "$evidence/install-acl.err"
+[ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/install-acl.err" && [ -z "$(ls -A "$scratch/shared-acl")" ] && ok "install refuses a folder whose access list lets anyone add to it" || fail "install into a folder with an open access list: $(cat "$evidence/install-acl.err")"
+setup mkdir -p "$scratch/bin-taken"
+setup_to "$scratch/bin-taken/lp" printf '#!/bin/sh\n'
+"$cli" install --dir "$scratch/bin-taken" > /dev/null 2> "$evidence/install-taken.err"
+[ $? -ne 0 ] && [ "$(ls -A "$scratch/bin-taken")" = lp ] && ok "install that finds lp taken links nothing, not livepresenter alone" || fail "install with lp taken left: $(ls -A "$scratch/bin-taken" | tr '\n' ' ') $(cat "$evidence/install-taken.err")"
+loose="$scratch/loose"
+setup mkdir -p "$loose" "$scratch/bin-loose"
+setup cp "$macos/livepresenter" "$macos/lp" "$loose/"
+setup chmod 777 "$loose"
+"$loose/livepresenter" install --dir "$scratch/bin-loose" > /dev/null 2> "$evidence/install-loose.err"
+[ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/install-loose.err" && [ -z "$(ls -A "$scratch/bin-loose")" ] && ok "install refuses to link to a copy in a folder anyone can change" || fail "install from a folder anyone can change: $(cat "$evidence/install-loose.err")"
+
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh")
+planted_home="$scratch/planted-home"
+planted="$planted_home${ffmpeg_cache#"$HOME"}"
+setup mkdir -p "$planted/bin"
+setup cp "$ffmpeg_cache"/*.tar.xz "$planted/"
+for tool in ffmpeg ffprobe; do
+  setup_to "$planted/bin/$tool" printf '#!/bin/sh\necho "GNU Lesser General Public License"\n'
+  setup chmod +x "$planted/bin/$tool"
+done
+HOME="$planted_home" "$root/scripts/lgpl-ffmpeg.sh" > "$evidence/planted-ffmpeg.out" 2> "$evidence/planted-ffmpeg.err"
+[ $? -ne 0 ] && grep -qF "isn't the one built here" "$evidence/planted-ffmpeg.err" && ok "a cached ffmpeg that wasn't built here from the pinned source is refused, though it claims the LGPL" || fail "a planted cached ffmpeg: $(cat "$evidence/planted-ffmpeg.out" "$evidence/planted-ffmpeg.err")"
+setup rm -rf "${planted:?}"
+setup mkdir -p "$planted"
+setup ditto "$ffmpeg_cache/bin" "$planted/bin"
+cp "$ffmpeg_cache/built.sha256" "$planted/" 2>/dev/null || true
+setup_to "$planted/$(basename "$ffmpeg_cache"/*.tar.xz)" printf 'not the source'
+HOME="$planted_home" "$root/scripts/lgpl-ffmpeg.sh" > "$evidence/planted-source.out" 2> "$evidence/planted-source.err"
+[ $? -ne 0 ] && grep -qF "source doesn't match its pinned SHA-256" "$evidence/planted-source.err" && ok "a cached FFmpeg source that isn't the pinned tarball is refused, so a release can't attach it" || fail "a swapped cached source: $(cat "$evidence/planted-source.out" "$evidence/planted-source.err")"
+(cd "$root/crates" && "$root/scripts/assemble-app.sh" --bin relative-bin --version 0.0.0 --out relative-out) > /dev/null 2> "$evidence/assemble-relative.err"
+grep -qF "$root/crates/relative-bin/livepresenter-app is missing" "$evidence/assemble-relative.err" && [ ! -e "$root/crates/relative-out" ] && ok "assemble-app reads a relative --bin and --out from the folder it was run in" || fail "assemble-app with relative paths: $(cat "$evidence/assemble-relative.err")"
 
 if [ "$failures" -eq 0 ]; then note "bundle: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
 note "bundle: $failures step(s) failed; evidence in ${evidence#"$root"/}"

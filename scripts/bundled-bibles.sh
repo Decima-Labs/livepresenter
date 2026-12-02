@@ -59,7 +59,7 @@ mkdir -p "$sources"
 work="$(mktemp -d "${TMPDIR:-/tmp}/bundled-bibles.XXXXXX")"
 engine_pid=""
 cleanup() {
-  if [ -n "$engine_pid" ]; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  if [ -n "$engine_pid" ]; then kill "$engine_pid" 2>/dev/null || true; wait "$engine_pid" 2>/dev/null || true; fi
   rm -rf "${work:?}"
 }
 trap cleanup EXIT
