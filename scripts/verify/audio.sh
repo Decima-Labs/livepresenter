@@ -7,6 +7,12 @@
 # once; the sound items survive a restart; a sound item is refused as a cue, a thumbnail, a layout picture and a
 # relink target; play refuses an empty list, a fade over 10000 ms, a picture, an unknown id, a body that isn't a JSON
 # object, a `live:view` token and an unarmed assistant, while `live:view` may read what is playing
+# Owns: ^crates/engine/src/server/media_routes\.rs$
+# Owns: ^crates/engine/src/(audio\.rs|server/audio_routes\.rs)$
+# Owns: ^crates/cli/src/audio\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that stop fades out over its fade, that a one-track list repeats, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"

@@ -4,6 +4,10 @@
 # stored macros with their steps; that Run on a stored macro runs its steps in the engine and closes the sheet; that
 # the pinned Freeze freezes and unfreezes the screens and shows it on; and that a refused macro leaves the sheet open
 # and says why
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
 loop=app-macros
 usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, and a refused macro leaves the sheet open saying why"
 snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:""}'

@@ -14,6 +14,9 @@
 # the runtime, and checks a runtime that takes 3 s a frame holds up neither the screens nor shutdown, that a source it
 # hasn't started yet says so, and that 640 PUTs changing nothing don't delay the words. The fake runtime writes its
 # log readable only by its owner.
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/ndi.sh [--bin <dir>]: builds a fake NDI runtime, launches the built engine with it on a scratch home and proves the runtime's version, the trademark notice and the links through the CLI and MCP, sends the audience and stream screens as opaque BGRX and the Words Overlay as straight-alpha BGRA under the names chosen, resent while still, with receiver counts, renames, drops and a choice kept across restarts, refuses duplicate, hostile and overlong names, tokens without outputs:admin, a hand-edited or malformed ndi.json and a choice made without the runtime, and keeps the screens and shutdown quick with a slow runtime, finds it in NDI's own runtime folder, and checks that a missing, writable, non-file, non-library, incomplete or failing runtime leaves the engine up, says why and points at the download, that a hostile version string is shown as printable text, and that a token without live:view can't read it"

@@ -4,6 +4,7 @@
 # Clear all, F2 Clear slide, F3 Clear media, F6 Clear message, F12 Logo, the slide keys, and the keys that work only
 # in a box), read from the same table the key handlers use; that Done closes it; that ⌘F puts the cursor in the
 # library's search box; and that Esc there empties the box without clearing the screens.
+# Paths: ^crates/app/
 loop=app-keys
 usage="usage: scripts/verify/app-keys.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Keyboard shortcuts with ⌘/ and checks what it lists, and drives ⌘F and Esc in the search box. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
 snap='return {tag,link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:""}'

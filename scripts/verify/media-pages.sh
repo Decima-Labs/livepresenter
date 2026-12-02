@@ -3,6 +3,9 @@
 # fills the screen, a portrait one runs top to bottom with black either side, a tiny one is scaled up, a video shows
 # its first frame, and words or a clear replace the page. A page file changed on disk (another size, greyscale, a
 # symlink, missing, cut short) is refused with `media_store_failed` and the screens stay as they were
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/media-pages.sh [--bin <dir>]: imports generated pictures and a video into the built engine on a scratch home, cues each live and proves from the audience frame that the page fills the screen with its shape kept, a video shows its first frame, the screen goes back to black or words after, and a page file changed on disk is refused"

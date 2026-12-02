@@ -10,6 +10,9 @@
 # and resets one over MCP. A deleted timer leaves the stage at once and timers started and deleted over and over don't
 # pile up, timers survive a restart with none running, a hand-edited timers file is never overwritten, and a timers
 # file holding a zero-second countdown stops the engine
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/timers.sh [--bin <dir>]: launches the built engine on a scratch home, stores a countdown, a count-up and a time-of-day timer through the CLI, starts, stops and resets them and reads their times from the live state, and proves an overrun, a day the clock goes back, bad settings, unscoped tokens, an assistant over MCP, a deleted timer, a hand-edited timers file and a restart are handled"

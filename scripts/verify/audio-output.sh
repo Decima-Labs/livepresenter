@@ -5,6 +5,12 @@
 # with its name once the device goes, when play is refused rather than sent elsewhere, and cleared back to the
 # default; choosing refuses an id the Mac lacks, a blank, overlong or control-character id, an unknown field, a token
 # without `outputs:admin` and an unarmed assistant, leaving the choice as it was, while `live:view` may read the list
+# Owns: ^crates/engine/src/(audio\.rs|server/audio_routes\.rs)$
+# Owns: ^crates/engine/src/sound_outputs\.rs$
+# Owns: ^crates/cli/src/audio\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/audio-output.sh [--bin <dir>]: gives the built engine a made-up list of sound devices on a scratch home and proves outputs are listed without inputs, that walk-in music plays through the chosen one by its place in FFmpeg's list, that the choice survives a restart, that an unplugged choice refuses to play, and that bad ids and callers without outputs:admin are refused"
