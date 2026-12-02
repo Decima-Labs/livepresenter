@@ -269,6 +269,7 @@ impl Sharing {
             return Err(Refusal::Off);
         }
         self.save(&mut state, None)?;
+        *self.report.lock().unwrap_or_else(PoisonError::into_inner) = Report::default();
         Ok(SyncStatus::Off)
     }
 

@@ -55,6 +55,9 @@ const DATA_LABEL: &[u8] = b"livepresenter sync v1 data";
 #[serde(deny_unknown_fields)]
 pub(super) struct Memory {
     library: String,
+    /// The device the conflicts were seen as; a rejoin is a new device, whose list starts empty.
+    #[serde(default)]
+    device: String,
     items: BTreeMap<String, Known>,
     #[serde(default)]
     pub(super) conflicts: VecDeque<SyncConflict>,
@@ -80,6 +83,10 @@ struct Known {
     /// The engine whose concurrent edit this engine's next record replaces.
     #[serde(default)]
     dropping: Option<String>,
+    /// The losing record of the last tie noted, as lamport and device: copies of it under other
+    /// names tell of the same conflict.
+    #[serde(default)]
+    tied: Option<(u64, String)>,
 }
 
 /// A record's plaintext.
@@ -118,6 +125,7 @@ impl Known {
             digest: None,
             title: None,
             dropping: None,
+            tied: None,
         }
     }
 
@@ -199,6 +207,10 @@ pub(super) fn run(
             on_disk: memory.on_disk.take(),
             ..Memory::default()
         };
+    }
+    if memory.device != joined.device {
+        memory.device.clone_from(&joined.device);
+        memory.conflicts.clear();
     }
     let mut done = SyncPass::default();
     let pulled = pull(
@@ -433,8 +445,11 @@ fn pull(
         // later one, and catching up applies each item once.
         opened.sort_by(|(_, a), (_, b)| (a.lamport, &a.device).cmp(&(b.lamport, &b.device)));
         let mut here = local.get(&folder).map(|item| item.digest.clone());
+        let top = opened.last().map_or(0, |(_, record)| record.lamport);
         for (mark, record) in opened {
-            match take(memory, &folder, record, here.as_deref(), songs, themes) {
+            // A conflict a later record in this pass already settled is history, not news.
+            let settled = record.lamport < top;
+            match take(memory, &folder, record, here.as_deref(), settled, songs, themes) {
                 Taken::Applied => {
                     done.applied += 1;
                     here = memory
@@ -490,6 +505,7 @@ fn take(
     folder: &str,
     record: Record,
     here: Option<&str>,
+    settled: bool,
     songs: &Songs,
     themes: &Themes,
 ) -> Taken {
@@ -509,15 +525,22 @@ fn take(
     let tie = record.lamport == known.lamport && !same && (at != have || twin);
     let newer = at > have || twin && theirs.as_ref().ok().and_then(Clone::clone) > known.digest;
     if !newer {
-        if tie {
-            let conflict = known.conflict(&known.device, record.device);
+        let loser = (record.lamport, record.device);
+        if tie && !settled && known.tied.as_ref() != Some(&loser) {
+            let conflict = known.conflict(&known.device, loser.1.clone());
+            known.tied = Some(loser);
             memory.note(conflict);
         }
         return Taken::Seen;
     }
     if here != known.digest.as_deref() {
         known.lamport = record.lamport;
-        if theirs.is_ok_and(|theirs| theirs.as_deref() == here) {
+        let dropped = record
+            .dropped
+            .filter(|dropped| unhex::<8>(dropped).is_some() && !settled);
+        if same {
+            // It holds what this engine last synced, so the edit here loses nothing of theirs.
+        } else if theirs.is_ok_and(|theirs| theirs.as_deref() == here) {
             known.digest = here.map(str::to_owned);
             known.title = title_of(record.value.as_ref());
             known.dropping = None;
@@ -526,13 +549,24 @@ fn take(
             known.dropping = Some(record.device.clone());
         }
         known.device = record.device;
+        if let Some(dropped) = dropped {
+            let conflict = SyncConflict {
+                title: title_of(record.value.as_ref()),
+                ..known.conflict(&known.device, dropped)
+            };
+            memory.note(conflict);
+        }
         return Taken::Seen;
     }
     let title = title_of(record.value.as_ref());
     match apply(record.kind, &record.id, here, record.value, songs, themes) {
         Ok(digest) => {
-            let dropped = if tie && digest != known.digest {
-                Some(std::mem::take(&mut known.device))
+            let dropped = if settled {
+                None
+            } else if tie && digest != known.digest {
+                let device = std::mem::take(&mut known.device);
+                known.tied = Some((record.lamport, device.clone()));
+                Some(device)
             } else {
                 record
                     .dropped
