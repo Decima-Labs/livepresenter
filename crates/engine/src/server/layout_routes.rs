@@ -70,6 +70,12 @@ fn stills(shared: &Shared, layout: &Layout) -> Result<(), Box<Response>> {
         };
         match shared.media.slides(media).as_deref() {
             Some([Slide::Page { .. }, ..]) => {}
+            Some([]) => {
+                return Err(Box::new(problem(
+                    ProblemCode::InvalidRequest,
+                    &format!("{media} is sound; a layout places images and presentation pages"),
+                )));
+            }
             Some(_) => {
                 return Err(Box::new(problem(
                     ProblemCode::InvalidRequest,
