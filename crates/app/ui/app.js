@@ -91,6 +91,9 @@ const app = {
   liveFrom: null,
   // What the playlist sheet adds to a playlist: a cue, or null when it only makes a new playlist.
   plFor: null,
+  // What a new timer counts, and whether the Messages sheet shows its New message form.
+  timKind: "countdown",
+  msgNew: false,
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -696,7 +699,8 @@ function renderTimers() {
   const list = app.timerList;
   const timers = list?.list ?? [];
   emptyInto("timer", !list ? ["Loading", ""] : list.fault ? ["Can't read the timers", faultText(list.fault)]
-    : !timers.length ? ["No timers yet", 'Add one with livepresenter timer add, like timer add main "Main" --countdown 5:00.'] : null);
+    : !timers.length ? ["No timers yet", "Make one below, like a countdown from 5:00 before the service starts."] : null);
+  renderTimerNew();
   const reading = (id) => app.timers.find((t) => t.timer === id);
   const busy = app.link !== "up" || app.sending;
   const key = JSON.stringify([timers, timers.map((t) => reading(t.id)?.running ?? null), busy]);
@@ -722,6 +726,52 @@ function renderTimers() {
   for (const line of $("#timerList").children) line.querySelector(".clock").textContent = reading(line.dataset.timer)?.text ?? "";
 }
 
+const TIMER_VALUE = { countdown: ["How long", "5:00"], time_of_day: ["What time", "10:30"], count_up: null };
+
+function renderTimerNew() {
+  for (const button of $$("#timKinds button")) button.setAttribute("aria-pressed", String(button.dataset.kind === app.timKind));
+  const value = TIMER_VALUE[app.timKind];
+  $("#timNewValue").hidden = !value;
+  if (value) {
+    $("#timNewValue").setAttribute("aria-label", value[0]);
+    $("#timNewValue").placeholder = value[1];
+  }
+  $("#timAdd").disabled = app.link !== "up" || !$("#timNewName").value.trim() || (value && !$("#timNewValue").value.trim());
+}
+
+// "5:00", "1:30:00" or "5" (minutes) as seconds; "10:30", "6:15pm" or "6pm" as a 24-hour HH:MM.
+function timerKindTyped() {
+  const typed = $("#timNewValue").value.trim().toLowerCase();
+  if (app.timKind === "count_up") return { type: "count_up" };
+  if (app.timKind === "countdown") {
+    const parts = typed.split(":").map((part) => (/^\d+$/.test(part) ? Number(part) : NaN));
+    if (parts.length > 3 || parts.some(Number.isNaN)) throw { detail: "Write how long as minutes:seconds, like 5:00" };
+    return { type: "countdown", seconds: parts.length === 1 ? parts[0] * 60 : parts.reduce((total, part) => total * 60 + part, 0) };
+  }
+  const time = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(typed);
+  let hour = time ? Number(time[1]) : NaN;
+  const minute = time ? Number(time[2] ?? 0) : NaN;
+  if (time?.[3]) hour = hour === 12 ? (time[3] === "am" ? 0 : 12) : hour + (time[3] === "pm" ? 12 : 0);
+  if (!(hour < 24 && minute < 60) || (time?.[3] && Number(time[1]) > 12)) throw { detail: "Write the time like 10:30 or 6:15pm" };
+  return { type: "time_of_day", at: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
+}
+
+async function addTimer() {
+  if ($("#timAdd").disabled) return;
+  let made;
+  try {
+    made = await invoke("timer_add", { name: $("#timNewName").value.trim(), kind: timerKindTyped() });
+  } catch (fault) {
+    sheetError($("#timNewErr"), fault);
+    return;
+  }
+  sheetError($("#timNewErr"), null);
+  $("#timNewName").value = "";
+  $("#timNewValue").value = "";
+  app.timerList = { list: [...(app.timerList?.list ?? []), made] };
+  renderTimers();
+}
+
 async function timerSend(type, timer) {
   sheetError($("#timerErr"), await send({ area: "live", type, timer }));
 }
@@ -730,6 +780,7 @@ async function openTimers() {
   if (app.link !== "up") return;
   app.timerList = null;
   sheetError($("#timerErr"), null);
+  sheetError($("#timNewErr"), null);
   $("#sheetTimers").showModal();
   renderTimers();
   try {
@@ -1532,7 +1583,10 @@ function renderPage() {
   const list = app.messages;
   const messages = list?.list ?? [];
   emptyInto("msg", !list ? ["Loading", ""] : list.fault ? ["Can't read the messages", faultText(list.fault)]
-    : !messages.length ? ["No messages yet", 'Add one with livepresenter message add, like "Parent of {Child}, please come to {Room}".'] : null);
+    : !messages.length ? ["No messages yet", "Write one below, like a nursery page: Parent of {Child}, please come to the nursery."] : null);
+  $("#msgNew").hidden = !(app.msgNew || (list && !list.fault && !messages.length));
+  $("#msgNewBtn").hidden = !list || !!list.fault || !$("#msgNew").hidden;
+  $("#msgSave").disabled = app.link !== "up" || !$("#msgNewName").value.trim() || !$("#msgNewText").value.trim();
   const msg = pickedMessage();
   const key = JSON.stringify([messages, app.msgPick]);
   if (app.drawn.page !== key) {
@@ -1574,7 +1628,9 @@ function renderPageFill() {
 
 async function openPage() {
   if (app.link !== "up") return;
+  app.msgNew = false;
   sheetError($("#pageErr"), null);
+  sheetError($("#msgNewErr"), null);
   $("#sheetPage").showModal();
   renderPage();
   try {
@@ -1586,6 +1642,26 @@ async function openPage() {
     app.msgPick = app.messages.list?.[0]?.id ?? null;
     app.msgValues = {};
   }
+  renderPage();
+  $("#msgFields input")?.focus();
+}
+
+async function saveMessage() {
+  if ($("#msgSave").disabled) return;
+  let made;
+  try {
+    made = await invoke("message_add", { name: $("#msgNewName").value.trim(), text: $("#msgNewText").value.trim() });
+  } catch (fault) {
+    sheetError($("#msgNewErr"), fault);
+    return;
+  }
+  sheetError($("#msgNewErr"), null);
+  $("#msgNewName").value = "";
+  $("#msgNewText").value = "";
+  app.messages = { list: [...(app.messages?.list ?? []), made] };
+  app.msgPick = made.id;
+  app.msgValues = {};
+  app.msgNew = false;
   renderPage();
   $("#msgFields input")?.focus();
 }
@@ -2923,6 +2999,16 @@ $("#bibleImportBtn").addEventListener("click", () => { $("#bibleFile").value = "
 $("#bibleFile").addEventListener("change", () => { const files = [...$("#bibleFile").files]; if (files.length) pickBibleFiles(files); });
 for (const field of ["#bibleName", "#bibleAbbr", "#bibleLicense"]) $(field).addEventListener("input", renderBibleSheet);
 $("#bibleImport").addEventListener("click", importBible);
+$("#msgNewBtn").addEventListener("click", () => { app.msgNew = true; renderPage(); $("#msgNewName").focus(); });
+for (const id of ["#msgNewName", "#msgNewText"]) $(id).addEventListener("input", renderPage);
+$("#msgNewText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveMessage(); } });
+$("#msgSave").addEventListener("click", saveMessage);
+for (const button of $$("#timKinds button")) button.addEventListener("click", () => { app.timKind = button.dataset.kind; renderTimerNew(); $("#timNewName").focus(); });
+for (const id of ["#timNewName", "#timNewValue"]) {
+  $(id).addEventListener("input", renderTimerNew);
+  $(id).addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addTimer(); } });
+}
+$("#timAdd").addEventListener("click", addTimer);
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));

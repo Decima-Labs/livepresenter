@@ -324,8 +324,15 @@
       <div class="row" id="msgFields"></div>
       <div id="msgPrevWrap"><div class="lab">On the audience screen</div><div id="msgPrev"></div></div>
       <div class="empty-state" id="msgEmpty" hidden><b id="msgEmptyHead"></b><span id="msgEmptyWhy"></span></div>
+      <div id="msgNew" hidden>
+        <div class="lab">New message</div>
+        <div class="field"><label for="msgNewName">Name</label><input class="input" id="msgNewName" autocomplete="off" spellcheck="false" placeholder="Nursery"></div>
+        <div class="field"><label for="msgNewText">Words</label><input class="input" id="msgNewText" autocomplete="off" spellcheck="false" placeholder="Parent of {Child}, please come to the nursery"></div>
+        <p class="small">Put anything you'll type in each time between braces, like {Child}.</p>
+        <div class="row"><span class="err" id="msgNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="msgSave" disabled>Save message</button></div>
+      </div>
     </div>
-    <footer><span class="err" id="pageErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
+    <footer><span class="err" id="pageErr" role="alert" hidden></span><button class="btn" type="button" id="msgNewBtn" hidden>New message</button><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetPlaylist" aria-labelledby="plH">
@@ -362,6 +369,12 @@
       <div class="kvlist" id="timerList"></div>
       <div class="empty-state" id="timerEmpty" hidden><b id="timerEmptyHead"></b><span id="timerEmptyWhy"></span></div>
       <p class="small">Started timers show on the stage screen.</p>
+      <div id="timNew">
+        <div class="lab">New timer</div>
+        <div class="seg-ctl" role="group" aria-label="What it counts" id="timKinds"><button type="button" data-kind="countdown">Counts down from</button><button type="button" data-kind="time_of_day">Counts down to</button><button type="button" data-kind="count_up">Counts up</button></div>
+        <div class="row"><input class="input grow" id="timNewName" aria-label="Timer name" placeholder="Service starts" autocomplete="off" spellcheck="false"><input class="input" id="timNewValue" aria-label="How long" placeholder="5:00" size="7" autocomplete="off" spellcheck="false"><button class="btn" type="button" id="timAdd" disabled>Add timer</button></div>
+        <span class="err" id="timNewErr" role="alert" hidden></span>
+      </div>
     </div>
     <footer><span class="err" id="timerErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
