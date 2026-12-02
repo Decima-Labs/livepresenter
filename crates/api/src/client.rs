@@ -229,6 +229,22 @@ impl Client {
         self.get_json(routes::DECKLINK)
     }
 
+    pub fn settings(&self) -> Result<crate::settings::Settings, ClientError> {
+        self.get_json(routes::SETTINGS)
+    }
+
+    pub fn settings_set(
+        &self,
+        settings: &crate::settings::Settings,
+    ) -> Result<crate::settings::Settings, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::SETTINGS)))
+                .send_json(settings)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn ndi(&self) -> Result<crate::NdiStatus, ClientError> {
         self.get_json(routes::NDI)
     }

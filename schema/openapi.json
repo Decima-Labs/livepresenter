@@ -2602,6 +2602,7 @@
           "layout_exists",
           "layout_library_full",
           "layout_store_failed",
+          "settings_store_failed",
           "decklink_choice_refused",
           "decklink_failed",
           "decklink_store_failed",
@@ -2786,6 +2787,23 @@
         "required": [
           "on"
         ],
+        "type": "object"
+      },
+      "Settings": {
+        "additionalProperties": false,
+        "description": "The operator's choices, kept in the engine's home across restarts.",
+        "properties": {
+          "verses_per_slide": {
+            "description": "At most this many verses on a slide when a Bible passage is opened; without it, as many as\nfit.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ShapeKind": {
@@ -7511,6 +7529,74 @@
         "summary": "Capture the stream screen as it looks now",
         "x-cli": "frame --screen stream",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/settings": {
+      "get": {
+        "operationId": "settings_show",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "The settings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read the operator's settings, such as how many verses a Bible slide holds",
+        "x-cli": "settings show",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "settings_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "The settings, as kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace the operator's settings; they are kept across restarts",
+        "x-cli": "settings set",
+        "x-scope": "library:write"
       }
     },
     "/v1/sync": {

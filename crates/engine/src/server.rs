@@ -50,6 +50,7 @@ mod macro_routes;
 mod media_routes;
 mod message_routes;
 mod playlist_routes;
+mod settings_routes;
 mod song_routes;
 mod stage_routes;
 mod sync_routes;
@@ -73,6 +74,7 @@ pub struct Config {
     pub macros: Macros,
     pub layouts: Layouts,
     pub sync: Sharing,
+    pub settings: crate::settings::Store,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub ndi: Ndi,
@@ -116,6 +118,7 @@ struct Shared {
     macros: Arc<Macros>,
     layouts: Arc<Layouts>,
     sync: Arc<Sharing>,
+    settings: Arc<crate::settings::Store>,
     player: Arc<Player>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
@@ -160,6 +163,7 @@ pub fn spawn(
         macros: Arc::new(config.macros),
         layouts: Arc::new(config.layouts),
         sync: Arc::new(config.sync),
+        settings: Arc::new(config.settings),
         player: config.player,
         live: Arc::default(),
         importing: Arc::default(),
@@ -326,6 +330,7 @@ fn router(shared: Shared) -> Router {
     router = router.merge(media_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
+    router = router.merge(settings_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     for kind in Kind::all() {
         router = router.route(
