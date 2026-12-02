@@ -4,7 +4,7 @@
 # Shared code and what decides the selection run every loop.
 ^scripts/pre-pr\.sh$	*
 ^scripts/check/loops\.py$	*
-^scripts/verify/map\.tsv$	*
+^scripts/verify/map\.tsv$	repo-rules.sh
 ^scripts/verify/setup_step\.sh$	*
 ^Cargo\.(toml|lock)$	*
 ^(rust-toolchain\.toml|\.tool-versions)$	*
