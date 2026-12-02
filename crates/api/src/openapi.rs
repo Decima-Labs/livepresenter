@@ -365,6 +365,20 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
         }),
     );
     paths.insert(
+        routes::MEDIA_THUMBNAIL.into(),
+        json!({ "get": {
+            "operationId": "media_thumbnail",
+            "summary": "A picture's or presentation's first page, fitted inside 640 by 360 with its shape kept; a video has none",
+            "x-scope": "library:read",
+            "x-cli": "media thumbnail",
+            "parameters": [id],
+            "responses": {
+                "200": { "description": "The thumbnail", "content": { "image/png": { "schema": { "type": "string", "contentMediaType": "image/png" } } } },
+                "default": problems,
+            },
+        }}),
+    );
+    paths.insert(
         routes::SLIDES.into(),
         json!({ "post": {
             "operationId": "slides",

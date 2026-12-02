@@ -271,6 +271,9 @@ svg[hidden] { display: none; }
 .groups { display: flex; flex-wrap: wrap; gap: 6px; }
 .gbtn { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 12px; font-weight: 560; color: var(--text-2); }
 .gbtn[aria-pressed=true] { border-color: var(--text); color: var(--text); }
+#edBgs .gbtn::before { content: none; }
+#edBgs .gbtn:has(img) { height: auto; padding: 4px 12px 4px 4px; }
+#edBgs img { width: 64px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; background: var(--line); }
 .snav { padding: 12px 8px; gap: 2px; }
 .snav button { text-align: left; padding: 9px 12px; border-radius: 9px; color: var(--text-2); font-weight: 550; }
 .snav button:hover { background: var(--hover); color: var(--text); }
