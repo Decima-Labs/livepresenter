@@ -494,8 +494,11 @@ LP_EXPORT int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out)
         Output *output = running(persistent_id);
         if (output == nullptr || out == nullptr) return LP_DL_ERR_FAILED;
         memset(out, 0, sizeof *out);
-        // DisplayVideoFrameSync reports no completions, so a frame it accepted counts as shown on time.
+        // DisplayVideoFrameSync reports no completions, so a frame it accepted counts as shown on time,
+        // and the card never says which frames were late or dropped.
         out->completed = output->completed;
+        out->late = LP_DL_FRAMES_UNKNOWN;
+        out->dropped = LP_DL_FRAMES_UNKNOWN;
         auto attributes = query<IDeckLinkProfileAttributes>(output->link.get(), IID_IDeckLinkProfileAttributes);
         if (!attributes || !flag(attributes.get(), BMDDeckLinkHasReferenceInput)) {
             out->reference = LP_DL_REFERENCE_UNSUPPORTED;

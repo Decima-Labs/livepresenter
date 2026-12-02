@@ -26,7 +26,7 @@
 ^\.github/	repo-rules.sh
 ^(LICENSE|NOTICE)$	bundle.sh
 ^scripts/bundled-bibles\.sh$	library.sh bibles.sh bundle.sh
-^scripts/lgpl-ffmpeg\.sh$	app-library.sh app-layouts.sh app-video.sh media.sh media-pages.sh media-video.sh media-pptx.sh screens.sh layouts.sh layout-draw.sh songs.sh bundle.sh
+^scripts/lgpl-ffmpeg\.sh$	app-library.sh app-import.sh app-layouts.sh app-video.sh media.sh media-pages.sh media-video.sh media-pptx.sh screens.sh layouts.sh layout-draw.sh songs.sh bundle.sh
 ^scripts/release\.sh$	signing.sh bibles.sh bundle.sh
 ^scripts/notarized\.sh$	signing.sh bundle.sh
 ^scripts/assemble-app\.sh$	bibles.sh bundle.sh

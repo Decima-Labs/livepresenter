@@ -54,27 +54,17 @@ setup_into() {
 }
 
 # A loaded Mac stretches every wait, so a loop waits for what it needs rather than a fixed time.
-#   wait_for [--within <seconds>] <what> <condition> [<show>]
-#       evaluates the condition every 0.1 s for up to 30 s, and on timeout prints "waited 30s for
-#       <what>; last saw: ..." with what <show>, or else the condition, last printed, and fails.
+#   wait_for [--within <seconds>] <what> <condition> [<show>]   evaluates the condition every 0.1 s for up to 30 s,
+#       and on timeout prints "waited 30s for <what>; last saw: ..." with <show>, or else the condition, and fails.
 #   hold <seconds>   lets time pass on purpose: a timer runs, a video plays, or nothing must happen.
 wait_for() {
   local _within=30 _what _condition _show _saw _line _end
   [ "$1" != --within ] || { _within="$2"; shift 2; }
-  _what="$1" _condition="$2" _show="${3:-}"
-  _end=$((SECONDS + _within))
-  while :; do
-    _saw="$(eval "$_condition" 2>&1)" && return 0
-    [ "$SECONDS" -lt "$_end" ] || break
-    sleep 0.1
-  done
-  [ -z "$_show" ] || _saw="$(eval "$_show" 2>&1)"
-  _saw="${_saw//$'\n'/ }"
-  [ "${#_saw}" -le 300 ] || _saw="${_saw:0:300}..."
-  _line="$(date +%H:%M:%S) waited ${_within}s for $_what; last saw: ${_saw:-nothing}"
-  printf '%s\n' "$_line" >&2
-  [ -z "${log:-}" ] || printf '%s\n' "$_line" >> "$log" 2> /dev/null
-  return 1
+  _what="$1" _condition="$2" _show="${3:-}" _end=$((SECONDS + _within))
+  while :; do _saw="$(eval "$_condition" 2>&1)" && return 0; [ "$SECONDS" -lt "$_end" ] || break; sleep 0.1; done
+  [ -z "$_show" ] || _saw="$(eval "$_show" 2>&1)"; _saw="${_saw//$'\n'/ }"; [ "${#_saw}" -le 300 ] || _saw="${_saw:0:300}..."
+  _line="$(date +%H:%M:%S) waited ${_within}s for $_what; last saw: ${_saw:-nothing}"; printf '%s\n' "$_line" >&2
+  [ -z "${log:-}" ] || printf '%s\n' "$_line" >> "$log" 2> /dev/null; return 1
 }
 hold() { sleep "$1"; }
 #   engine_up <pid> <home>    whether the engine <pid> has written itself into <home>/engine.json
