@@ -451,6 +451,49 @@ pub struct MediaList {
     pub media: Vec<MediaSummary>,
 }
 
+/// Where a playlist, layout or macro names a media item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MediaUse {
+    /// A playlist's cue, counting from 0.
+    Playlist { playlist: PlaylistId, at: u32 },
+    /// A picture a layout places, counting its items from 0.
+    Layout { layout: LayoutId, item: u32 },
+    /// A macro's step that shows a cue, counting from 0.
+    Macro { r#macro: MacroId, step: u32 },
+}
+
+/// A media id the library doesn't hold, and everything that still names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MissingMedia {
+    pub media: MediaId,
+    pub uses: Vec<MediaUse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MissingMediaList {
+    pub missing: Vec<MissingMedia>,
+}
+
+/// Points everything naming the missing `from` at `to`, an item the library holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaRelink {
+    pub from: MediaId,
+    pub to: MediaId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaRelinked {
+    pub from: MediaId,
+    pub to: MediaId,
+    /// What now names `to` in its place.
+    pub uses: Vec<MediaUse>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SlideList {

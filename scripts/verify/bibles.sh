@@ -112,7 +112,7 @@ for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" 
 [ "$code" = 0 ] && [ "$(cat "$evidence/out.out")" = "$home/out" ] && [ "$same" = yes ] && [ "$(ls "$home/out")" = "$(ls "$bundled_dir")" ] \
   && ok "--out builds the seven translations and their notes from the checked zips, byte for byte what the loops use" \
   || fail "--out: exit $code same=$same $(head -c 200 "$evidence/out.out") $(tail -c 300 "$evidence/out.err")"
-grep -qF 'bundled-bibles.sh --bin target/release --out "$work/bibles")' "$root/scripts/release.sh" \
+grep -qF 'bundled-bibles.sh --bin "$bin" --out "$out/bibles")' "$root/scripts/assemble-app.sh" && grep -qE 'assemble-app\.sh .*--fresh\)' "$root/scripts/release.sh" \
   && ok "release.sh builds the bundled translations into its own folder" || fail "release.sh ships cached bundled translations"
 
 setup mkdir -p "$home/bibles"
@@ -262,6 +262,13 @@ sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0
 "$cli" library slides "$(passage John 3 | sed 's/}}$/},"theme":"no-such"}/')" > /dev/null 2> "$evidence/no-theme.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "(theme_not_found)" "$evidence/no-theme.err" && ok "a passage in a theme that doesn't exist: exit 3, theme_not_found" || fail "a passage in a missing theme: exit $code $(head -c 300 "$evidence/no-theme.err")"
+"$cli" settings show > "$evidence/settings-empty.json" 2>> "$log"
+"$cli" settings set --verses-per-slide 2 > "$evidence/settings-set.json" 2>> "$log"
+"$cli" settings set --verses-per-slide 0 > /dev/null 2> "$evidence/settings-zero.err"
+code=$?
+[ "$(cat "$evidence/settings-empty.json")" = '{}' ] && [ "$(cat "$evidence/settings-set.json")" = '{"verses_per_slide":2}' ] && [ "$code" != 0 ] \
+  && ok "settings start empty, settings set keeps 2 verses per slide, and 0 is refused" \
+  || fail "settings: $(cat "$evidence/settings-empty.json") then $(cat "$evidence/settings-set.json"), 0 gave exit $code $(head -c 200 "$evidence/settings-zero.err")"
 stop_engine
 
 broken() {
@@ -304,6 +311,7 @@ for i in $(seq 1 300); do
 done
 [ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web webbe ylt" ] \
   && ok "an engine inside the app finds the bundled translations in its Resources" || fail "the engine inside the app: $(tail -c 300 "$evidence/in-app.log")"
+[ "$("$cli" settings show 2>> "$log")" = '{"verses_per_slide":2}' ] && ok "a restarted engine still has 2 verses per slide in its settings" || fail "after a restart the settings are $("$cli" settings show 2>&1)"
 stop_engine
 printf 'LPBIBLE1 not really' > "$app/Resources/bibles/kjv.lpb"
 env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/broken-bundled.log" 2>&1 &

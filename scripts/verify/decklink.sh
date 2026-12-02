@@ -737,6 +737,18 @@ if start_engine health-unlocked "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE=
 else
   fail "the engine didn't start with an unlocked reference"
 fi
+# The real shim can't say which frames were late or dropped; an operator reading 0 would trust the output.
+if start_engine health-uncounted "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_UNCOUNTED=1; then
+  wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
+  audience health-uncounted-1 show
+  sleep 1.1
+  audience health-uncounted-2 show
+  got="$(health_is health-uncounted-1) / $(health_is health-uncounted-2)"
+  [[ "$got" == "none None "*" None None True / none None "*" None None True" ]] && ok "late and dropped counts a card can't give show as unknown, never 0, reading after reading ($got)" || fail "uncounted frames: $got"
+  stop_engine
+else
+  fail "the engine didn't start with a card that can't count late or dropped frames"
+fi
 if start_engine health-bogus "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_REFERENCE=bogus; then
   wait_frame "$eight" "1920 1080 Hp59 1 4 *" > /dev/null
   audience health-bogus-show show

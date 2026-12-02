@@ -229,6 +229,22 @@ impl Client {
         self.get_json(routes::DECKLINK)
     }
 
+    pub fn settings(&self) -> Result<crate::settings::Settings, ClientError> {
+        self.get_json(routes::SETTINGS)
+    }
+
+    pub fn settings_set(
+        &self,
+        settings: &crate::settings::Settings,
+    ) -> Result<crate::settings::Settings, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::SETTINGS)))
+                .send_json(settings)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn ndi(&self) -> Result<crate::NdiStatus, ClientError> {
         self.get_json(routes::NDI)
     }
@@ -631,6 +647,17 @@ impl Client {
 
     pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {
         self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
+    }
+
+    pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
+        self.get_json(routes::MISSING_MEDIA)
+    }
+
+    pub fn media_relink(
+        &self,
+        relink: &crate::library::MediaRelink,
+    ) -> Result<crate::library::MediaRelinked, ClientError> {
+        self.post_json(routes::MEDIA_RELINK, relink)
     }
 
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {
