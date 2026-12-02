@@ -16,9 +16,9 @@
 # Identify: its route, which the operator app calls from the Screens pane.
 ^crates/engine/src/server/identify_routes\.rs$	identify.sh scopes.sh app-screens.sh
 # The rest of each crate.
-^crates/engine/src/(ffmpeg|decklink)\.rs$	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh bundle.sh app-looks.sh transitions.sh identify.sh audio.sh
-^crates/engine/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh app-looks.sh transitions.sh identify.sh audio.sh
-^crates/cli/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh bundle.sh ndi.sh app-looks.sh transitions.sh identify.sh audio.sh
+^crates/engine/src/(ffmpeg|decklink)\.rs$	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh bundle.sh app-looks.sh transitions.sh identify.sh text-effects.sh audio.sh
+^crates/engine/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh app-looks.sh transitions.sh identify.sh text-effects.sh audio.sh
+^crates/cli/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh bundle.sh ndi.sh app-looks.sh transitions.sh identify.sh text-effects.sh audio.sh
 ^crates/mcp/	mcp.sh decklink.sh themes.sh library.sh songs.sh playlists.sh bible-search.sh songselect.sh messages.sh timers.sh stage.sh macros.sh sync-records.sh screens.sh layouts.sh ndi.sh media.sh usage.sh layout-draw.sh
 ^crates/app/	app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh bundle.sh app-looks.sh
 # Scripts and repo settings.
@@ -41,7 +41,7 @@
 ^scripts/verify/make_usfm\.py$	bible-import.sh
 ^scripts/verify/make_xml\.py$	bible-import.sh
 ^scripts/verify/mcp_video\.py$	media-video.sh
-^scripts/verify/png_stats\.py$	transitions.sh text-slide.sh mcp.sh themes.sh theme-files.sh theme-edit.sh songs.sh app-layouts.sh bibles.sh messages.sh screens.sh layout-draw.sh
+^scripts/verify/png_stats\.py$	transitions.sh text-slide.sh mcp.sh themes.sh theme-files.sh theme-edit.sh songs.sh app-layouts.sh bibles.sh messages.sh screens.sh layout-draw.sh text-effects.sh
 ^scripts/verify/slow_engine\.py$	app-live.sh
 ^scripts/verify/windows\.swift$	text-slide.sh app-window.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh bundle.sh app-looks.sh
 # Each loop runs when its own script changes.
@@ -89,6 +89,7 @@
 ^scripts/verify/sync-records\.sh$	sync-records.sh
 ^scripts/verify/sync\.sh$	sync.sh
 ^scripts/verify/text-slide\.sh$	text-slide.sh
+^scripts/verify/text-effects\.sh$	text-effects.sh
 ^scripts/verify/theme-edit\.sh$	theme-edit.sh
 ^scripts/verify/theme-files\.sh$	theme-files.sh
 ^scripts/verify/themes\.sh$	themes.sh
