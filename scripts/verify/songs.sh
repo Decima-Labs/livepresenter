@@ -154,8 +154,14 @@ grep -qF '"video"' "$evidence/cue-motion.json" && fail "a moving background show
 first="$(moving motion-first)"
 wait_for "the background video to move on under the words" '[[ "$(moving motion-on)" =~ ^[0-9]+$ ]] && [ "$(moving motion-on)" -gt $((${first//[^0-9]/0} + 40)) ]' 'moving motion-on' \
   && ok "the song's background video plays behind its words, red going from $first to $(moving motion-on)" || fail "the moving background: first $first, then $(moving motion-on)"
-before="$(moving motion-before)"
+# A reading from 100 to 150 is over three seconds from the start and over four from the loop, and the next slide is read
+# a second after its cue, past the frame the screen holds while a video starts: a restart reads under 100 and a carry
+# over the first reading.
+wait_for "the background video to be well into its run but far from its end" \
+  'moving motion-early > "$evidence/early"; before="$(cat "$evidence/early")"; [[ "$before" =~ ^[0-9]+$ ]] && [ "$before" -ge 100 ] && [ "$before" -le 150 ]' 'cat "$evidence/early"' || true
+before="$(cat "$evidence/early")"
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 3 > "$evidence/cue-motion-next.json" 2>> "$log"
+hold 1
 carried="$(moving motion-next)"
 [[ "$before" =~ ^[0-9]+$ ]] && [[ "$carried" =~ ^[0-9]+$ ]] && [ "$carried" -ge "$before" ] \
   && ok "the next slide with the same background carries the video on rather than starting it again (red $before, then $carried)" || fail "the next slide's background: red $before, then $carried, $(head -c 300 "$evidence/cue-motion-next.json")"
