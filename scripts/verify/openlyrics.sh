@@ -143,7 +143,8 @@ song_is import-old "each <line> is a line, and a song with no chords keeps none"
   's["sections"][0]["text"] == "First made-up line\nSecond made-up line"' '"chords" not in s["sections"][0]'
 
 expect cue 0 "Bells across the harbour" "an imported OpenLyrics song goes live without its chords" live cue '{"kind":"song","song":"harbour-bells"}'
-grep -qF "[G]" "$evidence/cue.out" && fail "the live slide shows a chord" || ok "the live slide shows no chord"
+python3 -I -c 'import json,sys; sys.exit("[" in json.load(open(sys.argv[1]))["live"]["slide"]["text"])' "$evidence/cue.out" 2>> "$log" \
+  && ok "the live slide's words show no chord" || fail "the live slide's words show a chord: $(head -c 300 "$evidence/cue.out")"
 
 for case in "entity:isn't well-formed XML:declaring an entity that reads another file" \
   "broken:isn't well-formed XML:that isn't well-formed" \

@@ -33,6 +33,9 @@ pub enum StageAction {
         /// The next slide's words
         #[arg(long)]
         next: Option<String>,
+        /// The slide's words with chords in square brackets, as in `[G]Amazing [C]grace`, drawn while the stage shows chords
+        #[arg(long)]
+        chords: Option<String>,
         /// Show this timer rather than the first started one
         #[arg(long)]
         timer: Option<String>,
@@ -55,11 +58,13 @@ pub fn run(action: StageAction, client: &Client) -> Result<String> {
             out,
             words,
             next,
+            chords,
             timer,
         } => {
             let preview = StagePreview {
                 current: words.map(SlideText::try_from).transpose()?,
                 next: next.map(SlideText::try_from).transpose()?,
+                chords: chords.map(SlideText::try_from).transpose()?,
                 timer: timer_id(timer)?,
             };
             crate::saved(&out, &client.stage_preview(&preview)?)?

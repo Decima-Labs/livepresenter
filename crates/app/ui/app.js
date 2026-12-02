@@ -2965,7 +2965,7 @@ function renderSync() {
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
-const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
+const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
 
 // What each of the engine's three screens shows, with the picture it sends now.
 function renderSetup() {

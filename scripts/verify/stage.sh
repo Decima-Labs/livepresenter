@@ -6,6 +6,8 @@
 # draws any slide's words and the next ones beside the live clock and timer, exactly as the stage drew them when that
 # slide was live, without changing what is live, and with no words shows only the clock and timer. A timer that isn't
 # stored exits 3, and a bad, repeated or unknown query is refused with 422, quoting nothing it was sent.
+# A song's chords come through `stage show` beside its words; the chords look draws them above the words in their own
+# colour, as `stage preview --chords` does, the slides look draws none, and a slide with no chords draws as it always did.
 # `library:read` can't read or capture the stage and `live:view` can; an assistant reads it and sees its frame over
 # MCP
 # Paths: ^crates/engine/
@@ -174,6 +176,45 @@ expect after-preview 0 '"current":"Welcome home"' "and what is live is unchanged
 [ "$(preview_bands preview-empty)" = "1920x1080 1 1 0 0" ] && ok "a preview without words shows only the clock and timer" || fail "the empty preview: $(preview_bands preview-empty)"
 expect preview-missing 3 "(timer_not_found)" "a preview asking for a timer that isn't stored exits 3" stage preview --out "$files/no.png" --timer pre "Words"
 expect missing 3 "(timer_not_found)" "asking for a timer that isn't stored exits 3" stage show --timer pre
+
+# Prints how many pixels of the frame at $1 are the chord colour, a light blue nothing else on the stage is drawn in.
+chord_ink() {
+  python3 -I -B - "$root/scripts/verify" "$1" 2>> "$log" <<'PY' || echo none
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+width, height, rows = decode(open(sys.argv[2], "rb").read())
+print(sum(1 for row in rows[180:740] for x in range(0, width, 2) if row[x * 4 + 2] > 200 and row[x * 4] < 170 and row[x * 4 + 1] > 150))
+PY
+}
+setup_to "$files/chorded.json" printf '%s' '{"id":"anchor-hymn","title":"Anchor Hymn","sections":[{"id":"verse","text":"Hold fast the anchor\nThrough the night","chords":"[G]Hold fast the [C/E]anchor\n[D]Through the [G]night"}]}'
+expect chorded-add 0 "" "a made-up song with chords is in the library" song add "$files/chorded.json"
+"$cli" live cue '{"kind":"song","song":"anchor-hymn"}' --slide 0 > /dev/null 2>> "$log"
+expect chorded 0 '"chords":"[G]Hold fast the [C/E]anchor\n[D]Through the [G]night"' "stage show has the live slide's words with their chords" stage show
+grep -qF '"current":"Hold fast the anchor\nThrough the night"' "$evidence/chorded.out" && ok "beside its words without them" || fail "the chorded slide's words: $(head -c 300 "$evidence/chorded.out")"
+bands chorded-slides > /dev/null
+slides_ink="$(chord_ink "$evidence/frame-chorded-slides.png")"
+[ "$slides_ink" = 0 ] && ok "the slides look draws no chords" || fail "chord ink on the slides look: $slides_ink"
+expect look-chords 0 "" "live look --stage chords" live look --stage chords
+bands chorded-chords > /dev/null
+chords_ink="$(chord_ink "$evidence/frame-chorded-chords.png")"
+[ "${chords_ink:-0}" -gt 200 ] 2>/dev/null && ok "the chords look draws the chords above the words ($chords_ink chord pixels)" || fail "chord ink on the chords look: $chords_ink"
+chord_preview="$(printf '[Em]Out past the [C]breakers\nThe [G]lanterns are [D]low')"
+preview_bands chord-preview "$preview_words" --chords "$chord_preview" > /dev/null
+preview_ink="$(chord_ink "$evidence/frame-chord-preview.png")"
+[ "${preview_ink:-0}" -gt 200 ] 2>/dev/null && ok "stage preview --chords draws them too ($preview_ink chord pixels)" || fail "chord ink in the preview: $preview_ink"
+"$cli" live cue "$song" --slide 0 > /dev/null 2>> "$log"
+bands chordless > /dev/null
+python3 -I -B - "$root/scripts/verify" "$evidence/frame-first.png" "$evidence/frame-chordless.png" > "$evidence/chordless-match.txt" 2>> "$log" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+words = [b"".join(decode(open(path, "rb").read())[2][180:]) for path in sys.argv[2:]]
+print("same" if words[0] == words[1] else "differs")
+PY
+[ "$(cat "$evidence/chordless-match.txt")" = same ] && ok "a slide with no chords draws on the chords look as on the slides look" || fail "the chordless slide differs on the chords look"
+"$cli" live look --stage slides > /dev/null 2>> "$log"
+"$cli" live show "Welcome home" > /dev/null 2>> "$log"
 marker="QUOTEME$$"
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"

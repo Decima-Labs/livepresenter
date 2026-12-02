@@ -131,6 +131,28 @@ impl Section {
             .filter(|chunk| !chunk.is_empty())
     }
 
+    /// Each slide's words beside the same lines with their chords, or without them when the
+    /// section has none or they don't split into the same slides.
+    pub fn chorded_slides(&self) -> Vec<(&str, Option<&str>)> {
+        let words: Vec<&str> = self.slides().collect();
+        let chords: Vec<&str> = self.chords.as_ref().map_or_else(Vec::new, |chords| {
+            chords
+                .as_str()
+                .split("\n\n")
+                .map(|chunk| chunk.trim_matches(['\n', ' ', '\t']))
+                .filter(|chunk| !chunk.is_empty())
+                .collect()
+        });
+        if chords.len() == words.len() {
+            words
+                .into_iter()
+                .zip(chords.into_iter().map(Some))
+                .collect()
+        } else {
+            words.into_iter().map(|words| (words, None)).collect()
+        }
+    }
+
     /// True when the chords, taken out, leave the section's words line for line.
     #[must_use]
     pub fn chords_fit(&self) -> bool {
