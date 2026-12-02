@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song at once the edit synced last wins on both, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, that a restart pushes nothing again, and that sync status, on the CLI and through MCP, names each item two engines changed at once with whose edit was kept, and no conflict for one-sided or identical edits; and against a folder anyone can write to: that files planted at an engine's next record names don't block it, that 10,000 junk files can't keep a change out, that 22,000 copies of real records are read once and keep the state small, that an engine whose sync state is damaged starts and takes newer edits rather than writing its old copies over them, and that two engines started from one copied home settle on one edit"
+usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song at once the edit synced last wins on both, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, that a restart pushes nothing again, and that sync status, on the CLI and through MCP, names each item two engines changed at once with whose edit was kept, and no conflict for one-sided or identical edits; and against a folder anyone can write to: that files planted at an engine's next record names don't block it, that 10,000 junk files can't keep a change out, that 22,000 copies of real records are read once and keep the state small, that an engine whose sync state is damaged starts and takes newer edits rather than writing its old copies over them, that two engines started from one copied home settle on one edit, that copies of a losing record list its conflict once, that the same edit sent unseen from both engines is no conflict, that both engines list conflicts alike under the kept edit's title, and that an engine joining later, or joining again, lists no old conflict"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -30,6 +30,8 @@ failures=0
 pid_a=""
 pid_b=""
 pid_d=""
+pid_c=""
+home_c=""
 home_d=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
@@ -43,8 +45,10 @@ cleanup() {
   stop "$pid_a"
   stop "$pid_b"
   stop "$pid_d"
+  stop "$pid_c"
   rm -rf "${home_a:?}" "${home_b:?}" "${shared:?}" "${files:?}"
   [ -z "$home_d" ] || rm -rf "${home_d:?}"
+  [ -z "$home_c" ] || rm -rf "${home_c:?}"
 }
 trap cleanup EXIT
 
@@ -89,6 +93,8 @@ title() { LIVEPRESENTER_HOME="$1" "$cli" song show "${2:-harbour-lights}" 2>/dev
 mode() { stat -f %Lp "$1" 2>/dev/null || echo none; }
 # conflicts <home>: how many conflicts sync status lists, then the newest's kind, title, kept and dropped.
 conflicts() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["conflicts"]; print(len(c), *([c[0][k] for k in ("kind","title","kept","dropped")] if c else []))'; }
+# newest <home>: the title, kept and dropped of the two newest conflicts sync status lists.
+newest() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; print(*[" ".join((c["title"], c["kept"], c["dropped"])) for c in json.load(sys.stdin)["conflicts"][:2]], sep="; ")'; }
 song_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
 tide_as() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v.update(id="tide", title=sys.argv[2]); json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/tide-$1.json"; }
 
@@ -186,6 +192,15 @@ want="2 song Harbour Lights (tie $side) $kept $dropped"
 [ "$(title "$home_a")" = "Harbour Lights (tie $side)" ] && [ "$(title "$home_b")" = "Harbour Lights (tie $side)" ] && [ "$(conflicts "$home_a")" = "$want" ] && [ "$(conflicts "$home_b")" = "$want" ] \
   && ok "two edits that each went out before the other was seen settle on the higher engine's, and both list it" || fail "after the tie A has '$(title "$home_a")' and lists '$(conflicts "$home_a")', B '$(title "$home_b")' and '$(conflicts "$home_b")', want '$want'"
 
+listed_a="$(conflicts "$home_a")"
+loser="$(ls "$song_dir" | grep "^$dropped-" | sort -t- -k2,2n | tail -1)"
+for n in $(seq 1 25); do cp "$song_dir/$loser" "$song_dir/copy-$n.lpsync"; done
+on "$home_a" sync now
+on "$home_b" sync now
+[ "$(conflicts "$home_a")" = "$listed_a" ] && [ "$(conflicts "$home_b")" = "$listed_a" ] && ok "25 copies of the losing record under other names still list the conflict once" \
+  || fail "after copies of the losing record A lists '$(conflicts "$home_a")', B '$(conflicts "$home_b")', want '$listed_a'"
+rm -f "${song_dir:?}"/copy-*.lpsync
+
 song_as same "Harbour Lights (same)"
 on "$home_a" song update "$files/song-same.json"
 on "$home_b" song update "$files/song-same.json"
@@ -209,6 +224,37 @@ r = {m["id"]: m for m in map(json.loads, open(sys.argv[1]))}
 s = json.loads(r[1]["result"]["content"][0]["text"])
 print(len(s["conflicts"]), s["conflicts"][0]["title"], s["last_pass"]["done"] is not None)' "$evidence/mcp.out" 2>> "$log")"
 [ "$mcp" = "2 Harbour Lights (tie $side) True" ] && ok "an assistant reads the conflicts and the last pass through MCP" || fail "MCP sync_status: $mcp $(head -c 300 "$evidence/mcp.err")"
+
+if [[ "$device_a" > "$device_b" ]]; then home_high="$home_a" home_low="$home_b"; else home_high="$home_b" home_low="$home_a"; fi
+song_as twice "Harbour Lights (made twice)"
+song_as after "Harbour Lights (after)"
+on "$home_low" song update "$files/song-twice.json"
+on "$home_high" song update "$files/song-twice.json"
+records > "$files/before-twice"
+on "$home_low" sync now
+written_since "$files/before-twice" > "$files/twice-low"
+while IFS= read -r record; do mv "$record" "$files/hidden/"; done < "$files/twice-low"
+on "$home_high" sync now
+while IFS= read -r record; do mv "$files/hidden/$(basename "$record")" "$record"; done < "$files/twice-low"
+listed_low="$(conflicts "$home_low")"
+listed_high="$(conflicts "$home_high")"
+on "$home_low" song update "$files/song-after.json"
+for home in "$home_low" "$home_high" "$home_low" "$home_high"; do on "$home" sync now; done
+[ "$(title "$home_high")" = "Harbour Lights (after)" ] && [ "$(conflicts "$home_low")" = "$listed_low" ] && [ "$(conflicts "$home_high")" = "$listed_high" ] \
+  && ok "the same edit sent from both engines unseen, then a one-sided edit, shows no conflict" || fail "after the same edit twice and one more, the higher engine has '$(title "$home_high")' and the engines list '$(conflicts "$home_low")' and '$(conflicts "$home_high")', want '$listed_low' and '$listed_high'"
+
+song_as x1 "Harbour Lights (A once)"
+song_as y "Harbour Lights (B)"
+song_as x2 "Harbour Lights (A twice)"
+on "$home_a" song update "$files/song-x1.json"
+on "$home_a" sync now
+on "$home_b" song update "$files/song-y.json"
+on "$home_b" sync now
+on "$home_a" song update "$files/song-x2.json"
+for home in "$home_a" "$home_b" "$home_a" "$home_b"; do on "$home" sync now; done
+want="Harbour Lights (A twice) $device_a $device_b; Harbour Lights (B) $device_b $device_a"
+[ "$(newest "$home_a")" = "$want" ] && [ "$(newest "$home_b")" = "$want" ] && ok "two conflicts in a row are listed alike on both engines, each under the title of the edit kept" \
+  || fail "after two conflicts in a row A lists '$(newest "$home_a")', B '$(newest "$home_b")', want '$want'"
 
 latest="$(records | grep -F "$song_dir/" | tail -1)"
 title_b="$(title "$home_b")"
@@ -307,6 +353,14 @@ on "$home_a" sync now
 [ "$(title "$home_a" tide)" = "Tide, four times" ] && [ "$(conflicts "$home_a" | cut -d' ' -f1)" = "$listed" ] \
   && ok "an engine whose unsent edit matches the newest of two records it takes sends its next edit with no conflict" || fail "after the matching edit engine A has '$(title "$home_a" tide)' and lists $(conflicts "$home_a" | cut -d' ' -f1) conflicts, $listed before"
 
+home_c="$(mktemp -d "${TMPDIR:-/tmp}/records-home-c.XXXXXX")"
+pid_c="$(start_engine c "$home_c")" || fail "engine C never started; $(tail -c 300 "$evidence/engine-c.log")"
+LIVEPRESENTER_HOME="$home_c" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
+on "$home_c" sync now
+[ "$(title "$home_c")" = "$(title "$home_a")" ] && [ "$(conflicts "$home_c")" = 0 ] && ok "an engine joining later takes the library and lists none of the conflicts settled before it came" \
+  || fail "engine C, joining later, has '$(title "$home_c")' and lists '$(conflicts "$home_c")'"
+stop "$pid_c"
+
 home_d="$(mktemp -d "${TMPDIR:-/tmp}/records-home-d.XXXXXX")"
 cp -R "$home_b/." "$home_d/"
 rm -f "$home_d/engine.json"
@@ -329,6 +383,10 @@ twins="$(title "$home_a" tide); $(title "$home_b" tide); $(title "$home_d" tide)
 
 expect "$home_b" leave 0 '{"state":"off"}' "engine B leaves" sync leave
 expect "$home_b" now-after-leave 4 "(sync_off)" "and sync now then says it shares nothing (exit 4)" sync now
+LIVEPRESENTER_HOME="$home_b" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
+on "$home_b" sync now
+rejoined="$(LIVEPRESENTER_HOME="$home_b" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(len(s["conflicts"]), s["last_pass"]["done"] is not None)')"
+[ "$rejoined" = "0 True" ] && ok "joining again, as a new device, starts with no conflicts listed" || fail "after rejoining engine B's status gives '$rejoined'"
 if grep -rqiE "harbour|sunday|bring us in" "$shared"; then fail "a title, id or lyric reached the folder"; else ok "after every step the folder still holds no title, id or lyric"; fi
 key="$(field "$home_a/sync.json" key 2>/dev/null)"
 if [ -n "$key" ] && grep -rqiF -e "$key" -e "$(cat "$files/code")" "$evidence" "$shared"; then fail "the key or the code reached the evidence, a log or the folder"; else ok "no log, evidence or record holds the key or the code"; fi
