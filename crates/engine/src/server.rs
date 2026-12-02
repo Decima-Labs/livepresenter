@@ -746,7 +746,11 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 format!("no song is called {song}; see livepresenter song list"),
             ),
         },
-        Cue::Scripture { bible, passage } => match shared.bibles.slides(bible, passage) {
+        Cue::Scripture {
+            bible,
+            passage,
+            verses_per_slide,
+        } => match shared.bibles.slides(bible, passage, *verses_per_slide) {
             Ok(slides) => return Ok(slides),
             Err(Missing::Bible) => (
                 ProblemCode::BibleNotFound,

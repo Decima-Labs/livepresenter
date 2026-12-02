@@ -265,9 +265,19 @@ impl TryFrom<PassageFields> for Passage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cue {
-    Song { song: SongId },
-    Scripture { bible: BibleId, passage: Passage },
-    Media { media: MediaId },
+    Song {
+        song: SongId,
+    },
+    Scripture {
+        bible: BibleId,
+        passage: Passage,
+        /// At most this many verses on a slide; without it, as many as fit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        verses_per_slide: Option<std::num::NonZeroU8>,
+    },
+    Media {
+        media: MediaId,
+    },
 }
 
 /// One slide of a cue, as the audience screens show it.

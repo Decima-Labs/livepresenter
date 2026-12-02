@@ -1,6 +1,8 @@
 //! Splits a passage into slides that fit the bible-verse theme, each labelled with the verses it
 //! shows.
 
+use std::num::NonZeroU8;
+
 use livepresenter_api::library::{BibleId, Passage, Slide};
 use livepresenter_api::{SlideText, ThemeId};
 
@@ -20,6 +22,7 @@ struct Page {
     line_chars: usize,
     first: u16,
     last: u16,
+    verses: u8,
 }
 
 impl Page {
@@ -35,8 +38,12 @@ impl Page {
             next.lines = 1 + (chars.saturating_sub(1)) / LINE_CHARS;
             next.line_chars = chars;
             next.first = verse;
+            next.verses = 1;
             next.words.push_str(word);
         } else {
+            if verse != next.last {
+                next.verses = next.verses.saturating_add(1);
+            }
             if next.line_chars + 1 + chars <= LINE_CHARS {
                 next.line_chars += 1 + chars;
             } else {
@@ -58,7 +65,12 @@ impl Page {
 }
 
 /// The slides a passage opens as, or None when the chapter lacks the verses it names.
-pub fn slides(bible: &BibleId, passage: &Passage, chapter: &[Box<str>]) -> Option<Vec<Slide>> {
+pub fn slides(
+    bible: &BibleId,
+    passage: &Passage,
+    per_slide: Option<NonZeroU8>,
+    chapter: &[Box<str>],
+) -> Option<Vec<Slide>> {
     let (first, last) = match passage.verses {
         Some(verses) => (verses.first.get(), verses.last.get()),
         None => (1, u16::try_from(chapter.len()).ok()?),
@@ -75,10 +87,14 @@ pub fn slides(bible: &BibleId, passage: &Passage, chapter: &[Box<str>]) -> Optio
     if verses.is_empty() {
         return None;
     }
-    let numbered = verses.len() > 1;
+    // A slide of one verse is labelled with it, so its number would say the same twice.
+    let numbered = verses.len() > 1 && per_slide.is_none_or(|n| n.get() > 1);
     let mut pages = Vec::new();
     let mut page = Page::default();
     for (n, text) in verses {
+        if per_slide.is_some_and(|max| page.verses >= max.get()) {
+            pages.push(std::mem::take(&mut page));
+        }
         let number = n.to_string();
         let words: Vec<&str> = numbered
             .then_some(number.as_str())
