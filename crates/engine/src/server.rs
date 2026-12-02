@@ -1465,10 +1465,11 @@ async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Re
             ..
         } => (media.clone(), 0),
         Live::Cue {
-            slide: Slide::Text {
-                background: Some(media),
-                ..
-            },
+            slide:
+                Slide::Text {
+                    background: Some(media),
+                    ..
+                },
             ..
         } => return Ok(background(shared, media).await),
         Live::Cue { .. } | Live::Text { .. } | Live::Nothing => return Ok(None),
@@ -1500,7 +1501,10 @@ async fn background(shared: &Shared, media: &MediaId) -> Option<Picture> {
         .map_err(|error| anyhow::anyhow!("reading a background stopped: {error}"))
         .and_then(|read| read);
     read.inspect_err(|error| {
-        tracing::warn!(error = format!("{error:#}"), "showing the words without their background");
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "showing the words without their background"
+        );
     })
     .ok()
 }
