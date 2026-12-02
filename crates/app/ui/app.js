@@ -945,7 +945,12 @@ function editedSong() {
   // A blank line would split a slide in two, so one slide's words never hold one.
   const sections = e.sections
     .map((s) => ({ id: s.id, text: s.slides.map((t) => t.trim().replace(/\n\s*\n/g, "\n")).filter(Boolean).join("\n\n") }))
-    .filter((s) => s.text);
+    .filter((s) => s.text)
+    .map((s) => {
+      // Chords stay only on words left as they were; changed words would no longer match them.
+      const was = e.song.sections.find((o) => o.id === s.id);
+      return was?.chords && was.text === s.text ? { ...s, chords: was.chords } : s;
+    });
   const kept = new Set(sections.map((s) => s.id));
   const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
@@ -1263,7 +1268,7 @@ function renderImport() {
   const song = imp.preview?.song;
   $("#songH").textContent = pro ? "Import a ProPresenter file" : chordpro ? "Import a ChordPro song" : "Import a SongSelect file";
   $("#songFileName").textContent = imp.name;
-  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords left out" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
+  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords kept off the slides" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
   emptyInto("song", imp.fault ? ["Can't import it", faultText(imp.fault)] : !song ? ["Reading the file", ""] : null);
   const fact = (k, ...v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, ...v));
   const order = song ? (song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id)) : [];
