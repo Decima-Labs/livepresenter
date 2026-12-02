@@ -53,12 +53,7 @@ start_engine() {
   local name="$1"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
   engine_pid=$!
-  for i in $(seq 1 300); do
-    [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && return 0
-    kill -0 "$engine_pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  return 1
+  wait_engine "$engine_pid" "$home"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -283,8 +278,7 @@ hung=0
 for n in $(seq 1 150); do
   "$cli" song import "$files/race.txt" --id "race-$n" > /dev/null 2>&1 &
   pid=$!
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then hung=$((hung + 1)); kill "$pid" 2>/dev/null; fi
+  if ! wait_gone "$pid"; then hung=$((hung + 1)); kill "$pid" 2>/dev/null; fi
   wait "$pid" 2>/dev/null
 done
 setup touch "$files/race.done"; wait "$flipper" 2>/dev/null

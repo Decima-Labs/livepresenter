@@ -68,12 +68,7 @@ make -f lavfi -i color=c=0xFFFFFF:s=640x360 -frames:v 1 -pix_fmt gray "$files/gr
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
-for _ in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && break
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
-[ -f "$home/engine.json" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 for item in wide tall small; do
   "$cli" media import "$files/$item.png" --id "$item" > /dev/null 2>> "$log" || fail "importing $item.png"

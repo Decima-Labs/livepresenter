@@ -48,11 +48,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 ready=""
-for i in $(seq 1 300); do
-  [ -f "$home/engine.json" ] && [ "$(field "$home/engine.json" pid 2>/dev/null)" = "$engine_pid" ] && { ready=1; break; }
-  kill -0 "$engine_pid" 2>/dev/null || break
-  sleep 0.1
-done
+wait_engine "$engine_pid" "$home" && ready=1
 [ -n "$ready" ] && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 for area in song:songs playlist:playlists media:media; do
@@ -62,7 +58,7 @@ for area in song:songs playlist:playlists media:media; do
 done
 
 "$cli" bible list > "$evidence/bible-list.json" 2> "$evidence/bible-list.err"
-[ "$(python3 -I -c 'import json,sys; print(" ".join(b["id"] + ":" + str(bool(b["license"])) for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json" 2>/dev/null)" = "asv:True bsb:True kjv:True lsv:True web:True ylt:True" ] && ok "bible list answers with only the six translations that come with LivePresenter, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json") $(head -c 300 "$evidence/bible-list.err")"
+[ "$(python3 -I -c 'import json,sys; print(" ".join(b["id"] + ":" + str(bool(b["license"])) for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json" 2>/dev/null)" = "asv:True bsb:True kjv:True lsv:True web:True webbe:True ylt:True" ] && ok "bible list answers with only the seven translations that come with LivePresenter, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json") $(head -c 300 "$evidence/bible-list.err")"
 
 missing() {
   local cue="$1" code_want="$2" what="$3"

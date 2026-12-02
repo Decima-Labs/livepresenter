@@ -202,6 +202,23 @@ impl Client {
         self.png(&stage_path(routes::STAGE_FRAME, timer))
     }
 
+    pub fn stage_preview(
+        &self,
+        preview: &crate::stage::StagePreview,
+    ) -> Result<Vec<u8>, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .post(format!("{}{}", self.base, routes::STAGE_PREVIEW)),
+            )
+            .send_json(preview)?,
+        )?
+        .body_mut()
+        .with_config()
+        .limit(FRAME_LIMIT_BYTES)
+        .read_to_vec()?)
+    }
+
     fn png(&self, path: &str) -> Result<Vec<u8>, ClientError> {
         Ok(accept(
             self.authorized(self.agent.get(format!("{}{path}", self.base)))
@@ -227,6 +244,22 @@ impl Client {
 
     pub fn decklink(&self) -> Result<crate::DeckLinkReport, ClientError> {
         self.get_json(routes::DECKLINK)
+    }
+
+    pub fn settings(&self) -> Result<crate::settings::Settings, ClientError> {
+        self.get_json(routes::SETTINGS)
+    }
+
+    pub fn settings_set(
+        &self,
+        settings: &crate::settings::Settings,
+    ) -> Result<crate::settings::Settings, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::SETTINGS)))
+                .send_json(settings)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn ndi(&self) -> Result<crate::NdiStatus, ClientError> {
@@ -624,8 +657,24 @@ impl Client {
         .read_json()?)
     }
 
+    /// A picture's or presentation's first page, fitted inside 640 by 360, as a PNG.
+    pub fn media_thumbnail(&self, id: &MediaId) -> Result<Vec<u8>, ClientError> {
+        self.png(&routes::MEDIA_THUMBNAIL.replace("{id}", &id.to_string()))
+    }
+
     pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {
         self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
+    }
+
+    pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
+        self.get_json(routes::MISSING_MEDIA)
+    }
+
+    pub fn media_relink(
+        &self,
+        relink: &crate::library::MediaRelink,
+    ) -> Result<crate::library::MediaRelinked, ClientError> {
+        self.post_json(routes::MEDIA_RELINK, relink)
     }
 
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {

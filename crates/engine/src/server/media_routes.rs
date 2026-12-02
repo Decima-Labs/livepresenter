@@ -1,0 +1,243 @@
+//! The media that playlists, layouts and macros name but the library no longer holds, such as an
+//! item deleted after it was put in a playlist, and pointing them at an item it does hold.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Extension, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use livepresenter_api::command::{Command, LiveCmd};
+use livepresenter_api::layouts::{Content, Items};
+use livepresenter_api::library::{
+    Cue, MediaId, MediaRelink, MediaRelinked, MediaUse, MissingMedia, MissingMediaList, Slide,
+};
+use livepresenter_api::macros::MacroSteps;
+use livepresenter_api::{ProblemCode, Scope, routes};
+
+use super::song_routes::refused;
+use super::{Access, Shared, guarded, object_body, problem};
+use crate::shelf::StoreError;
+use crate::tokens::Caller;
+
+type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
+
+pub(super) fn routes() -> Router<Shared> {
+    Router::new()
+        .route(
+            routes::MISSING_MEDIA,
+            guarded(Access::Scope(Scope::LibraryRead), get(missing)),
+        )
+        .route(
+            routes::MEDIA_RELINK,
+            guarded(Access::Scope(Scope::LibraryWrite), post(relink)),
+        )
+}
+
+/// Every place a playlist, layout or macro names media, with the id it names.
+fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
+    let mut found = Vec::new();
+    for playlist in shared.songs.playlists().playlists {
+        for (at, cue) in playlist.items.iter().enumerate() {
+            if let Cue::Media { media } = cue {
+                let at = count(at);
+                found.push((
+                    media.clone(),
+                    MediaUse::Playlist {
+                        playlist: playlist.id.clone(),
+                        at,
+                    },
+                ));
+            }
+        }
+    }
+    for layout in shared.layouts.all() {
+        for (item, placed) in layout.items.items().iter().enumerate() {
+            if let Content::Media { media, .. } = &placed.content {
+                let item = count(item);
+                found.push((
+                    media.clone(),
+                    MediaUse::Layout {
+                        layout: layout.id.clone(),
+                        item,
+                    },
+                ));
+            }
+        }
+    }
+    for stored in shared.macros.all() {
+        for (step, command) in stored.commands.commands().iter().enumerate() {
+            if let Command::Live(LiveCmd::ShowCue(show)) = command
+                && let Cue::Media { media } = &show.cue
+            {
+                let step = count(step);
+                found.push((
+                    media.clone(),
+                    MediaUse::Macro {
+                        r#macro: stored.id.clone(),
+                        step,
+                    },
+                ));
+            }
+        }
+    }
+    found
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+fn held(shared: &Shared) -> BTreeSet<MediaId> {
+    shared
+        .media
+        .list()
+        .media
+        .into_iter()
+        .map(|item| item.id)
+        .collect()
+}
+
+async fn missing(State(shared): State<Shared>) -> Response {
+    let held = held(&shared);
+    let mut missing: BTreeMap<MediaId, Vec<MediaUse>> = BTreeMap::new();
+    for (media, place) in uses(&shared) {
+        if !held.contains(&media) {
+            missing.entry(media).or_default().push(place);
+        }
+    }
+    Json(MissingMediaList {
+        missing: missing
+            .into_iter()
+            .map(|(media, uses)| MissingMedia { media, uses })
+            .collect(),
+    })
+    .into_response()
+}
+
+async fn relink(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let MediaRelink { from, to } = match object_body(body) {
+        Ok(relink) => relink,
+        Err(response) => return *response,
+    };
+    if held(&shared).contains(&from) {
+        return problem(
+            ProblemCode::MediaNotMissing,
+            &format!("{from} is in the media library; see livepresenter media missing"),
+        );
+    }
+    let Some(slides) = shared.media.slides(&to) else {
+        return problem(
+            ProblemCode::MediaNotFound,
+            &format!("no media is called {to}; see livepresenter media list"),
+        );
+    };
+    let places: Vec<MediaUse> = uses(&shared)
+        .into_iter()
+        .filter_map(|(media, place)| (media == from).then_some(place))
+        .collect();
+    if places.is_empty() {
+        return problem(
+            ProblemCode::MediaNotFound,
+            &format!("nothing names {from}; see livepresenter media missing"),
+        );
+    }
+    let still = matches!(slides.as_slice(), [Slide::Page { .. }, ..]);
+    if !still
+        && places
+            .iter()
+            .any(|place| matches!(place, MediaUse::Layout { .. }))
+    {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!(
+                "{to} is a video; a layout that names {from} places images and presentation pages"
+            ),
+        );
+    }
+    for place in &places {
+        let changed = repoint(&shared, place, &from, &to);
+        if let Err((error, failed)) = changed {
+            return refused(
+                &error,
+                [
+                    ProblemCode::MediaExists,
+                    ProblemCode::MediaNotFound,
+                    ProblemCode::MediaFull,
+                    failed,
+                ],
+            );
+        }
+    }
+    tracing::info!(by = caller.id, %from, %to, "relinked media");
+    Json(MediaRelinked {
+        from,
+        to,
+        uses: places,
+    })
+    .into_response()
+}
+
+fn repoint(
+    shared: &Shared,
+    place: &MediaUse,
+    from: &MediaId,
+    to: &MediaId,
+) -> Result<(), (StoreError, ProblemCode)> {
+    let swap = |media: &mut MediaId| {
+        if media == from {
+            *media = to.clone();
+        }
+    };
+    match place {
+        MediaUse::Playlist { playlist, .. } => shared
+            .songs
+            .playlist_change(playlist, |playlist| {
+                for cue in &mut playlist.items {
+                    if let Cue::Media { media } = cue {
+                        swap(media);
+                    }
+                }
+                Ok(())
+            })
+            .map(drop)
+            .map_err(|error| (error, ProblemCode::PlaylistStoreFailed)),
+        MediaUse::Layout { layout, .. } => shared
+            .layouts
+            .change(layout, |layout| {
+                let mut items = layout.items.items().to_vec();
+                for item in &mut items {
+                    if let Content::Media { media, .. } = &mut item.content {
+                        swap(media);
+                    }
+                }
+                layout.items = Items::try_from(items)
+                    .map_err(|error| StoreError::Invalid(error.to_string()))?;
+                Ok(())
+            })
+            .map(drop)
+            .map_err(|error| (error, ProblemCode::LayoutStoreFailed)),
+        MediaUse::Macro { r#macro, .. } => shared
+            .macros
+            .change(r#macro, |stored| {
+                let mut commands = stored.commands.commands().to_vec();
+                for command in &mut commands {
+                    if let Command::Live(LiveCmd::ShowCue(show)) = command
+                        && let Cue::Media { media } = &mut show.cue
+                    {
+                        swap(media);
+                    }
+                }
+                stored.commands = MacroSteps::try_from(commands)
+                    .map_err(|error| StoreError::Invalid(error.to_string()))?;
+                Ok(())
+            })
+            .map(drop)
+            .map_err(|error| (error, ProblemCode::MacroStoreFailed)),
+    }
+}

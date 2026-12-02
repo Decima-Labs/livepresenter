@@ -10,9 +10,11 @@
 ^(rust-toolchain\.toml|\.tool-versions)$	*
 ^crates/(api|decklink-sys)/	*
 # Layouts: the engine's store and routes, which the app lists as it starts, and the CLI's layouts commands.
+^crates/engine/src/server/media_routes\.rs$	media.sh
 ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$	layouts.sh layout-draw.sh mcp.sh app-window.sh bundle.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-video.sh app-sync.sh app-looks.sh
 ^crates/cli/src/layouts\.rs$	layouts.sh layout-draw.sh app-layouts.sh
 # The rest of each crate.
+^crates/engine/src/(ffmpeg|decklink)\.rs$	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh bundle.sh app-looks.sh transitions.sh
 ^crates/engine/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh ndi.sh app-looks.sh transitions.sh
 ^crates/cli/	text-slide.sh scopes.sh mcp.sh decklink.sh themes.sh theme-files.sh theme-edit.sh library.sh songs.sh app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh playlists.sh bibles.sh media.sh media-pages.sh media-video.sh bible-import.sh bible-search.sh songselect.sh usage.sh propresenter.sh messages.sh media-pptx.sh timers.sh stage.sh macros.sh sync.sh sync-records.sh app-sync.sh screens.sh layouts.sh layout-draw.sh bundle.sh ndi.sh app-looks.sh transitions.sh
 ^crates/mcp/	mcp.sh decklink.sh themes.sh library.sh songs.sh playlists.sh bible-search.sh songselect.sh messages.sh timers.sh stage.sh macros.sh sync-records.sh screens.sh layouts.sh ndi.sh media.sh usage.sh layout-draw.sh
@@ -22,10 +24,13 @@
 ^\.githooks/	repo-rules.sh
 ^\.gitleaks\.toml$	repo-rules.sh
 ^\.github/	repo-rules.sh
-^scripts/bundled-bibles\.sh$	library.sh bibles.sh
-^scripts/lgpl-ffmpeg\.sh$	transitions.sh app-library.sh app-layouts.sh app-video.sh media.sh media-pages.sh media-video.sh media-pptx.sh screens.sh layouts.sh layout-draw.sh songs.sh
-^scripts/(release|notarized)\.sh$	signing.sh
-^scripts/(decklink-shim\.sh|engine\.entitlements)$	decklink.sh
+^(LICENSE|NOTICE)$	bundle.sh
+^scripts/bundled-bibles\.sh$	library.sh bibles.sh bundle.sh
+^scripts/lgpl-ffmpeg\.sh$	app-library.sh app-import.sh app-layouts.sh app-video.sh media.sh media-pages.sh media-video.sh media-pptx.sh screens.sh layouts.sh layout-draw.sh songs.sh bundle.sh transitions.sh
+^scripts/release\.sh$	signing.sh bibles.sh bundle.sh
+^scripts/notarized\.sh$	signing.sh bundle.sh
+^scripts/assemble-app\.sh$	bibles.sh bundle.sh
+^scripts/(decklink-shim\.sh|engine\.entitlements)$	decklink.sh bundle.sh
 ^scripts/(apply-repo-settings|main-run|setup)\.sh$	-
 # Helpers the loops share; scripts/check/repo_rules.py checks each names every loop that reads it.
 ^scripts/verify/app_drive\.sh$	app-live.sh app-library.sh app-controls.sh app-screens.sh app-macros.sh app-layouts.sh app-import.sh app-setup.sh app-decklink.sh app-video.sh app-sync.sh app-looks.sh
@@ -88,5 +93,5 @@
 # Docs and lint settings, which no loop drives; the lint and build steps still run in full.
 ^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$	-
 ^docs/	-
-^(LICENSE|NOTICE|\.gitignore|clippy\.toml|rustfmt\.toml|deny\.toml|\.cargo/audit\.toml)$	-
+^(\.gitignore|clippy\.toml|rustfmt\.toml|deny\.toml|\.cargo/audit\.toml)$	-
 ^schema/	-

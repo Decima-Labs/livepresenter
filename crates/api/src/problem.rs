@@ -71,6 +71,7 @@ pub enum ProblemCode {
     LayoutExists,
     LayoutLibraryFull,
     LayoutStoreFailed,
+    SettingsStoreFailed,
     DecklinkChoiceRefused,
     DecklinkFailed,
     DecklinkStoreFailed,
@@ -83,6 +84,7 @@ pub enum ProblemCode {
     NdiChoiceRefused,
     NdiUnavailable,
     NdiStoreFailed,
+    MediaNotMissing,
 }
 
 impl ProblemCode {
@@ -131,7 +133,8 @@ impl ProblemCode {
             | Self::LayoutExists
             | Self::LayoutLibraryFull
             | Self::SyncOn
-            | Self::SyncOff => 409,
+            | Self::SyncOff
+            | Self::MediaNotMissing => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -153,6 +156,7 @@ impl ProblemCode {
             | Self::MacroStoreFailed
             | Self::MacroStopped
             | Self::LayoutStoreFailed
+            | Self::SettingsStoreFailed
             | Self::DecklinkStoreFailed
             | Self::SyncStoreFailed
             | Self::NdiStoreFailed => 500,
@@ -257,11 +261,15 @@ impl ProblemCode {
             Self::LayoutExists => "A layout already has that id; nothing was changed",
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
+            Self::SettingsStoreFailed => "The settings couldn't be saved; nothing was changed",
             Self::DecklinkChoiceRefused
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
             | Self::DecklinkStoreFailed => self.output_title(),
             Self::SyncOn => "This engine already shares a library; leave it first",
+            Self::MediaNotMissing => {
+                "That media item is in the library; only a missing one is relinked"
+            }
             Self::SyncOff => "This engine doesn't share a library",
             Self::SyncFolderRefused => {
                 "That folder can't hold a shared library, or doesn't hold one; nothing was changed"
