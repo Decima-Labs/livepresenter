@@ -2,6 +2,7 @@
 """The repo's own rules, each one a check whose message names the fix. Run from the repo root:
 python3 -I scripts/check/repo_rules.py. Exit 1 on any violation."""
 
+import importlib.util
 import pathlib
 import re
 import subprocess
@@ -180,6 +181,21 @@ def one_xml_parser(files: list[pathlib.Path], problems: list[str]) -> None:
                                 f"build a tree with crate::xml::parse in {XML_HELPER} instead")
 
 
+def every_path_mapped(files: list[pathlib.Path], problems: list[str]) -> None:
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("loops", ROOT / "scripts/check/loops.py")
+    if spec is None or spec.loader is None:
+        problems.append("scripts/check/loops.py: missing; pre-pr picks its loops with it")
+        return
+    loops = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loops)
+    map_file = ROOT / loops.MAP
+    if not map_file.is_file():
+        problems.append(f"{loops.MAP}: missing; it says which loops each changed path needs")
+        return
+    problems.extend(loops.check(sorted(rel(path) for path in files), map_file.read_text()))
+
+
 SHIM_FAKE = re.compile(r"\bfake(_ndi)?\.(c|dylib)\b|shim/fake")
 FAKE_USERS = ("scripts/verify/", "crates/decklink-sys/shim/")
 
@@ -204,7 +220,7 @@ def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_name_their_build,
-                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops):
+                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, every_path_mapped):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
