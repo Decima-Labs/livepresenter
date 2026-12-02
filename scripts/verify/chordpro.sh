@@ -1,12 +1,13 @@
 #!/bin/bash
 # Proves: Imports made-up ChordPro songs through the CLI: one marked with start_of_verse and start_of_chorus, one named
 # by comment directives as SongSelect's ChordPro download is, and one of bare blocks. It checks each one's title,
-# authors, copyright, CCLI number, sections, the slide break inside a verse, the chorus that {chorus} repeats, and that
-# no chord, tab or comment line reaches the words, then cues one live. It refuses a ChordPro file with no title, one
+# authors, copyright, CCLI number, sections, the slide break inside a verse, the chorus that {chorus} repeats, that
+# no chord, tab or comment line reaches the words and that the chords are kept beside them, then cues one live. A song
+# whose chords don't hold its words is refused. It refuses a ChordPro file with no title, one
 # with no words, words hiding a bidi override and a file over 32 KiB, each without quoting the file
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/chordpro.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up ChordPro songs through the CLI, cues one, and proves chords are left out and malformed or hostile files are refused without their words echoed back"
+usage="usage: scripts/verify/chordpro.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up ChordPro songs through the CLI, cues one, and proves chords are kept out of the words but kept in the song, and malformed or hostile files are refused without their words echoed back"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -158,6 +159,9 @@ song_is import-env "its title, authors, copyright, CCLI number, sections and the
 song_is import-env "a blank line inside a verse breaks it into two slides and every chord is left out" \
   's["sections"][0]["text"] == "Up on the hill the lanterns burn\nEvery road will turn\n\nOver the ridge the night is still\nBring us home"' \
   's["sections"][1]["text"] == "Shine, shine\nLantern on the hill"'
+song_is import-env "the chords are kept beside the words, line for line, with a chord-only tab line left out" \
+  's["sections"][0].get("chords") == "[G]Up on the [C]hill the [G]lanterns burn\n[Em]Every [D]road will [G]turn\n\n[G]Over the [C]ridge the [G]night is still\n[D]Bring us [G]home"' \
+  's["sections"][1].get("chords") == "[C]Shine, [G]shine\n[D]Lantern on the [G]hill"'
 song_is import-env "no chord, tab or comment line reaches the words" \
   'not any(c in x["text"] for x in s["sections"] for c in "[]{}#")' \
   'not any("TABLINE" in x["text"] for x in s["sections"])'
@@ -180,6 +184,20 @@ for case in "no-title:has no {title} directive:a ChordPro file with no title" \
   "oversized:at most 32768 bytes:a ChordPro file over 32 KiB"; do
   name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; what="${rest#*:}"
   expect "refuse-$name" 1 "$want" "$what is refused" song import "$files/$name.cho"
+  marker_free "refuse-$name" "refusing $what"
+done
+setup python3 -I - "$evidence" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+s = json.load(open(os.path.join(d, "import-env.out")))
+s["sections"][1]["chords"] = "[C]Shine, [G]shine\n[D]Lantern on the MARKER [G]hill"
+json.dump(s, open(os.path.join(d, "wrong-chords.json"), "w"))
+s["sections"][1]["chords"] = "[C]Shine, [G]shine\n[D]Lantern on the [Gsus4-add9-over-B]hill"
+json.dump(s, open(os.path.join(d, "long-chord.json"), "w"))
+PY
+for case in "wrong-chords:chords whose words differ from the section's" "long-chord:a chord over 16 characters"; do
+  name="${case%%:*}"; what="${case#*:}"
+  expect "refuse-$name" 1 "chords hold its words line for line" "a song with $what is refused" song update "$evidence/$name.json"
   marker_free "refuse-$name" "refusing $what"
 done
 expect stored 0 "" "the song list reads" song list

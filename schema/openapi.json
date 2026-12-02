@@ -2951,6 +2951,17 @@
         "additionalProperties": false,
         "description": "One part of a song. A blank line in its words starts a new slide.",
         "properties": {
+          "chords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same words with each chord in square brackets before the syllable it falls on, as in\n`[G]Amazing [C]grace`, for the stage screen. Left out when the song has no chords."
+          },
           "id": {
             "$ref": "#/components/schemas/SectionId"
           },

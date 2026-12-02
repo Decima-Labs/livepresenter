@@ -322,3 +322,6 @@ svg[hidden] { display: none; }
 #msgNew, #timNew { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 #msgNew .lab, #timNew .lab { margin: 0; }
 #timNew .row { align-items: center; flex-wrap: nowrap; }
+
+/* A locked app keeps the live controls and hides what changes the library or the setup. */
+:root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #logoSet, #newPlBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }

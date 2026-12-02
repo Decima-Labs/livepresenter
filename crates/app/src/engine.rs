@@ -122,6 +122,10 @@ pub enum Fault {
     NoPicker {
         detail: &'static str,
     },
+    /// The volunteer lock's file couldn't be read or written, or the password was empty.
+    LockStore {
+        detail: String,
+    },
     /// A name the operator typed that the engine wouldn't take.
     BadName {
         detail: String,
@@ -426,6 +430,21 @@ pub fn settings_set(
     settings: Settings,
 ) -> Result<Settings, Fault> {
     Ok(engine.client()?.settings_set(&settings)?)
+}
+
+#[tauri::command(async)]
+pub fn backups(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::backups::BackupList, Fault> {
+    Ok(engine.client()?.backups()?)
+}
+
+#[tauri::command(async)]
+pub fn backup_restore(
+    engine: tauri::State<'_, Engine>,
+    restore: livepresenter_api::backups::BackupRestore,
+) -> Result<livepresenter_api::backups::BackupRestored, Fault> {
+    Ok(engine.client()?.backup_restore(&restore)?)
 }
 
 #[tauri::command(async)]
