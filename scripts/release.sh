@@ -23,7 +23,7 @@ if ! "$dry_run"; then
   git fetch -q origin main --tags
   [ "$sha" = "$(git rev-parse origin/main)" ] || fail "release from main's head: git switch main && git pull --ff-only"
   ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "v$version is already tagged; pick the next version"
-  grep -q "^[^ ]* $sha green$" evidence/main-run/history.log 2>/dev/null || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
+  [ "$(awk -v sha="$sha" '$2 == sha { last = $3 } END { print last }' evidence/main-run/history.log 2>/dev/null)" = green ] || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
 fi
 
 keychain="${LIVEPRESENTER_SIGN_KEYCHAIN:-$HOME/Library/Keychains/livepresenter-signing.keychain-db}"
@@ -43,6 +43,7 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
+trap 'exit 131' QUIT
 if [ -e "$password_file" ] || [ -L "$password_file" ]; then
   [ ! -L "$password_file" ] && [ -f "$password_file" ] || fail "$password_file must be a plain file, not a link or anything else"
   [ "$(stat -f %Su:%Lp "$password_file")" = "$(id -un):600" ] || fail "$password_file must be yours and readable by you alone: chmod 600 it"
@@ -67,7 +68,7 @@ mkdir -p "$out"
 work="$(mktemp -d "${TMPDIR:-/tmp}/release.XXXXXX")"
 
 step "building the engine, app and CLI for release"
-cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p livepresenter-app --features livepresenter-app/custom-protocol
+CARGO_TARGET_DIR="$root/target" cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p livepresenter-app --features livepresenter-app/custom-protocol
 
 read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "the LGPL FFmpeg isn't ready; scripts/lgpl-ffmpeg.sh says why"
 [ -n "$cache" ] || fail "scripts/lgpl-ffmpeg.sh named no FFmpeg"
@@ -121,7 +122,7 @@ scripts/verify/bundle.sh --dmg "$dmg" || fail "the shipped disk image failed scr
 cat > "$out/notes.md" <<NOTES
 LivePresenter $version for Macs with Apple Silicon, macOS $minimum_macos or newer.
 
-Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg, the fonts, and six Bible translations: KJV, WEB, ASV, YLT, BSB and LSV. Each one's source and licence is beside it in \`LivePresenter.app/Contents/Resources/bibles\`.
+Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg, the fonts, and seven Bible translations: KJV, WEB, WEB British Edition, ASV, YLT, BSB and LSV. Each one's source and licence is beside it in \`LivePresenter.app/Contents/Resources/bibles\`.
 
 ### Not included: install these yourself if you need them
 
