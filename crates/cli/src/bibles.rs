@@ -49,6 +49,9 @@ pub enum BibleAction {
         /// At most this many verses on a slide; without it, as many as fit
         #[arg(long)]
         verses_per_slide: Option<std::num::NonZeroU8>,
+        /// The theme to set the slides in, such as bible-large; bible-verse without it
+        #[arg(long)]
+        theme: Option<String>,
     },
     /// Print the verses, in canon order, that have every one of some words, as JSON
     Search {
@@ -90,8 +93,12 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
             reference,
             slide,
             verses_per_slide,
+            theme,
         } => {
             let bible = BibleId::try_from(id)?;
+            let theme = theme
+                .map(livepresenter_api::ThemeId::try_from)
+                .transpose()?;
             let found = client.bible_lookup(
                 &bible,
                 &BibleLookup {
@@ -102,6 +109,7 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 bible,
                 passage: found.passage,
                 verses_per_slide,
+                theme,
             };
             serde_json::to_string(
                 &client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide })))?,

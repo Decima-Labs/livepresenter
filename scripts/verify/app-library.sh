@@ -138,6 +138,11 @@ ask per-one 'd.$("#perSlide [data-per=\"1\"]").click();await d.until(s=>s.slides
   && [[ "$(field "$evidence/after-per.json" live cue)" == *'"verses_per_slide": 1}' ]] \
   && ok "Per slide 1 verse opens John 3:16-18 as a slide per verse, and puts that live" \
   || fail "1 verse per slide: the app shows $(ui per-one slides), the engine $(field "$evidence/after-per.json" live cue)"
+ask look-large 'd.$("#bibleLook [data-look=\"bible-large\"]").click();await d.until(s=>s.live===-1&&s.slides.length===3,5000);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0,5000)'
+"$cli" live status > "$evidence/after-look.json" 2>> "$log"
+[[ "$(field "$evidence/after-look.json" live cue)" == *'"theme": "bible-large", "verses_per_slide": 1}' ]] && [ "$(field "$evidence/after-look.json" live slide theme)" = bible-large ] \
+  && ok "Theme Bible Large sets the passage in bible-large and puts it live that way" \
+  || fail "Bible Large: the engine shows $(field "$evidence/after-look.json" live cue) in $(field "$evidence/after-look.json" live slide theme), the app $(cat "$evidence/look-large.json")"
 
 ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words",3000)'
 [ "$(ui words pane)" = words ] && ok "Type words brings the words composer back" || fail "Type words: $(cat "$evidence/words.json")"
