@@ -153,6 +153,8 @@ struct Shared {
     uploads: Arc<tokio::sync::Semaphore>,
     /// Set while the stage screen is in a window, so its view is sent to be drawn there.
     staging: Arc<AtomicBool>,
+    /// The shown message, while it has blanks that read a timer.
+    ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
 }
 
 pub fn spawn(
@@ -204,6 +206,7 @@ pub fn spawn(
         importing: Arc::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
         staging: Arc::default(),
+        ticking: Arc::default(),
     };
     let staging = Arc::clone(&shared.staging);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -271,6 +274,7 @@ async fn serve(
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
     let stage = tokio::spawn(stage_routes::every_view(shared.clone()));
+    let ticks = tokio::spawn(message_routes::every_tick(shared.clone()));
     remote_routes::open_kept(&shared).await;
     let router = router(shared);
     let served = axum::serve(listener, router)
@@ -282,6 +286,7 @@ async fn serve(
     passes.abort();
     backups.abort();
     stage.abort();
+    ticks.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -1467,15 +1472,52 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
             ),
         );
     };
-    match stored.text.fill(&show.values) {
-        Ok(text) => {
+    let blanks = message_routes::timer_blanks(shared, &stored.text, &show.values);
+    let trial = blanks
+        .iter()
+        .try_fold(show.values.clone(), |values, (name, _)| {
+            values.and(name, "0:00".to_owned())
+        })
+        .and_then(|values| stored.text.fill(&values));
+    if let Err(error) = trial {
+        return problem(ProblemCode::InvalidRequest, &error.to_string());
+    }
+    let mut readings = Vec::new();
+    for (_, timer) in &blanks {
+        let ticket = Ticket::default();
+        let start = |reply| UserEvent::Timer(TimerOp::Start(timer.clone()), ticket.clone(), reply);
+        match ask(&shared.proxy, Some(&ticket), start).await {
+            Ok((_, state)) => readings = state.timers,
+            Err(response) => return response,
+        }
+    }
+    let ticking = message_routes::Ticking {
+        message: stored.id,
+        text: stored.text,
+        values: show.values,
+        timers: blanks
+            .into_iter()
+            .map(|(name, timer)| (name, timer.id))
+            .collect(),
+    };
+    match message_routes::filled(&ticking, &readings) {
+        Some(Ok(text)) => {
             let shown = ShownMessage {
-                message: stored.id,
+                message: ticking.message.clone(),
                 text,
             };
+            *shared
+                .ticking
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Some(ticking).filter(|ticking| !ticking.timers.is_empty());
             message(shared, Some(shown)).await
         }
-        Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+        Some(Err(error)) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+        None => problem(
+            ProblemCode::InvalidRequest,
+            "a timer the message reads didn't start",
+        ),
     }
 }
 

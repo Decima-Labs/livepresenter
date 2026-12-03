@@ -2,7 +2,7 @@
 # Proves: Stores a kids-page message with `{Child}` and `{Room}` blanks through `message add`, renames it, shows it
 # over live words with `message show --value` and reads the audience frame for the band at its foot, proves a message
 # of 480 wide glyphs keeps to the bottom quarter, then checks that `live clear` leaves the message up and `message
-# clear` takes it down to the frame before it, that missing, unknown, repeated, empty, multi-line, over-long,
+# clear` takes it down to the frame before it, that a blank named for a timer starts it and counts down on the screen, that missing, unknown, repeated, empty, multi-line, over-long,
 # invisible and bidi values and nine values are refused quoting none of them, that a value holding braces is shown as
 # written, that unclosed, unopened and badly named blanks, nine blanks and over-long or invisible words are refused,
 # that `library:read` can list but not change or show one and `live:cue` can't show or clear one, that an assistant
@@ -115,6 +115,17 @@ expect clear-message 0 "" "message clear takes it down" message clear
 grep -qF '"message"' "$evidence/status-cleared.out" && fail "the message is still in the live state: $(head -c 300 "$evidence/status-cleared.out")" || ok "the live state has no message once cleared"
 expect live-again 0 "" "the words go live again" live show "Amazing grace"
 [ "$(frame_bottom cleared)" = "$under" ] && ok "the cleared frame matches the one before the message" || fail "the cleared frame: $(cat "$evidence/frame-cleared.json")"
+
+"$cli" timer add service "Service" --countdown 10:00 > /dev/null 2>> "$log"
+expect add-countdown 0 "" "a message counting down with a timer is stored" message add service-soon "Service soon" "Service starts in {service}"
+expect show-countdown 0 '"text":"Service starts in 10:00"' "showing it starts the timer and fills the blank with it, with no value typed" message show service-soon
+counting() { "$cli" live status > "$evidence/status-counting.out" 2>> "$log" && field "$evidence/status-counting.out" message text; }
+wait_for --within 5 "the message to count down" '[[ "$(counting)" == "Service starts in 9:5"[0-8] ]]' counting \
+  && ok "the audience message counts down with the timer ($(field "$evidence/status-counting.out" message text))" \
+  || fail "the counting message: $(head -c 300 "$evidence/status-counting.out")"
+expect clear-countdown 0 "" "message clear takes the countdown down" message clear
+"$cli" message delete service-soon > /dev/null 2>> "$log"
+"$cli" timer delete service > /dev/null 2>> "$log"
 
 expect show-plain 0 '"text":"A grey van has its lights on"' "a message with no blanks shows with no values" message show car-lights
 expect show-missing 1 "{Child}, {Room}" "showing without its values names the blanks" message show child-page --value "Child=Ava M"

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use livepresenter_api::NdiFeed;
 use livepresenter_api::ProblemCode;
+use livepresenter_api::SlideText;
 use livepresenter_api::displays::{Display, DisplayChoice, DisplayScreen, Displays, Placement};
 use livepresenter_api::library::{MediaId, Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
@@ -75,6 +76,8 @@ pub enum UserEvent {
     NdiChosen,
     /// What the stage screen shows now, to draw in its window.
     StageView(Box<StageView>),
+    /// A message's words filled in again, taken only while the message still shows the first.
+    Retext(SlideText, ShownMessage),
     Shutdown,
     Fail(anyhow::Error),
 }
@@ -596,6 +599,19 @@ impl App {
             .map_err(|e| format!("{e:#}"))
     }
 
+    /// Takes a message's new words only while it still shows `was`, so a message cleared or
+    /// shown again since they were filled stays as it was put.
+    fn retext(&mut self, was: &SlideText, shown: ShownMessage) {
+        if self
+            .state
+            .message
+            .as_ref()
+            .is_some_and(|now| now.message == shown.message && now.text == *was)
+        {
+            self.set_message(Some(shown));
+        }
+    }
+
     fn set_message(&mut self, shown: Option<ShownMessage>) {
         self.state.message = shown;
         if let Some(screen) = &mut self.screen {
@@ -1028,6 +1044,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::DeckLinkStarted | UserEvent::NdiChosen => self.redraw(),
             UserEvent::StageView(view) => self.show_stage_view(*view),
+            UserEvent::Retext(was, shown) => self.retext(&was, shown),
             UserEvent::Shutdown => event_loop.exit(),
             UserEvent::Fail(error) => {
                 self.failure = Some(error);
