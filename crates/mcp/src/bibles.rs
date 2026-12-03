@@ -159,7 +159,11 @@ impl BibleTool {
                                 theme,
                                 parallel,
                             };
-                            client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide, from: None })))
+                            client.send(&Command::Live(LiveCmd::ShowCue(ShowCue {
+                                cue,
+                                slide,
+                                from: None,
+                            })))
                         }),
                 ),
                 Err(failure) => wrong(failure),

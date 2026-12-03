@@ -132,9 +132,11 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 theme,
                 parallel,
             };
-            serde_json::to_string(
-                &client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide, from: None })))?,
-            )?
+            serde_json::to_string(&client.send(&Command::Live(LiveCmd::ShowCue(ShowCue {
+                cue,
+                slide,
+                from: None,
+            })))?)?
         }
         BibleAction::Search { id, words, limit } => serde_json::to_string(&client.bible_search(
             &BibleId::try_from(id)?,

@@ -14,6 +14,7 @@ use livepresenter_api::Live;
 use livepresenter_api::SlideText;
 use livepresenter_api::layouts::{BoxStyle, Content};
 use livepresenter_api::library::Slide;
+use livepresenter_api::props::{Corner, PropPlace};
 use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, Pattern, Screens, StageShows, Transition, TransitionKind,
     TransitionMs,
@@ -347,9 +348,15 @@ impl Renderer {
             );
     }
 
-    /// Puts a picture above the slides, fitted to the screen; None takes it down.
-    pub fn set_prop(&mut self, picture: Option<&Picture>) {
-        self.prop = picture.map(|picture| self.pages.upload(&self.device, &self.queue, picture));
+    /// Puts a picture above the slides, fitted to the screen or set in a corner; None takes it down.
+    pub fn set_prop(&mut self, picture: Option<&Picture>, place: Option<PropPlace>) {
+        self.prop = picture.map(|picture| {
+            let at = place.map_or_else(
+                || fitted(picture.width, picture.height),
+                |place| cornered(picture.width, picture.height, place),
+            );
+            self.pages.upload_at(&self.device, &self.queue, picture, at)
+        });
     }
 
     /// Lays out what is live in its theme and layout, or the scene's picture fitted to the screen
@@ -1563,6 +1570,30 @@ pub(crate) fn installed_fonts() -> livepresenter_api::FontList {
     fonts.sort();
     fonts.dedup();
     livepresenter_api::FontList { fonts }
+}
+
+/// Far enough in from the screen's edges that a corner prop clears a projector's overscan.
+const PROP_INSET: f32 = 48.0;
+
+/// The left, top, right and bottom edges, in clip space, of a picture set in a corner at a
+/// share of the canvas's width with its shape kept.
+fn cornered(width: u32, height: u32, place: PropPlace) -> [f32; 4] {
+    let wide = canvas_width() * f32::from(place.width.get()) / 100.0;
+    let tall = wide * f32_from(height) / f32_from(width);
+    let (across, down) = (2.0 * wide / canvas_width(), 2.0 * tall / canvas_height());
+    let (inset_x, inset_y) = (
+        2.0 * PROP_INSET / canvas_width(),
+        2.0 * PROP_INSET / canvas_height(),
+    );
+    let left = match place.corner {
+        Corner::TopLeft | Corner::BottomLeft => -1.0 + inset_x,
+        Corner::TopRight | Corner::BottomRight => 1.0 - inset_x - across,
+    };
+    let top = match place.corner {
+        Corner::TopLeft | Corner::TopRight => 1.0 - inset_y,
+        Corner::BottomLeft | Corner::BottomRight => -1.0 + inset_y + down,
+    };
+    [left, top, left + across, top - down]
 }
 
 /// The system's fonts stay loaded so words in a script the bundled fonts lack still show.

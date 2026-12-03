@@ -556,9 +556,10 @@ impl App {
             ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
             ScreenOp::Prop(shown) => {
                 let (prop, picture) = shown.unzip();
+                let place = prop.as_ref().and_then(|prop| prop.place);
                 self.state.prop = prop;
                 if let Some(screen) = &mut self.screen {
-                    screen.renderer.set_prop(picture.as_ref());
+                    screen.renderer.set_prop(picture.as_ref(), place);
                 }
             }
         }

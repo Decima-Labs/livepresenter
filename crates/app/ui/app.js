@@ -684,6 +684,7 @@ function renderPick() {
   $("#logoSet").disabled = picture && cue.media === app.logo;
   $("#logoSet").textContent = picture && cue.media === app.logo ? "This is the logo" : "Use as logo";
   $("#propSet").hidden = !picture;
+  $("#propCorner").hidden = !picture;
   $("#propSet").disabled = picture && cue.media === app.propPick;
   $("#propSet").textContent = picture && cue.media === app.propPick ? "This is the prop" : "Use as prop";
   const from = app.pick.from;
@@ -807,7 +808,7 @@ function renderSheet() {
     app.sheet = null;
     loadSheet(items);
   }
-  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
+  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = playlist?.name ?? "Playlist";
@@ -973,7 +974,18 @@ function renderScreenControls() {
 function toggleProp() {
   if ($("#propTog").disabled) return;
   if (app.prop) send({ area: "live", type: "clear_prop" });
-  else send({ area: "live", type: "show_prop", media: app.propPick });
+  else showProp(app.propPick);
+}
+
+function showProp(media) {
+  const corner = $("#propCorner").value;
+  send({ area: "live", type: "show_prop", media, ...(corner ? { place: { corner } } : {}) });
+}
+
+// A new place moves a prop that is up at once, so the operator sees where it lands.
+function moveProp() {
+  localStorage.setItem("propCorner", $("#propCorner").value);
+  if (app.prop) showProp(app.prop.media);
 }
 
 function useAsProp() {
@@ -4583,6 +4595,7 @@ $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
 $("#propSet").addEventListener("click", useAsProp);
 $("#propTog").addEventListener("click", toggleProp);
+$("#propCorner").addEventListener("change", moveProp);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
@@ -4911,6 +4924,7 @@ app.advance = storedAdvance(localStorage.getItem("advance"));
 $("#advSel").addEventListener("change", setAdvance);
 app.nextAtEnd = new Set(storedNames(localStorage.getItem("nextAtEnd")));
 app.propPick = localStorage.getItem("prop");
+$("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
