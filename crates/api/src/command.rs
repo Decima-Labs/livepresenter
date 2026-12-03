@@ -118,9 +118,48 @@ pub struct Next {}
 #[serde(deny_unknown_fields)]
 pub struct Back {}
 
+/// Takes things off the screens. Left without `layers`, the live slide or media goes and a message
+/// or prop stays up.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Clear {}
+pub struct Clear {
+    /// What to take off: `"all"`, as ProPresenter's Clear All, or a list of layers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<ClearLayers>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ClearLayers {
+    All(AllLayers),
+    Some(Vec<ClearLayer>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AllLayers {
+    All,
+}
+
+/// One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClearLayer {
+    Slide,
+    Media,
+    Message,
+    Props,
+}
+
+impl ClearLayers {
+    #[must_use]
+    pub fn has(&self, layer: ClearLayer) -> bool {
+        match self {
+            Self::All(_) => true,
+            Self::Some(layers) => layers.contains(&layer),
+        }
+    }
+}
 
 /// Plays the live video from where it is, or from its start once it has ended.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

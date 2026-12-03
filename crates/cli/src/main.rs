@@ -31,8 +31,9 @@ use livepresenter_api::propresenter;
 use livepresenter_api::screens::{Freeze, Unfreeze};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
-    Back, Clear, Command, Grant, LiveCmd, NewToken, Next, Pause, Play, ProblemCode, Seek, SetLoop,
-    ShowCue, ShowText, SlideText, Stop, ThemeFile, ThemeFileFormat, ThemeId, TokenKind, TokenName,
+    AllLayers, Back, Clear, ClearLayer, ClearLayers, Command, Grant, LiveCmd, NewToken, Next,
+    Pause, Play, ProblemCode, Seek, SetLoop, ShowCue, ShowText, SlideText, Stop, ThemeFile,
+    ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
 
 #[derive(Debug, Parser)]
@@ -261,8 +262,24 @@ enum LiveAction {
     Next,
     /// Put the live item's slide before the one showing on every audience screen
     Back,
-    /// Clear the audience screens
-    Clear,
+    /// Clear the audience screens: the live slide or media, unless layers are named
+    Clear {
+        /// Take live words off
+        #[arg(long)]
+        slide: bool,
+        /// Take a live picture or video off
+        #[arg(long)]
+        media: bool,
+        /// Take the message off
+        #[arg(long)]
+        message: bool,
+        /// Take the prop off
+        #[arg(long)]
+        props: bool,
+        /// Take everything off, as ProPresenter's Clear All
+        #[arg(long, conflicts_with_all = ["slide", "media", "message", "props"])]
+        all: bool,
+    },
     /// Play the video on the audience screens, from where it is
     Play,
     /// Pause the video on the audience screens
@@ -645,8 +662,32 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             }));
             serde_json::to_string(&client.send(&command)?)?
         }
-        action @ (LiveAction::Clear
-        | LiveAction::Next
+        LiveAction::Clear {
+            slide,
+            media,
+            message,
+            props,
+            all,
+        } => {
+            let named = [
+                (slide, ClearLayer::Slide),
+                (media, ClearLayer::Media),
+                (message, ClearLayer::Message),
+                (props, ClearLayer::Props),
+            ];
+            let layers: Vec<ClearLayer> = named
+                .into_iter()
+                .filter(|(on, _)| *on)
+                .map(|(_, layer)| layer)
+                .collect();
+            let layers = if all {
+                Some(ClearLayers::All(AllLayers::All))
+            } else {
+                (!layers.is_empty()).then_some(ClearLayers::Some(layers))
+            };
+            serde_json::to_string(&client.send(&Command::Live(LiveCmd::Clear(Clear { layers })))?)?
+        }
+        action @ (LiveAction::Next
         | LiveAction::Back
         | LiveAction::Play
         | LiveAction::Pause
@@ -667,8 +708,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
                     soft,
                 }),
                 LiveAction::Freeze => LiveCmd::Freeze(Freeze {}),
-                LiveAction::Unfreeze => LiveCmd::Unfreeze(Unfreeze {}),
-                _ => LiveCmd::Clear(Clear {}),
+                _ => LiveCmd::Unfreeze(Unfreeze {}),
             });
             serde_json::to_string(&client.send(&command)?)?
         }
@@ -676,7 +716,11 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
         LiveAction::Cue { cue, slide } => {
             let cue =
                 serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
-            let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide, from: None }));
+            let command = Command::Live(LiveCmd::ShowCue(ShowCue {
+                cue,
+                slide,
+                from: None,
+            }));
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Look(args) => screens::look(&args, client)?,

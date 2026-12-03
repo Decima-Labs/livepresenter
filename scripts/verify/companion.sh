@@ -5,7 +5,9 @@
 # (slide_not_found) and the live slide stays; a key that only watches is refused (scope_missing); a macro's Next steps
 # too; `live next` and `live back` do the same from the command line; a restart puts back the slide Next reached; and
 # a song put up from a playlist runs on: Next past its last slide puts the playlist's next item's first slide live, even
-# after the playlist was reordered, Back from there the last slide before it, and Next at the playlist's end is refused
+# after the playlist was reordered, Back from there the last slide before it, and Next at the playlist's end is refused;
+# and a clear names its layers: `media` leaves words up, `message` takes only the message, `slide` only the words,
+# `"all"` both, a plain clear the words and not the message, and `live clear --slide --message` does as its flags say
 # Paths: ^crates/api/src/command\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -173,6 +175,32 @@ press run-again /v1/live/next "$deck" > /dev/null
 for _ in $(seq 1 "$still_last"); do press still-on /v1/live/next "$deck" > /dev/null; done
 expect_where playlist-end /v1/live/next 404 "still-waters $still_last 2" "playlist's last slide" \
   "Next on the playlist's last slide is refused and that slide stays"
+
+post() {
+  curl -s -o "$evidence/$1.json" -w '%{http_code}' --max-time 10 -X POST -H "Authorization: Bearer $deck" \
+    -H 'Content-Type: application/json' --data-binary "$3" "http://127.0.0.1:$port$2"
+}
+up() { "$cli" live status < /dev/null | jq_ '"%s %s" % (v["live"]["type"], "message" if v.get("message") else "-")'; }
+set_up() {
+  "$cli" live cue "$harbour" > /dev/null 2>> "$log" < /dev/null
+  [ "$(post "show-$1" /v1/live/show-message '{"message":"car-lights"}')" = 200 ] || fail "showing the message: $(head -c 200 "$evidence/show-$1.json")"
+}
+expect_clear() {
+  local name="$1" body="$2" want="$3" what="$4" code seen
+  set_up "$name"
+  code="$(post "$name" /v1/live/clear "$body")"
+  seen="$(up)"
+  [ "$code" = 200 ] && [ "$seen" = "$want" ] && ok "$what" || fail "$what: status $code, up $seen, want $want; $(head -c 300 "$evidence/$name.json")"
+}
+"$cli" message add car-lights "Car lights" "A grey van has its lights on" > /dev/null 2>> "$log" < /dev/null
+expect_clear clear-media '{"layers":["media"]}' "cue message" "Clear Media leaves a song's words and the message up"
+expect_clear clear-message '{"layers":["message"]}' "cue -" "Clear Message takes the message off and leaves the words"
+expect_clear clear-slide '{"layers":["slide"]}' "nothing message" "Clear Slide takes the words off and leaves the message"
+expect_clear clear-all '{"layers":"all"}' "nothing -" "Clear All takes the words and the message off"
+expect_clear clear-plain '{}' "nothing message" "a plain clear takes the words off and leaves the message, as before"
+set_up cli-clear
+"$cli" live clear --slide --message > /dev/null 2> "$evidence/cli-clear.err" < /dev/null
+[ "$(up)" = "nothing -" ] && ok "live clear --slide --message takes both off" || fail "live clear --slide --message: up $(up); $(head -c 200 "$evidence/cli-clear.err")"
 
 [ "$failures" = 0 ] && note "all steps passed; evidence in $evidence" || note "$failures step(s) failed; evidence in $evidence"
 [ "$failures" = 0 ]

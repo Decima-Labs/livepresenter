@@ -2733,7 +2733,7 @@ async function showPage() {
 function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
-  $("#clearAll").disabled = !up || app.sending || !describeLive(app.live);
+  $("#clearAll").disabled = !up || app.sending || (!describeLive(app.live) && !app.message && !app.prop);
   const logo = app.logo && named("media", app.logo);
   $("#logoBtn").disabled = !up || app.sending || !logo;
   $("#logoBtn").setAttribute("aria-pressed", String(logoLive()));
@@ -3189,7 +3189,7 @@ function logoLive() {
 // F12 puts the logo on every screen, and takes it off again if it's already up.
 function toggleLogo() {
   if ($("#logoBtn").disabled) return;
-  if (logoLive()) clearAll();
+  if (logoLive()) clearAll(null);
   else send({ area: "live", type: "show_cue", cue: { kind: "media", media: app.logo }, slide: 0 });
 }
 
@@ -3205,7 +3205,7 @@ function useAsLogo() {
 // F3 takes a video or picture off; words and Bible passages stay up.
 function clearMedia() {
   const s = liveCue()?.slide;
-  if (s && s.kind !== "text") clearAll();
+  if (s && s.kind !== "text") clearAll(["media"]);
 }
 
 function showError(message) {
@@ -3409,10 +3409,11 @@ function showWords() {
 }
 
 // Clear all keeps what it took off, so Undo or Z can put it back until something else goes live.
-async function clearAll() {
+// Clear all takes the message and prop off too, as ProPresenter's does; Undo puts back the slide.
+async function clearAll(layers = "all") {
   if ($("#clearAll").disabled) return;
   const was = { live: app.live, video: app.video };
-  if (await send({ area: "live", type: "clear" }) || !was.live || was.live.type === "nothing") return;
+  if (await send({ area: "live", type: "clear", ...(layers ? { layers } : {}) }) || !was.live || was.live.type === "nothing") return;
   app.cleared = was;
   toast("Every screen cleared", true);
 }
@@ -4569,7 +4570,7 @@ for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} bu
   const settings = { ...rest, ...(button.dataset.per ? { verses_per_slide: Number(button.dataset.per) } : {}) };
   invoke("settings_set", { settings }).then((kept) => { app.settings = kept; }, (fault) => console.warn("Per slide wasn't kept", fault));
 }));
-$("#clearAll").addEventListener("click", clearAll);
+$("#clearAll").addEventListener("click", () => clearAll());
 $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
 $("#propSet").addEventListener("click", useAsProp);
@@ -4646,7 +4647,7 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", (
 // clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first.
 const KEYS = [
   // ProPresenter's clear keys.
-  { group: "Clear", keys: ["Escape", "F1"], label: "Clear all", run: clearAll, anywhere: true, live: ["F1"] },
+  { group: "Clear", keys: ["Escape", "F1"], label: "Clear all", run: () => clearAll(), anywhere: true, live: ["F1"] },
   { group: "Clear", keys: ["F2"], label: "Clear slide", run: toggleWords, anywhere: true, live: ["F2"] },
   { group: "Clear", keys: ["F3"], label: "Clear media", run: clearMedia, anywhere: true, live: ["F3"] },
   { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },

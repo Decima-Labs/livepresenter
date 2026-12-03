@@ -50,8 +50,8 @@ pub use auth::{
     TokenList, TokenName,
 };
 pub use command::{
-    Back, Clear, Command, Kind, LiveCmd, Next, Pause, Play, Scope, Seek, SetLoop, ShowCue,
-    ShowText, Stop,
+    AllLayers, Back, Clear, ClearLayer, ClearLayers, Command, Kind, LiveCmd, Next, Pause, Play,
+    Scope, Seek, SetLoop, ShowCue, ShowText, Stop,
 };
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,

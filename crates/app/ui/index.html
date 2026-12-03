@@ -349,7 +349,7 @@
         </div>
         <div class="kvlist boxed" id="remoteNew" hidden>
           <div><span class="k grow" id="remoteNewName"></span><code class="code-big" id="remoteKey"></code><button class="btn sm" type="button" data-copy="remoteKey">Copy</button></div>
-          <div><span class="v grow">In Companion's Generic HTTP connection, set the base URL to the address above and send this key as the header <code>Authorization: Bearer</code> and the key. Point each button at a POST of <code>{}</code> to <code>/v1/live/next</code>, <code>/v1/live/back</code> or <code>/v1/live/clear</code>. The key isn't shown again.</span><button class="btn sm" type="button" id="remoteKeyDone">I've saved it</button></div>
+          <div><span class="v grow">In Companion's Generic HTTP connection, set the base URL to the address above and send this key as the header <code>Authorization: Bearer</code> and the key. Point each button at a POST of <code>{}</code> to <code>/v1/live/next</code>, <code>/v1/live/back</code> or <code>/v1/live/clear</code>; for Clear All, post <code>{"layers":"all"}</code> to <code>/v1/live/clear</code>, and for Clear Slide or Clear Media, <code>{"layers":["slide"]}</code> or <code>{"layers":["media"]}</code>. The key isn't shown again.</span><button class="btn sm" type="button" id="remoteKeyDone">I've saved it</button></div>
         </div>
         <div class="kvlist boxed" id="remoteList"></div>
         <form class="kvlist boxed" id="remoteForm">
