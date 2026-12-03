@@ -1,5 +1,6 @@
-//! Reads a `ProPresenter` 7 presentation, the protobuf `.pro` file, for its words and the order
-//! they are sung in. Layout, media and everything else in the file is left behind.
+//! Reads a `ProPresenter` 7 presentation, the protobuf `.pro` file, for its words, the order
+//! they are sung in and its notes. Layout, media and everything else in the file is left behind.
+//! Field numbers follow the MIT-licensed schema at github.com/greyshirtguy/ProPresenter7-Proto.
 //!
 //! The reader walks only the fields that lead to words, checks every length against what is
 //! left of the file, and refuses with one of `ProError`'s fixed messages, so nothing from a
@@ -15,7 +16,7 @@ use serde_json::{Map, Value, json};
 use crate::library::SongId;
 use crate::songs::{ARRANGEMENT_MAX, Song};
 use crate::songselect::{Draft, ImportError, windows_1252};
-use crate::{SLIDE_TEXT_MAX_CHARS, routes};
+use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 
 /// A song's `.pro` is tens of kilobytes; this leaves room for embedded album art.
 pub const PRO_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -133,6 +134,7 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
         }
         sections
     };
+    let notes = notes(&file);
     let draft = Draft {
         title,
         ccli: file
@@ -149,7 +151,41 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
         sections,
         chorded: false,
     };
-    Ok(draft.into_song(id)?)
+    let mut song = draft.into_song(id)?;
+    song.notes = notes;
+    Ok(song)
+}
+
+/// The presentation's notes, then each slide's under its group's name, kept up to the last
+/// piece a song's notes have room for.
+fn notes(file: &Presentation) -> Option<SlideText> {
+    let slides = file.slide_notes.iter().map(|(cue, note)| {
+        let group = file
+            .groups
+            .iter()
+            .find(|group| group.cues.contains(cue))
+            .map(|group| group.name.trim())
+            .filter(|name| !name.is_empty());
+        match group {
+            Some(name) => format!("{name}: {note}"),
+            None => note.clone(),
+        }
+    });
+    let mut kept: Option<SlideText> = None;
+    for part in std::iter::once(file.notes.trim().to_owned())
+        .chain(slides)
+        .filter(|part| !part.is_empty())
+    {
+        let joined = match &kept {
+            Some(kept) => format!("{}\n\n{part}", kept.as_str()),
+            None => part,
+        };
+        match SlideText::try_from(joined) {
+            Ok(text) => kept = Some(text),
+            Err(_) => break,
+        }
+    }
+    kept
 }
 
 /// A group's slides, a blank line between each, refused as soon as it passes what one section
@@ -179,6 +215,9 @@ struct Presentation {
     groups: Vec<Group>,
     /// Each cue's id and the words on its slide, in the file's order.
     cues: Vec<(String, String)>,
+    notes: String,
+    /// Each cue's id and the notes on its slide, for the slides that have some.
+    slide_notes: Vec<(String, String)>,
     ccli: Ccli,
 }
 
@@ -204,6 +243,7 @@ impl Presentation {
         each(bytes, |field, value| {
             match (field, value) {
                 (3, Field::Bytes(name)) => file.name = text(name)?,
+                (7, Field::Bytes(notes)) => file.notes = text(notes)?,
                 (10, Field::Bytes(uuid)) => file.selected = Some(id(uuid)?),
                 (11, Field::Bytes(arrangement)) => {
                     if file.arrangements.len() >= ARRANGEMENTS_MAX {
@@ -221,14 +261,17 @@ impl Presentation {
                     if file.cues.len() >= CUES_MAX {
                         return Err(ProError::TooMany);
                     }
-                    let cue = cue_of(cue)?;
-                    if file.cues.iter().any(|(id, _)| id == &cue.0) {
+                    let (uuid, words, notes) = cue_of(cue)?;
+                    if file.cues.iter().any(|(id, _)| id == &uuid) {
                         return Err(ProError::Malformed);
                     }
-                    file.cues.push(cue);
+                    if !notes.is_empty() {
+                        file.slide_notes.push((uuid.clone(), notes));
+                    }
+                    file.cues.push((uuid, words));
                 }
                 (14, Field::Bytes(ccli)) => file.ccli = ccli_of(ccli)?,
-                (3 | 10..=14, _) => return Err(ProError::Malformed),
+                (3 | 7 | 10..=14, _) => return Err(ProError::Malformed),
                 _ => {}
             }
             Ok(())
@@ -283,10 +326,11 @@ fn group_of(bytes: &[u8]) -> Result<Group, ProError> {
     Ok(group)
 }
 
-/// A cue's id and the words on its slide, each text box on a line of its own.
-fn cue_of(bytes: &[u8]) -> Result<(String, String), ProError> {
+/// A cue's id, the words on its slide, each text box on a line of its own, and its notes.
+fn cue_of(bytes: &[u8]) -> Result<(String, String, String), ProError> {
     let mut uuid = String::new();
     let mut boxes = Vec::new();
+    let mut notes = Vec::new();
     each(bytes, |field, value| {
         match (field, value) {
             (1, Field::Bytes(value)) => uuid = id(value)?,
@@ -302,6 +346,13 @@ fn cue_of(bytes: &[u8]) -> Result<(String, String), ProError> {
                         boxes.push(words);
                     }
                 }
+                // Action.slide, SlideType.presentation, PresentationSlide.notes, Notes.rtf_data.
+                for rtf in path(action, &[23, 2, 2, 1])? {
+                    let words = plain(rtf)?;
+                    if !words.trim().is_empty() {
+                        notes.push(words.trim().to_owned());
+                    }
+                }
             }
             (1 | 10, _) => return Err(ProError::Malformed),
             _ => {}
@@ -312,7 +363,7 @@ fn cue_of(bytes: &[u8]) -> Result<(String, String), ProError> {
     if words.chars().count() > SLIDE_TEXT_MAX_CHARS {
         return Err(ProError::Song(ImportError::Words));
     }
-    Ok((uuid, words))
+    Ok((uuid, words, notes.join("\n")))
 }
 
 fn ccli_of(bytes: &[u8]) -> Result<Ccli, ProError> {
