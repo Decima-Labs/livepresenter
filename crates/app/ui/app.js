@@ -242,7 +242,7 @@ function cueLabel(cue) {
     case "song": return named("songs", cue.song)?.title ?? cue.song;
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
-    case "input": return "Camera";
+    case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Camera";
     default: return "Cue";
   }
 }
@@ -382,6 +382,11 @@ function matches(...texts) {
   return !find || texts.some((text) => folded(text).includes(find));
 }
 
+// Cameras and capture cards sit on the Media shelf, since a live input goes on screen like a picture.
+function inputRows() {
+  return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => cueRow({ kind: "input", input: input.input }, "Live input"));
+}
+
 function renderShelf() {
   const find = $("#find").value.trim();
   if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find)) return;
@@ -392,7 +397,7 @@ function renderShelf() {
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
-  else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
+  else if (!shelf.list.length) rows = [...(app.shelf === "media" ? inputRows() : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
   else if (app.shelf === "playlists") {
     rows = shelf.list.flatMap((playlist) => {
       const all = playlist.items.map((cue, at) => ({ cue, at }));
@@ -404,7 +409,7 @@ function renderShelf() {
       return [
         head,
         ...(items.length
-          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media", { playlist: playlist.id, at }))
+          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
           : [el("div", { className: "small seg" }, "Nothing in it yet")]),
       ];
     });
@@ -412,8 +417,8 @@ function renderShelf() {
     rows = shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
   } else if (app.shelf === "media") {
-    rows = shelf.list.filter((item) => matches(item.name))
-      .map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)));
+    rows = [...inputRows(), ...shelf.list.filter((item) => matches(item.name))
+      .map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)))];
   } else {
     rows = shelf.list.filter((bible) => matches(bible.name, bible.id)).map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
       current: app.pick.kind === "bible" && app.pick.bible === bible.id,
@@ -537,6 +542,13 @@ function pickWords() {
   app.slidesTicket += 1;
   renderShelf();
   renderPick();
+}
+
+// Read apart from the library: listing the Mac's cameras asks FFmpeg, too slow to hold up every shelf.
+async function loadInputs() {
+  app.inputs = await invoke("inputs").then((body) => body.inputs, () => []);
+  app.loaded += 1;
+  renderShelf();
 }
 
 async function loadLibrary() {
@@ -2554,6 +2566,47 @@ async function ndiSave(event) {
   loadOutputs();
 }
 
+async function loadSound() {
+  try {
+    app.sound = await invoke("audio_outputs");
+  } catch (fault) {
+    app.sound = { fault };
+  }
+  renderSound();
+}
+
+// A chosen output that is unplugged stays in the list, so the operator sees what is set and why nothing plays.
+function renderSound() {
+  const sound = app.sound;
+  const select = $("#soundOutput");
+  if (!sound) return;
+  select.disabled = !!sound.fault;
+  if (sound.fault) {
+    select.replaceChildren();
+    $("#soundState").textContent = faultText(sound.fault);
+    return;
+  }
+  const mac = sound.outputs.find((o) => o.default);
+  const options = [el("option", { value: "" }, mac ? `The Mac's default (${mac.name})` : "The Mac's default"),
+    ...sound.outputs.map((o) => el("option", { value: o.device }, o.name))];
+  const chosen = sound.chosen;
+  if (chosen && !chosen.connected) options.push(el("option", { value: chosen.device }, `${chosen.name} (not connected)`));
+  select.replaceChildren(...options);
+  select.value = chosen?.device ?? "";
+  $("#soundState").textContent = chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "";
+}
+
+async function soundChoose() {
+  $("#soundErr").hidden = true;
+  try {
+    app.sound = await invoke("audio_output_choose", { choice: { device: $("#soundOutput").value || null } });
+  } catch (fault) {
+    $("#soundErr").textContent = faultText(fault);
+    $("#soundErr").hidden = false;
+  }
+  renderSound();
+}
+
 // The words overlay card is the engine's stream screen; NDI sends it whole and as words alone.
 const OUTPUT_SCREENS = {
   audience: { name: "Audience", decklink: ["audience"], ndi: ["audience"] },
@@ -2719,6 +2772,7 @@ function showPane(pane) {
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);
+  if (pane === "sound") loadSound();
   if (pane === "decklink") loadDecklink(true);
   hideCode();
   if (pane === "cloud") loadSync();
@@ -3085,6 +3139,7 @@ for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
     app.shelf = button.dataset.shelf;
     renderShelf();
     if (app.link === "up") loadLibrary();
+    if (app.link === "up" && app.shelf === "media") loadInputs();
   });
 }
 $("#find").addEventListener("input", renderShelf);
@@ -3377,6 +3432,7 @@ poll();
 setInterval(poll, POLL_MS);
 setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
 $("#ndiForm").addEventListener("submit", ndiSave);
+$("#soundOutput").addEventListener("change", soundChoose);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);
