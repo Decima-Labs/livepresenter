@@ -7,6 +7,7 @@
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::chordpro;
 use crate::library::{Label, SongId};
@@ -192,10 +193,6 @@ impl Draft {
     /// What it holds breaks a rule every song keeps.
     pub fn into_song(self, id: Option<SongId>) -> Result<Song, ImportError> {
         let title = label(&self.title)?.ok_or(ImportError::NotSongSelect)?;
-        let id = match id {
-            Some(id) => id,
-            None => SongId::try_from(slug(&self.title, 64)).map_err(|_| ImportError::NoId)?,
-        };
         let ccli = match self.ccli.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(number) => Some(
@@ -205,6 +202,12 @@ impl Draft {
                     .filter(|n| (1..=CCLI_MAX).contains(n))
                     .ok_or(ImportError::Ccli)?,
             ),
+        };
+        let id = match id {
+            Some(id) => id,
+            None => SongId::try_from(slug(&self.title, 64))
+                .or_else(|_| SongId::try_from(unspelled_id(title.as_str(), ccli)))
+                .map_err(|_| ImportError::NoId)?,
         };
         if self.sections.len() > ARRANGEMENT_MAX {
             return Err(SongError::Arrangement.into());
@@ -288,10 +291,30 @@ fn label(text: &str) -> Result<Option<Label>, ImportError> {
         .map_err(|_| ImportError::Label)
 }
 
-/// Lowercase letters, digits and single dashes, at most `max` long.
+/// The id of a song whose title has no Latin letters or digits to spell one, as a Korean or Arabic
+/// title: its CCLI number, or else a hash of the title, so importing it again finds the same song.
+fn unspelled_id(title: &str, ccli: Option<u32>) -> String {
+    if let Some(number) = ccli {
+        return format!("song-{number}");
+    }
+    let hash = title
+        .nfc()
+        .collect::<String>()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("song-{:08x}", hash >> 32)
+}
+
+/// Lowercase letters, digits and single dashes, at most `max` long, with accents dropped, so
+/// "Canción" is "cancion".
 pub(crate) fn slug(text: &str, max: usize) -> String {
     let mut slug = String::new();
-    for c in text.chars().flat_map(char::to_lowercase) {
+    let bare = text
+        .nfkd()
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c));
+    for c in bare.flat_map(char::to_lowercase) {
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
             slug.push(c);
         } else if !slug.is_empty() && !slug.ends_with('-') {
