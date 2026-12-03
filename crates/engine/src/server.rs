@@ -1386,11 +1386,23 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
     }
 }
 
+/// Sets whether videos loop, and keeps it on the live video, if any, for each time it goes live
+/// again, as ProPresenter keeps it per video.
 async fn set_loop(shared: &Shared, set: &SetLoop) -> Response {
+    if let Ok((_, media)) = live_video(shared).await
+        && let Err(error) = shared.media.set_looping(&media, set)
+    {
+        tracing::error!(error = format!("{error:#}"), media = %media, "keeping a video's loop");
+        return problem(ProblemCode::MediaStoreFailed, "see the engine log");
+    }
+    loop_videos(shared, set);
+    playback(shared, None, Rewind::Hold).await
+}
+
+fn loop_videos(shared: &Shared, set: &SetLoop) {
     let looping = shared.player.looping();
     looping.soft.store(set.soft, Ordering::Release);
     looping.on.store(set.on, Ordering::Release);
-    playback(shared, None, Rewind::Hold).await
 }
 
 /// The video behind a live slide's words, if its background is one.
@@ -1550,6 +1562,11 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         Slide::Text { theme, .. } => Some(find_theme(shared, theme)?),
         Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
     };
+    if let Slide::Video { media } = slide
+        && let Some(set) = shared.media.looping(media)
+    {
+        loop_videos(shared, &set);
+    }
     let live = Live::Cue {
         cue: show.cue,
         index: show.slide,
@@ -1853,6 +1870,13 @@ async fn token_new(
             ProblemCode::InvalidRequest,
             "a token needs at least one scope",
         );
+    }
+    if new.grant.kind() == TokenKind::Human && caller.grant.kind() != TokenKind::Human {
+        tracing::warn!(
+            token = caller.id,
+            "refused a person's token asked for by a token that isn't a person's"
+        );
+        return problem(ProblemCode::PeopleOnly, ProblemCode::PeopleOnly.title());
     }
     match shared.tokens.mint(new) {
         Ok(minted) => {

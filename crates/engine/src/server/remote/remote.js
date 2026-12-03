@@ -24,7 +24,8 @@ function show(now) {
   $("remote").hidden = false;
   $("live").textContent = now.live ?? "Nothing is live";
   $("next").textContent = now.next ?? "—";
-  $("where").textContent = now.slide == null ? "" : `· ${now.slide + 1} of ${now.slides}`;
+  const known = now.slide != null && now.slides != null && now.slide < now.slides;
+  $("where").textContent = known ? `· ${now.slide + 1} of ${now.slides}` : "";
   if (!polling) polling = setInterval(refresh, 1500);
 }
 

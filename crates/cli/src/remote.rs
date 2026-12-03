@@ -22,9 +22,8 @@ pub fn run(action: &RemoteAction, client: &Client) -> Result<String> {
         RemoteAction::Status => serde_json::to_string(&client.remote()?)?,
         &RemoteAction::On { port } => {
             let password = crate::read_stdin().context("reading the password")?;
-            let password = password.strip_suffix('\n').unwrap_or(&password);
             serde_json::to_string(&client.remote_on(&RemoteOn {
-                password: password.strip_suffix('\r').unwrap_or(password).to_owned(),
+                password: password.trim_end_matches(['\r', '\n']).to_owned(),
                 port,
             })?)?
         }

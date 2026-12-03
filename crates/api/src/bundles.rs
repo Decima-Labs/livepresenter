@@ -7,6 +7,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::SetLoop;
 use crate::library::{Label, MediaId, MediaKind, Playlist, PlaylistId, SongId, Volume};
 use crate::routes;
 use crate::songs::Song;
@@ -49,6 +50,9 @@ pub struct BundledMedia {
     /// How loud a video or sound item plays; absent when it plays as recorded.
     #[serde(default, skip_serializing_if = "Volume::is_full")]
     pub volume: Volume,
+    /// Whether a video loops when it ends; absent when it follows the last `live loop`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looping: Option<SetLoop>,
 }
 
 /// What importing a bundle did: the playlist it made, and of the songs, themes and media the
