@@ -2,7 +2,7 @@
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`. It
 # checks that Page a parent says when there are no stored messages; that an empty Messages sheet adds the Nursery page in one click and an empty Timers sheet a 30-minute Sermon countdown; that it lists them with their ids, asks for each blank and holds
 # Show until they're filled, asking nothing for a blank named for a timer; that Show message puts the filled words over the screens and the live column shows them;
-# that Take down clears it and leaves the words under it; that Esc inside the sheet doesn't clear the screens; that
+# that Take down clears it and leaves the words under it; that Second line makes a name-over-title message; that Esc inside the sheet doesn't clear the screens; that
 # the Timers sheet starts, stops and resets a timer in the engine while the header shows it counting; and that the
 # Stage picture beside the program is the engine's 1920x1080 stage screen, showing the live words and following a
 # running timer
@@ -94,6 +94,15 @@ ask counted 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length
 ask counted-closed "$(close)"
 "$cli" message delete soon > /dev/null 2>> "$log"
 "$cli" timer delete service > /dev/null 2>> "$log"
+
+# A speaker's lower third: the name on the first line and the title on a second, smaller one.
+ask speaker 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===2);d.$("#msgNewBtn").click();await d.until(s=>s.msgNew);d.type("#msgNewName","Speaker");d.type("#msgNewText","{Name}");d.type("#msgNewLine2","{Title}");d.$("#msgSave").click();await d.until(s=>s.kinds.length===3&&!s.msgNew)'
+speaker="$("$cli" message list | python3 -I -c 'import json,sys; print(json.dumps([m["text"] for m in json.load(sys.stdin)["messages"] if m["id"]=="speaker"]))')"
+[ "$speaker" = '["{Name}\n{Title}"]' ] && [ "$(ui speaker picked)" = "Speaker" ] && [ "$(ui speaker fields)" = '["Name", "Title"]' ] \
+  && ok "Second line in New message stores a name over a title as one two-line message, asking for both" \
+  || fail "the two-line message: engine $speaker, app $(cat "$evidence/speaker.json")"
+ask speaker-closed "$(close)"
+"$cli" message delete speaker > /dev/null 2>> "$log"
 
 ask timers-empty 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerEmpty!=="Loading")'
 [ "$(ui timers-empty timerEmpty)" = "No timers yet" ] && [[ "$(ui timers-empty timerEmptyWhy)" == "Make one below"* ]] && [ "$(ui timers-empty chip)" = "" ] && [ "$(ui timers-empty timKind)" = "Counts down from" ] \

@@ -8,7 +8,8 @@
 # that `library:read` can list but not change or show one and `live:cue` can't show or clear one, that an assistant
 # lists, shows and clears one over MCP, that a deleted message on the screens stays up until cleared, that messages
 # survive a restart with none up, that a hand-edited messages file is never overwritten, and that a broken, symlinked
-# or bad-blank messages file stops the engine quoting nothing from it
+# or bad-blank messages file stops the engine quoting nothing from it; and that a name over a title is stored as a
+# two-line message, shows as two runs of words with the title smaller, and a third line is refused
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
@@ -115,6 +116,36 @@ expect clear-message 0 "" "message clear takes it down" message clear
 grep -qF '"message"' "$evidence/status-cleared.out" && fail "the message is still in the live state: $(head -c 300 "$evidence/status-cleared.out")" || ok "the live state has no message once cleared"
 expect live-again 0 "" "the words go live again" live show "Amazing grace"
 [ "$(frame_bottom cleared)" = "$under" ] && ok "the cleared frame matches the one before the message" || fail "the cleared frame: $(cat "$evidence/frame-cleared.json")"
+
+# lines <step>: the heights of the runs of rows holding white words in the frame's bottom quarter, top first.
+lines() {
+  "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  python3 -I -B - "$root/scripts/verify" "$evidence/frame-$1.png" 2>> "$log" <<'PY' || echo none
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+width, height, rows = decode(open(sys.argv[2], "rb").read())
+inked = [any(min(row[x * 4:x * 4 + 3]) > 200 for x in range(width)) for row in rows[height * 3 // 4:]]
+runs, run = [], 0
+for ink in inked + [False]:
+    if ink:
+        run += 1
+    elif run:
+        runs.append(run)
+        run = 0
+print(*runs)
+PY
+}
+expect add-name 0 '"text":"{Name}\n{Title}"' "a name over a title is stored as a two-line message" message add name-title "Name and title" $'{Name}\n{Title}'
+expect add-three 1 "one line, or two" "a message of three lines is refused" message add three-lines "Three" $'One\nTwo\nThree'
+expect show-plain 0 "" "a one-line message goes up" message show car-lights
+read -r -a one <<< "$(lines one-line)"
+expect show-name 0 '"text":"Pastor Dave\nLead Pastor"' "the name and title go up together" message show name-title --value "Name=Pastor Dave" --value "Title=Lead Pastor"
+read -r -a two <<< "$(lines two-line)"
+[ "${#one[@]}" -eq 1 ] && [ "${#two[@]}" -eq 2 ] && [ "${two[0]}" -gt $((two[1] * 5 / 4)) ] \
+  && ok "the name and title show as two lines, the title smaller (rows of words: ${two[*]}; one line: ${one[*]})" \
+  || fail "the two-line message: rows of words ${two[*]:-none}, one line ${one[*]:-none}"
+"$cli" message clear > /dev/null 2>> "$log"
 
 "$cli" timer add service "Service" --countdown 10:00 > /dev/null 2>> "$log"
 expect add-countdown 0 "" "a message counting down with a timer is stored" message add service-soon "Service soon" "Service starts in {service}"

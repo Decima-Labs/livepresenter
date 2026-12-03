@@ -8,7 +8,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow, bail};
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
-    TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
+    TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
 };
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
@@ -45,6 +45,8 @@ const MESSAGE_PAD: f32 = 28.0;
 /// A long message shrinks to this size before it loses lines, so the live words stay readable
 /// above a band that never takes more than a quarter of the screen.
 const MESSAGE_MIN_SIZE: f32 = 28.0;
+/// A two-line message, such as a name over a title, sets its second line this much smaller.
+const MESSAGE_SECOND: f32 = 0.7;
 /// Identify puts an output's name in a band across the middle, over whatever it shows.
 const NAME_SIZE: f32 = 80.0;
 /// A song's copyright line: small, centred, this far above the bottom edge of the canvas.
@@ -322,9 +324,24 @@ impl Renderer {
                 .set_metrics(Metrics::new(size, size * LINE_SPACING));
             self.message
                 .set_size(Some(canvas_width() - 2.0 * MESSAGE_PAD), None);
-            self.message.set_text(
-                text,
-                &Attrs::new().family(Family::Name(SANS)),
+            let plain = Attrs::new().family(Family::Name(SANS));
+            let second = size * MESSAGE_SECOND;
+            let spans = match text.split_once('\n') {
+                Some((first, rest)) => vec![
+                    (first, plain.clone().weight(Weight::BOLD)),
+                    ("\n", plain.clone()),
+                    (
+                        rest,
+                        plain
+                            .clone()
+                            .metrics(Metrics::new(second, second * LINE_SPACING)),
+                    ),
+                ],
+                None => vec![(text, plain.clone())],
+            };
+            self.message.set_rich_text(
+                spans,
+                &plain,
                 Shaping::Advanced,
                 Some(glyphon::cosmic_text::Align::Center),
             );
