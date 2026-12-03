@@ -63,7 +63,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 stop_engine() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   engine_pid=""
 }
 cleanup() { stop_engine; [ -n "$hfs_mount" ] && hdiutil detach -quiet -force "$hfs_mount"; rm -rf "${scratch:?}"; }
@@ -295,11 +295,11 @@ wait_for "four slow uploads to connect" '[ "$(lsof -a -p "$(IFS=,; echo "${slow[
 hold 1
 code="$(post busy --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/busy?name=Busy")"
 [ "$code" = 503 ] && grep -qF media_busy "$evidence/post-busy.json" && ok "a fifth upload while four crawl in is refused at once: 503 media_busy" || fail "a fifth upload: $code $(head -c 300 "$evidence/post-busy.json")"
-kill "${slow[0]}"; wait "${slow[0]}" 2>/dev/null
+stop_pid "${slow[0]}"
 wait_for "the engine to free the slow upload's place" 'post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast" > "$scratch/fast.code"; [ "$(cat "$scratch/fast.code")" != 503 ]' 'cat "$scratch/fast.code"'
 code="$(cat "$scratch/fast.code")"
 [ "$code" = 200 ] && [ -f "$home/media/fast/page-0.png" ] && ok "an import goes through while slow uploads are still arriving" || fail "an import beside slow uploads: $code $(head -c 300 "$evidence/post-fast.json")"
-kill "${slow[@]:1}" 2>/dev/null; wait "${slow[@]:1}" 2>/dev/null
+stop_pid "${slow[@]:1}"
 stop_engine
 
 gpl="$scratch/gpl-ffmpeg"
@@ -408,7 +408,7 @@ broken() {
   "$engine" --home "$bad" > "$evidence/broken-$name.log" 2>&1 &
   local pid=$!
   if ! wait_gone "$pid"; then
-    kill "$pid"; wait "$pid" 2>/dev/null
+    stop_pid "$pid"
     fail "$what: the engine started"
   else
     grep -qF "isn't a valid media file; move it" "$evidence/broken-$name.log" && ! grep -qF "Secret" "$evidence/broken-$name.log" \

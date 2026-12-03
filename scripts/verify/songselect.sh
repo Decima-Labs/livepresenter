@@ -46,7 +46,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 stop_engine() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   engine_pid=""
 }
 cleanup() {
@@ -291,8 +291,7 @@ hung=0
 for n in $(seq 1 150); do
   "$cli" song import "$files/race.txt" --id "race-$n" > /dev/null 2>&1 &
   pid=$!
-  if ! wait_gone "$pid"; then hung=$((hung + 1)); kill "$pid" 2>/dev/null; fi
-  wait "$pid" 2>/dev/null
+  if ! wait_gone "$pid"; then hung=$((hung + 1)); stop_pid "$pid"; else wait "$pid" 2>/dev/null; fi
 done
 setup touch "$files/race.done"; wait "$flipper" 2>/dev/null
 [ "$hung" = 0 ] && ok "150 imports of a file swapped for a FIFO mid-check never block" || fail "$hung of 150 imports blocked on a FIFO swapped in after the check"

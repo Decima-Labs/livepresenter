@@ -43,7 +43,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   rm -rf "${home:?}"
 }
 trap cleanup EXIT
@@ -252,7 +252,7 @@ proxy="http://127.0.0.1:$(cat "$home/proxy.port")"
 HTTP_PROXY="$proxy" http_proxy="$proxy" ALL_PROXY="$proxy" all_proxy="$proxy" "$cli" live status > /dev/null 2>>"$log"
 code=$?
 HTTP_PROXY="$proxy" ALL_PROXY="$proxy" "$cli" mcp serve --token "$live_token" <<< "$(call 1 live_status)" > "$evidence/proxied.out" 2>>"$log"
-kill "$proxy_pid" 2>/dev/null; wait "$proxy_pid" 2>/dev/null
+stop_pid "$proxy_pid"
 if [ "$code" = 0 ] && [ ! -s "$evidence/proxy-seen.txt" ]; then
   check "with a proxy in the environment the tokens still go straight to the engine" "$evidence/proxied.out" 1 'r["result"].get("isError") is not True'
 else
@@ -274,7 +274,7 @@ hung_pid=$!
 wait_for "the hung engine to start" '[ -f "$fake/engine.json" ]'
 "$cli" --home "$fake" --token lp_loop live clear > /dev/null 2> "$evidence/hung.err"
 code=$?
-kill "$hung_pid" 2>/dev/null; wait "$hung_pid" 2>/dev/null
+stop_pid "$hung_pid"
 rm -rf "${fake:?}"
 [ "$code" = 6 ] && grep -q "may or may not have taken effect" "$evidence/hung.err" && ok "an engine that never answers is reported as an unknown outcome to check, exit 6" || fail "a hung engine gave exit $code: $(cat "$evidence/hung.err")"
 
@@ -288,7 +288,7 @@ await_replies() { local want="$1"; wait_for "$want replies" '[ "$(replies)" -ge 
 call 1 live_status >&3; echo >&3
 await_replies 1
 old_port="$(field "$home/engine.json" port)"
-kill "$engine_pid"; wait "$engine_pid" 2>/dev/null
+stop_pid "$engine_pid"
 call 2 live_status >&3; echo >&3
 await_replies 2
 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 3>&- &
