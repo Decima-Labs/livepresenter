@@ -13,7 +13,7 @@ const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
 const SHELF_EMPTY = {
   playlists: ["No playlists yet", "Make one with New playlist below, then open a song, passage or picture and choose Add to playlist."],
-  songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Songs from ProPresenter, and pick all your .pro files at once."],
+  songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Bring over from ProPresenter, and pick your ProPresenter folder."],
   bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
   media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
 };
@@ -2148,6 +2148,36 @@ async function importBatch(files) {
   renderBatch();
 }
 
+// A whole ProPresenter folder comes over at once: its songs, then its playlists, each row saying
+// what it left out. A loop drives the app headless, so the drive harness may stand in for the picker.
+async function bringOver() {
+  $("#sheetImportPick").close();
+  let folder = null;
+  let fault = null;
+  try {
+    folder = await (window.__drive?.pickFolder ?? (() => invoke("pick_propresenter_folder")))();
+  } catch (error) {
+    fault = error;
+  }
+  if (!folder && !fault) return;
+  app.batch = { rows: [], running: !fault, bringing: true };
+  if (fault) app.batch.rows = [{ name: "ProPresenter", said: faultText(fault), ok: false }];
+  $("#sheetBatch").showModal();
+  renderBatch();
+  if (fault) return;
+  try {
+    const brought = await invoke("propresenter_bring", { folder });
+    app.batch.rows = brought.map((row) => ({ name: row.file, said: row.said, ok: row.ok && (row.file.includes(" › ") ? "playlists" : "songs") }));
+  } catch (error) {
+    app.batch.rows = [{ name: folder.replace(/\/+$/, "").split("/").pop() || "ProPresenter", said: faultText(error), ok: false }];
+  }
+  app.batch.running = false;
+  const landed = app.batch.rows.find((r) => r.ok)?.ok;
+  if (landed) app.shelf = landed;
+  await loadLibrary();
+  renderBatch();
+}
+
 // "Added playlist Sunday with 3 songs, 2 media items. Already here, so kept as they were: 1 song."
 function bundleSaid({ playlist, added, kept }) {
   const count = (items) => [["song", items.songs], ["theme", items.themes], ["media item", items.media]]
@@ -2163,7 +2193,8 @@ function renderBatch() {
   const done = batch.rows.filter((r) => r.ok !== null);
   const good = done.filter((r) => r.ok).length;
   const n = batch.rows.length;
-  $("#batchH").textContent = batch.running ? `Importing ${done.length + 1} of ${n}` : `Imported ${good} of ${n} files`;
+  if (batch.bringing) $("#batchH").textContent = batch.running ? "Bringing over from ProPresenter…" : `Brought over ${good} of ${n}`;
+  else $("#batchH").textContent = batch.running ? `Importing ${done.length + 1} of ${n}` : `Imported ${good} of ${n} files`;
   $("#batchList").replaceChildren(...batch.rows.map((row) => {
     const line = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
     line.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
@@ -4462,6 +4493,7 @@ for (const button of document.querySelectorAll("#impKinds [data-import]")) {
   });
 }
 $("#impFolder").addEventListener("click", importFolder);
+$("#impProLibrary").addEventListener("click", bringOver);
 $("#importFile").addEventListener("change", () => {
   const files = [...$("#importFile").files];
   if (files.length > 1) importBatch(files);

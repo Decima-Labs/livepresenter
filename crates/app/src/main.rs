@@ -70,6 +70,8 @@ macro_rules! handler {
             engine::sync_create,
             engine::pick_folder,
             engine::pick_picture_folder,
+            engine::pick_propresenter_folder,
+            engine::propresenter_bring,
             engine::picture_folder,
             engine::media_folder_import,
             engine::sync_join,
