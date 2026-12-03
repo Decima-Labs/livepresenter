@@ -6,8 +6,10 @@ use std::path::Path;
 use anyhow::Result;
 use livepresenter_api::library::{Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList};
 use livepresenter_api::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistMove};
+use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
 use livepresenter_api::songs::{SONGS_MAX, Section, Song, transposed};
+use livepresenter_api::theme::CopyrightOn;
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
 
@@ -22,6 +24,32 @@ fn shown(song: &Song) -> impl Iterator<Item = (SlideText, Option<&str>)> {
     song.sung()
         .flat_map(Section::chorded_slides)
         .filter_map(|(words, chords)| Some((SlideText::try_from(words.to_owned()).ok()?, chords)))
+}
+
+/// The line CCLI licensing asks for: "Title · Author · © Holder · CCLI Song # · CCLI Licence #",
+/// leaving out what the song or the church doesn't have.
+fn copyright_line(song: &Song, licence: Option<LicenceNumber>) -> Option<SlideText> {
+    let holder = song.copyright.as_ref().map(|holder| {
+        let holder = holder.as_str();
+        if holder.starts_with('©') {
+            holder.to_owned()
+        } else {
+            format!("© {holder}")
+        }
+    });
+    let parts: Vec<String> = [
+        Some(song.title.as_str().to_owned()),
+        song.author
+            .as_ref()
+            .map(|author| author.as_str().to_owned()),
+        holder,
+        song.ccli.map(|ccli| format!("CCLI Song # {ccli}")),
+        licence.map(|licence| format!("CCLI Licence # {}", licence.get())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    SlideText::try_from(parts.join(" · ")).ok()
 }
 
 #[derive(Debug)]
@@ -119,18 +147,35 @@ impl Songs {
     }
 
     /// The song's slides in the order it is sung, or None when the library has no such song.
-    pub fn slides(&self, id: &SongId) -> Option<Vec<Slide>> {
+    /// `copyright` says which slides its theme puts the copyright line on, which names the
+    /// church's `licence` when it has one.
+    pub fn slides(
+        &self,
+        id: &SongId,
+        copyright: impl FnOnce(&ThemeId) -> Option<CopyrightOn>,
+        licence: Option<LicenceNumber>,
+    ) -> Option<Vec<Slide>> {
         let song = self.find(id)?;
         let theme = song.theme.clone().unwrap_or_else(|| self.lyrics.clone());
+        let on = copyright(&theme);
+        let line = on.and_then(|_| copyright_line(&song, licence));
+        let count = shown(&song).count();
         Some(
             shown(&song)
-                .map(|(text, chords)| Slide::Text {
+                .enumerate()
+                .map(|(at, (text, chords))| Slide::Text {
                     text,
                     theme: theme.clone(),
                     background: song.background.clone(),
                     chords: chords.and_then(|chords| {
                         SlideText::try_from(transposed(chords, song.transpose)).ok()
                     }),
+                    copyright: match on {
+                        Some(CopyrightOn::Every) => line.clone(),
+                        Some(CopyrightOn::First) if at == 0 => line.clone(),
+                        Some(CopyrightOn::Last) if at + 1 == count => line.clone(),
+                        _ => None,
+                    },
                 })
                 .collect(),
         )

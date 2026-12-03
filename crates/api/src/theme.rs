@@ -24,6 +24,18 @@ pub struct Theme {
     pub name: ThemeName,
     pub background: Rgb,
     pub text: TextStyle,
+    /// Which slides of a song show its copyright line along the bottom: title, author,
+    /// copyright, CCLI song number and the church's licence number. Left out, none do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<CopyrightOn>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyrightOn {
+    First,
+    Last,
+    Every,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -602,6 +614,7 @@ pub fn starter_pack() -> Vec<Theme> {
             margin: Margin(margin),
             effects: TextEffects::default(),
         },
+        copyright: None,
     };
     vec![
         theme(

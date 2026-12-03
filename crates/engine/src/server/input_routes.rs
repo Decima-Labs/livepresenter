@@ -1,5 +1,5 @@
-//! Cameras and capture cards: listed for a cue to name, checked before one goes live and started
-//! once it has.
+//! Cameras, capture cards and NDI sources: listed for a cue to name, checked before one goes
+//! live and started once it has.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,7 +31,8 @@ async fn list(State(shared): State<Shared>) -> Response {
         Ok(tools) => tools,
         Err(response) => return *response,
     };
-    match tokio::task::spawn_blocking(move || inputs::list(&tools)).await {
+    let ndi = Arc::clone(&shared.ndi);
+    match tokio::task::spawn_blocking(move || inputs::list(&tools, &ndi)).await {
         Ok(Ok(inputs)) => Json(VideoInputs { inputs }).into_response(),
         Ok(Err(error)) => listing_failed(&error),
         Err(_) => problem(ProblemCode::InputListFailed, "the input list stopped"),
@@ -50,7 +51,8 @@ pub(super) async fn check(shared: &Shared, live: &Live) -> Result<Option<InputId
     };
     let tools = tools(shared)?;
     let id = input.clone();
-    match tokio::task::spawn_blocking(move || inputs::connected(&tools, &id)).await {
+    let ndi = Arc::clone(&shared.ndi);
+    match tokio::task::spawn_blocking(move || inputs::connected(&tools, &ndi, &id)).await {
         Ok(Ok(true)) => Ok(Some(input.clone())),
         Ok(Ok(false)) => Err(Box::new(problem(
             ProblemCode::InputNotConnected,
@@ -78,6 +80,7 @@ pub(super) async fn start(
         Err(response) => return Some(*response),
     };
     let sessions = shared.player.sessions();
+    let ndi = Arc::clone(&shared.ndi);
     let mine = Arc::new(AtomicU64::new(0));
     let session = Arc::clone(&mine);
     let held_by_caller = turn.is_none();
@@ -86,7 +89,9 @@ pub(super) async fn start(
         let at = sessions.load(Ordering::Acquire);
         session.store(at, Ordering::Release);
         drop(turn.lock().map(|mut turn| turn.take()));
-        inputs::start(&tools, &input, &|| sessions.load(Ordering::Acquire) == at)
+        let sessions = Arc::clone(&sessions);
+        let wanted: inputs::Wanted = Arc::new(move || sessions.load(Ordering::Acquire) == at);
+        inputs::start(&tools, &ndi, &input, &wanted)
             .map_err(|error| crate::media::ImportError::Unreadable(format!("{error:#}")))
     });
     let player = Arc::clone(&shared.player);

@@ -64,6 +64,8 @@ struct State {
     /// What the sender thread last did with each feed: the name it went out under, its
     /// receivers and why it isn't going out, if it isn't.
     senders: HashMap<NdiFeed, (String, u32, Option<String>)>,
+    /// The loaded runtime and its finder, for taking sources in as live inputs.
+    receiving: Option<(sys::Ndi, sys::Finder)>,
     stopping: bool,
     stopped: bool,
 }
@@ -96,6 +98,7 @@ impl Ndi {
                 on_disk: on_disk.as_deref().map(digest_bytes),
                 frames: HashMap::new(),
                 senders: HashMap::new(),
+                receiving: None,
                 stopping: false,
                 stopped: false,
             }),
@@ -233,6 +236,33 @@ impl Ndi {
     }
 }
 
+impl Ndi {
+    /// The NDI sources found on the network so far; none without the runtime.
+    pub fn sources(&self) -> Vec<String> {
+        let mut state = self.inner.lock();
+        state
+            .receiving
+            .as_mut()
+            .map(|(_, finder)| finder.sources())
+            .unwrap_or_default()
+    }
+
+    /// A receiver taking the NDI source called `name`.
+    ///
+    /// # Errors
+    /// The runtime isn't loaded, or wouldn't make a receiver.
+    pub fn receiver(&self, name: &str) -> Result<sys::Receiver> {
+        let state = self.inner.lock();
+        let Some((ndi, _)) = &state.receiving else {
+            let why = state.runtime.problem.clone();
+            anyhow::bail!("NDI isn't available: {}", why.as_deref().unwrap_or(LOADING));
+        };
+        let ndi = ndi.clone();
+        drop(state);
+        Ok(ndi.receiver(name)?)
+    }
+}
+
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -273,7 +303,10 @@ fn save(state: &mut State, choice: &NdiChoice) -> Result<(), Refusal> {
 /// second while nothing changes.
 fn serve(inner: &Inner) {
     send_until_stopped(inner);
-    inner.lock().stopped = true;
+    let mut state = inner.lock();
+    state.receiving = None;
+    state.stopped = true;
+    drop(state);
     inner.wake.notify_all();
 }
 
@@ -286,6 +319,10 @@ fn send_until_stopped(inner: &Inner) {
         }
     };
     inner.lock().runtime = described(Some(ndi.version().to_owned()), None);
+    match ndi.finder() {
+        Ok(finder) => inner.lock().receiving = Some((ndi.clone(), finder)),
+        Err(error) => tracing::warn!(%error, "NDI sources can't be taken in"),
+    }
     let mut running: HashMap<NdiFeed, (String, sys::Sender)> = HashMap::new();
     let mut frames: HashMap<NdiFeed, Frame> = HashMap::new();
     loop {

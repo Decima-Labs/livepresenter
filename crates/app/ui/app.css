@@ -202,6 +202,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
    canvas, so 1 cqw is 19.2 engine pixels. */
 .slide { container-type: inline-size; aspect-ratio: 16/9; position: relative; overflow: hidden; background: #000; color: #fff; }
 .slide .txt { position: absolute; inset: 0; display: flex; flex-direction: column; white-space: pre-line; line-height: 1.25; overflow: hidden; }
+.slide .credit { position: absolute; left: 1.46cqw; right: 1.46cqw; bottom: 1.46cqw; font-size: 1.5625cqw; line-height: 1.25; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slide .empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3cqw; color: rgba(255,255,255,.35); font-weight: 500; }
 
 .toast { position: fixed; left: 50%; bottom: 52px; transform: translate(-50%, 20px); opacity: 0; z-index: 70; background: var(--accent); color: var(--accent-ink); padding: 10px 12px 10px 16px; border-radius: 12px; display: flex; gap: 12px; align-items: center; font-weight: 560; box-shadow: 0 12px 32px rgba(0,0,0,.35); transition: transform .35s var(--spring), opacity .2s; pointer-events: none; }
@@ -338,4 +339,4 @@ svg[hidden] { display: none; }
 #timNew .row { align-items: center; flex-wrap: nowrap; }
 
 /* A locked app keeps the live controls and hides what changes the library or the setup. */
-:root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #logoSet, #newPlBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }
+:root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #logoSet, #newPlBtn, #newSvcBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }

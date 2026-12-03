@@ -832,7 +832,11 @@ fn bible_theme(theme: Option<&ThemeId>) -> Result<ThemeId, Box<Response>> {
 
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
-        Cue::Song { song } => match shared.songs.slides(song) {
+        Cue::Song { song } => match shared.songs.slides(
+            song,
+            |theme| shared.themes.find(theme).and_then(|theme| theme.copyright),
+            shared.settings.get().ccli_licence,
+        ) {
             Some(slides) => return Ok(slides),
             None => (
                 ProblemCode::SongNotFound,
