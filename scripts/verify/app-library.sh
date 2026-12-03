@@ -534,7 +534,7 @@ ask relinked 'const b=Uint8Array.from(atob("'"$red64"'"),c=>c.charCodeAt(0)),t=n
 # what it needs with no Relink….
 "$cli" playlist create plan "Easter Plan" > /dev/null 2>> "$log"
 "$cli" playlist add plan '{"kind":"placeholder","title":"Unknown Hymn"}' > /dev/null 2>> "$log"
-start_app placeholder
+start_app placeholder -- -AppleLanguages "(en-US)" -AppleLocale en_US
 ask placeholder "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan1 missing\"));$(pick "Unknown Hymn")"'await d.until(s=>s.toast!=="")'
 [ "$(ui placeholder cueEmpty)" = "Not in the library" ] && [ "$(ui placeholder relink)" = False ] \
   && [[ "$(ui placeholder badges)" == *'"Not in library"'* ]] \
@@ -543,13 +543,13 @@ ask placeholder "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter P
   || fail "the placeholder: $(cat "$evidence/placeholder.json")"
 "$cli" playlist delete plan > /dev/null 2>> "$log"
 
-# A volunteer starts this Sunday's service from last week's: New service from… names it for the coming Sunday, and
+# A volunteer starts this Sunday's service from last week's: New service from… names it for the coming Sunday as the US writes it, and
 # one click on last week's playlist copies it whole, a passage's Per slide and theme included.
 "$cli" playlist create last-week "Last Week" > /dev/null 2>> "$log"
 for cue in '{"kind":"song","song":"harbour-lights"}' '{"kind":"scripture","bible":"loop","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":17}},"verses_per_slide":1,"theme":"bible-large"}' '{"kind":"media","media":"red"}'; do
   "$cli" playlist add last-week "$cue" > /dev/null 2>> "$log"
 done
-sunday="$(python3 -I -c 'import datetime; d=datetime.date.today(); d+=datetime.timedelta((6-d.weekday())%7); print(f"Sunday {d.day} {d:%B %Y}")')"
+sunday="$(python3 -I -c 'import datetime; d=datetime.date.today(); d+=datetime.timedelta((6-d.weekday())%7); print(f"Sunday, {d:%B} {d.day}, {d.year}")')"
 ask svc-open "$(shelf playlists)"'await d.until(s=>s.groups.includes("Last Week")&&s.svcBtn);d.$("#newSvcBtn").click();await d.until(s=>s.svcOpen&&s.svcRows.length>0)'
 ask svc-copy 'd.$("#svcList [data-playlist=last-week] button").click();await d.until(s=>!s.svcOpen&&s.groups.includes('"$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$sunday")"'))'
 "$cli" playlist list > "$evidence/svc-playlists.json" 2>> "$log"

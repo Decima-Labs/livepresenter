@@ -152,11 +152,11 @@ theme_file plain ""
 song_file harbour $'Faroles en el muro\n\n\n\nEscucha el llamado' duo
 "$cli" song update "$files/song-harbour.json" > /dev/null 2>> "$log"
 got="$(ink harbour 0)"
-echo "translated $got" >> "$log"
+setup_append "$log" echo "translated $got"
 python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] > 300 and v["red_top"] > v["white_low"] and abs(v["red_left"] + v["red_right"] - 1) < 0.1 and abs(v["white_high"] + v["red_low"] - 1) < 0.06))' "$got" 2>> "$log" \
   && ok "in a theme with a translation style, the slide's translation is drawn in its colour under the words" || fail "the translated slide's frame: $got"
 got="$(ink harbour 1)"
-echo "untranslated $got" >> "$log"
+setup_append "$log" echo "untranslated $got"
 python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] == 0))' "$got" 2>> "$log" \
   && ok "a slide without a translation draws its words alone" || fail "the untranslated slide's frame: $got"
 song_file harbour $'Faroles en el muro\n\n\n\nEscucha el llamado' plain
@@ -170,12 +170,12 @@ song_file harbour $'Faroles en el muro\n\n\n\nEscucha el llamado' duo
 both="$(ink harbour 0)"
 "$cli" live look --audience-languages first > "$evidence/look-first.json" 2>> "$log"
 first="$(frame_ink first)"
-echo "first $first" >> "$log"
+setup_append "$log" echo "first $first"
 python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] == 0))' "$first" 2>> "$log" \
   && ok "choosing first only for the audience draws the live slide's words again without the translation" || fail "the first-only frame: $first"
 "$cli" live look --audience-languages second > "$evidence/look-second.json" 2>> "$log"
 second="$(frame_ink second)"
-echo "second $second" >> "$log"
+setup_append "$log" echo "second $second"
 python3 -I -c 'import json,sys; f=json.loads(sys.argv[1]); v=json.loads(sys.argv[2]); sys.exit(not (v["white"] > 500 and v["red"] == 0 and abs(v["white"] - f["white"]) > 0.03 * f["white"] and abs(v["white_left"] - f["white_left"]) > 0.01))' "$first" "$second" 2>> "$log" \
   && ok "choosing second only draws the translation alone in the words' style" || fail "the second-only frame: $second against first only $first"
 got="$(ink harbour 1)"
@@ -196,14 +196,14 @@ looks="$(python3 -I -c 'import json,sys; l=json.load(open(sys.argv[1]))["screens
 [ "$got" = '["Lanterns on the wall", "Tide is turning"]' ] && [ "$looks" = "second first" ] \
   && ok "first only on the stage gives the words alone, and the state reports each screen's choice" || fail "the stage's words in first: $got, look $looks"
 "$cli" live look --audience-languages both --stage-languages both > /dev/null 2>> "$log"
-echo "both $both" >> "$log"
+setup_append "$log" echo "both $both"
 
 theme_file wide 200
 "$cli" theme import "$files/theme-wide.json" > /dev/null 2>> "$log"
 song_file harbour $'Donaudampfschifffahrtsgesellschaft' wide
 "$cli" song update "$files/song-harbour.json" > /dev/null 2>> "$log"
 got="$(ink harbour 0)"
-echo "wide $got" >> "$log"
+setup_append "$log" echo "wide $got"
 python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); m=140/1920; sys.exit(not (v["red"] > 300 and v["red_left"] >= m * 0.8 and v["red_right"] <= 1 - m * 0.8 and v["red_low"] - v["red_top"] < 0.12))' "$got" 2>> "$log" \
   && ok "a translation too wide for the screen shrinks to fit on one line inside the margins" || fail "the wide translation's frame: $got"
 
