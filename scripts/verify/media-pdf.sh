@@ -3,7 +3,8 @@
 # on white, fitted to the screen and centred on black; and a PDF is untrusted, so one of over 1000 pages, one locked with a
 # password, one that is junk after its header, one over 256 MB, and one whose image would take more than 2 GB of memory to
 # draw are each refused as `media_unreadable` in words of the engine's own, keeping nothing and leaving the engine up; the
-# app refuses a PDF over 256 MB before reading it
+# app refuses a PDF over 256 MB before reading it; a PDF with a line break before its header still imports; and the reader
+# holds none of the engine's files and ends when the engine is killed mid-import
 # Paths: ^crates/engine/src/(pdf|pictures|media|main)\.rs$
 # Paths: ^crates/app/
 loop=media-pdf
@@ -65,6 +66,12 @@ pdf("bomb.pdf", [("1000 1000", "q 1000 0 0 1000 0 0 cm /Im0 Do Q", "<< /XObject 
     extra={9: b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n" % (side, side, len(bomb)) + bomb + b"\nendstream"})
 pdf("loop.pdf", [("100 100", "/Fm0 Do", "<< /XObject << /Fm0 9 0 R >> >>", "")],
     extra={9: b"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << /XObject << /Fm0 9 0 R >> >> /Length 7 >>\nstream\n/Fm0 Do\nendstream"})
+forms = {}
+for depth in range(6):
+    body, res = ("0 0 1 rg 0 0 1000 1000 re f", "<< >>") if depth == 5 else (" ".join(["/Fx Do"] * 8), "<< /XObject << /Fx %d 0 R >> >>" % (21 + depth))
+    forms[20 + depth] = ("<< /Type /XObject /Subtype /Form /BBox [0 0 1000 1000] /Resources %s /Length %d >>\nstream\n%s\nendstream" % (res, len(body), body)).encode()
+pdf("slow.pdf", [("1000 1000", "/Fx Do", "<< /XObject << /Fx 20 0 R >> >>", "")], extra=forms)
+open(os.path.join(d, "lead.pdf"), "wb").write(b"\r\n" + open(os.path.join(d, "slides.pdf"), "rb").read())
 open(os.path.join(d, "garbage.pdf"), "wb").write(b"%PDF-1.7\n" + os.urandom(4096))
 with open(os.path.join(d, "huge.pdf"), "wb") as f:
     f.write(b"%PDF-1.7\n")
@@ -96,6 +103,9 @@ pages() { find "$home/media/$1" -maxdepth 1 -name 'page-*.png' | wc -l | tr -d '
   || fail "importing the PDF: $(head -c 300 "$evidence/import-slides.json") $(head -c 300 "$evidence/import-slides.err"), $(pages slides) pages"
 
 page slides 0; page slides 1; page slides 2
+"$cli" media import "$files/lead.pdf" --id lead > "$evidence/import-lead.json" 2> "$evidence/import-lead.err"
+[ "$(field "$evidence/import-lead.json" kind 2>/dev/null)" = presentation ] && [ "$(pages lead)" = 3 ] \
+  && ok "a PDF with a line break before its header imports as a PDF, as other readers take it" || fail "the PDF with a line break first: $(head -c 300 "$evidence/import-lead.err")"
 looks slides 0 4 4 ff0000 1914 1074 ff0000 \
   && ok "page 1 is the wide red page filling the screen" || fail "page 1 isn't the red page filling the screen"
 looks slides 1 960 540 00ff00 960 4 00ff00 300 540 000000 1620 540 000000 \
@@ -136,5 +146,18 @@ looks sermon-notes 1 960 540 00ff00 300 540 000000 && ok "the app's second page 
 ask app-huge 'const t=new DataTransfer();t.items.add(new File([new Uint8Array((256<<20)+1)],"huge.pdf"));const i=d.$("#importFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.pptx&&s.pptxErr!=="")'
 [[ "$(ui app-huge pptxErr)" == "huge.pdf is "*"the most this kind of file can be is 268.4 MB"* ]] && [ "$(ui app-huge pptxOff)" = True ] \
   && ok "the app refuses a PDF over 256 MB before reading it" || fail "the app's oversized PDF: $(cat "$evidence/app-huge.json")"
+
+# reader: the pid of the engine's PDF reader, if one runs
+reader() { ps -A -o pid= -o ppid= -o command= | awk -v engine="$engine_pid" '$2 == engine && /--draw-pdf/ { print $1 }'; }
+"$cli" media import "$files/slow.pdf" --id slow > /dev/null 2>&1 &
+importer=$!
+wait_for "the engine to start reading a slow PDF" '[ -n "$(reader)" ]' && pdf_reader="$(reader)"
+held="$(lsof -a -p "${pdf_reader:-0}" -d 3-65535 -Fn 2> /dev/null | grep -c '^f')"
+[ -n "${pdf_reader:-}" ] && [ "$held" = 0 ] && ok "the PDF reader holds no file of the engine's open" || fail "the PDF reader ${pdf_reader:-never started}: holds $held of the engine's files: $(lsof -a -p "${pdf_reader:-0}" -d 3-65535 2> /dev/null | tail -n +2 | tr -s ' ' | cut -d' ' -f4,9 | tr '\n' ';')"
+kill -9 "$engine_pid"
+wait "$engine_pid" 2> /dev/null
+wait_for --within 5 "the PDF reader to end with the engine" '! kill -0 "${pdf_reader:-0}" 2> /dev/null' 'ps -o pid=,rss=,state= -p "${pdf_reader:-0}"' \
+  && ok "the PDF reader ends within 5 s of the engine being killed mid-import" || { fail "the PDF reader outlived the killed engine"; kill -9 "${pdf_reader:-0}" 2> /dev/null; }
+wait "$importer" 2> /dev/null
 
 finish

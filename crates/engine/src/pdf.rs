@@ -23,6 +23,7 @@ pub const FLAG: &str = "--draw-pdf";
 const IMPORT_WITHIN: Duration = Duration::from_secs(300);
 const MEMORY_MAX_BYTES: u64 = 2 << 30;
 const MEMORY_EVERY: Duration = Duration::from_millis(250);
+const HEADER_WITHIN: usize = 1024;
 const PAGE_BYTES: usize = CANVAS_WIDTH as usize * CANVAS_HEIGHT as usize * 4;
 
 /// Why the child gave up, as its exit code.
@@ -70,10 +71,14 @@ fn too_big() -> String {
     format!("it's bigger than {} MB", MEDIA_PDF_MAX_BYTES >> 20)
 }
 
-/// Whether the file starts as every PDF does.
+/// Whether the file has a PDF's header within its first kilobyte, where readers look for it.
 pub fn is_pdf(file: &Path) -> bool {
-    let mut start = [0_u8; 5];
-    File::open(file).is_ok_and(|mut file| file.read_exact(&mut start).is_ok()) && &start == b"%PDF-"
+    let mut start = Vec::with_capacity(HEADER_WITHIN);
+    File::open(file).is_ok_and(|file| {
+        file.take(HEADER_WITHIN as u64)
+            .read_to_end(&mut start)
+            .is_ok()
+    }) && start.windows(5).any(|window| window == b"%PDF-")
 }
 
 /// Whether this process was started to draw a PDF for the engine.
@@ -84,6 +89,10 @@ pub fn requested() -> bool {
 
 /// Draws the PDF on stdin to stdout as the engine asked, for this process to end with.
 pub fn serve() -> ExitCode {
+    livepresenter_decklink_sys::close_inherited();
+    if livepresenter_decklink_sys::end_with_parent(MEMORY_EVERY).is_err() {
+        return ExitCode::from(Refusal::Gone as u8);
+    }
     confine();
     match draw(std::io::stdin().lock(), std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
