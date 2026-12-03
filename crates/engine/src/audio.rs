@@ -32,6 +32,9 @@ const SAMPLES: usize = CHUNK * 2;
 const AHEAD: Duration = Duration::from_millis(100);
 /// Decoded chunks a track keeps waiting: half a second.
 const WAITING: usize = 50;
+/// How long before its crossfade the next track's decoder starts, so its sound is waiting when the crossfade begins
+/// even when FFmpeg is slow to start on a busy Mac.
+const LEAD: Duration = Duration::from_secs(2);
 /// How long the meter holds a peak before a quieter one takes its place.
 const PEAK_HOLD: Duration = Duration::from_millis(100);
 /// How long after the last sound the meter reads silence.
@@ -173,6 +176,7 @@ impl Audio {
             crossfade: frames(crossfade),
             repeat,
             current,
+            queued: None,
             next: None,
             status: Arc::clone(&status),
             levels: Arc::clone(levels),
@@ -333,6 +337,8 @@ struct Mixer {
     crossfade: u64,
     repeat: bool,
     current: Voice,
+    /// The next track, decoding ahead until its crossfade begins.
+    queued: Option<Voice>,
     next: Option<Voice>,
     status: Arc<Mutex<AudioStatus>>,
     levels: Arc<Levels>,
@@ -358,8 +364,15 @@ impl Mixer {
                 }
                 Err(TryRecvError::Empty) => {}
             }
-            if fade.is_none() && self.next.is_none() && self.crossfade_due() {
-                self.next = self.start_after(self.current.index);
+            if fade.is_none()
+                && self.next.is_none()
+                && self.queued.is_none()
+                && self.due(frames(LEAD))
+            {
+                self.queued = self.start_after(self.current.index);
+            }
+            if fade.is_none() && self.next.is_none() && self.due(0) {
+                self.next = self.after_current();
             }
             mix.fill(0.0);
             let ended = self.fill(&mut mix);
@@ -403,11 +416,18 @@ impl Mixer {
         out.finish();
     }
 
-    /// Whether the current track is close enough to its end to start dissolving into the next.
-    fn crossfade_due(&self) -> bool {
+    /// Whether the current track is within `lead` frames of starting to dissolve into the next.
+    fn due(&self, lead: u64) -> bool {
         self.current
             .length
-            .is_some_and(|length| self.current.played + self.crossfade >= length)
+            .is_some_and(|length| self.current.played + self.crossfade + lead >= length)
+    }
+
+    /// The track after the current one: the one decoding ahead, else one started now.
+    fn after_current(&mut self) -> Option<Voice> {
+        self.queued
+            .take()
+            .or_else(|| self.start_after(self.current.index))
     }
 
     /// Mixes the next chunk into `mix`. Whether the music has run out.
@@ -421,7 +441,7 @@ impl Mixer {
             if !self.current.add(mix, level, |_| 1.0) {
                 return false;
             }
-            return match self.start_after(self.current.index) {
+            return match self.after_current() {
                 Some(next) => {
                     self.current = next;
                     false
@@ -539,7 +559,11 @@ impl Voice {
                 // A new level is reached across the chunk, as a jump would click.
                 let from = self.level.unwrap_or(level);
                 self.level = Some(level);
-                let frames = mix.as_chunks_mut::<2>().0.iter_mut().zip(chunk.as_chunks::<2>().0);
+                let frames = mix
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(chunk.as_chunks::<2>().0);
                 for (frame, (out, sound)) in frames.enumerate() {
                     let gain =
                         gain(frame) * (from + (level - from) * ratio(frame as u64, CHUNK as u64));
