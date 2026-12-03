@@ -60,6 +60,9 @@
           <div class="seg-ctl" role="group" aria-labelledby="perLab" id="perSlide"><button type="button" data-per="" aria-pressed="true">As many as fit</button><button type="button" data-per="1" aria-pressed="false">1 verse</button><button type="button" data-per="2" aria-pressed="false">2 verses</button></div>
           <span class="lab" id="lookLab">Theme</span>
           <div class="seg-ctl" role="group" aria-labelledby="lookLab" id="bibleLook"><button type="button" data-look="" aria-pressed="true">Bible Verse</button><button type="button" data-look="bible-large" aria-pressed="false">Bible Large</button></div>
+          <label class="lab" id="withLab" for="bibleWith">Second translation</label>
+          <select class="input" id="bibleWith"><option value="">None</option></select>
+          <div class="seg-ctl" role="group" aria-label="Where the second translation goes" id="bibleLayout" hidden><button type="button" data-layout="" aria-pressed="true">Side by side</button><button type="button" data-layout="stacked" aria-pressed="false">Stacked</button></div>
         </div>
         <div class="vslides" id="cueSlides"></div>
         <div class="player" id="player" hidden>

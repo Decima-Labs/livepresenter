@@ -123,6 +123,7 @@ impl Songs {
                         chords: chords.and_then(|chords| {
                             SlideText::try_from(transposed(chords, song.transpose)).ok()
                         }),
+                        beside: None,
                     })
                 })
                 .collect(),

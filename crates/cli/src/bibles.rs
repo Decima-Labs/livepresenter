@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use livepresenter_api::bible::{BIBLE_FILE_MAX_BYTES, BibleImport, BibleLookup, BibleSearch};
 use livepresenter_api::client::Client;
-use livepresenter_api::library::{BibleId, Cue, Label};
+use livepresenter_api::library::{BibleId, Cue, Label, Parallel, ParallelLayout};
 use livepresenter_api::{Command, LiveCmd, ShowCue};
 
 #[derive(Debug, Subcommand)]
@@ -52,6 +52,12 @@ pub enum BibleAction {
         /// The theme to set the slides in, such as bible-large; bible-verse without it
         #[arg(long)]
         theme: Option<String>,
+        /// A second translation of the same verses on each slide, beside the first
+        #[arg(long)]
+        with: Option<String>,
+        /// Put the second translation under the first rather than beside it
+        #[arg(long, requires = "with")]
+        stacked: bool,
     },
     /// Print the verses, in canon order, that have every one of some words, as JSON
     Search {
@@ -94,8 +100,22 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
             slide,
             verses_per_slide,
             theme,
+            with,
+            stacked,
         } => {
             let bible = BibleId::try_from(id)?;
+            let parallel = with
+                .map(|second| -> Result<Parallel> {
+                    Ok(Parallel {
+                        bible: BibleId::try_from(second)?,
+                        layout: if stacked {
+                            ParallelLayout::Stacked
+                        } else {
+                            ParallelLayout::SideBySide
+                        },
+                    })
+                })
+                .transpose()?;
             let theme = theme
                 .map(livepresenter_api::ThemeId::try_from)
                 .transpose()?;
@@ -110,6 +130,7 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 passage: found.passage,
                 verses_per_slide,
                 theme,
+                parallel,
             };
             serde_json::to_string(
                 &client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide })))?,

@@ -839,18 +839,20 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             passage,
             verses_per_slide,
             theme,
+            parallel,
         } => match shared.bibles.slides(
             bible,
             passage,
             *verses_per_slide,
             &find_theme(shared, &bible_theme(theme.as_ref())?)?,
+            parallel.as_ref(),
         ) {
             Ok(slides) => return Ok(slides),
-            Err(Missing::Bible) => (
+            Err(Missing::Bible(bible)) => (
                 ProblemCode::BibleNotFound,
                 format!("no translation is called {bible}; see livepresenter bible list"),
             ),
-            Err(Missing::Passage) => (
+            Err(Missing::Passage(bible)) => (
                 ProblemCode::PassageNotFound,
                 format!("{bible} has no such passage"),
             ),

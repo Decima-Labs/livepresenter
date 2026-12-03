@@ -118,7 +118,7 @@ function themeById(id) {
 }
 
 // Mirrors the engine's layout: the theme's sizes are pixels on a 1920 x 1080 canvas.
-function slide(text, theme, emptyText) {
+function slide(text, theme, emptyText, beside) {
   const box = el("div", { className: "slide" });
   if (theme) box.style.background = theme.background;
   if (!text) {
@@ -127,7 +127,9 @@ function slide(text, theme, emptyText) {
   }
   const style = theme?.text;
   const cqw = (px) => `${px / CANVAS_PX_PER_CQW}cqw`;
-  box.append(el("div", {
+  // The engine sets a second translation in the right column of three equal margins.
+  const half = cqw((CANVAS_PX_PER_CQW * 100 + (style?.margin ?? 120)) / 2);
+  const column = (words, side) => el("div", {
     className: "txt",
     style: style ? {
       color: style.color,
@@ -137,8 +139,10 @@ function slide(text, theme, emptyText) {
       justifyContent: JUSTIFY[style.position] ?? "center",
       padding: cqw(style.margin),
       ...effectStyle(style.effects, cqw),
+      ...(side ? { [side === "left" ? "paddingRight" : "paddingLeft"]: half } : {}),
     } : { fontSize: cqw(88), textAlign: "center", justifyContent: "center", padding: cqw(120) },
-  }, text));
+  }, words));
+  box.append(...(beside ? [column(text, "left"), column(beside, "right")] : [column(text)]));
   return box;
 }
 
@@ -254,7 +258,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
 }
 
 function liveCue() {
@@ -262,7 +266,7 @@ function liveCue() {
 }
 
 function slideFace(s) {
-  if (s.kind === "text") return { text: s.text, theme: s.theme };
+  if (s.kind === "text") return { text: s.text, theme: s.theme, beside: s.beside };
   if (s.kind === "input") return { text: "Camera · live", theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
@@ -471,7 +475,7 @@ function renderPick() {
     const face = slideFace(s);
     const mark = i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "";
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
-      slide(face.text, themeById(face.theme)),
+      slide(face.text, themeById(face.theme), undefined, face.beside),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), (face.text ?? "").split("\n")[0]));
     card.dataset.index = String(i);
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
@@ -581,7 +585,7 @@ function renderSheet() {
       const face = slideFace(s);
       const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
       const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
-        slide(face.text, themeById(face.theme)),
+        slide(face.text, themeById(face.theme), undefined, face.beside),
         el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
       card.dataset.at = String(at);
       card.dataset.index = String(i);
@@ -598,6 +602,7 @@ function renderSheet() {
 
 function pickBible(bible) {
   app.pick = { kind: "bible", bible, cue: null };
+  fillSecond();
   app.refTicket += 1;
   app.refFault = null;
   $("#ref").value = "";
@@ -3266,6 +3271,14 @@ for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
   });
 }
 $("#find").addEventListener("input", renderShelf);
+// Any translation but the one picked can go beside it; a choice that's gone falls back to none.
+function fillSecond() {
+  const kept = $("#bibleWith").value;
+  const others = shelfList("bibles").filter((b) => b.id !== app.pick.bible);
+  $("#bibleWith").replaceChildren(el("option", { value: "" }, "None"), ...others.map((b) => el("option", { value: b.id, selected: b.id === kept }, b.name)));
+  $("#bibleLayout").hidden = !$("#bibleWith").value;
+}
+
 // The engine reads the reference, so the box takes every form the CLI does, such as "jn 3 16".
 async function pickPassage() {
   const ticket = ++app.refTicket;
@@ -3283,11 +3296,15 @@ async function pickPassage() {
   app.refFault = fault;
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
-  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
+  const second = $("#bibleWith").value;
+  const layout = $("#bibleLayout [aria-pressed=true]")?.dataset.layout;
+  const parallel = second ? { parallel: { bible: second, ...(layout ? { layout } : {}) } } : {};
+  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}), ...parallel } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
-for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
+$("#bibleWith").addEventListener("change", () => { $("#bibleLayout").hidden = !$("#bibleWith").value; pickPassage(); });
+for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
   if (group !== "#perSlide") return;

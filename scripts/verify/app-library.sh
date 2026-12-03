@@ -35,6 +35,7 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL 
 files="$scratch/files"
 setup mkdir -p "$home/bibles" "$files"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/two.lpb" second
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 # Made-up words, so the loop never carries a copyrighted lyric.
 setup python3 -I - "$files" <<'PY'
@@ -241,7 +242,7 @@ ask bibles "$(shelf bibles)"
 ask bible "$(pick "Loop Made-Up Translation")"
 ask bad-ref 'd.type("#ref","Nowhere 9");await d.until(s=>s.cueEmpty==="Not a passage")'
 ask ref 'd.type("#ref","John 3:16-18");await d.until(s=>s.slides.length>0)'
-[ "$(ui bibles rows)" = '["Loop Made-Up Translation / Made up for this loop"]' ] && [ "$(ui bible cueEmpty)" = "Type a reference" ] && [ "$(ui bad-ref cueEmpty)" = "Not a passage" ] \
+[ "$(ui bibles rows)" = '["Loop Made-Up Translation / Made up for this loop", "Second Made-Up Translation / Made up for this loop"]' ] && [ "$(ui bible cueEmpty)" = "Type a reference" ] && [ "$(ui bad-ref cueEmpty)" = "Not a passage" ] \
   && [[ "$(ui bad-ref cueWhy)" == "no book of the 66-book canon"* ]] \
   && ok "the Bible shelf lists the translation, which asks for a reference and says, in the engine's words, why one isn't a passage" \
   || fail "Bible: rows $(ui bibles rows), before typing $(ui bible cueEmpty), bad reference $(ui bad-ref cueEmpty): $(ui bad-ref cueWhy)"
@@ -274,6 +275,20 @@ ask look-large 'd.$("#bibleLook [data-look=\"bible-large\"]").click();await d.un
 [[ "$(field "$evidence/after-look.json" live cue)" == *'"theme": "bible-large", "verses_per_slide": 1}' ]] && [ "$(field "$evidence/after-look.json" live slide theme)" = bible-large ] \
   && ok "Theme Bible Large sets the passage in bible-large and puts it live that way" \
   || fail "Bible Large: the engine shows $(field "$evidence/after-look.json" live cue) in $(field "$evidence/after-look.json" live slide theme), the app $(cat "$evidence/look-large.json")"
+columns='d.$$("#cueSlides .card .slide").map(b=>b.children.length).join()'
+ask second 'const o=[...d.$("#bibleWith").options].map(o=>o.value).join();if(o!==",two")throw new Error("second translation offers "+o);d.$("#bibleWith").value="two";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.live===-1&&s.slides.length===3&&'"$columns"'==="2,2,2"&&!d.$("#bibleLayout").hidden);d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1)'
+"$cli" live status > "$evidence/after-second.json" 2>> "$log"
+[[ "$(field "$evidence/after-second.json" live cue)" == *'"parallel": {"bible": "two"}, '* ]] && [ "$(field "$evidence/after-second.json" live slide beside)" = "17 Second verse 17 of the third chapter, written for the loop and nothing else.
+
+John 3:17 TWO" ] \
+  && ok "Second translation Two sets it beside the first on each slide card and puts John 3:17 live in both" \
+  || fail "Second translation: the engine shows $(field "$evidence/after-second.json" live cue) beside $(field "$evidence/after-second.json" live slide beside), the app $(cat "$evidence/second.json")"
+ask stacked 'd.$("#bibleLayout [data-layout=\"stacked\"]").click();await d.until(s=>s.live===-1&&s.slides.length===3&&'"$columns"'==="1,1,1");d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1)'
+"$cli" live status > "$evidence/after-stacked.json" 2>> "$log"
+[[ "$(field "$evidence/after-stacked.json" live cue)" == *'"parallel": {"bible": "two", "layout": "stacked"}, '* ]] && [[ "$(field "$evidence/after-stacked.json" live slide text)" == *"LOOP"*"John 3:17 TWO" ]] \
+  && ok "Stacked puts the second translation under the first, on the cards and live" \
+  || fail "Stacked: the engine shows $(field "$evidence/after-stacked.json" live cue): $(field "$evidence/after-stacked.json" live slide text), the app $(cat "$evidence/stacked.json")"
+ask second-off 'd.$("#bibleLayout [data-layout=\"\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===3&&'"$columns"'==="1,1,1"&&d.$("#bibleLayout").hidden)'
 
 ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words")'
 [ "$(ui words pane)" = words ] && ok "Type words brings the words composer back" || fail "Type words: $(cat "$evidence/words.json")"
