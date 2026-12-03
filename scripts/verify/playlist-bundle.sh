@@ -9,14 +9,18 @@
 # part, taking back the picture it added first, and one with a part its manifest doesn't list, both as
 # `bundle_invalid` naming the part; imports the bundle, reporting the song and media added and the theme kept, with
 # the playlist and song reading the same as at home, the media byte for byte and the sound kept as sound with its
-# length; and refuses a second import as `playlist_exists` changing nothing
+# length; and refuses a second import as `playlist_exists` changing nothing. Bundles a stranger could hand a volunteer
+# are each refused before the real import with nothing left behind and no engine path quoted: entry names with ../ or an absolute path, a
+# symlink entry, a deflated zip bomb, an oversized page, a song or media item listed twice, a picture posing as the
+# video, a video posing as the sound and a JPEG posing as a PNG page; and a bundle carrying changed copies of a song
+# and media the library already holds keeps the library's copies byte for byte
 # Owns: ^crates/engine/src/(bundles\.rs|server/bundle_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage, a video and a sound file, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks; then imports it into a second home that holds the theme: refusing a damaged bundle and one with a stray part with nothing left behind, adding the playlist, song and media byte for byte while keeping the theme, and refusing it a second time"
+usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage, a video and a sound file, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks; then imports it into a second home that holds the theme: refusing a damaged bundle and one with a stray part with nothing left behind, adding the playlist, song and media byte for byte while keeping the theme, and refusing it a second time, and refusing bundles built to attack it: path traversal, symlinks, a zip bomb, an oversized page, repeated ids and media whose type isn't what it claims, while never overwriting what the library holds"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -195,6 +199,47 @@ grep -qF "media/stray/page-0.png" "$evidence/stray.err" && [ "$(library)" = "0 0
   && ok "the refusal names the stray part and adds nothing" \
   || fail "after the stray part: $(head -c 300 "$evidence/stray.err") $(library)"
 
+# Rebuilds the bundle as $1 after python code $2 edits parts, its name-to-bytes map, and m, its
+# manifest; names put in links are stored as symlinks and names in packed are deflated.
+remake() {
+  setup python3 -I -c 'import json, os, sys, zipfile
+src, dst, code = sys.argv[1:4]
+with zipfile.ZipFile(src) as z:
+    parts = {i.filename: z.read(i) for i in z.infolist()}
+m = json.loads(parts["bundle.json"])
+links, packed = set(), set()
+exec(code)
+parts["bundle.json"] = json.dumps(m).encode()
+with zipfile.ZipFile(dst, "w") as z:
+    for name, data in parts.items():
+        info = zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED if name in packed else zipfile.ZIP_STORED
+        if name in links:
+            info.create_system, info.external_attr = 3, 0o120777 << 16
+        z.writestr(info, data)' "$out" "$1" "$2"
+}
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -i "$files/backdrop.png" -frames:v 1 "$files/backdrop.jpg"
+export LOOP_JPEG="$files/backdrop.jpg"
+page='media/backdrop/page-0.png'
+remake "$files/dotdot.lpbundle" 'parts["media/clip/../../../../escape.png"] = parts["'$page'"]'
+remake "$files/absolute.lpbundle" 'parts["/tmp/livepresenter-bundle-escape.png"] = parts["'$page'"]'
+remake "$files/symlink.lpbundle" 'parts["'$page'"] = b"/etc/hosts"; links.add("'$page'")'
+remake "$files/bomb.lpbundle" 'parts["'$page'"] = bytes(300 * 1024 * 1024); packed.add("'$page'")'
+remake "$files/oversized.lpbundle" 'parts["'$page'"] = parts["'$page'"] + bytes(41 * 1024 * 1024)'
+remake "$files/twice-song.lpbundle" 'm["songs"].append(m["songs"][0])'
+remake "$files/twice-media.lpbundle" 'm["media"].append(m["media"][0])'
+remake "$files/picture-as-video.lpbundle" 'parts["media/clip/source"] = parts["'$page'"]'
+remake "$files/video-as-sound.lpbundle" 'parts["media/tone/source"] = parts["media/clip/source"]'
+remake "$files/jpeg-as-png.lpbundle" 'parts["'$page'"] = open(os.environ["LOOP_JPEG"], "rb").read()'
+for attack in dotdot absolute symlink bomb oversized twice-song twice-media picture-as-video video-as-sound jpeg-as-png; do
+  "$cli" playlist import "$files/$attack.lpbundle" > "$evidence/attack-$attack.out" 2> "$evidence/attack-$attack.err"
+  code=$?
+  escaped="$(find "$scratch" /tmp/livepresenter-bundle-escape.png -name '*escape*' 2>/dev/null | head -1)"
+  [ "$code" = 1 ] && grep -qE '\((bundle_invalid|media_unreadable)\)' "$evidence/attack-$attack.err" && [ "$(library)" = "0 0 0 0" ] && [ -z "$escaped" ] && ! grep -qF "$scratch" "$evidence/attack-$attack.err" \
+    && ok "the $attack bundle is refused with nothing left behind: $(head -c 200 "$evidence/attack-$attack.err")" \
+    || fail "the $attack bundle: exit $code $(head -c 300 "$evidence/attack-$attack.err") library $(library) escaped $escaped"
+done
+
 expect import 0 '"sunday-0900"' "playlist import brings the bundle into the other Mac's library" playlist import "$out"
 python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); print(v["added"], v["kept"])' "$evidence/import.out" > "$evidence/import-summary.txt" 2>&1
 [ "$(cat "$evidence/import-summary.txt")" = "{'songs': ['harbour-lights'], 'themes': [], 'media': ['backdrop', 'clip', 'tone']} {'songs': [], 'themes': ['youth-night'], 'media': []}" ] \
@@ -218,6 +263,15 @@ PY
   || fail "the media after import: $(head -c 300 "$evidence/media-here.txt") $(library)"
 expect again 4 "(playlist_exists)" "importing the same bundle again is refused while the playlist is there" playlist import "$out"
 [ "$(library)" = "1 1 3 3" ] && ok "and changes nothing" || fail "a second import changed the library: $(library)"
+clip_before="$(shasum -a 256 < "$home/media/clip/source")"
+remake "$files/changed.lpbundle" 'm["playlist"]["id"] = "sunday-again"; m["songs"][0]["sections"][0]["text"] = "Overwritten"; parts["media/clip/source"] = parts["media/tone/source"]'
+expect changed 0 '"sunday-again"' "a bundle carrying changed copies of a song and media the library holds imports its playlist" playlist import "$files/changed.lpbundle"
+setup_to "$evidence/song-after-changed.json" "$cli" song show harbour-lights
+python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); print(v["added"], v["kept"])' "$evidence/changed.out" > "$evidence/changed-summary.txt" 2>&1
+cmp -s "$evidence/song-here.json" "$evidence/song-after-changed.json" && [ "$(shasum -a 256 < "$home/media/clip/source")" = "$clip_before" ] \
+  && [ "$(cat "$evidence/changed-summary.txt")" = "{'songs': [], 'themes': [], 'media': []} {'songs': ['harbour-lights'], 'themes': ['youth-night'], 'media': ['backdrop', 'clip', 'tone']}" ] \
+  && ok "and keeps the library's song and video byte for byte, saying it kept them" \
+  || fail "the changed bundle overwrote the library: $(cat "$evidence/changed-summary.txt") $(diff "$evidence/song-here.json" "$evidence/song-after-changed.json" | head -c 300)"
 
 stop_engine
 if [ "$failures" -gt 0 ]; then
