@@ -28,7 +28,8 @@
 # with no Relink…; that New service from… names a copy for the coming Sunday and one click on last week's playlist
 # copies its items whole, a passage's Per slide and theme included; that Run sheet shows a playlist's items' slides in
 # one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up runs back
-# through the playlist on it, and an item's name opens that item; that adding to a playlist from the sheet puts the item
+# through the playlist on it, and an item's name opens that item; that the app quit and opened again mid-playlist
+# still runs on to the next item with Page Down; that adding to a playlist from the sheet puts the item
 # in after the playlist item last opened, and Replace puts it in that item's place, as a last-minute song swap does;
 # that dragging a playlist item onto another moves it there; that the Playlists shelf lists each folder by name above
 # the loose playlists, clicking a folder folds it away and stays folded, and dragging a playlist onto a folder or onto
@@ -219,6 +220,14 @@ ask undo-media "$(key z)"'await d.until(s=>s.onair==="LIVE")'
 ask run-back "$(key PageUp)"'await d.until(s=>s.title==="John 3:16 LOOP");'"$(key PageUp)"'await d.until(s=>s.title==="Harbour Lights"&&s.live===4)'
 [ "$(live_is)" = "song 4" ] && [ "$(ui run-back live)" = 4 ] \
   && ok "Page Up before an item's first slide goes back to the last slide of the playlist's item before" || fail "Page Up back through the playlist: engine $(live_is), app $(cat "$evidence/run-back.json")"
+# An app quit by accident mid-service opens again still knowing the playlist place, so Page Down runs on.
+reopen_app reopened
+ask reopened 'await d.until(s=>s.link==="up"&&s.nextUp.startsWith("Next: John"));'"$(key PageDown)"'await d.until(s=>s.nextUp==="Last slide of this item"||s.nextUp.startsWith("Next: Red"))'
+at_reopened="$(live_is)"
+ask reopened-back "$(key PageUp)"'await d.until(s=>s.nextUp.startsWith("Next: John"));'"$(shelf playlists)$(pick "Harbour Lights")"
+[ "$at_reopened" = "scripture 0" ] && [ "$(live_is)" = "song 4" ] \
+  && ok "the app quit and opened again mid-playlist still runs on: Page Down goes to the next item, Page Up comes back" \
+  || fail "after reopening the app: engine $at_reopened after Page Down, app $(cat "$evidence/reopened.json") then $(cat "$evidence/reopened-back.json")"
 ask keep-words "$(key F3)"'await d.hold(800)'
 kept="$(live_is)"
 ask clear-f1 "$(key F1)"'await d.until(s=>s.onair==="CLEAR")'

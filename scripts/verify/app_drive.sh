@@ -93,6 +93,16 @@ start_app() {
   grep -q "\"tag\":\"ready-$name\"" "$report"
 }
 
+# reopen_app <name>: loads the app's page afresh, as quitting and opening it again does, keeping
+# what it stored on this Mac (a driven app's storage lasts as long as its process, so start_app
+# would lose it). The old page is marked so only the new one loads the prelude and says it's ready.
+reopen_app() {
+  local name="$1"
+  printf 'window.__old=1;location.reload();\n' >&3
+  wait_for --within 60 "the app to open again" '! kill -0 "$app_pid" 2>/dev/null || grep -q "\"tag\":\"ready-$name\"" "$report" || ! { sleep 1; printf "if(!window.__old&&!window.__drive){%s window.__drive.report({tag:\"ready-%s\"})}\n" "$prelude" "$name" >&3; }'
+  grep -q "\"tag\":\"ready-$name\"" "$report"
+}
+
 # finish: checks no window reached the screen and the app is alive without errors, then exits.
 finish() {
   swift "$root/scripts/verify/windows.swift" "$app_pid" > "$evidence/windows.json" 2>> "$log"
