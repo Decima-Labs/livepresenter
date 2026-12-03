@@ -1,8 +1,8 @@
 #!/bin/bash
 # Proves: Builds the release disk image from the build with `scripts/assemble-app.sh`, signed ad hoc as `release.sh`
 # signs, or takes a shipped one with `--dmg`, which must also pass Gatekeeper as notarized. It mounts the image,
-# copies the app to a scratch home as a user does, and checks the bundled engine starts with no window, the
-# API, CLI and MCP answer, the engine runs the bundled LGPL FFmpeg, the licences, FFmpeg source
+# copies the app to a scratch home as a user does, and checks the app starts the engine beside it with no window, the
+# API, CLI and MCP answer, the engine outlives the app and runs the bundled LGPL FFmpeg, the licences, FFmpeg source
 # offer, fonts and every bundled Bible are inside, the
 # bundled engine lists each Bible and reads John 3:16 from it, the app says why it uses the local network, the hardened engine loads the DeckLink shim and says Desktop Video
 # is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
@@ -23,7 +23,7 @@
 # Paths: ^scripts/(decklink-shim\.sh|(engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then starts the bundled engine headless and proves it runs with no window, that the API, CLI and MCP answer, that the engine runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
+usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
 bin="target/debug"
 dmg=""
 while [ "$#" -gt 0 ]; do
@@ -53,6 +53,7 @@ scratch="$(cd "$scratch" && pwd -P)"
 no_cameras "$scratch/no-cameras"
 log="$evidence/steps.log"
 failures=0
+app_pid=""
 engine_pid=""
 mounted=""
 
@@ -60,7 +61,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  for pid in "$engine_pid"; do
+  for pid in "$app_pid" "$engine_pid"; do
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; fi
   done
   [ -z "$mounted" ] || hdiutil detach -quiet -force "$mounted" 2>/dev/null
@@ -116,11 +117,20 @@ home="$user/Library/Application Support/LivePresenter"
 as_user() { HOME="$user" "$@"; }
 cli="$macos/livepresenter"
 
-HOME="$user" "$macos/livepresenterd" --home "$home" >> "$evidence/engine.log" 2>&1 &
-engine_pid=$!
-wait_engine "$engine_pid" "$home"
+HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app.log" 2>&1 &
+app_pid=$!
+wait_for --within 60 "the app to start an engine" '[ -n "$(field "$home/engine.json" pid 2>/dev/null)" ]' 'ls "$home"'
+engine_pid="$(field "$home/engine.json" pid 2>/dev/null)"
+started="$(ps -o comm= -p "${engine_pid:-0}" 2>/dev/null)"
+[ "$started" = "$macos/livepresenterd" ] && ok "opening the app with no engine running starts the engine beside it on the default home (pid $engine_pid)" || fail "no engine from the bundle answered on $home within 60 s: engine.json $(cat "$home/engine.json" 2>/dev/null), process '$started'"
+if [ -z "$started" ]; then
+  HOME="$user" "$macos/livepresenterd" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home"
+  note "the loop started the engine itself (pid $engine_pid) so the steps after this one still run"
+fi
 hold 2
-no_windows "$engine_pid" engine && ok "headless, the bundled engine puts no window on screen" || fail "a window is on screen: $(cat "$evidence/windows-engine.json")"
+no_windows "$app_pid" app && no_windows "$engine_pid" engine && ok "headless, neither the app nor the engine puts a window on screen" || fail "a window is on screen: app $(cat "$evidence/windows-app.json") engine $(cat "$evidence/windows-engine.json")"
 
 port="$(field "$home/engine.json" port)"
 curl -sf -H "Authorization: Bearer $(cat "$home/api-token")" "http://127.0.0.1:$port/v1/health" > "$evidence/health.json" 2>>"$log" && [ "$(field "$evidence/health.json" product 2>/dev/null)" = LivePresenter ] && ok "the API answers health over HTTP" || fail "the API's health: $(head -c 300 "$evidence/health.json")"
@@ -225,6 +235,15 @@ if [ -n "$team" ] && [ "$team" != "not set" ]; then
   [[ "$adhoc" == *"isn't signed by the team that signed this engine"* ]] && ok "the engine signed by team $team refuses its shim re-signed ad hoc" || fail "a shim re-signed ad hoc beside the $team engine: $adhoc"
 fi
 
+stop_pid "$app_pid"
+hold 1
+as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running after the app quits, so the screens never blank" || fail "the engine stopped with the app"
+HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app-again.log" 2>&1 &
+app_pid=$!
+hold 4
+count="$(pgrep -f "^$macos/livepresenterd( |$)" | while read -r pid; do ps -o command= -p "$pid"; done | grep -vc -- " --decklink-host")"
+[ "$count" = 1 ] && [ "$(field "$home/engine.json" pid)" = "$engine_pid" ] && ok "opening the app again uses the running engine and starts no second one" || fail "$count engines run after reopening the app"
+stop_pid "$app_pid"
 
 links="$scratch/bin"
 setup mkdir -p "$links"

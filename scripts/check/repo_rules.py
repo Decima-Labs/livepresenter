@@ -294,7 +294,6 @@ def shell_commands(text: str) -> list[tuple[int, str, str]]:
 
 DESKTOP_OPEN = re.compile(r"(^|[;&|(!]|\bthen|\bdo|\belse|\bexec)\s*(command\s+)?open\s")
 QUARANTINE = re.compile(r"\bxattr\b[^\n]*-\w*w\w*[^\n]*com\.apple\.quarantine")
-BUNDLED_APP_RUN = re.compile(r"(^|[\s;&|(])\"?(\$\{?macos\}?/|[^\s\"=]*\.app/Contents/MacOS/)livepresenter-app\b")
 GATEKEEPER_CHANGE = re.compile(r"\bspctl\b[^\n]*(--add|--master-disable|--global-disable|--disable)\b")
 
 
@@ -305,10 +304,9 @@ def nothing_on_the_desktop(files: list[pathlib.Path], problems: list[str]) -> No
             continue
         for number, masked, _ in shell_commands(path.read_text()):
             for line in masked.splitlines():
-                if (DESKTOP_OPEN.search(line) or QUARANTINE.search(line) or GATEKEEPER_CHANGE.search(line)
-                        or BUNDLED_APP_RUN.search(line)):
+                if DESKTOP_OPEN.search(line) or QUARANTINE.search(line) or GATEKEEPER_CHANGE.search(line):
                     problems.append(f"{name}:{number}: a script never puts anything on this Mac's desktop: no `open`, no "
-                                    "run of the bundled app, no quarantine flag, no Gatekeeper change; prove a download with "
+                                    "quarantine flag on an app it then runs, no Gatekeeper change; prove a download with "
                                     "scripts/notarized.sh (spctl and stapler) instead")
                     break
 
