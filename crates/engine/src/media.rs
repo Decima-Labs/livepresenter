@@ -488,8 +488,8 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let source = staging.dir.join(SOURCE);
         let mut unsaved = None;
-        let picture_set = crate::zip::Zip::open(&source)
-            .is_ok_and(|zip| crate::pictures::is_picture_set(&zip));
+        let picture_set =
+            crate::zip::Zip::open(&source).is_ok_and(|zip| crate::pictures::is_picture_set(&zip));
         let tools = if picture_set {
             Some(self.tools()?)
         } else {
@@ -508,9 +508,7 @@ impl Media {
                 })
         };
         let drawn = match (&tools, picture_set) {
-            (Some(tools), true) => {
-                crate::pictures::render(&source, tools, &picture, &stop, save)
-            }
+            (Some(tools), true) => crate::pictures::render(&source, tools, &picture, &stop, save),
             _ => crate::pptx::render(&source, tools.as_ref(), &picture, &stop, save),
         };
         let _ = fs::remove_file(&picture);
@@ -518,7 +516,11 @@ impl Media {
             return Err(ImportError::Save(error));
         }
         let (pages, width, height) = drawn.map_err(|error| {
-            let what = if picture_set { "those pictures" } else { "that presentation" };
+            let what = if picture_set {
+                "those pictures"
+            } else {
+                "that presentation"
+            };
             ImportError::Unreadable(format!("{what} can't be imported: {error:#}"))
         })?;
         fs::remove_file(&source)

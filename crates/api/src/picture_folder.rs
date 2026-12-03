@@ -194,16 +194,15 @@ impl Packed {
 impl Read for Packed {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            if let Some(rest) = self.buffer.get(self.at..).filter(|rest| !rest.is_empty()) {
-                let n = rest.len().min(buf.len());
-                buf[..n].copy_from_slice(&rest[..n]);
+            if let Some(mut rest) = self.buffer.get(self.at..).filter(|rest| !rest.is_empty()) {
+                let n = rest.read(buf)?;
                 self.at += n;
                 return Ok(n);
             }
             if let Some(current) = &mut self.current {
                 let n = current.file.read(buf)?;
                 if n > 0 {
-                    current.hasher.update(&buf[..n]);
+                    current.hasher.update(buf.get(..n).unwrap_or_default());
                     current.size += n as u64;
                     self.offset += n as u64;
                     if self.offset > PACKED_MAX_BYTES {
