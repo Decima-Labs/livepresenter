@@ -328,6 +328,9 @@ svg[hidden] { display: none; }
 .scard .pattern { display: flex; align-items: center; gap: 10px; }
 .scard .pattern .k { color: var(--text-3); }
 .scard .input { height: 34px; font-size: 13px; }
+.scard .places, .scard .shows-on { display: flex; flex-direction: column; gap: 8px; }
+.scard .shows-on .input { flex: 1; min-width: 0; }
+.scard .shows-on p { margin: 0; color: var(--text-2); }
 .checks { display: flex; gap: 6px; flex-wrap: wrap; }
 .check { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); font-size: 12.5px; color: var(--text-3); }
 .check[aria-pressed=true] { color: var(--text); border-color: var(--line-2); background: var(--raised); }

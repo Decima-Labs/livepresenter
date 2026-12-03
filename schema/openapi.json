@@ -817,6 +817,68 @@
         ],
         "type": "object"
       },
+      "Chosen": {
+        "description": "Where a screen is set to go.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "to": {
+                "const": "window",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "connected": {
+                "description": "False while it isn't plugged in; the screen then goes nowhere until it's back.",
+                "type": "boolean"
+              },
+              "display": {
+                "description": "The id it had when chosen, or has now when it's found again under another.",
+                "type": "string"
+              },
+              "full_screen": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "to": {
+                "const": "display",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "display",
+              "name",
+              "full_screen",
+              "connected"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "to": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ChosenOutput": {
         "additionalProperties": false,
         "description": "The output walk-in music is set to play through.",
@@ -1975,6 +2037,105 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Display": {
+        "additionalProperties": false,
+        "description": "A display connected to this Mac.",
+        "properties": {
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "macOS's number for the display while it stays connected.",
+            "type": "string"
+          },
+          "main": {
+            "description": "Whether it is the Mac's main display, with the menu bar: the operator's own screen.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "width": {
+            "description": "Its size in pixels.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "x": {
+            "description": "Where its top left corner sits in the arrangement of displays, in pixels.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "y": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "width",
+          "height",
+          "x",
+          "y",
+          "main"
+        ],
+        "type": "object"
+      },
+      "DisplayChoice": {
+        "additionalProperties": false,
+        "description": "A screen's display, kept across launches.",
+        "properties": {
+          "placement": {
+            "$ref": "#/components/schemas/Placement"
+          },
+          "screen": {
+            "$ref": "#/components/schemas/DisplayScreen"
+          }
+        },
+        "required": [
+          "screen",
+          "placement"
+        ],
+        "type": "object"
+      },
+      "DisplayScreen": {
+        "description": "A screen that can go to one of the Mac's displays.",
+        "enum": [
+          "audience"
+        ],
+        "type": "string"
+      },
+      "Displays": {
+        "additionalProperties": false,
+        "description": "The Mac's displays and where each screen goes.",
+        "properties": {
+          "displays": {
+            "items": {
+              "$ref": "#/components/schemas/Display"
+            },
+            "type": "array"
+          },
+          "screens": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenDisplay"
+            },
+            "type": "array"
+          },
+          "windows": {
+            "description": "Whether this engine opens windows at all; one started headless or without\n`--audience-window` only works out where they would go.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "displays",
+          "screens",
+          "windows"
+        ],
         "type": "object"
       },
       "Duplex": {
@@ -3183,6 +3344,61 @@
         ],
         "type": "string"
       },
+      "Placement": {
+        "description": "Where a screen goes.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A window the operator can move, wherever macOS puts it.",
+            "properties": {
+              "to": {
+                "const": "window",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The display with this id, filling it unless `full_screen` is false.",
+            "properties": {
+              "display": {
+                "type": "string"
+              },
+              "full_screen": {
+                "type": "boolean"
+              },
+              "to": {
+                "const": "display",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "display",
+              "full_screen"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "No display.",
+            "properties": {
+              "to": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PlanningCenterConnect": {
         "additionalProperties": false,
         "description": "A personal access token, made at api.planningcenteronline.com under Personal Access Tokens.",
@@ -3645,6 +3861,7 @@
           "media_not_missing",
           "audio_failed",
           "audio_no_output",
+          "display_not_found",
           "audio_list_failed",
           "input_not_connected",
           "input_failed",
@@ -3790,6 +4007,39 @@
           "admin"
         ],
         "type": "string"
+      },
+      "ScreenDisplay": {
+        "additionalProperties": false,
+        "description": "Where a screen is set to go, and where it is now.",
+        "properties": {
+          "chosen": {
+            "$ref": "#/components/schemas/Chosen"
+          },
+          "full_screen": {
+            "type": "boolean"
+          },
+          "on": {
+            "description": "The display it fills or sits on now; null in a window macOS places, or when not shown.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "screen": {
+            "$ref": "#/components/schemas/DisplayScreen"
+          },
+          "shown": {
+            "description": "Whether the screen is put anywhere now: false while it's off or its display is unplugged.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "screen",
+          "chosen",
+          "shown",
+          "full_screen"
+        ],
+        "type": "object"
       },
       "ScreenName": {
         "description": "A screen a test pattern can go on.",
@@ -10009,6 +10259,74 @@
         "summary": "Capture the audience screen as it looks now",
         "x-cli": "frame",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/displays": {
+      "get": {
+        "operationId": "screen_displays",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Displays"
+                }
+              }
+            },
+            "description": "The displays"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the Mac's displays and where each screen goes",
+        "x-cli": "screens displays",
+        "x-scope": "live:view"
+      },
+      "put": {
+        "operationId": "screen_display_choose",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisplayChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Displays"
+                }
+              }
+            },
+            "description": "The displays, with the choice kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a screen full screen on a display, in a window, or nowhere; kept across launches and found again when the display is plugged back in",
+        "x-cli": "screens display",
+        "x-scope": "outputs:admin"
       }
     },
     "/v1/screens/identify": {

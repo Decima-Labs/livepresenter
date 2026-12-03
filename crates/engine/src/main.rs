@@ -6,6 +6,7 @@ mod backups;
 mod bibles;
 mod bundles;
 mod decklink;
+mod displays;
 mod ffmpeg;
 mod home;
 mod inputs;
@@ -42,6 +43,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use livepresenter_api::home::DISPLAYS_FILE;
 use winit::event_loop::EventLoop;
 
 #[derive(Debug, Parser)]
@@ -168,6 +170,7 @@ fn run() -> Result<()> {
         looping,
         args.cut,
     )
+    .placing(settings::Store::open(home.dir().join(DISPLAYS_FILE))?)
     .metering(levels);
     let run = event_loop.run_app(&mut app);
     server.stop();

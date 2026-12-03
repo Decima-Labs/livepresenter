@@ -3152,7 +3152,7 @@ function setMode(mode) {
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
-  if (mode === "setup" && app.pane === "screens") loadNeeds();
+  if (mode === "setup" && app.pane === "screens") { loadNeeds(); loadDisplays(); }
 }
 
 // The app keeps the lock in the engine home, so quitting the app doesn't unlock it.
@@ -3331,6 +3331,52 @@ async function ndiSave(event) {
     $("#ndiErr").hidden = false;
   }
   loadOutputs();
+}
+
+async function loadDisplays() {
+  try {
+    app.displays = await invoke("screen_displays");
+  } catch (fault) {
+    app.displays = { fault };
+  }
+  renderSetup();
+}
+
+async function displayChoose(screen, placement) {
+  try {
+    app.displays = await invoke("screen_display_choose", { choice: { screen, placement } });
+  } catch (fault) {
+    app.displays = { ...app.displays, fault };
+  }
+  renderSetup();
+}
+
+// Where a screen goes: a chosen display that is unplugged stays listed, and the screen goes nowhere until it's back,
+// so it never lands on the operator's own display.
+function displayPicker(screen, up) {
+  const displays = app.displays;
+  const at = displays?.screens?.find((s) => s.screen === screen);
+  if (!at) return displays?.fault ? el("p", { className: "fault", role: "status" }, faultText(displays.fault)) : "";
+  const chosen = at.chosen;
+  const select = el("select", { className: "input", disabled: !up, "data-shows-on": screen, ariaLabel: `The ${screen} screen shows on` },
+    el("option", { value: "window" }, "A window"),
+    ...displays.displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
+    ...(chosen.to === "display" && !chosen.connected ? [el("option", { value: `display:${chosen.display}` }, `${chosen.name} (not connected)`)] : []),
+    el("option", { value: "off" }, "Not shown"));
+  select.value = chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
+  const full = el("button", { type: "button", className: "check", "data-full-screen": screen, disabled: !up || chosen.to !== "display" }, "Full screen");
+  full.setAttribute("aria-pressed", String(chosen.to === "display" && chosen.full_screen));
+  const place = (value, fullScreen) => displayChoose(screen, value.startsWith("display:")
+    ? { to: "display", display: value.slice("display:".length), full_screen: fullScreen }
+    : { to: value });
+  select.addEventListener("change", () => place(select.value, true));
+  full.addEventListener("click", () => place(select.value, !(chosen.to === "display" && chosen.full_screen)));
+  const why = chosen.to === "display" && !chosen.connected ? "Not connected. Nothing shows until it's plugged back in or you choose another display."
+    : displays.windows ? "" : "This engine opens no windows, so this is where it would go.";
+  return el("div", { className: "shows-on" },
+    el("div", { className: "pattern" }, el("span", { className: "k small" }, "Shows on"), select, full),
+    ...(why ? [el("p", { className: "small", role: "status" }, why)] : []),
+    ...(displays.fault ? [el("p", { className: "fault", role: "status" }, faultText(displays.fault))] : []));
 }
 
 async function loadSound() {
@@ -3538,7 +3584,7 @@ function showPane(pane) {
     loadUsage();
     renderLicence();
   }
-  if (pane === "screens") loadNeeds();
+  if (pane === "screens") { loadNeeds(); loadDisplays(); }
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);
@@ -3997,7 +4043,7 @@ function renderSetup() {
   const { look, patterns = {} } = app.screens;
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
-  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends]))) return;
+  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends, app.displays]))) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -4040,7 +4086,7 @@ function renderSetup() {
     ...Object.entries(STAGE_SHOWS).map(([value, label]) => el("option", { value, selected: look.stage === value }, label)));
   stage.addEventListener("change", () => send({ area: "live", type: "set_look", stage: stage.value }));
   $("#screenCards").replaceChildren(
-    card("audience", "Audience", "The screens in the room", layers("audience")),
+    card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"))),
     card("stream", "Words overlay", "The stream's words, over a clear background for keying", layers("stream")),
     card("stage", "Stage", "What the people on stage see", stage),
   );

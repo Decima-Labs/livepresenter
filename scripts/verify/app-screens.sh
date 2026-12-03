@@ -4,7 +4,9 @@
 # stream screen with the live words on it; that Clear words takes the words off the audience and stream screens while
 # what is live stays, and Words back returns them; that Freeze holds the screens and says FROZEN; that All screens
 # puts the audience picture on the stage, and off gives it its slides view again; and that clicking a screen's picture
-# opens Setup › Screens, where the stage can be set to show slides with chords
+# opens Setup › Screens, where the stage can be set to show slides with chords and the audience screen's Shows on lists
+# the Mac's displays from a made-up list, puts it full screen on the projector picked, and says when that projector is
+# unplugged that nothing shows until it's back
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/engine/src/server/identify_routes\.rs$
 # Paths: ^crates/engine/
@@ -15,7 +17,10 @@ usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on 
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords img")||{src:""}).src).slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
-start_engine
+mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
+projector='{"id":"2","name":"EPSON PJ","width":1920,"height":1080,"x":3024,"y":0,"main":false}'
+setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" "$projector"
+start_engine LIVEPRESENTER_DISPLAYS="$scratch/displays.json"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # status <expr>: evaluates a Python expression over the engine's live state, as `s`.
@@ -67,9 +72,20 @@ ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d
 [ "$(ui mini setup)" = True ] && [ "$(ui mini pane)" = screens ] \
   && ok "clicking a screen's picture opens Setup › Screens" || fail "clicking the Stage picture: $(cat "$evidence/mini.json")"
 
-ask chords 'const pick=d.$("#screenCards select");const option=[...pick.options].find(o=>o.value==="chords");if(!option)throw new Error("no chords choice: "+[...pick.options].map(o=>o.value));pick.value="chords";pick.dispatchEvent(new Event("change"))'
+ask chords 'const pick=d.$("[data-screen=stage] select:not([data-shows-on])");const option=[...pick.options].find(o=>o.value==="chords");if(!option)throw new Error("no chords choice: "+[...pick.options].map(o=>o.value));pick.value="chords";pick.dispatchEvent(new Event("change"))'
 for _ in $(seq 50); do [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] && break; hold 0.2; done
 [ -z "$(ui chords error)" ] && [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] \
   && ok "Setup › Screens offers slides with chords for the stage, and picking it sets the stage's look" || fail "the stage's chords choice: engine $(status 's.get("screens")'), app $(cat "$evidence/chords.json")"
+
+on='const pick=()=>d.$("[data-screen=audience] .shows-on select");const said=()=>[...d.$$("[data-screen=audience] .shows-on p")].map(p=>p.textContent).join(" ");'
+ask shows-on "$on"'await d.until(()=>pick()&&pick().options.length===4);const options=[...pick().options].map(o=>o.textContent);if(options.join("|")!=="A window|Built-in Retina Display (this Mac'"'"'s screen)|EPSON PJ|Not shown")throw new Error("options: "+options);pick().value="display:2";pick().dispatchEvent(new Event("change"));await d.until(()=>d.$("[data-screen=audience] .shows-on .check[aria-pressed=true]"))'
+"$cli" screens displays > "$evidence/displays.json" 2>> "$log"
+[ -z "$(ui shows-on error)" ] && python3 -I -c 'import json,sys; a=json.load(open(sys.argv[1]))["screens"][0]; sys.exit(0 if a["on"] == "2" and a["full_screen"] else 1)' "$evidence/displays.json" \
+  && ok "Shows on lists the Mac's displays, marks its own screen, and picking the projector puts the audience screen full screen on it" \
+  || fail "Shows on: app $(cat "$evidence/shows-on.json"), engine $(head -c 400 "$evidence/displays.json")"
+setup_to "$scratch/displays.json" printf '[%s]\n' "$mac"
+ask unplugged "$on"'const end=Date.now()+30000;while(!said().includes("Not connected")&&Date.now()<end){d.$(".snav [data-pane=look]").click();d.$(".snav [data-pane=screens]").click();await d.hold(300)}if(!said().includes("Not connected"))throw new Error("said: "+said());if(pick().selectedOptions[0].textContent!=="EPSON PJ (not connected)")throw new Error("picked: "+pick().selectedOptions[0].textContent)'
+[ -z "$(ui unplugged error)" ] && ok "with the projector unplugged, Shows on keeps it picked as not connected and says nothing shows until it's back" \
+  || fail "the unplugged projector in Shows on: $(cat "$evidence/unplugged.json")"
 
 finish

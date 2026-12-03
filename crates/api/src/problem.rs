@@ -90,6 +90,7 @@ pub enum ProblemCode {
     MediaNotMissing,
     AudioFailed,
     AudioNoOutput,
+    DisplayNotFound,
     AudioListFailed,
     InputNotConnected,
     InputFailed,
@@ -129,7 +130,8 @@ impl ProblemCode {
             | Self::MacroNotFound
             | Self::LayoutNotFound
             | Self::BackupNotFound
-            | Self::AudioNoOutput => 404,
+            | Self::AudioNoOutput
+            | Self::DisplayNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -308,7 +310,11 @@ impl ProblemCode {
             Self::DecklinkChoiceRefused
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
-            | Self::DecklinkStoreFailed => self.output_title(),
+            | Self::DecklinkStoreFailed
+            | Self::NdiChoiceRefused
+            | Self::NdiUnavailable
+            | Self::NdiStoreFailed
+            | Self::DisplayNotFound => self.output_title(),
             Self::SyncOn
             | Self::SyncOff
             | Self::SyncFolderRefused
@@ -322,9 +328,6 @@ impl ProblemCode {
             | Self::PlanningCenterRefused
             | Self::PlanningCenterUnreachable
             | Self::PlanningCenterStoreFailed => self.library_title(),
-            Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
-                self.output_title()
-            }
             Self::AudioFailed | Self::AudioNoOutput | Self::AudioListFailed => self.audio_title(),
             Self::InputNotConnected | Self::InputFailed | Self::InputListFailed => {
                 self.input_title()
@@ -431,6 +434,9 @@ impl ProblemCode {
                 "The NDI runtime isn't installed or didn't load; nothing was changed"
             }
             Self::NdiStoreFailed => "The NDI settings couldn't be saved; nothing was changed",
+            Self::DisplayNotFound => {
+                "This Mac has no display with that id; see livepresenter screens displays"
+            }
             _ => "Those NDI source names can't be used; nothing was changed",
         }
     }

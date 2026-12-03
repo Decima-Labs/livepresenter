@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use livepresenter_api::NdiFeed;
+use livepresenter_api::ProblemCode;
+use livepresenter_api::displays::{Display, DisplayChoice, DisplayScreen, Displays};
 use livepresenter_api::library::{MediaId, Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::ShownProp;
@@ -21,9 +23,11 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::window::{Window, WindowId};
+use winit::monitor::MonitorHandle;
+use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
+use crate::displays::{Kept, Plan};
 use crate::ndi::Ndi;
 use crate::render::{Capture, Draw, Picture, Renderer, Scene, pattern_bgra};
 use crate::timers::{Clocks, Outcome};
@@ -61,6 +65,12 @@ pub enum UserEvent {
     Identify(Option<Names>, u64, oneshot::Sender<()>),
     /// A DeckLink output started or changed size and wants a frame now.
     DeckLinkStarted,
+    /// Lists the displays and where each screen goes, after putting a screen where `DisplayChoice`
+    /// says and keeping that.
+    Displays(
+        Option<DisplayChoice>,
+        oneshot::Sender<Result<Displays, Refused>>,
+    ),
     /// The screens sent over NDI changed and want a frame now.
     NdiChosen,
     Shutdown,
@@ -78,6 +88,13 @@ pub enum ScreenOp {
     /// Puts a prop above the slides, or takes it down.
     Prop(Option<(ShownProp, Picture)>),
 }
+
+/// Why a display choice was refused, and what to say.
+pub type Refused = (ProblemCode, String);
+
+/// How often the displays are looked at while a screen is set to go to one, so an unplugged
+/// display's screen comes off the operator's display at once and goes back when it returns.
+const DISPLAY_LOOK: Duration = Duration::from_millis(500);
 
 /// How often a moving screen is drawn while it goes from one slide to the next.
 const TRANSITION_FRAME: Duration = Duration::from_millis(33);
@@ -204,6 +221,13 @@ pub struct App {
     /// The latest frame of a video playing behind the words, so the next slide with the same
     /// background carries on from it rather than from the video's first frame.
     behind: Option<Picture>,
+    /// Where each screen goes, kept in displays.json.
+    displays: Option<crate::settings::Store<Kept>>,
+    /// The displays as last looked at, each with its monitor when it's a real one.
+    listed: Vec<(Display, Option<MonitorHandle>)>,
+    /// Where the audience screen was last put.
+    placed: Option<Plan>,
+    next_look: Instant,
 }
 
 #[derive(Debug, Default)]
@@ -245,6 +269,10 @@ impl App {
             ndi,
             looping,
             levels: Arc::default(),
+            displays: None,
+            listed: Vec::new(),
+            placed: None,
+            next_look: Instant::now(),
         }
     }
 
@@ -252,6 +280,13 @@ impl App {
     #[must_use]
     pub fn metering(mut self, levels: Arc<crate::audio::Levels>) -> Self {
         self.levels = levels;
+        self
+    }
+
+    /// Puts each screen on the display kept in `displays`.
+    #[must_use]
+    pub fn placing(mut self, displays: crate::settings::Store<Kept>) -> Self {
+        self.displays = Some(displays);
         self
     }
 
@@ -263,7 +298,8 @@ impl App {
         let window = if self.audience_window {
             let attributes = Window::default_attributes()
                 .with_title(format!("{} · Audience", livepresenter_api::PRODUCT_NAME))
-                .with_inner_size(LogicalSize::new(1280.0, 720.0));
+                .with_inner_size(LogicalSize::new(1280.0, 720.0))
+                .with_visible(false);
             Some(Arc::new(event_loop.create_window(attributes)?))
         } else {
             None
@@ -271,6 +307,86 @@ impl App {
         let renderer = pollster::block_on(Renderer::new(window.clone()))?;
         self.screen = Some(Screen { window, renderer });
         Ok(())
+    }
+
+    /// Looks at the displays again and puts the audience screen where its choice says, if that
+    /// changed. A display that can't be listed leaves the screens where they are.
+    fn place(&mut self, event_loop: &ActiveEventLoop) {
+        match crate::displays::list(event_loop) {
+            Ok(listed) => self.listed = listed,
+            Err(error) => tracing::warn!("the displays couldn't be listed: {error:#}"),
+        }
+        let kept = self.kept();
+        self.next_look = Instant::now() + DISPLAY_LOOK;
+        let plan = kept.audience.plan(&self.shown_displays());
+        if self.placed.as_ref() == Some(&plan) {
+            return;
+        }
+        tracing::info!(screen = "audience", plan = ?plan, "screen placed");
+        let window = self
+            .screen
+            .as_ref()
+            .and_then(|screen| screen.window.as_ref());
+        if let Some(window) = window {
+            put(window, &plan, &self.listed);
+        }
+        self.placed = Some(plan);
+    }
+
+    fn kept(&self) -> Kept {
+        self.displays
+            .as_ref()
+            .map(crate::settings::Store::get)
+            .unwrap_or_default()
+    }
+
+    fn shown_displays(&self) -> Vec<Display> {
+        self.listed
+            .iter()
+            .map(|(display, _)| display.clone())
+            .collect()
+    }
+
+    fn watches_displays(&self) -> bool {
+        DisplayScreen::ALL.into_iter().any(|screen| {
+            matches!(
+                self.kept().of(screen),
+                crate::displays::KeptPlacement::Display { .. }
+            )
+        })
+    }
+
+    fn choose_display(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        choice: Option<DisplayChoice>,
+    ) -> Result<Displays, Refused> {
+        self.place(event_loop);
+        if let Some(choice) = choice {
+            let Some(kept) = self.kept().with(&choice, &self.shown_displays()) else {
+                return Err((
+                    ProblemCode::DisplayNotFound,
+                    "choose a display from livepresenter screens displays".to_owned(),
+                ));
+            };
+            self.displays
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("this engine keeps no display choices"))
+                .and_then(|store| store.set(kept))
+                .map_err(|error| (ProblemCode::SettingsStoreFailed, format!("{error:#}")))?;
+            tracing::info!(screen = ?choice.screen, "screen's display chosen");
+            self.place(event_loop);
+        }
+        let displays = self.shown_displays();
+        let kept = self.kept();
+        Ok(Displays {
+            screens: DisplayScreen::ALL
+                .into_iter()
+                .map(|screen| kept.of(screen).report(screen, &displays))
+                .collect(),
+            displays,
+            windows: self.audience_window,
+        })
     }
 
     fn apply(&mut self, live: Live, mut scene: Scene) {
@@ -625,6 +741,11 @@ impl Screen {
 
 impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let watching = self.screen.is_some() && self.watches_displays();
+        if watching && Instant::now() >= self.next_look {
+            self.place(event_loop);
+        }
+        let look = watching.then_some(self.next_look);
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -636,9 +757,12 @@ impl ApplicationHandler<UserEvent> for App {
                 self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
-            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + TRANSITION_FRAME));
+            let frame = Instant::now() + TRANSITION_FRAME;
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                look.map_or(frame, |at| at.min(frame)),
+            ));
         } else {
-            event_loop.set_control_flow(ControlFlow::Wait);
+            event_loop.set_control_flow(look.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
     }
 
@@ -653,6 +777,7 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         tracing::info!(window = self.audience_window, "audience screen ready");
+        self.place(event_loop);
         if let Some(screen) = &mut self.screen {
             screen.redraw(
                 &self.decklink,
@@ -668,6 +793,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::Moved(_)) && self.watches_displays() {
+            self.place(event_loop);
+            return;
+        }
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -774,6 +903,9 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.send(self.capture(&shot));
             }
             UserEvent::Identify(names, number, reply) => self.identify(names, number, reply),
+            UserEvent::Displays(choice, reply) => {
+                let _ = reply.send(self.choose_display(event_loop, choice));
+            }
             UserEvent::DeckLinkStarted | UserEvent::NdiChosen => {
                 if let Some(screen) = &mut self.screen {
                     screen.redraw(
@@ -791,6 +923,42 @@ impl ApplicationHandler<UserEvent> for App {
                 event_loop.exit();
             }
         }
+    }
+}
+
+/// Puts a window where `plan` says: hidden, in a window macOS places, or on a display. A display
+/// with no monitor to put it on, as in a made-up list, hides it.
+fn put(window: &Window, plan: &Plan, listed: &[(Display, Option<MonitorHandle>)]) {
+    let monitor = |id: &str| {
+        listed
+            .iter()
+            .find(|(display, _)| display.id == id)
+            .and_then(|(_, monitor)| monitor.clone())
+    };
+    let on = match plan {
+        Plan::Window => {
+            window.set_fullscreen(None);
+            window.set_visible(true);
+            return;
+        }
+        Plan::On {
+            display,
+            full_screen,
+        } => monitor(display).map(|monitor| (monitor, *full_screen)),
+        Plan::Hidden => None,
+    };
+    let Some((monitor, full_screen)) = on else {
+        window.set_fullscreen(None);
+        window.set_visible(false);
+        return;
+    };
+    window.set_visible(true);
+    if full_screen {
+        window.set_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
+    } else {
+        window.set_fullscreen(None);
+        let at = monitor.position();
+        window.set_outer_position(winit::dpi::PhysicalPosition::new(at.x + 40, at.y + 40));
     }
 }
 

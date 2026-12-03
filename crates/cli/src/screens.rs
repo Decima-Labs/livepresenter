@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use livepresenter_api::client::Client;
+use livepresenter_api::displays::{DisplayChoice, DisplayScreen, Placement};
 use livepresenter_api::screens::{
     Layers, MovingScreen, Pattern, ScreenName, SetLook, SetTransition, StageShows, TransitionKind,
     TransitionMs,
@@ -56,8 +57,26 @@ pub enum Screen {
     Stream,
 }
 
-#[derive(Debug, Clone, Copy, Subcommand)]
+#[derive(Debug, Clone, Subcommand)]
 pub enum ScreensAction {
+    /// List this Mac's displays and where each screen goes, as JSON
+    Displays,
+    /// Put a screen full screen on a display, kept across launches; or in a window, or nowhere
+    Display {
+        screen: DisplayScreenArg,
+        /// An `id` from `livepresenter screens displays`
+        #[arg(required_unless_present_any = ["window", "off"], conflicts_with_all = ["window", "off"])]
+        display: Option<String>,
+        /// Sit in a window on the display rather than fill it
+        #[arg(long, requires = "display")]
+        windowed: bool,
+        /// Go in a window the operator can move, on no display in particular
+        #[arg(long, conflicts_with = "off")]
+        window: bool,
+        /// Go to no display
+        #[arg(long)]
+        off: bool,
+    },
     /// Put each output's name on it for 5 seconds: the screens, each DeckLink output and NDI sender
     Identify,
     /// Put a test pattern on one screen in place of what it draws, or take it off with --off
@@ -69,6 +88,11 @@ pub enum ScreensAction {
         #[arg(long)]
         off: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum DisplayScreenArg {
+    Audience,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -89,11 +113,36 @@ pub enum PatternName {
 }
 
 pub fn run(action: ScreensAction, client: &Client) -> Result<String> {
-    let ScreensAction::Pattern {
-        screen, pattern, ..
-    } = action
-    else {
-        return Ok(serde_json::to_string(&client.screens_identify()?)?);
+    let (screen, pattern) = match action {
+        ScreensAction::Identify => return Ok(serde_json::to_string(&client.screens_identify()?)?),
+        ScreensAction::Displays => return Ok(serde_json::to_string(&client.screen_displays()?)?),
+        ScreensAction::Display {
+            screen,
+            display,
+            windowed,
+            off,
+            ..
+        } => {
+            let choice = DisplayChoice {
+                screen: match screen {
+                    DisplayScreenArg::Audience => DisplayScreen::Audience,
+                },
+                placement: match display {
+                    Some(display) => Placement::Display {
+                        display,
+                        full_screen: !windowed,
+                    },
+                    None if off => Placement::Off,
+                    None => Placement::Window,
+                },
+            };
+            return Ok(serde_json::to_string(
+                &client.screen_display_choose(&choice)?,
+            )?);
+        }
+        ScreensAction::Pattern {
+            screen, pattern, ..
+        } => (screen, pattern),
     };
     let screen = match screen {
         PatternScreen::Audience => ScreenName::Audience,

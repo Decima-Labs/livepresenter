@@ -234,6 +234,26 @@ impl Client {
         self.get_json(routes::INPUTS)
     }
 
+    pub fn screen_displays(&self) -> Result<crate::displays::Displays, ClientError> {
+        self.get_json(routes::SCREEN_DISPLAYS)
+    }
+
+    /// Puts a screen on a display, in a window, or nowhere, and keeps the choice.
+    pub fn screen_display_choose(
+        &self,
+        choice: &crate::displays::DisplayChoice,
+    ) -> Result<crate::displays::Displays, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .put(format!("{}{}", self.base, routes::SCREEN_DISPLAYS)),
+            )
+            .send_json(choice)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn audio_outputs(&self) -> Result<crate::audio::AudioOutputs, ClientError> {
         self.get_json(routes::AUDIO_OUTPUT)
     }
