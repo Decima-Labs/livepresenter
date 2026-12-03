@@ -2123,9 +2123,12 @@ async function importBatch(files) {
       } else {
         const bytes = new Uint8Array(await row.file.arrayBuffer());
         const headers = { headers: { "x-format": row.kind } };
-        const { song, exists } = await invoke("song_file", bytes, headers);
+        const { song, exists, left_out } = await invoke("song_file", bytes, headers);
         if (exists) Object.assign(row, { said: `${song.title} is already in Songs, so it was left as it is`, ok: "songs" });
-        else Object.assign(row, { said: `Added ${(await invoke("song_file_import", bytes, headers)).title} to Songs`, ok: "songs" });
+        else {
+          const added = `Added ${(await invoke("song_file_import", bytes, headers)).title} to Songs`;
+          Object.assign(row, { said: left_out.length ? `${added}. Left out ${left_out.join("; ")}.` : added, ok: "songs" });
+        }
       }
     } catch (fault) {
       Object.assign(row, { said: faultText(fault), ok: false });

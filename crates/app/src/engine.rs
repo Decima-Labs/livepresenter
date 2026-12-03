@@ -1023,6 +1023,8 @@ pub struct SongFile {
     song: Song,
     slides: usize,
     exists: bool,
+    /// What a `ProPresenter` file holds that the song won't bring over.
+    left_out: Vec<String>,
 }
 
 /// The bytes the web view sent as the request's raw body.
@@ -1084,6 +1086,7 @@ pub fn song_file(
     request: Request<'_>,
 ) -> Result<SongFile, Fault> {
     let file = body(&request)?;
+    let mut left_out = Vec::new();
     let song = match song_format(&request)? {
         SongFormat::SongSelect => {
             let text = songselect::decode(file).map_err(unreadable)?;
@@ -1097,7 +1100,11 @@ pub fn song_file(
                 songselect::parse(&text, None).map_err(unreadable)?
             }
         }
-        SongFormat::ProPresenter => propresenter::parse(file, None).map_err(unreadable)?,
+        SongFormat::ProPresenter => {
+            let read = propresenter::read(file, None).map_err(unreadable)?;
+            left_out = read.left_out;
+            read.song
+        }
     };
     let exists = engine
         .client()?
@@ -1114,6 +1121,7 @@ pub fn song_file(
         song,
         slides,
         exists,
+        left_out,
     })
 }
 

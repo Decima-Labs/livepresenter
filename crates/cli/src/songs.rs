@@ -1,11 +1,11 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::{Label, SongId};
-use livepresenter_api::propresenter::{PRO_FILE_MAX_BYTES, ProImport};
+use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SongFind};
 use livepresenter_api::songs::{Song, file_fault};
 use livepresenter_api::songselect::{self, SONGSELECT_MAX_BYTES, SongImport};
@@ -95,7 +95,21 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
             let about = ProImport {
                 id: id.map(SongId::try_from).transpose()?,
             };
-            serde_json::to_string(&client.song_import_pro(&about, &read_pro(&file)?)?)?
+            let bytes = read_pro(&file)?;
+            let song = client.song_import_pro(&about, &bytes)?;
+            if let Ok(read) = propresenter::read(&bytes, None) {
+                for line in read.left_out {
+                    let shown: String = line
+                        .chars()
+                        .map(|c| match c {
+                            '\'' | '"' => c.to_string(),
+                            c => c.escape_debug().to_string(),
+                        })
+                        .collect();
+                    let _ = writeln!(std::io::stderr().lock(), "left out: {shown}");
+                }
+            }
+            serde_json::to_string(&song)?
         }
     })
 }

@@ -1,12 +1,12 @@
 #!/bin/bash
-# Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`, and
-# Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`, and
-# hands made-up files to Import as the file picker would, without opening it. It checks that a SongSelect file shows
-# its title, CCLI number, groups and slides before anything is stored, then imports into Songs; that picking it again
-# offers to replace it; that an OpenLyrics file previews the same way, read by the engine; that a ProPresenter file
-# imports the same way; that a text file that isn't a song says why and can't be imported; that a PowerPoint goes to
-# Media under its own name; and that a playlist bundle from another Mac brings back its playlist and media, keeps the
-# song the library already holds, says so, and is refused a second time
+# Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`,
+# and hands made-up files to Import as the file picker would, without opening it. It checks that a SongSelect file
+# shows its title, CCLI number, groups and slides before anything is stored, then imports into Songs; that picking
+# it again offers to replace it; that an OpenLyrics file previews the same way, read by the engine; that a
+# ProPresenter file imports the same way and a batch of them says what each left out; that a text file that isn't a
+# song says why and can't be imported; that a PowerPoint goes to Media under its own name; and that a playlist
+# bundle from another Mac brings back its playlist and media, keeps the song the library already holds, says so, and
+# is refused a second time
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -59,7 +59,7 @@ def cue(cid, words):
     return ld(13, uuid(1, cid) + ld(2, "") + varint(13 << 3 | 1) + bytes(8) + ld(10, uuid(1, cid + "-a") + ld(23, ld(2, slide))))
 def group(gid, name, cid):
     return ld(12, ld(1, uuid(1, gid) + ld(2, name) + ld(3, varint(1 << 3 | 5) + bytes(4))) + uuid(2, cid))
-put("second.pro", ld(3, "Second Song") + group("G-9", "Verse 1", "C-9") + cue("C-9", "Another made-up line"))
+put("second.pro", ld(3, "Second Song") + group("G-9", "Verse 1", "C-9") + cue("C-9", "Another made-up line") + cue("C-8", ""))
 put("broken.pro", b"this is not a presentation")
 put("plain.pro", ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + group("G-2", "Chorus", "C-2")
     + cue("C-1", "First made-up line") + cue("C-2", "A made-up refrain"))
@@ -161,7 +161,7 @@ pick_many() {
 kind_of() { "$cli" media list | python3 -I -c 'import json,sys; print(" ".join(m["kind"] for m in json.load(sys.stdin)["media"] if m["id"]==sys.argv[1]))' "$1"; }
 ask batch "$(pick_many "$files/plain.pro" "Plain Order.pro" "$files/second.pro" "Second Song.pro" "$files/broken.pro" "Broken.pro" "$files/clip.mp4" "Announcements.mp4")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
 rows="$(ui batch batchRows)"
-[[ "$rows" == "Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is | Second Song.pro=done:Added Second Song to Songs | Broken.pro=failed:"?*" | Announcements.mp4=done:Added to Media" ]] \
+[[ "$rows" == "Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is | Second Song.pro=done:Added Second Song to Songs. Left out the slides' design: fonts, colours, backgrounds and layout; 1 slide with no words, such as a picture or video. | Broken.pro=failed:"?*" | Announcements.mp4=done:Added to Media" ]] \
   && [ "$(ui batch batchH)" = "Imported 3 of 4 files" ] && [ "$(stored song list)" = "plain-order quiet-sails second-song" ] \
   && [[ " $(media) " == *" announcements:13:Announcement "* ]] && [ "$(kind_of announcements)" = video ] \
   && ok "several files picked at once each go in and say how it went: a new song is added, one already stored is left alone, a broken one says why, and a video goes to Media" \

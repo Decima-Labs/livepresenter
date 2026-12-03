@@ -70,6 +70,16 @@ impl From<ImportError> for ProError {
     }
 }
 
+/// A song read from a `.pro` file, with a line for each kind of thing in the file it left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProRead {
+    pub song: Song,
+    pub left_out: Vec<String>,
+}
+
+const NAMES_SHOWN: usize = 5;
+const NAME_SHOWN_CHARS: usize = 40;
+
 /// Reads a `ProPresenter` 7 `.pro` file into a song: each group becomes a section, in the
 /// order of the presentation's chosen arrangement, or of its groups when it has none.
 ///
@@ -77,6 +87,14 @@ impl From<ImportError> for ProError {
 /// The file isn't one, is too big or too deeply nested, or what it holds breaks a rule every
 /// song keeps.
 pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
+    read(bytes, id).map(|read| read.song)
+}
+
+/// Reads a `.pro` file as `parse` does, and says what it left behind.
+///
+/// # Errors
+/// As `parse`.
+pub fn read(bytes: &[u8], id: Option<SongId>) -> Result<ProRead, ProError> {
     if bytes.len() > PRO_FILE_MAX_BYTES {
         return Err(ProError::TooBig);
     }
@@ -87,11 +105,15 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
     let chosen = file
         .selected
         .as_ref()
-        .and_then(|chosen| file.arrangements.iter().find(|(id, _)| id == chosen))
-        .map(|(_, groups)| groups)
-        .filter(|groups| !groups.is_empty());
+        .and_then(|chosen| {
+            file.arrangements
+                .iter()
+                .find(|arrangement| &arrangement.id == chosen)
+        })
+        .filter(|arrangement| !arrangement.groups.is_empty());
     let order: Vec<&Group> = match chosen {
-        Some(groups) => groups
+        Some(arrangement) => arrangement
+            .groups
             .iter()
             .map(|id| file.groups.iter().find(|group| &group.id == id))
             .collect::<Option<_>>()
@@ -125,7 +147,7 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
             .collect();
         let mut words: HashMap<&str, String> = HashMap::new();
         let mut sections = Vec::new();
-        for group in order {
+        for group in &order {
             if !words.contains_key(group.id.as_str()) {
                 words.insert(&group.id, group_words(group, &cues)?);
             }
@@ -134,7 +156,13 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
         }
         sections
     };
-    let notes = notes(&file);
+    let (notes, notes_cut) = notes(&file);
+    let left_out = left_out(
+        &file,
+        chosen.map(|arrangement| arrangement.id.as_str()),
+        &order,
+        notes_cut,
+    );
     let draft = Draft {
         title,
         ccli: file
@@ -153,12 +181,103 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
     };
     let mut song = draft.into_song(id)?;
     song.notes = notes;
-    Ok(song)
+    Ok(ProRead { song, left_out })
+}
+
+/// What the song doesn't carry over: the look always, then whatever the file holds that the
+/// chosen order passes by.
+fn left_out(
+    file: &Presentation,
+    chosen: Option<&str>,
+    order: &[&Group],
+    notes_cut: bool,
+) -> Vec<String> {
+    let mut lines = vec!["the slides' design: fonts, colours, backgrounds and layout".to_owned()];
+    let others: Vec<&str> = file
+        .arrangements
+        .iter()
+        .filter(|arrangement| Some(arrangement.id.as_str()) != chosen)
+        .map(|arrangement| arrangement.name.as_str())
+        .collect();
+    if !others.is_empty() {
+        lines.push(counted(others.len(), "other arrangement", "", &others));
+    }
+    if chosen.is_some() {
+        let unused: Vec<&str> = file
+            .groups
+            .iter()
+            .filter(|group| !order.iter().any(|used| used.id == group.id))
+            .map(|group| group.name.as_str())
+            .collect();
+        if !unused.is_empty() {
+            lines.push(counted(
+                unused.len(),
+                "group",
+                " the arrangement doesn't use",
+                &unused,
+            ));
+        }
+    }
+    if !file.groups.is_empty() {
+        let loose = file
+            .cues
+            .iter()
+            .filter(|(id, words)| {
+                !words.is_empty() && !file.groups.iter().any(|group| group.cues.contains(id))
+            })
+            .count();
+        if loose > 0 {
+            lines.push(counted(loose, "slide", " in no group", &[]));
+        }
+    }
+    let wordless = file
+        .cues
+        .iter()
+        .filter(|(_, words)| words.is_empty())
+        .count();
+    if wordless > 0 {
+        lines.push(counted(
+            wordless,
+            "slide",
+            " with no words, such as a picture or video",
+            &[],
+        ));
+    }
+    if notes_cut {
+        lines.push(format!(
+            "notes past the {SLIDE_TEXT_MAX_CHARS} characters a song's notes hold"
+        ));
+    }
+    lines
+}
+
+/// "2 other arrangements: Sunday, Christmas", naming a few, each cut short.
+fn counted(count: usize, noun: &str, rest: &str, names: &[&str]) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    let mut line = format!("{count} {noun}{plural}{rest}");
+    let shown: Vec<String> = names
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .take(NAMES_SHOWN)
+        .map(|name| match name.char_indices().nth(NAME_SHOWN_CHARS) {
+            Some((end, _)) => format!("{}…", &name[..end]),
+            None => name.to_owned(),
+        })
+        .collect();
+    if !shown.is_empty() {
+        line.push_str(": ");
+        line.push_str(&shown.join(", "));
+        if names.len() > shown.len() {
+            line.push_str(", …");
+        }
+    }
+    line
 }
 
 /// The presentation's notes, then each slide's under its group's name, kept up to the last
-/// piece a song's notes have room for.
-fn notes(file: &Presentation) -> Option<SlideText> {
+/// piece a song's notes have room for, and whether any piece didn't fit.
+fn notes(file: &Presentation) -> (Option<SlideText>, bool) {
     let slides = file.slide_notes.iter().map(|(cue, note)| {
         let group = file
             .groups
@@ -182,10 +301,10 @@ fn notes(file: &Presentation) -> Option<SlideText> {
         };
         match SlideText::try_from(joined) {
             Ok(text) => kept = Some(text),
-            Err(_) => break,
+            Err(_) => return (kept, true),
         }
     }
-    kept
+    (kept, false)
 }
 
 /// A group's slides, a blank line between each, refused as soon as it passes what one section
@@ -211,7 +330,7 @@ fn group_words(group: &Group, cues: &HashMap<&str, &str>) -> Result<String, ProE
 struct Presentation {
     name: String,
     selected: Option<String>,
-    arrangements: Vec<(String, Vec<String>)>,
+    arrangements: Vec<Arrangement>,
     groups: Vec<Group>,
     /// Each cue's id and the words on its slide, in the file's order.
     cues: Vec<(String, String)>,
@@ -219,6 +338,13 @@ struct Presentation {
     /// Each cue's id and the notes on its slide, for the slides that have some.
     slide_notes: Vec<(String, String)>,
     ccli: Ccli,
+}
+
+#[derive(Default)]
+struct Arrangement {
+    id: String,
+    name: String,
+    groups: Vec<String>,
 }
 
 #[derive(Default)]
@@ -280,23 +406,24 @@ impl Presentation {
     }
 }
 
-fn arrangement_of(bytes: &[u8]) -> Result<(String, Vec<String>), ProError> {
-    let (mut uuid, mut groups) = (String::new(), Vec::new());
+fn arrangement_of(bytes: &[u8]) -> Result<Arrangement, ProError> {
+    let mut arrangement = Arrangement::default();
     each(bytes, |field, value| {
         match (field, value) {
-            (1, Field::Bytes(value)) => uuid = id(value)?,
+            (1, Field::Bytes(value)) => arrangement.id = id(value)?,
+            (2, Field::Bytes(value)) => arrangement.name = text(value)?,
             (3, Field::Bytes(value)) => {
-                if groups.len() >= ARRANGEMENT_MAX {
+                if arrangement.groups.len() >= ARRANGEMENT_MAX {
                     return Err(ProError::TooMany);
                 }
-                groups.push(id(value)?);
+                arrangement.groups.push(id(value)?);
             }
-            (1 | 3, _) => return Err(ProError::Malformed),
+            (1..=3, _) => return Err(ProError::Malformed),
             _ => {}
         }
         Ok(())
     })?;
-    Ok((uuid, groups))
+    Ok(arrangement)
 }
 
 fn group_of(bytes: &[u8]) -> Result<Group, ProError> {
