@@ -2,7 +2,8 @@
 # Proves: Imports made-up ProPresenter 7 `.pro` files, written field by field in python, through the CLI. It checks
 # the title, CCLI number, author and copyright, that the presentation's and each slide's notes become the song's notes
 # and stay off its slides, that each group becomes a section in the chosen arrangement's order, that slides and text
-# boxes keep their breaks and RTF quotes and Unicode escapes are read, and that fonts and unused groups are left out.
+# boxes keep their breaks and RTF quotes and Unicode escapes are read, and that fonts and unused groups are left out
+# and named on stderr with the other arrangements and the stray and wordless slides.
 # A file with no arrangement keeps its groups' order and one with no groups imports each slide as a part. It refuses
 # truncated files, lengths past the end, wrong or deprecated wire types, long varints, RTF nested 100 deep, bidi and
 # zero-width characters, a name that isn't UTF-8, ProPresenter 6 XML, an arrangement naming a missing group, 1001
@@ -152,8 +153,8 @@ cues = (cue("C-1", "Lanterns low along the quay", notes="Speaker NOTE")
         + cue("C-2", "The boats come \\'91round\\'92 the bay")
         + cue("C-3", "Shine on, shine on", "Over the water \\uc0\\u8220 home\\u8221 ", notes="Band drops out")
         + cue("C-4", "Gulls on the wire\\line and the tide\\par running \\u-1279?late")
-        + cue("C-5", "An unused tag"))
-groups = (group("G-1", "Verse 1", "C-1", "C-2") + group("G-2", "Chorus", "C-3")
+        + cue("C-5", "An unused tag") + cue("C-6") + cue("C-7", "A stray line"))
+groups = (group("G-1", "Verse 1", "C-1", "C-6", "C-2") + group("G-2", "Chorus", "C-3")
           + group("G-3", "Verse 2", "C-4") + group("G-4", "Tag", "C-5"))
 lamplit = (head + uuid(10, "A-2") + arrangement("A-1", "G-1") + arrangement("A-2", "G-1", "G-2", "G-3", "G-2", "G-2")
            + groups + cues + ccli("Ada Example", "Lamplit Shore", "Loop Test Music", 2026, 7000021))
@@ -231,12 +232,20 @@ checks = {
     "breaks": text.get("verse-2") == "Gulls on the wire\nand the tide\nrunning \ufb01late",
     "notes": s.get("notes") == "Capo 2, start soft\n\nVerse 1: Speaker NOTE\n\nChorus: Band drops out",
     "hidden": not any(word in json.dumps(s["sections"]) for word in ("NOTE", "Band drops"))
-              and not any(word in everything for word in ("Helvetica", "Shape", "unused tag", "Box")),
+              and not any(word in everything for word in ("Helvetica", "Shape", "unused tag", "stray line", "Box")),
 }
 bad = [k for k, v in checks.items() if not v]
 print("ok" if not bad else "wrong: " + " ".join(bad) + " " + everything)
 PY
 [ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, curly quotes, line breaks and notes are read, notes stay off the slides, and fonts and unused groups are left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
+left="$(grep '^left out: ' "$evidence/import.err")"
+[ "$left" = "left out: the slides' design: fonts, colours, backgrounds and layout
+left out: 1 other arrangement: Sunday
+left out: 1 group the arrangement doesn't use: Tag
+left out: 1 slide in no group
+left out: 1 slide with no words, such as a picture or video" ] \
+  && ok "the import says what it left out: the design, the other arrangement and unused group by name, and the stray and wordless slides" \
+  || fail "the left-out report: $left"
 expect import-again 4 "(song_exists)" "importing the same .pro again exits 4" song import-pro "$files/lamplit.pro"
 expect import-id 0 '"id":"lamplit-2"' "--id keeps it under another id" song import-pro "$files/lamplit.pro" --id lamplit-2
 expect import-plain 0 '"title":"Plain Order"' "a .pro with no arrangement imports its groups in order, titled by its name" song import-pro "$files/plain.pro"
