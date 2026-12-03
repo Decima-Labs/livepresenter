@@ -1,18 +1,19 @@
 #!/bin/bash
 # Proves: Imports made-up ProPresenter 7 `.pro` files, written field by field in python, through the CLI. It checks
-# the title, CCLI number, author and copyright, that each group becomes a section in the chosen arrangement's order,
-# that slides and text boxes keep their breaks and RTF quotes and Unicode escapes are read, and that fonts, slide
-# notes and unused groups are left out. A file with no arrangement keeps its groups' order and one with no groups
-# imports each slide as a part. It refuses truncated files, lengths past the end, wrong or deprecated wire types, long
-# varints, RTF nested 100 deep, bidi and zero-width characters, a name that isn't UTF-8, ProPresenter 6 XML, an
-# arrangement naming a missing group, 1001 slides, empty slides, no title, twin slide ids, broken hex escapes, a CCLI
-# number out of range, an over-long section, noise and files over 4 MiB, folders and FIFOs, each without quoting the
-# file, and over HTTP a body over 4 MiB, a bad id and an unknown query field. From its security pass: a small file
-# naming one big slide 1000 times is refused without the engine growing, 200 groups naming missing slides are refused
-# fast, hidden RTF text (`\v`, headers, footnotes, revision tables, `\bin`, objects, index entries) stays out of the
-# words, 33 more invisible format characters, U+FFFC and runs of variation selectors are refused in slides, titles and
-# songs added as JSON while one selector still imports, and a query field holding escape codes isn't quoted back.
-# Last, a `library:read` token can't import
+# the title, CCLI number, author and copyright, that the presentation's and each slide's notes become the song's notes
+# and stay off its slides, that each group becomes a section in the chosen arrangement's order, that slides and text
+# boxes keep their breaks and RTF quotes and Unicode escapes are read, and that fonts and unused groups are left out.
+# A file with no arrangement keeps its groups' order and one with no groups imports each slide as a part. It refuses
+# truncated files, lengths past the end, wrong or deprecated wire types, long varints, RTF nested 100 deep, bidi and
+# zero-width characters, a name that isn't UTF-8, ProPresenter 6 XML, an arrangement naming a missing group, 1001
+# slides, empty slides, no title, twin slide ids, broken hex escapes, a CCLI number out of range, an over-long
+# section, noise and files over 4 MiB, folders and FIFOs, each without quoting the file, and over HTTP a body over 4
+# MiB, a bad id and an unknown query field. From its security pass: a small file naming one big slide 1000 times is
+# refused without the engine growing, 200 groups naming missing slides are refused fast, hidden RTF text (`\v`,
+# headers, footnotes, revision tables, `\bin`, objects, index entries) stays out of the words, 33 more invisible
+# format characters, U+FFFC and runs of variation selectors are refused in slides, titles and songs added as JSON
+# while one selector still imports, and a query field holding escape codes isn't quoted back. Last, a `library:read`
+# token can't import
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
@@ -146,10 +147,10 @@ def put(name, data):
     with open(os.path.join(d, name), "wb") as f:
         f.write(data)
 
-head = ld(1, ld(1, "made-up app info")) + uuid(2, "P-1") + ld(3, "Lamplit Shore file name")
+head = ld(1, ld(1, "made-up app info")) + uuid(2, "P-1") + ld(3, "Lamplit Shore file name") + ld(7, "Capo 2, start soft")
 cues = (cue("C-1", "Lanterns low along the quay", notes="Speaker NOTE")
         + cue("C-2", "The boats come \\'91round\\'92 the bay")
-        + cue("C-3", "Shine on, shine on", "Over the water \\uc0\\u8220 home\\u8221 ")
+        + cue("C-3", "Shine on, shine on", "Over the water \\uc0\\u8220 home\\u8221 ", notes="Band drops out")
         + cue("C-4", "Gulls on the wire\\line and the tide\\par running \\u-1279?late")
         + cue("C-5", "An unused tag"))
 groups = (group("G-1", "Verse 1", "C-1", "C-2") + group("G-2", "Chorus", "C-3")
@@ -228,12 +229,14 @@ checks = {
     "slides": text.get("verse-1") == "Lanterns low along the quay\n\nThe boats come ‘round’ the bay",
     "boxes": text.get("chorus") == "Shine on, shine on\nOver the water “home”",
     "breaks": text.get("verse-2") == "Gulls on the wire\nand the tide\nrunning \ufb01late",
-    "hidden": not any(word in everything for word in ("Helvetica", "NOTE", "Shape", "unused tag", "Box")),
+    "notes": s.get("notes") == "Capo 2, start soft\n\nVerse 1: Speaker NOTE\n\nChorus: Band drops out",
+    "hidden": not any(word in json.dumps(s["sections"]) for word in ("NOTE", "Band drops"))
+              and not any(word in everything for word in ("Helvetica", "Shape", "unused tag", "Box")),
 }
 bad = [k for k, v in checks.items() if not v]
 print("ok" if not bad else "wrong: " + " ".join(bad) + " " + everything)
 PY
-[ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, curly quotes and line breaks are read, and fonts, notes and unused groups left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
+[ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, curly quotes, line breaks and notes are read, notes stay off the slides, and fonts and unused groups are left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
 expect import-again 4 "(song_exists)" "importing the same .pro again exits 4" song import-pro "$files/lamplit.pro"
 expect import-id 0 '"id":"lamplit-2"' "--id keeps it under another id" song import-pro "$files/lamplit.pro" --id lamplit-2
 expect import-plain 0 '"title":"Plain Order"' "a .pro with no arrangement imports its groups in order, titled by its name" song import-pro "$files/plain.pro"

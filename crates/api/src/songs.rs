@@ -287,6 +287,9 @@ pub struct Song {
     pub author: Option<Label>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copyright: Option<Label>,
+    /// Notes for whoever runs the song, never shown on a screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<SlideText>,
     /// The theme its words are shown in; the lyrics theme when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeId>,
@@ -322,6 +325,8 @@ pub(crate) struct SongFields {
     pub(crate) author: Option<Label>,
     #[serde(default)]
     pub(crate) copyright: Option<Label>,
+    #[serde(default)]
+    pub(crate) notes: Option<SlideText>,
     #[serde(default)]
     pub(crate) theme: Option<ThemeId>,
     #[serde(default)]
@@ -371,6 +376,7 @@ impl TryFrom<SongFields> for Song {
             ccli: fields.ccli,
             author: fields.author,
             copyright: fields.copyright,
+            notes: fields.notes,
             theme: fields.theme,
             background: fields.background,
             sections: fields.sections,

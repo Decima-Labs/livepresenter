@@ -12,7 +12,8 @@
 # that many verses on each slide (one verse alone, unnumbered), `settings set --verses-per-slide` keeps a default that
 # survives an engine restart and refuses 0, verses or chapters or books the translation lacks exit 3 with
 # `passage_not_found`, the fullest slide's frame stays inside the theme's margins, `theme: bible-large` sets the same
-# words over more slides inside its own margins and a missing theme exits 3 with `theme_not_found`, a `parallel`
+# words over more slides inside its own margins, the `scripture-lower` look keeps them in the bottom third and
+# `scripture-full` centres them, and a missing theme exits 3 with `theme_not_found`, a `parallel`
 # second translation sets its words beside the first's (`beside`, each column labelled) or stacked under them (one
 # label naming both), John 3 with KJV keeps both translations' words whole and in order either way, the fullest
 # side-by-side frame draws two columns inside the margins with a clear gap, a missing second translation exits 3 with
@@ -22,6 +23,7 @@
 # move-it-aside message that quotes none of it, and a broken bundled file stops it with one to reinstall
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
+# Paths: ^crates/api/src/theme\.rs$
 # Paths: ^scripts/bundled-bibles\.sh$
 # Paths: ^scripts/release\.sh$
 # Paths: ^scripts/assemble-app\.sh$
@@ -294,6 +296,35 @@ box = s["ink_box"] or [0, 0, 0, 0]
 sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0] >= 150 and box[2] <= 1770 and box[1] >= 40 and box[3] <= 1040 else 1)' "$evidence/frame-large.json" \
   && ok "theme bible-large sets John 3 in the larger type over more slides, the same words, its fullest slide inside the margins: $(cat "$evidence/frame-large.json")" \
   || fail "John 3 in bible-large: $check $(head -c 300 "$evidence/large.err") $(cat "$evidence/frame-large.json")"
+
+# look <theme> <ink box test on x0 y0 x1 y1> <what>: John 3 in a Bible look preset keeps the chapter's words, and its
+# fullest slide draws where the look says.
+look() {
+  local cue fullest check
+  cue="$(passage John 3 | sed "s/}}\$/},\"theme\":\"$1\"}/")"
+  slides "$cue" "look-$1"
+  check="$(python3 -I -c '
+import json, sys
+verse, look = (json.load(open(p))["slides"] for p in sys.argv[1:3])
+body = lambda s: " ".join(x["text"].rpartition("\n\n")[0] for x in s)
+themes = sorted({x["theme"] for x in look})
+print("same" if themes == [sys.argv[3]] and body(look) == body(verse) else f"{len(look)} slides, themes {themes}")' "$evidence/chapter.json" "$evidence/look-$1.json" "$1" 2>&1)"
+  fullest="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print(max(range(len(s)), key=lambda i: len(s[i]["text"])))' "$evidence/look-$1.json")"
+  "$cli" live cue "$cue" --slide "$fullest" > /dev/null 2>> "$log"
+  "$cli" frame --out "$evidence/frame-look-$1.png" > /dev/null 2>> "$log"
+  python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-look-$1.png" > "$evidence/frame-look-$1.json" 2>> "$log"
+  [ "$check" = same ] && python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+x0, y0, x1, y1 = s["ink_box"] or [0, 0, 0, 0]
+sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 5000 and eval(sys.argv[2]) else 1)' "$evidence/frame-look-$1.json" "$2" \
+    && ok "$3: $(cat "$evidence/frame-look-$1.json")" \
+    || fail "John 3 in $1: $check $(head -c 300 "$evidence/look-$1.err") $(cat "$evidence/frame-look-$1.json")"
+}
+look scripture-lower "abs((x0 + x1) / 2 - 960) < 60 and x0 >= 60 and x1 <= 1860 and y0 >= 700 and y1 <= 1020" \
+  "the lower-screen scripture look keeps John 3's words and sets its fullest slide centred in the bottom third, above the margin"
+look scripture-full "abs((x0 + x1) / 2 - 960) < 60 and abs((y0 + y1) / 2 - 540) < 60 and x0 >= 140 and x1 <= 1780 and y0 >= 40 and y1 <= 1040" \
+  "the full-screen scripture look keeps John 3's words and sets its fullest slide centred, inside its margins"
 "$cli" library slides "$(passage John 3 | sed 's/}}$/},"theme":"no-such"}/')" > /dev/null 2> "$evidence/no-theme.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "(theme_not_found)" "$evidence/no-theme.err" && ok "a passage in a theme that doesn't exist: exit 3, theme_not_found" || fail "a passage in a missing theme: exit $code $(head -c 300 "$evidence/no-theme.err")"

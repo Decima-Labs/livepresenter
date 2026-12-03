@@ -262,6 +262,7 @@ impl Draft {
             ccli,
             author: label(self.author.as_deref().unwrap_or_default())?,
             copyright: label(self.copyright.as_deref().unwrap_or_default())?,
+            notes: None,
             theme: None,
             background: None,
             sections,
