@@ -1,6 +1,7 @@
-//! The Mac's sound outputs, and the one walk-in music plays through, kept in the home's
-//! sound.json by macOS's id for it so it's found again when plugged back in. FFmpeg lists inputs
-//! too, and playing to one never ends, so only the devices macOS reports as outputs are offered.
+//! The Mac's sound outputs, and the one walk-in music and video sound play through, kept in the
+//! home's sound.json by macOS's id for it so it's found again when plugged back in. FFmpeg lists
+//! inputs too, and playing to one never ends, so only the devices macOS reports as outputs are
+//! offered.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -92,7 +93,24 @@ pub fn list(tools: &Tools) -> Result<Vec<Device>> {
         .collect())
 }
 
-/// What walk-in music plays through, given the Mac's outputs.
+/// Where the chosen output sits in FFmpeg's list now, which changes as devices come and go;
+/// None for the Mac's default.
+pub fn index(tools: &Tools, kept: &Kept) -> Result<Option<u32>> {
+    let Some(chosen) = &kept.chosen else {
+        return Ok(None);
+    };
+    let devices = list(tools)?;
+    let Some(found) = devices.iter().find(|d| d.output.device == chosen.device) else {
+        bail!(
+            "the chosen sound output, {}, isn't connected; connect it or choose another",
+            chosen.name
+        );
+    };
+    tracing::info!(device = found.index, name = %found.output.name, "sound plays through the chosen output");
+    Ok(Some(found.index))
+}
+
+/// What walk-in music and video sound play through, given the Mac's outputs.
 pub fn outputs(kept: &Kept, devices: &[Device]) -> AudioOutputs {
     AudioOutputs {
         chosen: kept.chosen.as_ref().map(|chosen| {

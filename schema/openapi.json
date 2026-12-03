@@ -98,7 +98,7 @@
       },
       "AudioOutputs": {
         "additionalProperties": false,
-        "description": "The Mac's sound outputs and the one walk-in music plays through.",
+        "description": "The Mac's sound outputs and the one walk-in music and video sound play through.",
         "properties": {
           "chosen": {
             "anyOf": [
@@ -4778,7 +4778,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "List the Mac's sound outputs and the one walk-in music plays through",
+        "summary": "List the Mac's sound outputs and the one walk-in music and video sound play through",
         "x-cli": "audio outputs",
         "x-scope": "live:view"
       },
@@ -4816,7 +4816,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Choose the sound output walk-in music plays through from its next start; kept across restarts",
+        "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
         "x-cli": "audio output",
         "x-scope": "outputs:admin"
       }

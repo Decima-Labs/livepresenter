@@ -25,7 +25,7 @@ use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
 use crate::render::Picture;
 use crate::tokens::{digest_bytes, read_if_present, read_own_file};
-use crate::video::Stream;
+use crate::video::{Soundtrack, Stream};
 
 /// A page is never stored larger than the canvas's largest output, 4K UHD.
 pub const PAGE_MAX_WIDTH: u32 = 3840;
@@ -334,6 +334,12 @@ impl Media {
             width,
             height,
             period: Duration::from_secs_f64(f64::from(rate.1) / f64::from(rate.0)),
+            sound: probe.sound.then(|| Soundtrack {
+                tools,
+                media: id.clone(),
+                source,
+                device: None,
+            }),
         })
     }
 

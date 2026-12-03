@@ -64,6 +64,8 @@ pub struct Probe {
     pub frame_rate: Option<(u32, u32)>,
     pub frames: Option<u64>,
     pub seconds: Option<f64>,
+    /// Whether it has a soundtrack in a codec LivePresenter plays.
+    pub sound: bool,
 }
 
 impl Tools {
@@ -151,8 +153,6 @@ impl Tools {
         command.args([
             "-show_entries",
             "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames",
-            "-select_streams",
-            "v:0",
             "-of",
             "json",
         ]);
@@ -160,6 +160,13 @@ impl Tools {
         let json = run(command, PROBE_WITHIN, PROBE_MAX_BYTES)?;
         let report: Report =
             serde_json::from_slice(&json).context("ffprobe's report wasn't readable")?;
+        let sound = report.streams.iter().any(|stream| {
+            stream.codec_type.as_deref() == Some("audio")
+                && stream
+                    .codec_name
+                    .as_deref()
+                    .is_some_and(|codec| SOUND_CODECS.split(',').any(|known| known == codec))
+        });
         let stream = report
             .streams
             .into_iter()
@@ -179,6 +186,7 @@ impl Tools {
             frame_rate: stream.avg_frame_rate.as_deref().and_then(ratio),
             frames: stream.nb_frames.and_then(|n| n.parse().ok()),
             seconds: report.format.duration.and_then(|s| s.parse().ok()),
+            sound,
         })
     }
 
@@ -288,10 +296,20 @@ impl Tools {
     /// Starts decoding `file`'s first audio stream from a point in it, as stereo `f32` samples
     /// at [`SOUND_RATE`] on the child's standard output.
     pub fn sound(&self, file: &Path, from: Duration) -> Result<Child> {
+        self.decode_sound(file, from, &sound_options())
+    }
+
+    /// Starts decoding a video's soundtrack from a point in it, as [`Self::sound`] does a sound
+    /// file's.
+    pub fn soundtrack(&self, file: &Path, from: Duration) -> Result<Child> {
+        self.decode_sound(file, from, &input_options())
+    }
+
+    fn decode_sound(&self, file: &Path, from: Duration, options: &[&str]) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
         command
             .args(["-nostdin", "-loglevel", "error"])
-            .args(sound_options())
+            .args(options)
             .arg("-ss")
             .arg(format!("{:.3}", from.as_secs_f64()))
             .arg("-i")
