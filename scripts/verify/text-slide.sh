@@ -1,12 +1,13 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home, then uses the CLI to show text. It reads the audience frame back as a
-# PNG and checks the words are lit and centred, and that clear blanks it. It checks that unauthenticated, cross-site,
-# oversize and malformed requests are refused, and that shutdown cleans up
+# PNG and checks the words are lit and centred, that a word wider than the screen shrinks onto one line rather than
+# breaking mid-word, and that clear blanks it. It checks that unauthenticated, cross-site, oversize and malformed
+# requests are refused, and that shutdown cleans up
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/text-slide.sh [--bin <dir>]: launches the built engine on a scratch home, shows a text slide through the CLI and proves it reached the audience frame"
+usage="usage: scripts/verify/text-slide.sh [--bin <dir>]: launches the built engine on a scratch home, shows a text slide through the CLI and proves it reached the audience frame, with a word wider than the screen shrunk onto one line"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -104,6 +105,20 @@ sys.exit(0 if fine else 1)' "$evidence/frame-text.json"; then
   ok "audience frame shows two centred lines of words: $(cat "$evidence/frame-text.json")"
 else
   fail "audience frame doesn't show centred words: $(cat "$evidence/frame-text.json")"
+fi
+
+long_word="Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichen"
+"$cli" --home "$home" live show "$long_word" > /dev/null 2>>"$log"
+"$cli" --home "$home" frame --out "$evidence/frame-long-word.png" > /dev/null 2>>"$log"
+python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-long-word.png" > "$evidence/frame-long-word.json" 2>>"$log"
+if python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+box = s["lit_box"] or [0, 0, 0, 0]
+sys.exit(0 if s["lit_pixels"] > 2000 and box[0] > 0 and box[2] < s["width"] and box[3] - box[1] < 110 else 1)' "$evidence/frame-long-word.json"; then
+  ok "a German word wider than the screen shrinks onto one line instead of breaking mid-word: $(cat "$evidence/frame-long-word.json")"
+else
+  fail "a German word wider than the screen doesn't sit whole on one line: $(cat "$evidence/frame-long-word.json")"
 fi
 
 "$cli" --home "$home" live clear > /dev/null 2>>"$log"

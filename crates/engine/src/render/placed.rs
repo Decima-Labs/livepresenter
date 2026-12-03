@@ -2,6 +2,7 @@
 //! of words in the theme's style unless a box says otherwise.
 
 use anyhow::Result;
+use glyphon::cosmic_text::Wrap;
 use glyphon::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, TextArea, TextBounds};
 use livepresenter_api::layouts::{BoxStyle, Content, Fit, Frame, Layout, ShapeKind};
 use livepresenter_api::library::MediaId;
@@ -67,6 +68,8 @@ pub(super) struct TextBox {
 
 /// Directions round a letter that the outline and glow copies sit in, enough that their edges look round.
 const AROUND: u16 = 16;
+/// How much of the box a shrunk word fills, so rounding in shaping can't push it back over the edge.
+const FIT_MARGIN: f32 = 0.98;
 /// Rings of copies a glow fades out over, and how strongly each copy lights the background.
 const GLOW_RINGS: u16 = 3;
 const GLOW_ALPHA: u8 = 40;
@@ -142,6 +145,21 @@ impl TextBox {
             Shaping::Advanced,
             Some(align),
         );
+        // A word wider than the box (a long German compound) would be broken mid-word, so the size shrinks until
+        // the widest word fits, down to a third; only below that does a word break.
+        self.buffer.set_wrap(Wrap::Word);
+        self.buffer.shape_until_scroll(fs, false);
+        let widest = self
+            .buffer
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0_f32, f32::max);
+        if widest > width {
+            let fitted = (size * width / widest * FIT_MARGIN).max(size / 3.0);
+            self.buffer
+                .set_metrics(Metrics::new(fitted, fitted * LINE_SPACING));
+        }
+        self.buffer.set_wrap(Wrap::WordOrGlyph);
         self.buffer.shape_until_scroll(fs, false);
     }
 
