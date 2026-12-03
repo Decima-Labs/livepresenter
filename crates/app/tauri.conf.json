@@ -15,6 +15,7 @@
         "width": 1100,
         "height": 700,
         "visible": false,
+        "dragDropEnabled": false,
         "backgroundThrottling": "disabled"
       }
     ],

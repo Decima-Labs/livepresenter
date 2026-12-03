@@ -1748,13 +1748,14 @@ const IMPORT_KINDS = {
   usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
   pro: "propresenter", pro6: "propresenter", pptx: "pptx", pdf: "pdf",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
-  mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle",
+  mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle", key: "keynote",
 };
+const KEYNOTE_REFUSAL = "LivePresenter can't open Keynote files directly. In Keynote, choose File > Export To > PowerPoint and import that file. Your presenter notes come along. (PDF works too, without notes.)";
 // What each choice under Import lets the file picker show.
 const IMPORT_ACCEPT = {
   pro: ".pro,.pro6",
   songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml",
-  pptx: ".pptx",
+  pptx: ".pptx,.key",
   pdf: ".pdf",
   bundle: ".lpbundle",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
@@ -1777,8 +1778,9 @@ $("#edBgFile").addEventListener("change", async () => {
   }
 });
 const MEDIA_SHEET = {
-  pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist."],
-  pdf: ["Import a PDF", "PDF", "Each page comes in as a picture, fitted to the screen. It goes in Media, ready to add to a playlist."],
+  pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed, with its speaker notes for the stage screen. It goes in Media, ready to add to a playlist."],
+  keynote: ["Import a Keynote presentation", "Keynote presentation", "Keynote's own files can't be read, so it comes in by way of PowerPoint."],
+  pdf: ["Import a PDF", "PDF", "Each page comes in as a picture, fitted to the screen, with any comments on it as speaker notes for the stage screen. It goes in Media, ready to add to a playlist."],
   image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
   video: ["Import a video", "Video", "It goes in Media, ready to play or add to a playlist."],
   pictures: ["Import a folder of pictures", "Pictures", "Each picture becomes a slide, in name order, fitted to the screen. It goes in Media, ready to add to a playlist."],
@@ -2414,9 +2416,11 @@ async function importPicked(file) {
   if (kind === "bundle") return importBatch([file]);
   app.importLimits ??= await invoke("import_limits");
   const limit = importLimit(kind);
-  const tooBig = file.size > limit
-    ? { kind: "unreadable", detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(limit)}` }
-    : null;
+  const tooBig = kind === "keynote"
+    ? { kind: "unreadable", detail: KEYNOTE_REFUSAL }
+    : file.size > limit
+      ? { kind: "unreadable", detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(limit)}` }
+      : null;
   const media = kind in MEDIA_SHEET;
   const read = !tooBig && !media;
   app.importing = { name: file.name, size: file.size, kind, file: tooBig ? null : file, bytes: read ? new Uint8Array(await file.arrayBuffer()) : null, preview: null, fault: tooBig, busy: false };
@@ -5196,10 +5200,22 @@ for (const button of document.querySelectorAll("#impKinds [data-import]")) {
 }
 $("#impFolder").addEventListener("click", importFolder);
 $("#impProLibrary").addEventListener("click", bringOver);
-$("#importFile").addEventListener("change", () => {
-  const files = [...$("#importFile").files];
+// Files picked, or dragged in from the Finder, come in the same way.
+function importFiles(files) {
   if (files.length > 1) importBatch(files);
   else if (files.length) importPicked(files[0]);
+}
+$("#importFile").addEventListener("change", () => importFiles([...$("#importFile").files]));
+const draggingFiles = (event) => event.dataTransfer?.types.includes("Files") && !document.querySelector("dialog[open]");
+document.addEventListener("dragover", (event) => {
+  if (!draggingFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+});
+document.addEventListener("drop", (event) => {
+  if (!draggingFiles(event)) return;
+  event.preventDefault();
+  importFiles([...event.dataTransfer.files]);
 });
 $("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
 $("#relinkBtn").addEventListener("click", () => {
