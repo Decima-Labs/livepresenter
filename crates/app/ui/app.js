@@ -3179,10 +3179,27 @@ async function showPattern(screen, pattern) {
   renderSetup();
 }
 
+// Identify puts each output's name on it, so the booth can tell which projector, card and sender
+// is which; the note lists them until the names come off.
+let identifyTimer;
+async function identifyScreens() {
+  showError(null);
+  try {
+    const { until, outputs } = await invoke("screens_identify");
+    $("#identifyNote").textContent = `Showing its name on each output: ${outputs.join(", ")}`;
+    $("#identifyNote").hidden = false;
+    clearTimeout(identifyTimer);
+    identifyTimer = setTimeout(() => { $("#identifyNote").hidden = true; }, Math.max(0, until - Date.now()));
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+}
+
 // What each of the engine's three screens shows, with the picture it sends now.
 function renderSetup() {
   if (app.mode !== "setup") return;
   const up = app.link === "up";
+  $("#identifyBtn").disabled = !up;
   const { look, patterns = {} } = app.screens;
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
@@ -3238,6 +3255,7 @@ function renderSetup() {
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
 $("#showBtn").addEventListener("click", showWords);
 $("#sheetBtn").addEventListener("click", () => pickSheet(app.pick.from.playlist));
+$("#identifyBtn").addEventListener("click", identifyScreens);
 $("#wordsBtn").addEventListener("click", pickWords);
 for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
   button.addEventListener("click", () => {
