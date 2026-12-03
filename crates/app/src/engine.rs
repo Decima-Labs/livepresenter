@@ -1203,9 +1203,19 @@ pub fn song_file_import(
     })
 }
 
+/// What New song holds: the words as typed or pasted, headings such as "Chorus" included.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSong {
+    id: SongId,
+    title: String,
+    words: String,
+}
+
 /// Stores a song the operator typed, refusing an id the library already has.
 #[tauri::command(async)]
-pub fn song_new(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
+pub fn song_new(engine: tauri::State<'_, Engine>, song: NewSong) -> Result<Song, Fault> {
+    let song = songselect::typed(song.id, &song.title, &song.words).map_err(unreadable)?;
     Ok(engine.client()?.song_add(&song)?)
 }
 
