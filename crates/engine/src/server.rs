@@ -1786,6 +1786,7 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
 fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::Starter {
     let library = Arc::clone(&shared.media);
     let kept = Arc::clone(&shared.sound);
+    let looping = shared.player.looping();
     let media = media.clone();
     Arc::new(move |from| {
         let mut stream = library.playback(&media, from)?;
@@ -1794,6 +1795,7 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
             match crate::sound_outputs::index(&sound.tools, &kept.get()) {
                 Ok(device) => {
                     sound.device = device;
+                    sound.looping = Some(Arc::clone(&looping));
                     Some(sound)
                 }
                 Err(error) => {

@@ -9,6 +9,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -20,6 +21,7 @@ use livepresenter_api::audio::{AudioStatus, AudioTrack};
 use livepresenter_api::library::{MediaId, Volume};
 
 use crate::ffmpeg::{SOUND_RATE, Tools};
+use crate::video::Looping;
 
 pub const SINK_ENV: &str = "LIVEPRESENTER_AUDIO_SINK";
 /// Frames mixed at a time: 10 ms.
@@ -44,6 +46,18 @@ pub struct Track {
     pub from: Duration,
     /// The file is a video, whose soundtrack plays.
     pub video: bool,
+    /// The video's loop: while it is on, the soundtrack falls silent under walk-in music, so a
+    /// pre-service loop and the music don't play over each other.
+    pub hush: Option<Arc<Looping>>,
+}
+
+impl Track {
+    fn hushed(&self, levels: &Levels) -> bool {
+        self.hush
+            .as_ref()
+            .is_some_and(|looping| looping.on.load(Ordering::Acquire))
+            && levels.music.load(Ordering::Acquire)
+    }
 }
 
 /// What every mixer shares: each item's volume, which reaches a track already playing, and the
@@ -52,6 +66,8 @@ pub struct Track {
 pub struct Levels {
     volumes: Mutex<HashMap<MediaId, Volume>>,
     peak: Mutex<Option<(Instant, f32)>>,
+    /// Walk-in music is playing.
+    music: AtomicBool,
 }
 
 impl Levels {
@@ -216,6 +232,10 @@ struct Mixer {
 
 impl Mixer {
     fn run(mut self, mut out: Output, stops: &Receiver<u64>) {
+        let music = self.tracks.iter().all(|track| !track.video);
+        if music {
+            self.levels.music.store(true, Ordering::Release);
+        }
         let clock = Instant::now();
         let mut written: u64 = 0;
         let mut fade: Option<(u64, u64)> = None;
@@ -265,6 +285,9 @@ impl Mixer {
                 std::thread::sleep(wait);
             }
         }
+        if music {
+            self.levels.music.store(false, Ordering::Release);
+        }
         out.finish();
     }
 
@@ -313,9 +336,13 @@ impl Mixer {
 
     /// What the `index`th track is multiplied by for its volume.
     fn level(&self, index: usize) -> f32 {
-        self.tracks
-            .get(index)
-            .map_or(1.0, |track| self.levels.gain(&track.media))
+        self.tracks.get(index).map_or(1.0, |track| {
+            if track.hushed(&self.levels) {
+                0.0
+            } else {
+                self.levels.gain(&track.media)
+            }
+        })
     }
 
     /// Starts the first track after `index` that opens, or None at the list's end.

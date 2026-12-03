@@ -60,6 +60,8 @@ pub struct Soundtrack {
     /// The output's place in FFmpeg's list, or None for the Mac's default.
     pub device: Option<u32>,
     pub levels: Arc<Levels>,
+    /// The live video's loop, which hushes its sound under walk-in music while it is on.
+    pub looping: Option<Arc<Looping>>,
 }
 
 impl Soundtrack {
@@ -73,6 +75,7 @@ impl Soundtrack {
             length: None,
             from,
             video: true,
+            hush: self.looping.clone(),
         };
         match audio.play(
             &self.tools,
