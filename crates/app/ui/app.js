@@ -3449,6 +3449,13 @@ async function fadeSound() {
   setTimeout(() => soundCommand("audio_status"), 2300);
 }
 
+// F7, as ProPresenter's Clear announcements, takes off what the announcement loop put up, which
+// stops the loop; anything else live stays up.
+function clearAnnouncements() {
+  const from = liveCue()?.from;
+  if (from && named("playlists", from.playlist)?.items[from.at]?.advance_s) clearAll(["slide", "media"]);
+}
+
 // F3 takes a video or picture off; words and Bible passages stay up.
 function clearMedia() {
   const s = liveCue()?.slide;
@@ -4911,6 +4918,7 @@ const KEYS = [
   { group: "Clear", keys: ["F4"], label: "Clear props", run: () => { if (app.prop) send({ area: "live", type: "clear_prop" }); }, anywhere: true, live: ["F4"] },
   { group: "Clear", keys: ["F5"], label: "Clear audio", run: fadeSound, anywhere: true, live: ["F5"] },
   { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },
+  { group: "Clear", keys: ["F7"], label: "Clear announcements", run: clearAnnouncements, anywhere: true, live: ["F7"] },
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
   { group: "Clear", keys: ["z"], label: "Undo the last clear", run: undoClear },
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A

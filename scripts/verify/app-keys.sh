@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`.
 # It checks ⌘/ opens Keyboard shortcuts, which lists every key the app binds by group in ProPresenter's words (F1
-# Clear all, F2 Clear slide, F3 Clear media, F4 Clear props, F5 Clear audio, F6 Clear message, F12 Logo, the slide keys, the song group keys, and the keys that work only
+# Clear all, F2 Clear slide, F3 Clear media, F4 Clear props, F5 Clear audio, F6 Clear message, F7 Clear
+# announcements, F12 Logo, the slide keys, the song group keys, and the keys that work only
 # in a box), read from the same table the key handlers use; that Done closes it; that ? opens it too, but types
 # a ? in the search box; that ⌘F puts the cursor in the
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
@@ -26,7 +27,7 @@ python3 -I - "$evidence/sheet.json" <<'PY' && ok "⌘/ opens Keyboard shortcuts 
 import json, sys
 seen = json.load(open(sys.argv[1]))["keys"]
 want = [
-    "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Logo = F12", "Undo the last clear = Z",
+    "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Logo = F12", "Undo the last clear = Z",
     "Slides", "Next slide = → or Space or Page Down", "Previous slide = ← or Page Up",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Library", "Search the library = ⌘F",
