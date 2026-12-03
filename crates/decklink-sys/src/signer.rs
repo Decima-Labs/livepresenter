@@ -48,7 +48,7 @@ pub fn signed_like_this_process(path: &Path) -> Result<(), &'static str> {
     };
     if !valid(&theirs, requirement.as_ref()) {
         return Err(if mine.is_some() {
-            "it isn't signed by the team that signed this engine"
+            "it isn't signed by the team that signed this engine, or was changed after it was signed"
         } else {
             "it isn't signed, or was changed after it was signed"
         });

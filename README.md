@@ -2,7 +2,7 @@
 
 Free presentation software for churches, from Decima Labs. It puts song lyrics, Bible verses, announcements and words for the livestream on your screens, and it's open source.
 
-> **Not ready for Sunday yet.** LivePresenter is early. The first release will appear on the [Releases page](https://github.com/Decima-Labs/livepresenter/releases) when it can run a service. Until then, the Releases page is empty, and [Install](#install) describes the first release.
+> **Beta.** LivePresenter is early, and this is its first test release. Try it at a rehearsal, keep your current software ready for the service, and [tell us](https://github.com/Decima-Labs/livepresenter/issues) what goes wrong.
 
 ## What you'll need
 
@@ -15,7 +15,7 @@ Everything else comes in the download: the app, the fonts, the starter themes an
 
 ## Install
 
-1. From the [Releases page](https://github.com/Decima-Labs/livepresenter/releases), download `LivePresenter-<version>.dmg` from the newest release.
+1. Download `LivePresenter-0.1.0-beta.1.dmg` from the [beta release](https://github.com/Decima-Labs/livepresenter/releases/tag/v0.1.0-beta.1). Later releases appear on the [Releases page](https://github.com/Decima-Labs/livepresenter/releases).
 2. Open the downloaded file and drag LivePresenter into Applications.
 3. Open LivePresenter from Applications. The first time, macOS asks whether you want to open an app downloaded from the internet: click **Open**.
 
