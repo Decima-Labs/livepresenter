@@ -1,5 +1,5 @@
-//! The Mac's sound outputs, and the one walk-in music and video sound play through, kept in the
-//! home's sound.json by macOS's id for it so it's found again when plugged back in. FFmpeg lists
+//! The Mac's sound outputs, the one walk-in music plays through and the one video sound plays
+//! through, kept in the home's sound.json by macOS's id for it so it's found again when plugged back in. FFmpeg lists
 //! inputs too, and playing to one never ends, so only the devices macOS reports as outputs are
 //! offered.
 
@@ -22,11 +22,21 @@ const PROFILER_WITHIN: Duration = Duration::from_secs(20);
 const PROFILER_MAX_BYTES: u64 = 4 << 20;
 pub const DEVICE_MAX: usize = 255;
 
-/// The output chosen for walk-in music; none plays through the Mac's default.
+/// The output chosen for walk-in music, none playing through the Mac's default, and the one for
+/// video sound, none following the music's.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
     pub chosen: Option<KeptOutput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<KeptOutput>,
+}
+
+impl Kept {
+    /// The output video sound plays through: its own, or else the music's.
+    pub fn for_video(&self) -> Option<&KeptOutput> {
+        self.video.as_ref().or(self.chosen.as_ref())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,8 +105,8 @@ pub fn list(tools: &Tools) -> Result<Vec<Device>> {
 
 /// Where the chosen output sits in FFmpeg's list now, which changes as devices come and go;
 /// None for the Mac's default.
-pub fn index(tools: &Tools, kept: &Kept) -> Result<Option<u32>> {
-    let Some(chosen) = &kept.chosen else {
+pub fn index(tools: &Tools, chosen: Option<&KeptOutput>) -> Result<Option<u32>> {
+    let Some(chosen) = chosen else {
         return Ok(None);
     };
     let devices = list(tools)?;
@@ -112,15 +122,17 @@ pub fn index(tools: &Tools, kept: &Kept) -> Result<Option<u32>> {
 
 /// What walk-in music and video sound play through, given the Mac's outputs.
 pub fn outputs(kept: &Kept, devices: &[Device]) -> AudioOutputs {
+    let shown = |chosen: &KeptOutput| {
+        let found = devices.iter().find(|d| d.output.device == chosen.device);
+        ChosenOutput {
+            device: chosen.device.clone(),
+            name: found.map_or_else(|| chosen.name.clone(), |d| d.output.name.clone()),
+            connected: found.is_some(),
+        }
+    };
     AudioOutputs {
-        chosen: kept.chosen.as_ref().map(|chosen| {
-            let found = devices.iter().find(|d| d.output.device == chosen.device);
-            ChosenOutput {
-                device: chosen.device.clone(),
-                name: found.map_or_else(|| chosen.name.clone(), |d| d.output.name.clone()),
-                connected: found.is_some(),
-            }
-        }),
+        chosen: kept.chosen.as_ref().map(shown),
+        video: kept.video.as_ref().map(shown),
         outputs: devices.iter().map(|d| d.output.clone()).collect(),
     }
 }

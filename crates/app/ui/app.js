@@ -3581,28 +3581,30 @@ async function loadSound() {
 // A chosen output that is unplugged stays in the list, so the operator sees what is set and why nothing plays.
 function renderSound() {
   const sound = app.sound;
-  const select = $("#soundOutput");
   if (!sound) return;
-  select.disabled = !!sound.fault;
-  if (sound.fault) {
-    select.replaceChildren();
-    $("#soundState").textContent = faultText(sound.fault);
-    return;
-  }
-  const mac = sound.outputs.find((o) => o.default);
-  const options = [el("option", { value: "" }, mac ? `The Mac's default (${mac.name})` : "The Mac's default"),
-    ...sound.outputs.map((o) => el("option", { value: o.device }, o.name))];
-  const chosen = sound.chosen;
-  if (chosen && !chosen.connected) options.push(el("option", { value: chosen.device }, `${chosen.name} (not connected)`));
-  select.replaceChildren(...options);
-  select.value = chosen?.device ?? "";
-  $("#soundState").textContent = chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "";
+  const mac = sound.outputs?.find((o) => o.default);
+  const fill = (select, state, chosen, unset) => {
+    select.disabled = !!sound.fault;
+    if (sound.fault) {
+      select.replaceChildren();
+      state.textContent = faultText(sound.fault);
+      return;
+    }
+    const options = [el("option", { value: "" }, unset), ...sound.outputs.map((o) => el("option", { value: o.device }, o.name))];
+    if (chosen && !chosen.connected) options.push(el("option", { value: chosen.device }, `${chosen.name} (not connected)`));
+    select.replaceChildren(...options);
+    select.value = chosen?.device ?? "";
+    state.textContent = chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "";
+  };
+  fill($("#soundOutput"), $("#soundState"), sound.chosen, mac ? `The Mac's default (${mac.name})` : "The Mac's default");
+  fill($("#videoSoundOutput"), $("#videoSoundState"), sound.video, "Same as the sound output");
 }
 
-async function soundChoose() {
+async function soundChoose(event) {
   $("#soundErr").hidden = true;
+  const video = event.target.id === "videoSoundOutput";
   try {
-    app.sound = await invoke("audio_output_choose", { choice: { device: $("#soundOutput").value || null } });
+    app.sound = await invoke("audio_output_choose", { choice: { device: event.target.value || null, video } });
   } catch (fault) {
     $("#soundErr").textContent = faultText(fault);
     $("#soundErr").hidden = false;
@@ -4757,6 +4759,7 @@ setInterval(poll, POLL_MS);
 setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
 $("#ndiForm").addEventListener("submit", ndiSave);
 $("#soundOutput").addEventListener("change", soundChoose);
+$("#videoSoundOutput").addEventListener("change", soundChoose);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);

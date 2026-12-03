@@ -123,7 +123,7 @@ pub struct AudioOutput {
     pub default: bool,
 }
 
-/// The output walk-in music is set to play through.
+/// An output walk-in music or video sound is set to play through.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChosenOutput {
@@ -137,17 +137,24 @@ pub struct ChosenOutput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioOutputs {
-    /// Null plays through the Mac's default output.
+    /// Walk-in music's; null plays through the Mac's default output.
     pub chosen: Option<ChosenOutput>,
+    /// Video sound's; null follows walk-in music's.
+    #[serde(default)]
+    pub video: Option<ChosenOutput>,
     pub outputs: Vec<AudioOutput>,
 }
 
-/// The output for walk-in music, kept across restarts.
+/// The output for walk-in music, or for video sound, kept across restarts.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioOutputChoice {
-    /// A `device` from the list of outputs, or null for the Mac's default output.
+    /// A `device` from the list of outputs; null is the Mac's default output for walk-in music,
+    /// and for video sound follows walk-in music's.
     pub device: Option<String>,
+    /// Choose video sound's output rather than walk-in music's.
+    #[serde(default)]
+    pub video: bool,
 }
 
 pub(crate) fn add_paths(
