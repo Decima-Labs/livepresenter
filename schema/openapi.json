@@ -281,6 +281,31 @@
         "description": "Puts the live item's slide before the one showing on the screens.",
         "type": "object"
       },
+      "BackingTrack": {
+        "additionalProperties": false,
+        "description": "A backing track a song's slides follow, as a band's recording leads the congregation.",
+        "properties": {
+          "media": {
+            "$ref": "#/components/schemas/MediaId",
+            "description": "The sound item, which starts as the song's first slide goes up."
+          },
+          "slides_ms": {
+            "description": "When each slide after the first goes up, in milliseconds into the track, earliest first;\nslides past the last time wait for Next.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "media",
+          "slides_ms"
+        ],
+        "type": "object"
+      },
       "Backup": {
         "additionalProperties": false,
         "description": "A copy of the library and settings, without media, imported Bibles, tokens or the sync key.",
@@ -1656,6 +1681,17 @@
                   }
                 ],
                 "description": "The theme for this playlist item only, in place of the song's own."
+              },
+              "track": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BackingTrack"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A sound item the slides follow: it starts as the first slide goes up."
               },
               "transition": {
                 "anyOf": [
