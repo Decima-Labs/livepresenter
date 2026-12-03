@@ -693,6 +693,9 @@ function renderPick() {
   $("#plUp").disabled = !up || !from || from.at === 0;
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
   $("#plRemove").disabled = !up || !from;
+  const shown = from ? named("playlists", from.playlist)?.items[from.at]?.transition : null;
+  $("#plTransition").value = shown ? (shown.kind === "cut" ? "cut" : `${shown.kind}:${shown.ms}`) : "";
+  $("#plTransition").disabled = !up || !from;
   let next = 0;
   $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => {
     const at = next;
@@ -988,6 +991,28 @@ function showProp(media) {
 }
 
 // A new place moves a prop that is up at once, so the operator sees where it lands.
+// The item goes back in its place with the transition picked, as the playlist has no edit in place.
+async function setItemTransition() {
+  const from = app.pick.from;
+  const item = from && named("playlists", from.playlist)?.items[from.at];
+  if (!item || app.link !== "up") return;
+  const [kind, ms] = $("#plTransition").value.split(":");
+  const { transition: _, ...bare } = item;
+  const cue = kind ? { ...bare, transition: { kind, ms: Number(ms ?? 500) } } : bare;
+  let stored;
+  try {
+    await invoke("playlist_add", { id: from.playlist, cue, at: from.at });
+    stored = await invoke("playlist_remove", { id: from.playlist, at: from.at + 1 });
+  } catch (fault) {
+    showError(faultText(fault));
+    loadLibrary();
+    return;
+  }
+  showError(null);
+  app.pick = { ...app.pick, cue };
+  storePlaylist(stored);
+}
+
 function moveProp() {
   localStorage.setItem("propCorner", $("#propCorner").value);
   if (app.prop) showProp(app.prop.media);
@@ -1789,8 +1814,8 @@ function lookPicked(e) {
 
 async function saveServiceLook(e) {
   const s = e.svc;
-  const cue = { kind: "song", song: e.song.id, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}) };
   const item = named("playlists", s.playlist)?.items[s.at];
+  const cue = { kind: "song", song: e.song.id, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}), ...(item?.transition ? { transition: item.transition } : {}) };
   e.saved = "Saving";
   $("#edSaved").textContent = e.saved;
   try {
@@ -4870,6 +4895,7 @@ $("#shelf").addEventListener("drop", (event) => (app.draggingItem ? itemDropped(
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
+$("#plTransition").addEventListener("change", setItemTransition);
 $("#importBtn").addEventListener("click", () => $("#sheetImportPick").showModal());
 for (const button of document.querySelectorAll("#impKinds [data-import]")) {
   button.addEventListener("click", () => {

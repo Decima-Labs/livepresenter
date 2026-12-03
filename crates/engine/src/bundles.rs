@@ -69,6 +69,7 @@ pub fn gather(
                 song,
                 theme,
                 background,
+                ..
             } => {
                 let found = songs
                     .find(song)
@@ -80,7 +81,7 @@ pub fn gather(
                 kept_songs.insert(song.clone(), found);
             }
             Cue::Scripture { theme, .. } => theme_ids.extend(theme.clone()),
-            Cue::Media { media } => {
+            Cue::Media { media, .. } => {
                 media_ids.insert(media.clone());
             }
             Cue::Input { .. } | Cue::Placeholder { .. } | Cue::Layout { .. } => {}
@@ -552,6 +553,7 @@ fn check(
                 song,
                 theme,
                 background,
+                ..
             } => (!song_ids.contains(&song.to_string()) && songs.find(song).is_none())
                 .then(|| format!("the song {song}"))
                 .or_else(|| {
@@ -570,7 +572,9 @@ fn check(
                 .as_ref()
                 .filter(|id| !has_theme(id))
                 .map(|id| format!("the theme {}", id.as_str())),
-            Cue::Media { media: id } => (!has_media(id)).then(|| format!("the media item {id}")),
+            Cue::Media { media: id, .. } => {
+                (!has_media(id)).then(|| format!("the media item {id}"))
+            }
             Cue::Input { .. } | Cue::Placeholder { .. } | Cue::Layout { .. } => None,
         };
         if let Some(missing) = missing {

@@ -274,6 +274,10 @@ pub enum Cue {
         /// The background for this playlist item only, in place of the song's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<MediaId>,
+        /// How the screens go to this item's slides and between them, in place of each screen's
+        /// own transition; left out, each screen's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<crate::screens::Transition>,
     },
     Scripture {
         bible: BibleId,
@@ -287,23 +291,70 @@ pub enum Cue {
         /// A second translation of the same verses on each slide.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parallel: Option<Parallel>,
+        /// How the screens go to this item's slides and between them, in place of each screen's
+        /// own transition; left out, each screen's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<crate::screens::Transition>,
     },
     Media {
         media: MediaId,
+        /// How the screens go to this item's slides and between them, in place of each screen's
+        /// own transition; left out, each screen's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<crate::screens::Transition>,
     },
     /// A camera or capture card, shown live from the moment its slide is.
     Input {
         input: crate::inputs::InputId,
+        /// How the screens go to this item's slides and between them, in place of each screen's
+        /// own transition; left out, each screen's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<crate::screens::Transition>,
     },
     /// An item pulled from a Planning Center plan with nothing in the library to show; it keeps
     /// its place in the playlist and opens no slides until its song is added and the plan pulled again.
-    Placeholder {
-        title: Label,
-    },
+    Placeholder { title: Label },
     /// A stored layout's pictures, shapes and text, such as an announcement, as one slide.
     Layout {
         layout: LayoutId,
+        /// How the screens go to this item's slides and between them, in place of each screen's
+        /// own transition; left out, each screen's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<crate::screens::Transition>,
     },
+}
+
+impl Cue {
+    /// The transition this item asks for in place of each screen's own, if any.
+    #[must_use]
+    pub fn transition(&self) -> Option<crate::screens::Transition> {
+        match self {
+            Self::Song { transition, .. }
+            | Self::Scripture { transition, .. }
+            | Self::Media { transition, .. }
+            | Self::Input { transition, .. }
+            | Self::Layout { transition, .. } => *transition,
+            Self::Placeholder { .. } => None,
+        }
+    }
+
+    /// Whether the two are the same item, whatever transition each asks for.
+    #[must_use]
+    pub fn same_item(&self, other: &Self) -> bool {
+        let bare = |cue: &Self| {
+            let mut cue = cue.clone();
+            match &mut cue {
+                Self::Song { transition, .. }
+                | Self::Scripture { transition, .. }
+                | Self::Media { transition, .. }
+                | Self::Input { transition, .. }
+                | Self::Layout { transition, .. } => *transition = None,
+                Self::Placeholder { .. } => {}
+            }
+            cue
+        };
+        bare(self) == bare(other)
+    }
 }
 
 /// A second translation shown with the first, and how the two share a slide.

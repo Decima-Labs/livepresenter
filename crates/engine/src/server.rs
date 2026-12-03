@@ -893,6 +893,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             song,
             theme,
             background,
+            ..
         } => match shared.songs.slides(
             song,
             (
@@ -922,6 +923,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             verses_per_slide,
             theme,
             parallel,
+            ..
         } => match shared.bibles.slides(
             bible,
             passage,
@@ -939,12 +941,12 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 format!("{bible} has no such passage"),
             ),
         },
-        Cue::Input { input } => {
+        Cue::Input { input, .. } => {
             return Ok(vec![Slide::Input {
                 input: input.clone(),
             }]);
         }
-        Cue::Media { media } => match shared.media.slides(media) {
+        Cue::Media { media, .. } => match shared.media.slides(media) {
             Some(slides) if slides.is_empty() => (
                 ProblemCode::InvalidRequest,
                 format!("{media} is sound; play it with livepresenter audio play"),
@@ -957,7 +959,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 ),
             ),
         },
-        Cue::Layout { layout } => {
+        Cue::Layout { layout, .. } => {
             return layout_routes::find(shared, layout).map(|_| {
                 vec![Slide::Layout {
                     layout: layout.clone(),
@@ -1442,6 +1444,10 @@ async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
         .map(|slides| slides.len())
         .map_err(|_| Stepless::Gone)?;
     let from = from.and_then(|place| placed(shared, *place, &cue));
+    let cue = from
+        .as_ref()
+        .and_then(|place| item_at(shared, place))
+        .unwrap_or(cue);
     let last = u32::try_from(count).unwrap_or(u32::MAX).checked_sub(1);
     let to = match step {
         Step::Next => index.checked_add(1),
@@ -1456,15 +1462,26 @@ async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
     }
 }
 
-/// The live item's place in its playlist, found again when the playlist has been reordered since;
-/// none once the item is gone from it.
+/// The live item's place in its playlist, found again when the playlist has been reordered since,
+/// or its transition changed; none once the item is gone from it.
 fn placed(shared: &Shared, place: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
     let items = shared.songs.playlist(&place.playlist)?.items;
-    if usize::try_from(place.at).ok().and_then(|at| items.get(at)) == Some(cue) {
+    if usize::try_from(place.at)
+        .ok()
+        .and_then(|at| items.get(at))
+        .is_some_and(|item| item.same_item(cue))
+    {
         return Some(place);
     }
-    let at = u32::try_from(items.iter().position(|item| item == cue)?).ok()?;
+    let at = u32::try_from(items.iter().position(|item| item.same_item(cue))?).ok()?;
     Some(PlaylistPlace { at, ..place })
+}
+
+/// The playlist's item at the place as it stands now, so a transition changed on the live item
+/// moves its next slide.
+fn item_at(shared: &Shared, place: &PlaylistPlace) -> Option<Cue> {
+    let items = shared.songs.playlist(&place.playlist)?.items;
+    items.get(usize::try_from(place.at).ok()?).cloned()
 }
 
 /// The first slide of the playlist's item after the place, or the last slide of the one before.
@@ -1878,8 +1895,12 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         loop_videos(shared, &set);
     }
     let from = show.from.and_then(|place| placed(shared, place, &show.cue));
+    let cue = from
+        .as_ref()
+        .and_then(|place| item_at(shared, place))
+        .unwrap_or(show.cue);
     let live = Live::Cue {
-        cue: show.cue,
+        cue,
         index: show.slide,
         slide: slide.clone(),
         from: from.map(Box::new),

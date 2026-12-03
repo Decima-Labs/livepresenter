@@ -7,7 +7,9 @@
 # are. It checks a transition over 5000 ms, or one for
 # the stage, is refused. With the audience screen on a 3 s push, a blue prop going up over red, and coming down, dissolves
 # there, red and blue mixed part way, while the stream, on cut, shows it at once; a message band going up and coming
-# down dissolves the same way. Every other loop sets
+# down dissolves the same way. A playlist item's own transition, kept in the playlist, takes the place of each
+# screen's: an item set to cut cuts in on the dissolving audience screen, and one set to a 3 s fade dissolves on the
+# stream screen, which cuts. Every other loop sets
 # `LIVEPRESENTER_CUT` through `setup_step.sh`, so the engine always cuts and a frame read just after a change shows
 # it; this loop unsets it
 # Paths: ^crates/engine/
@@ -146,6 +148,26 @@ hold 0.6
 pushing="$(shot pushing audience)"
 [ "$(cut -d' ' -f1,3 <<< "$pushing")" = "blue red" ] && ok "part way through a push, the blue picture is going off to the left as red comes in from the right" || fail "the audience screen part way through a push: $pushing"
 wait_for "the push to end" '[ "$(shot pushed audience)" = "red red red" ]' && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
+
+# A playlist item's own transition takes the place of each screen's: a video item that cuts in while the slides fade.
+quiet live transition audience dissolve --ms 3000
+quiet live transition stream cut
+quiet live cue "$red"
+wait_for "red to settle" '[ "$(shot item-red audience)" = "red red red" ]'
+cut_blue='{"kind":"media","media":"blue","transition":{"kind":"cut","ms":500}}'
+fade_red='{"kind":"media","media":"red","transition":{"kind":"dissolve","ms":3000}}'
+quiet playlist create christmas-eve "Christmas Eve"
+quiet playlist add christmas-eve "$cut_blue"
+expect item-kept 0 '"transition":{"kind":"cut","ms":500}' "a playlist item keeps its own transition" playlist show christmas-eve
+quiet live cue "$cut_blue"
+hold 0.6
+mid="$(shot item-cut audience)"
+[ "$mid" = "blue blue blue" ] && ok "an item set to cut cuts in on the audience screen though the screen dissolves" || fail "the audience screen as a cut item goes up: $mid"
+quiet live cue "$fade_red"
+hold 0.6
+stream="$(shot item-fade stream)"
+[ "$stream" = "mixed mixed mixed" ] && ok "an item set to a 3 s fade dissolves on the stream screen though the screen cuts" || fail "the stream screen as a fading item goes up: $stream"
+wait_for "the fading item to settle" '[ "$(shot item-settled stream)" = "red red red" ]' && ok "the fading item settles" || fail "after the fading item: $(shot item-settled stream)"
 
 # Props and messages go up and come down in the screen's own time; a push dissolves, as the slide stays put.
 quiet media import "$files/blue.png" --id blue-prop

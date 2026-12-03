@@ -47,7 +47,7 @@ fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
     let mut found = Vec::new();
     for playlist in shared.songs.playlists().playlists {
         for (at, cue) in playlist.items.iter().enumerate() {
-            if let Cue::Media { media } = cue {
+            if let Cue::Media { media, .. } = cue {
                 let at = count(at);
                 found.push((
                     media.clone(),
@@ -76,7 +76,7 @@ fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
     for stored in shared.macros.all() {
         for (step, command) in stored.commands.commands().iter().enumerate() {
             if let Command::Live(LiveCmd::ShowCue(show)) = command
-                && let Cue::Media { media } = &show.cue
+                && let Cue::Media { media, .. } = &show.cue
             {
                 let step = count(step);
                 found.push((
@@ -212,7 +212,7 @@ fn repoint(
             .songs
             .playlist_change(playlist, |playlist| {
                 for cue in &mut playlist.items {
-                    if let Cue::Media { media } = cue {
+                    if let Cue::Media { media, .. } = cue {
                         swap(media);
                     }
                 }
@@ -241,7 +241,7 @@ fn repoint(
                 let mut commands = stored.commands.commands().to_vec();
                 for command in &mut commands {
                     if let Command::Live(LiveCmd::ShowCue(show)) = command
-                        && let Cue::Media { media } = &mut show.cue
+                        && let Cue::Media { media, .. } = &mut show.cue
                     {
                         swap(media);
                     }

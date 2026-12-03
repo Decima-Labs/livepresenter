@@ -12,8 +12,8 @@ use livepresenter_api::library::{MediaId, Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::ShownProp;
 use livepresenter_api::screens::{
-    Layers, Look, MovingScreen, NoteText, Pattern, Patterns, ScreenName, SetLook, SetTransition,
-    StageShows, Transition,
+    Layers, Look, MovingScreen, NoteText, Pattern, Patterns, ScreenName, Screens, SetLook,
+    SetTransition, StageShows, Transition, Transitions,
 };
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, Theme};
@@ -482,11 +482,10 @@ impl App {
             return;
         }
         if let Some(screen) = &mut self.screen {
-            screen.renderer.set_live(
-                &self.state.live,
-                &scene,
-                (!self.cut).then_some(&self.state.screens),
-            );
+            let moving = (!self.cut).then(|| moved_by(&self.state.screens, &self.state.live));
+            screen
+                .renderer
+                .set_live(&self.state.live, &scene, moving.as_ref());
             screen.redraw(
                 &self.decklink,
                 &self.ndi,
@@ -533,11 +532,10 @@ impl App {
                     && let Some(screen) = &mut self.screen
                 {
                     if let Some(scene) = held.shown {
-                        screen.renderer.set_live(
-                            &self.state.live,
-                            &scene,
-                            (!self.cut).then_some(&*screens),
-                        );
+                        let moving = (!self.cut).then(|| moved_by(screens, &self.state.live));
+                        screen
+                            .renderer
+                            .set_live(&self.state.live, &scene, moving.as_ref());
                     }
                     if let Some(frame) = held.frame {
                         screen.renderer.show_picture(&frame);
@@ -1141,4 +1139,19 @@ fn background(live: &Live) -> Option<&MediaId> {
         } => Some(media),
         Live::Cue { .. } | Live::Text { .. } | Live::Nothing => None,
     }
+}
+
+/// The screens as the live item moves them: the item's own transition, when it asks for one, on
+/// every moving screen in place of each screen's own.
+fn moved_by(screens: &Screens, live: &Live) -> Screens {
+    let mut moved = screens.clone();
+    if let Live::Cue { cue, .. } = live
+        && let Some(transition) = cue.transition()
+    {
+        moved.transitions = Transitions {
+            audience: transition,
+            stream: transition,
+        };
+    }
+    moved
 }
