@@ -13,6 +13,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -24,6 +25,13 @@ with open(os.path.join(engine_home, "engine.json")) as f:
 upstream = engine["port"]
 held = 0
 held_lock = threading.Lock()
+ROUTE = re.compile(r"/v1/[A-Za-z0-9._~/%-]*(\?[A-Za-z0-9._~%=&+,-]*)?")
+TYPES = {
+    "application/json": "application/json",
+    "application/problem+json": "application/problem+json",
+    "image/png": "image/png",
+    "application/zip": "application/zip",
+}
 
 
 class Proxy(http.server.BaseHTTPRequestHandler):
@@ -31,6 +39,9 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         pass
 
     def forward(self):
+        if not ROUTE.fullmatch(self.path):
+            self.send_error(400, "not an engine route")
+            return
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         conn = http.client.HTTPConnection("127.0.0.1", upstream, timeout=10)
         headers = {k: v for k, v in self.headers.items() if k.lower() in ("authorization", "content-type")}
@@ -40,9 +51,9 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         if self.command == "GET" and self.path == "/v1/live" and os.path.exists(os.path.join(home, "slow")):
             self.hold()
         self.send_response(answer.status)
-        for key in ("Content-Type",):
-            if answer.getheader(key):
-                self.send_header(key, answer.getheader(key))
+        kind = answer.getheader("Content-Type")
+        if kind in TYPES:
+            self.send_header("Content-Type", TYPES[kind])
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
