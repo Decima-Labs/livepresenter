@@ -84,14 +84,19 @@
       },
       "AudioOutputChoice": {
         "additionalProperties": false,
-        "description": "The output for walk-in music, kept across restarts.",
+        "description": "The output for walk-in music, or for video sound, kept across restarts.",
         "properties": {
           "device": {
-            "description": "A `device` from the list of outputs, or null for the Mac's default output.",
+            "description": "A `device` from the list of outputs; null is the Mac's default output for walk-in music,\nand for video sound follows walk-in music's.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "video": {
+            "default": false,
+            "description": "Choose video sound's output rather than walk-in music's.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -109,13 +114,25 @@
                 "type": "null"
               }
             ],
-            "description": "Null plays through the Mac's default output."
+            "description": "Walk-in music's; null plays through the Mac's default output."
           },
           "outputs": {
             "items": {
               "$ref": "#/components/schemas/AudioOutput"
             },
             "type": "array"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChosenOutput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Video sound's; null follows walk-in music's."
           }
         },
         "required": [
@@ -881,7 +898,7 @@
       },
       "ChosenOutput": {
         "additionalProperties": false,
-        "description": "The output walk-in music is set to play through.",
+        "description": "An output walk-in music or video sound is set to play through.",
         "properties": {
           "connected": {
             "description": "False while it isn't connected; the music won't start until it is, or another is chosen.",

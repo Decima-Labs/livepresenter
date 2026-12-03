@@ -4,7 +4,8 @@
 # pause silences it and ends its decoder, play carries the sound on, a seek to 4 s plays its 1000 Hz second half, the
 # meter in `live status` reads it, `media volume 50` turns it to a quarter at once, and stop ends it with the picture; set
 # to loop it falls silent under walk-in music and comes back when the music stops, while a video that doesn't loop
-# still plays over the music; a video without a
+# still plays over the music; `audio video-output` sends video sound to an output of its own while the music keeps its
+# own, and `--same-as-music` sends it back; a video without a
 # soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
 # engine says why
 # Owns: ^crates/engine/src/video\.rs$
@@ -89,9 +90,10 @@ devices() {
     echo "[AudioToolbox @ 0x7a73808300] CoreAudio devices:"
     echo "[AudioToolbox @ 0x7a73808300] [0]    Studio Display Speakers, AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11"
     [ "$1" = yes ] && echo "[AudioToolbox @ 0x7a73808300] [1]           Desk, AppleUSBAudioEngine:Behringer:X32:0002:1"
+    [ "$1" = yes ] && echo "[AudioToolbox @ 0x7a73808300] [2]           Stream, AppleUSBAudioEngine:Focusrite:Scarlett:0003:1"
   } > "$devices/ffmpeg.txt"
   local desk=""
-  [ "$1" = yes ] && desk=', { "_name": "Desk", "coreaudio_device_output": 32 }'
+  [ "$1" = yes ] && desk=', { "_name": "Desk", "coreaudio_device_output": 32 }, { "_name": "Stream", "coreaudio_device_output": 2 }'
   printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "Studio Display Speakers", "coreaudio_default_audio_output_device": "spaudio_yes", "coreaudio_device_output": 8 }'"$desk"' ] } ] }' > "$devices/profiler.json"
 }
 
@@ -183,6 +185,33 @@ wait_for "a second over the music" '[ "$(size)" -ge $((over + 768000)) ]' 'size'
   && chunks over "$over" && holds "$evidence/chunks-over.json" "r['video'] >= 80 and r['music'] >= 80" \
   && ok "a video that doesn't loop still plays its sound over the music" || fail "a video over the music: $(cat "$evidence/chunks-over.json")"
 "$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+"$cli" live stop > /dev/null 2>> "$log"
+wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
+
+stream="AppleUSBAudioEngine:Focusrite:Scarlett:0003:1"
+# through <what> <command...>: runs it, then prints the place in FFmpeg's list of the output the next sound went to
+through() {
+  local what="$1" before
+  shift
+  before="$(grep -c 'sound plays through the chosen output' "$evidence/engine.log")"
+  "$@" > /dev/null 2>> "$log" || { fail "$what: $(tail -n 2 "$log")"; return; }
+  wait_for --within 10 "$what's sound to start" '[ "$(grep -c "sound plays through the chosen output" "$evidence/engine.log")" -gt "$before" ]' 'echo'
+  grep 'sound plays through the chosen output' "$evidence/engine.log" | tail -n 1 | sed -E 's/.*device=([0-9]+).*/\1/'
+}
+"$cli" audio video-output "$stream" > "$evidence/video-output.json" 2>> "$log"
+holds "$evidence/video-output.json" "r['video'] == {'device': '$stream', 'name': 'Stream', 'connected': True} and r['chosen']['name'] == 'Desk'" \
+  && ok "audio video-output chooses the stream's desk for video sound, leaving the music on the desk" || fail "audio video-output: $(head -c 400 "$evidence/video-output.json")"
+cue talk
+[ "$(through "the video" "$cli" live play)" = 2 ] && ok "video sound plays through its own output, at place 2 in FFmpeg's list" \
+  || fail "video sound's output: $(grep 'chosen output' "$evidence/engine.log" | tail -n 1)"
+[ "$(through "the music" "$cli" audio play walk)" = 1 ] && ok "while walk-in music still plays through the desk, at place 1" \
+  || fail "the music's output: $(grep 'chosen output' "$evidence/engine.log" | tail -n 1)"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+"$cli" live stop > /dev/null 2>> "$log"
+"$cli" audio video-output --same-as-music > "$evidence/video-same.json" 2>> "$log"
+cue talk
+holds "$evidence/video-same.json" "r['video'] is None" && [ "$(through "the video again" "$cli" live play)" = 1 ] \
+  && ok "--same-as-music sends video sound through the music's output again" || fail "video sound back with the music: $(head -c 300 "$evidence/video-same.json") $(grep 'chosen output' "$evidence/engine.log" | tail -n 1)"
 "$cli" live stop > /dev/null 2>> "$log"
 wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
 

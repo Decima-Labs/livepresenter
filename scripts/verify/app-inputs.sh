@@ -3,7 +3,8 @@
 # devices, and the operator app headless against it, through `app_drive.sh`. It checks that the Media shelf lists the
 # camera, capture card and an NDI source by name beside the media, that picking the camera and clicking its card puts
 # it live on the screens, that an NDI source's card is named for it and puts it live, that Setup › Sound offers the Mac's default and each output and starts on the default, that choosing the
-# desk reaches the engine and Default goes back, and that a chosen desk that is unplugged stays chosen, named as not
+# desk reaches the engine and Default goes back, that Video sound can take an output of its own and go back to the
+# music's, and that a chosen desk that is unplugged stays chosen, named as not
 # connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -80,5 +81,13 @@ sound_devices yes
 ask default '{const p=d.$("#soundOutput");p.value="";p.dispatchEvent(new Event("change"));}await d.until(s=>s.chosen===""&&s.state==="")'
 [ "$(chosen)" = None ] && [ -z "$(ui default error)" ] \
   && ok "choosing the Mac's default clears the choice in the engine" || fail "going back to the default: engine $(chosen), app $(cat "$evidence/default.json")"
+
+video_chosen() { "$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["video"]; print(c and c["device"])'; }
+ask video-desk "{const p=d.\$(\"#videoSoundOutput\");if(p.options[0].textContent!==\"Same as the sound output\")throw new Error(\"first choice: \"+p.options[0].textContent);p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(()=>d.$("#videoSoundOutput").value!=="");await d.hold(300)'
+[ "$(video_chosen)" = "$desk" ] && [ "$(chosen)" = None ] && [ -z "$(ui video-desk error)" ] \
+  && ok "Video sound starts on Same as the sound output, and choosing the desk for it reaches the engine while the music stays on the default" \
+  || fail "choosing video sound's output: engine video $(video_chosen) music $(chosen), app $(cat "$evidence/video-desk.json")"
+ask video-same '{const p=d.$("#videoSoundOutput");p.value="";p.dispatchEvent(new Event("change"));}await d.until(()=>d.$("#videoSoundOutput").value==="");await d.hold(300)'
+[ "$(video_chosen)" = None ] && ok "Same as the sound output clears video sound's own output" || fail "video sound back: engine $(video_chosen), app $(cat "$evidence/video-same.json")"
 
 finish

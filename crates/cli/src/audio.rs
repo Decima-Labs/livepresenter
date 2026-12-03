@@ -31,7 +31,8 @@ pub enum AudioAction {
     },
     /// List the Mac's sound outputs and the one walk-in music and video sound play through, as JSON
     Outputs,
-    /// Choose the sound output walk-in music and video sound play through from its next start
+    /// Choose the sound output walk-in music, and video sound until it has its own, play through
+    /// from its next start
     Output {
         /// A `device` from `livepresenter audio outputs`
         #[arg(required_unless_present = "default", conflicts_with = "default")]
@@ -39,6 +40,19 @@ pub enum AudioAction {
         /// Play through the Mac's default sound output
         #[arg(long)]
         default: bool,
+    },
+    /// Choose a sound output for video sound apart from walk-in music, such as the stream's desk,
+    /// from the next video played
+    VideoOutput {
+        /// A `device` from `livepresenter audio outputs`
+        #[arg(
+            required_unless_present = "same_as_music",
+            conflicts_with = "same_as_music"
+        )]
+        device: Option<String>,
+        /// Play video sound through walk-in music's output again
+        #[arg(long)]
+        same_as_music: bool,
     },
 }
 
@@ -68,7 +82,16 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
         }
         AudioAction::Outputs => serde_json::to_string(&client.audio_outputs()?)?,
         AudioAction::Output { device, .. } => {
-            serde_json::to_string(&client.audio_output_choose(&AudioOutputChoice { device })?)?
+            serde_json::to_string(&client.audio_output_choose(&AudioOutputChoice {
+                device,
+                video: false,
+            })?)?
+        }
+        AudioAction::VideoOutput { device, .. } => {
+            serde_json::to_string(&client.audio_output_choose(&AudioOutputChoice {
+                device,
+                video: true,
+            })?)?
         }
     })
 }

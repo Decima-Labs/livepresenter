@@ -1803,7 +1803,7 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
         let mut stream = library.playback(&media, from)?;
         let sound = stream.sound.take().filter(|_| with_sound);
         stream.sound = sound.and_then(|mut sound| {
-            match crate::sound_outputs::index(&sound.tools, &kept.get()) {
+            match crate::sound_outputs::index(&sound.tools, kept.get().for_video()) {
                 Ok(device) => {
                     sound.device = device;
                     sound.looping = Some(Arc::clone(&looping));

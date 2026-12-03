@@ -91,7 +91,7 @@ async fn play(
     let kept = shared.sound.get();
     let levels = shared.media.levels();
     let started = tokio::task::spawn_blocking(move || {
-        let device = sound_outputs::index(&tools, &kept)?;
+        let device = sound_outputs::index(&tools, kept.chosen.as_ref())?;
         audio.play(&tools, tracks, crossfade, request.repeat, device, &levels)
     })
     .await;
@@ -199,10 +199,23 @@ async fn choose(
             }
         },
     };
-    let kept = match shared.sound.set(sound_outputs::Kept { chosen }) {
+    let now = shared.sound.get();
+    let kept = if request.video {
+        sound_outputs::Kept {
+            video: chosen,
+            ..now
+        }
+    } else {
+        sound_outputs::Kept { chosen, ..now }
+    };
+    let kept = match shared.sound.set(kept) {
         Ok(kept) => kept,
         Err(error) => return problem(ProblemCode::SettingsStoreFailed, &format!("{error:#}")),
     };
-    tracing::info!(by = caller.id, "walk-in music's sound output chosen");
+    tracing::info!(
+        by = caller.id,
+        video = request.video,
+        "a sound output chosen"
+    );
     Json(sound_outputs::outputs(&kept, &devices)).into_response()
 }
