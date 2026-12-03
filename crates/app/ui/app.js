@@ -47,9 +47,13 @@ const app = {
   warnedPlaylist: null,
   libraryLoading: false,
   shelf: "playlists",
-  // What the middle column shows: typed words, a cue's slides, or a Bible to pick a passage from.
+  // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
+  // playlist's run sheet.
   pick: { kind: "words" },
   slides: null,
+  // The run sheet's items with their slides, and the items they were loaded for.
+  sheet: null,
+  sheetFor: null,
   slidesTicket: 0,
   refTicket: 0,
   refFault: null,
@@ -432,11 +436,13 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
   if (words) return;
+  $("#sheetBtn").hidden = !app.pick.from;
+  if (app.pick.kind === "sheet") return renderSheet();
   const bible = app.pick.kind === "bible";
   const cue = app.pick.cue;
   $("#refField").hidden = $("#perField").hidden = !bible;
@@ -525,6 +531,69 @@ function warnPlaylist(id) {
   if (app.warnedPlaylist === id) return;
   app.warnedPlaylist = id;
   toast(`${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`);
+}
+
+// The run sheet: every item's slides in a playlist in one scroll, each under its item's name, so the
+// whole service can be run from one place.
+function pickSheet(playlist) {
+  app.pick = { kind: "sheet", playlist };
+  app.sheet = null;
+  app.sheetFor = null;
+  renderShelf();
+  renderPick();
+}
+
+// Answers for a playlist the operator has since moved on from, or one that has changed, are dropped.
+async function loadSheet(items) {
+  const ticket = ++app.slidesTicket;
+  const sheet = await Promise.all(items.map((cue) => invoke("slides", { cue })
+    .then((answer) => ({ cue, list: answer.slides }), (fault) => ({ cue, fault }))));
+  if (ticket !== app.slidesTicket) return;
+  app.sheet = sheet;
+  app.loaded += 1;
+  renderPick();
+}
+
+function renderSheet() {
+  const playlist = named("playlists", app.pick.playlist);
+  const items = playlist?.items ?? [];
+  const keys = JSON.stringify(items.map(cueKey));
+  if (playlist && app.sheetFor !== keys) {
+    app.sheetFor = keys;
+    app.sheet = null;
+    loadSheet(items);
+  }
+  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
+  const sheet = app.sheet;
+  const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
+  $("#cueTitle").textContent = playlist?.name ?? "Playlist";
+  $("#cueMeta").textContent = sheet ? `Run sheet · ${items.length} item${items.length === 1 ? "" : "s"} · ${slides} slide${slides === 1 ? "" : "s"}` : "Run sheet";
+  const live = liveCue();
+  const up = app.link === "up";
+  $("#cueSlides").replaceChildren(...(sheet ?? []).flatMap(({ cue, list, fault }, at) => {
+    const here = !!live && cueKey(live.cue) === cueKey(cue) && (!app.liveFrom || (app.liveFrom.playlist === playlist.id && app.liveFrom.at === at));
+    const head = el("button", { className: "sheethead", type: "button", title: "Open this item on its own" },
+      el("span", { className: "t" }, cueLabel(cue)),
+      el("span", { className: "m" }, fault ? faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
+    head.dataset.at = String(at);
+    head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
+    return [head, ...(list ?? []).map((s, i) => {
+      const face = slideFace(s);
+      const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
+      const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
+        slide(face.text, themeById(face.theme)),
+        el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
+      card.dataset.at = String(at);
+      card.dataset.index = String(i);
+      card.addEventListener("click", () => showSlide(cue, i, { playlist: playlist.id, at }));
+      return card;
+    })];
+  }));
+  const empty = !playlist ? ["Not found", "This playlist isn't in the library any more."]
+    : !items.length ? ["Nothing in it yet", "Add songs, passages or media to it from their own pages."]
+    : !sheet ? ["Opening", ""] : null;
+  $("#cueEmpty").hidden = !empty;
+  if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
 }
 
 function pickBible(bible) {
@@ -3185,6 +3254,7 @@ function renderSetup() {
 
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
 $("#showBtn").addEventListener("click", showWords);
+$("#sheetBtn").addEventListener("click", () => pickSheet(app.pick.from.playlist));
 $("#identifyBtn").addEventListener("click", identifyScreens);
 $("#wordsBtn").addEventListener("click", pickWords);
 for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
