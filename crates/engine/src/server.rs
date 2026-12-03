@@ -276,6 +276,7 @@ async fn serve(
     let stage = tokio::spawn(stage_routes::every_view(shared.clone()));
     let ticks = tokio::spawn(message_routes::every_tick(shared.clone()));
     remote_routes::open_kept(&shared).await;
+    settings_routes::send_stream_theme(&shared);
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {

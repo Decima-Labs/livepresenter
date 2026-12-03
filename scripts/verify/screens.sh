@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Freezes the screens with `live freeze` and checks the audience and stream frames hold while the stage
 # follows the new words, a message still shows over the held frame, and a picture cued while frozen waits until `live
-# unfreeze`. Sets each screen's look with `live look` and reads the frames: an audience screen showing only messages,
+# unfreeze`. Gives the stream a lower-third theme with `settings set --stream-theme`, which changes the stream frame
+# at once and across a restart while the room's stays, and goes back to the room's words without it. Sets each screen's look with `live look` and reads the frames: an audience screen showing only messages,
 # a stream showing only slides that a picture doesn't reach until it shows media, an audience showing none that is
 # dark. Puts a note on the stage with `stage note`, which waits while the stage shows slides, replaces the live words
 # under notes, and goes with `stage clear-note`; a stage on audience mirrors the audience frame and a blank one is
@@ -173,6 +174,23 @@ quiet live look --stream media,message --audience none
 expect look-nothing 1 "say what changes" "live look with no screen named is refused" live look
 expect look-bad 2 "" "live look with a layer it doesn't know is refused" live look --audience slide,bogus
 quiet message clear
+
+quiet live look --audience slide,media,message,props --stream slide,media,message,props
+quiet live show "Sing it on the stream"
+room="$(shot room audience)"
+[ "$(top "$(shot stream-as-room stream)")" = "$(top "$room")" ] && ok "with no stream theme the stream shows the room's words" || fail "the stream before a stream theme: $(shot stream-as-room stream) against $room"
+expect stream-theme 0 '"stream_theme":"lower-third"' "settings set --stream-theme lower-third" settings set --stream-theme lower-third
+lower="$(shot stream-lower stream)"
+[ "$(top "$lower")" != "$(top "$room")" ] && [ "$(parts "$lower")" = "0 1 0" ] && [ "$(top "$(shot room-kept audience)")" = "$(top "$room")" ] \
+  && ok "the stream at once draws the words as a lower third while the room keeps them full screen" || fail "the stream theme: stream $lower, room $(shot room-kept audience) against $room"
+stop_engine
+start_engine && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+quiet live show "Sing it on the stream"
+[ "$(shot stream-restarted stream)" = "$lower" ] && ok "the stream keeps its theme across a restart" || fail "the stream after a restart: $(shot stream-restarted stream) against $lower"
+expect stream-theme-bad 3 "no theme is called" "a stream theme that doesn't exist is refused" settings set --stream-theme nowhere
+expect stream-theme-off 0 "" "settings set without a stream theme" settings set
+[ "$(top "$(shot stream-off stream)")" = "$(top "$room")" ] && ok "and without one the stream shows the room's words again" || fail "the stream after clearing its theme: $(shot stream-off stream) against $room"
+quiet live look --stream media,message
 
 quiet live show "Hold the last chorus"
 expect note 0 "" "stage note puts a note on the stage" stage note "Watch the clock"

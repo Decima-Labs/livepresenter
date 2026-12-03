@@ -220,6 +220,10 @@ enum SettingsAction {
         /// The church's CCLI copyright licence number, shown in a song's copyright line
         #[arg(long)]
         ccli_licence: Option<livepresenter_api::settings::LicenceNumber>,
+        /// The theme the stream screen's words and the Words Overlay are drawn in, such as
+        /// lower-third; left out, the stream shows the room's words
+        #[arg(long)]
+        stream_theme: Option<String>,
     },
 }
 
@@ -683,13 +687,15 @@ fn backup(action: BackupAction, client: &Client) -> Result<String> {
 fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
     Ok(match action {
         SettingsAction::Show => serde_json::to_string(&client.settings()?)?,
-        &SettingsAction::Set {
+        SettingsAction::Set {
             verses_per_slide,
             ccli_licence,
+            stream_theme,
         } => serde_json::to_string(&client.settings_set(
             &livepresenter_api::settings::Settings {
-                verses_per_slide,
-                ccli_licence,
+                verses_per_slide: *verses_per_slide,
+                ccli_licence: *ccli_licence,
+                stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
             },
         )?)?,
     })

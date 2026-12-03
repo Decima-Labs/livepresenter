@@ -9,6 +9,7 @@ use livepresenter_api::settings::Settings;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
+use crate::app::UserEvent;
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -36,9 +37,21 @@ async fn set(
         Ok(settings) => settings,
         Err(response) => return *response,
     };
+    if let Some(theme) = &settings.stream_theme
+        && shared.themes.find(theme).is_none()
+    {
+        return problem(
+            ProblemCode::ThemeNotFound,
+            &format!(
+                "no theme is called {}; see livepresenter theme list",
+                theme.as_str()
+            ),
+        );
+    }
     match shared.settings.set(settings) {
         Ok(settings) => {
             tracing::info!(by = caller.id, ?settings, "changed the settings");
+            send_stream_theme(&shared);
             Json(settings).into_response()
         }
         Err(error) => {
@@ -46,4 +59,15 @@ async fn set(
             problem(ProblemCode::SettingsStoreFailed, "see the engine log")
         }
     }
+}
+
+/// Tells the screens the chosen stream theme, as it is stored now.
+pub(super) fn send_stream_theme(shared: &Shared) {
+    let theme = shared
+        .settings
+        .get()
+        .stream_theme
+        .and_then(|theme| shared.themes.find(&theme))
+        .map(Box::new);
+    let _ = shared.proxy.send_event(UserEvent::StreamTheme(theme));
 }

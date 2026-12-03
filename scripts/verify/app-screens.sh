@@ -4,7 +4,7 @@
 # stream screen with the live words on it; that Clear words takes the words off the audience and stream screens while
 # what is live stays, and Words back returns them; that Freeze holds the screens and says FROZEN; that All screens
 # puts the audience picture on the stage, and off gives it its slides view again; and that clicking a screen's picture
-# opens Setup › Screens, where the stage can be set to show slides with chords and the audience screen's Shows on lists
+# opens Setup › Screens, where the stage can be set to show slides with chords, the stream can draw its words in a theme of its own, and the audience screen's Shows on lists
 # the Mac's displays from a made-up list, puts it full screen on the projector picked, and says when that projector is
 # unplugged that nothing shows until it's back; the stage card's Shows on starts at Not shown and puts the stage screen
 # full screen on the display picked
@@ -77,6 +77,11 @@ ask chords 'const pick=d.$("[data-screen=stage] select:not([data-shows-on])");co
 for _ in $(seq 50); do [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] && break; hold 0.2; done
 [ -z "$(ui chords error)" ] && [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] \
   && ok "Setup › Screens offers slides with chords for the stage, and picking it sets the stage's look" || fail "the stage's chords choice: engine $(status 's.get("screens")'), app $(cat "$evidence/chords.json")"
+
+ask stream-theme 'const pick=d.$("[data-screen=stream] select[data-stream-theme]");const option=[...pick.options].find(o=>o.value==="lower-third");if(!option)throw new Error("no lower third: "+[...pick.options].map(o=>o.value));pick.value="lower-third";pick.dispatchEvent(new Event("change"))'
+stream_theme() { "$cli" settings show 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("stream_theme","-"))'; }
+wait_for "the stream theme to be kept" '[ "$(stream_theme)" = lower-third ]' stream_theme \
+  && ok "Setup › Screens draws the stream's words in a theme of their own, such as the lower third" || fail "the stream theme: engine $(stream_theme), app $(cat "$evidence/stream-theme.json")"
 
 on='const pick=()=>d.$("[data-screen=audience] .shows-on select");const said=()=>[...d.$$("[data-screen=audience] .shows-on p")].map(p=>p.textContent).join(" ");'
 ask shows-on "$on"'await d.until(()=>pick()&&pick().options.length===4);const options=[...pick().options].map(o=>o.textContent);if(options.join("|")!=="A window|Built-in Retina Display (this Mac'"'"'s screen)|EPSON PJ|Not shown")throw new Error("options: "+options);pick().value="display:2";pick().dispatchEvent(new Event("change"));await d.until(()=>d.$("[data-screen=audience] .shows-on .check[aria-pressed=true]"))'

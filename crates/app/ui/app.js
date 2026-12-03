@@ -4225,6 +4225,17 @@ async function identifyScreens() {
   }
 }
 
+// The stream's words in their own theme, such as a lower third while the room's fill the screen.
+async function setStreamTheme(theme) {
+  const { stream_theme: _, ...rest } = app.settings ?? {};
+  try {
+    app.settings = await invoke("settings_set", { settings: { ...rest, ...(theme ? { stream_theme: theme } : {}) } });
+  } catch (fault) {
+    toast(`The stream's theme wasn't changed: ${faultText(fault)}`);
+  }
+  renderSetup();
+}
+
 // What each of the engine's three screens shows, with the picture it sends now.
 function renderSetup() {
   if (app.mode !== "setup") return;
@@ -4233,7 +4244,8 @@ function renderSetup() {
   const { look, patterns = {} } = app.screens;
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
-  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends, app.displays]))) return;
+  const streamTheme = app.settings?.stream_theme ?? "";
+  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name])]))) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -4275,9 +4287,14 @@ function renderSetup() {
   const stage = el("select", { className: "input", disabled: !up, ariaLabel: "The stage screen shows" },
     ...Object.entries(STAGE_SHOWS).map(([value, label]) => el("option", { value, selected: look.stage === value }, label)));
   stage.addEventListener("change", () => send({ area: "live", type: "set_look", stage: stage.value }));
+  const streamPick = el("select", { className: "input", disabled: !up, ariaLabel: "The stream's words are drawn in" },
+    el("option", { value: "", selected: !streamTheme }, "Words as in the room"),
+    ...app.themes.map((t) => el("option", { value: t.id, selected: t.id === streamTheme }, `Words in ${t.name}`)));
+  streamPick.dataset.streamTheme = "";
+  streamPick.addEventListener("change", () => setStreamTheme(streamPick.value));
   $("#screenCards").replaceChildren(
     card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"))),
-    card("stream", "Words overlay", "The stream's words, over a clear background for keying", layers("stream")),
+    card("stream", "Words overlay", "The stream's words, over a clear background for keying", el("div", { className: "places" }, streamPick, layers("stream"))),
     card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage)),
   );
 }

@@ -4251,6 +4251,17 @@
             ],
             "description": "The church's CCLI copyright licence number, shown on song slides whose theme carries the\ncopyright line."
           },
+          "stream_theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme the stream screen's words and the Words Overlay are drawn in, such as a lower\nthird while the room has its words full screen; without it the stream shows the room's\nwords and the overlay the starter lower third."
+          },
           "verses_per_slide": {
             "description": "At most this many verses on a slide when a Bible passage is opened; without it, as many as\nfit.",
             "format": "uint8",
