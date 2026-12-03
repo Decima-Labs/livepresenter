@@ -74,6 +74,9 @@ hold() { sleep "$1"; }
 #   engine_up <pid> <home>    whether the engine <pid> has written itself into <home>/engine.json
 #   wait_engine <pid> <home>  waits up to 60 s for engine_up, and fails at once if the engine exits
 #   wait_gone <pid>           waits for <pid> to exit, and fails if it is still running
+#   stop_pid [-<signal>] <pid>...  signals each running <pid> (TERM unless given) and waits until it has
+#       exited. A bare `wait` returns at once for a process this shell didn't start itself, such as one
+#       started inside $( ), so the next step would race a process that is still running.
 engine_up() { [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$2/engine.json" 2> /dev/null)" = "$1" ]; }
 wait_engine() {
   local started="$1" at="$2"
@@ -83,4 +86,15 @@ wait_engine() {
 wait_gone() {
   local gone="$1"
   wait_for "process $gone to exit" '! kill -0 "$gone" 2> /dev/null' 'ps -o stat=,command= -p "$gone"'
+}
+stop_pid() {
+  local signal=-TERM pid
+  [[ "${1:-}" != -* ]] || { signal="$1"; shift; }
+  for pid in "$@"; do
+    [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null || continue
+    kill "$signal" "$pid" 2> /dev/null
+    wait_gone "$pid" || return 1
+    wait "$pid" 2> /dev/null
+  done
+  return 0
 }

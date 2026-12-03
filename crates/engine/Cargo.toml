@@ -26,6 +26,7 @@ hmac.workspace = true
 jiff.workspace = true
 http-body-util.workspace = true
 miniz_oxide.workspace = true
+hayro.workspace = true
 png.workspace = true
 pollster.workspace = true
 quick-xml.workspace = true

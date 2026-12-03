@@ -25,7 +25,7 @@ shasum -a 256 "$app" > "$evidence/revision.txt"
 
 RUST_BACKTRACE=1 "$app" > "$evidence/app.log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null' EXIT
+trap 'stop_pid "$pid"' EXIT
 hold 4
 failures=0
 if kill -0 "$pid" 2>/dev/null; then note "ok   the app is still running 4 s after launch"; else note "FAIL the app exited: $(tail -3 "$evidence/app.log")"; failures=$((failures + 1)); fi

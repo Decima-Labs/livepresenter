@@ -88,7 +88,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   chmod 755 "$shims" 2>/dev/null
   rm -rf "${home:?}" "${shims:?}" "${frames:?}"
 }
@@ -130,8 +130,7 @@ start_engine() {
 }
 
 stop_engine() {
-  kill "$engine_pid" 2>/dev/null
-  wait "$engine_pid" 2>/dev/null
+  stop_pid "$engine_pid"
   engine_pid=""
 }
 
@@ -248,7 +247,7 @@ if start_engine stuck-load LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEP
   stop_engine
 else
   fail "a shim that never finishes loading stopped the engine starting: $(tail -c 300 "$evidence/engine-stuck-load.log")"
-  kill -9 "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; engine_pid=""
+  stop_pid -9 "$engine_pid"; engine_pid=""
 fi
 
 if start_engine stuck LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=stuck; then
@@ -267,14 +266,12 @@ if start_engine stuck LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESEN
   [ "$threads_after" -le $((threads_before + 8)) ] && ok "60 abandoned lists of a stuck shim leave the engine's threads at $threads_after (from $threads_before)" || fail "60 abandoned lists grew the engine from $threads_before to $threads_after threads"
   "$cli" health > /dev/null 2>&1 && ok "the engine answers health while the shim is stuck" || fail "health fails while the shim is stuck"
   pid="$engine_pid"
-  kill "$pid"
-  if ! wait_gone "$pid"; then
+  if ! stop_pid "$pid"; then
     fail "the engine is still running 30s after SIGTERM with the shim stuck"
-    kill -9 "$pid" 2>/dev/null
+    stop_pid -9 "$pid"
   else
     ok "the engine stops on SIGTERM while the shim is stuck"
   fi
-  wait "$pid" 2>/dev/null
   engine_pid=""
   [ ! -f "$home/engine.json" ] && ok "the stuck engine's engine.json is gone, so the next start works" || { fail "engine.json is left behind"; rm -f "$home/engine.json"; }
 else
@@ -1196,7 +1193,7 @@ if start_engine orphan LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESE
   wait_for "the DeckLink host to start" '[ -n "$(pgrep -P "$engine_pid" -f -- --decklink-host)" ]'
   hold 1
   host="$(pgrep -P "$engine_pid" -f -- --decklink-host)"
-  kill -9 "$engine_pid"; wait "$engine_pid" 2>/dev/null; engine_pid=""
+  stop_pid -9 "$engine_pid"; engine_pid=""
   wait_gone "$host"
   [ -n "$host" ] && ! kill -0 "$host" 2>/dev/null && ok "a DeckLink host stuck in a driver call quits when the engine is killed outright" || fail "the DeckLink host outlived a killed engine: host ${host:-none}$(kill -0 "$host" 2>/dev/null && echo ' still running')"
   [ -n "$host" ] && kill "$host" 2>/dev/null

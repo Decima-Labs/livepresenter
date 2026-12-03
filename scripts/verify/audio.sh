@@ -53,7 +53,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   rm -rf "${scratch:?}"
 }
 trap cleanup EXIT
@@ -78,9 +78,7 @@ start_engine() {
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 }
 stop_engine() {
-  kill "$engine_pid" 2>/dev/null
-  wait_gone "$engine_pid" || fail "engine $engine_pid didn't stop"
-  wait "$engine_pid" 2>/dev/null
+  stop_pid "$engine_pid" || fail "engine $engine_pid didn't stop"
 }
 
 make -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=4,volume=4" -ac 2 -c:a aac -b:a 192k "$files/low.m4a"
