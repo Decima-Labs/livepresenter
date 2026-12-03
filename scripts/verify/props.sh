@@ -4,7 +4,8 @@
 # whose stream leaves out props keeps it off the stream alone; `live clear` leaves it up and `prop clear` takes it down;
 # a video or an unknown item is refused as a prop; a small opaque logo shown with `--corner top-right` sits small in
 # that corner, inset from the edges, leaving the middle of the slide uncovered, and with `--width 20` sits wider, while
-# a width past 50 or one without a corner is refused; and in the app, Use as prop on a picture in Media and the Props
+# a width past 50 or one without a corner is refused; `live clear --props` takes the prop down and leaves the words, and
+# `live clear --all` takes the words, the message and the prop down together; and in the app, Use as prop on a picture in Media and the Props
 # switch put it up and take it down, and the prop's place picker moves the prop that is up into a corner
 # Paths: ^crates/engine/src/(render|app)\.rs$
 # Paths: ^crates/api/src/(props|screens|command)\.rs$
@@ -89,6 +90,19 @@ yellow bug-wide 300 950 && ! yellow bug-wide 1757 105 && ok "the wider bug moves
 expect bug-too-wide 1 "5 to 50 percent" "a corner prop over half the screen's width is refused" prop show bug --corner top-left --width 60
 expect bug-no-corner 2 "--corner" "a width without a corner is refused" prop show bug --width 20
 expect bug-clear 0 "" "prop clear takes the bug down" prop clear
+expect bug-again 0 '"corner":"top_right"' "the bug goes up again" prop show bug --corner top-right
+expect clear-props 0 '"live"' "live clear --props takes the bug down alone" live clear --props
+grep -qF '"prop"' "$evidence/clear-props.out" && fail "the bug is still in the live state: $(head -c 300 "$evidence/clear-props.out")" || ok "the live state has no bug after live clear --props"
+grep -qF 'Silent night' "$evidence/clear-props.out" && ok "the words stay live after live clear --props" || fail "the words after live clear --props: $(head -c 300 "$evidence/clear-props.out")"
+expect name-add 0 "" "a name message is made" message add name "Name" "{Name}"
+expect name-up 0 "" "the name goes up" message show name --value "Name=Pastor Dave"
+expect bug-up 0 '"corner":"top_right"' "the bug goes up with the name" prop show bug --corner top-right
+expect clear-all 0 '"live"' "live clear --all clears every layer" live clear --all
+grep -qF '"prop"' "$evidence/clear-all.out" && fail "the bug is still in the live state: $(head -c 300 "$evidence/clear-all.out")" || ok "the live state has no bug after live clear --all"
+grep -qF '"message"' "$evidence/clear-all.out" && fail "the name is still in the live state: $(head -c 300 "$evidence/clear-all.out")" || ok "the live state has no name after live clear --all"
+grep -qF 'Silent night' "$evidence/clear-all.out" && fail "the words are still live: $(head -c 300 "$evidence/clear-all.out")" || ok "the words go too"
+frame all-gone
+! yellow all-gone 1757 105 && ok "the screen shows no bug after live clear --all" || fail "the corner after live clear --all: $(at "$evidence/all-gone.png" 1757 105)"
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; finish; }
 ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Church logo"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Church logo").click();await d.until(s=>s.propSet!=="")'
