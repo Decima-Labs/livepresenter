@@ -28,6 +28,7 @@ use livepresenter_api::library::{
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
 use livepresenter_api::messages::{Message, MessageList, MessageText};
+use livepresenter_api::midi::{MidiStatus, MidiTriggers};
 use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterPlans,
     PlanningCenterStatus,
@@ -295,6 +296,19 @@ pub fn remote_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<Tok
     left.tokens
         .retain(|info| info.grant.kind() == TokenKind::Device);
     Ok(left)
+}
+
+#[tauri::command(async)]
+pub fn midi(engine: tauri::State<'_, Engine>) -> Result<MidiStatus, Fault> {
+    Ok(engine.client()?.midi()?)
+}
+
+#[tauri::command(async)]
+pub fn midi_set(
+    engine: tauri::State<'_, Engine>,
+    triggers: MidiTriggers,
+) -> Result<MidiStatus, Fault> {
+    Ok(engine.client()?.midi_set(&triggers)?)
 }
 
 #[tauri::command(async)]

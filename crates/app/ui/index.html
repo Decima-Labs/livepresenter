@@ -372,6 +372,18 @@
             <button class="btn sm primary" type="submit" id="phoneOn">Turn on</button></div>
         </form>
         <span class="err" id="phoneErr" role="alert" hidden></span>
+        <form class="kvlist boxed" id="midiForm" hidden>
+          <div><span class="k grow">MIDI</span><span class="v" id="midiDevices"></span></div>
+          <div><span class="v grow">A note or program change from a pad, keyboard or show controller on this Mac runs a macro, as a remote that runs the screens would.</span></div>
+          <div><span class="v grow" id="midiHeard"></span><button class="btn sm" type="button" id="midiLearn">Use it</button></div>
+          <div id="midiList"></div>
+          <div><select class="input" id="midiKind" aria-label="MIDI message"><option value="note">Note</option><option value="program">Program change</option></select>
+            <input class="input" type="number" id="midiNumber" min="0" max="127" required placeholder="Number" aria-label="Note or program number">
+            <input class="input" type="number" id="midiChannel" min="1" max="16" placeholder="Any channel" aria-label="MIDI channel">
+            <select class="input grow" id="midiMacro" required aria-label="Macro it runs"></select>
+            <button class="btn sm primary" type="submit" id="midiAdd">Add</button></div>
+        </form>
+        <span class="err" id="midiErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-look" hidden>
         <h1>Appearance</h1>

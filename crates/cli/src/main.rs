@@ -8,6 +8,7 @@ mod install;
 mod layouts;
 mod macros;
 mod messages;
+mod midi;
 mod network;
 mod planning_center;
 mod playlists;
@@ -129,6 +130,9 @@ enum Action {
     /// The API on this Mac's network, for Companion or a second Mac, each with a token of its own
     #[command(subcommand)]
     Network(network::NetworkAction),
+    /// MIDI in: a note or program change from a pad or keyboard on this Mac runs a stored macro
+    #[command(subcommand)]
+    Midi(midi::MidiAction),
     /// Bringing a ProPresenter library over
     #[command(subcommand)]
     Propresenter(ProPresenterAction),
@@ -832,6 +836,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Propresenter(ProPresenterAction::Bring { folder }) => bring(client, folder)?,
         Action::Remote(action) => remote::run(&action, client)?,
         Action::Network(action) => network::run(&action, client)?,
+        Action::Midi(action) => midi::run(&action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?
@@ -850,11 +855,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Media(MediaAction::Delete { id }) => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }
-        Action::Library(LibraryAction::Slides { cue }) => {
-            let cue =
-                serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
-            serde_json::to_string(&client.slides(&cue)?)?
-        }
+        Action::Library(LibraryAction::Slides { cue }) => slides(&cue, client)?,
         Action::Theme(ThemeAction::List) => serde_json::to_string(&client.themes()?)?,
         Action::Theme(ThemeAction::Fonts) => serde_json::to_string(&client.fonts()?)?,
         Action::Theme(ThemeAction::Show { id }) => {
@@ -892,6 +893,11 @@ fn run(action: Action, client: &Client) -> Result<String> {
             anyhow::bail!("main runs the MCP server and its install itself")
         }
     })
+}
+
+fn slides(cue: &str, client: &Client) -> Result<String> {
+    let cue = serde_json::from_str(cue).context("the cue isn't one LivePresenter knows")?;
+    Ok(serde_json::to_string(&client.slides(&cue)?)?)
 }
 
 const MAX_COMMAND_BYTES: u64 = 1 << 20;
