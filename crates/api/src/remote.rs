@@ -21,10 +21,13 @@ pub enum RemoteStatus {
         port: u16,
         /// The address to open on a phone on the same network, such as `http://booth-mac.local:1025`.
         address: String,
+        /// Phones signed in now.
+        signed_in: u32,
     },
 }
 
-/// Turns the phone remote on, or changes its password.
+/// Turns the phone remote on, or changes its password; either way every phone signed in before
+/// must sign in again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteOn {
@@ -58,7 +61,7 @@ pub(crate) fn add_paths(
             },
             "post": {
                 "operationId": "remote_on",
-                "summary": "Turn the phone remote on with a password, or change its password",
+                "summary": "Let phones on this network sign in with a password and step the live cue; every phone signed in before signs in again",
                 "description": people_only,
                 "x-scope": "admin",
                 "x-people-only": true,
@@ -68,7 +71,7 @@ pub(crate) fn add_paths(
             },
             "delete": {
                 "operationId": "remote_off",
-                "summary": "Turn the phone remote off and forget its password",
+                "summary": "Stop phones reaching the screens, sign every one out and forget the password",
                 "description": people_only,
                 "x-scope": "admin",
                 "x-people-only": true,
