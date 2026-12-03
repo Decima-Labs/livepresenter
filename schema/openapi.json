@@ -3277,7 +3277,9 @@
           "input_list_failed",
           "bundle_incomplete",
           "bundle_too_large",
-          "bundle_invalid"
+          "bundle_invalid",
+          "remote_port_taken",
+          "remote_store_failed"
         ],
         "type": "string"
       },
@@ -3315,6 +3317,74 @@
             "const": "unlocked",
             "description": "A signal the output isn't locked to.",
             "type": "string"
+          }
+        ]
+      },
+      "RemoteOn": {
+        "additionalProperties": false,
+        "description": "Turns the phone remote on, or changes its password.",
+        "properties": {
+          "password": {
+            "description": "What a phone signs in with, 8 to 128 characters. It is kept in the Keychain.",
+            "type": "string"
+          },
+          "port": {
+            "description": "1025 when not given.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
+      "RemoteStatus": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "No phone can reach this engine.",
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "description": "The address to open on a phone on the same network, such as `http://booth-mac.local:1025`.",
+                "type": "string"
+              },
+              "port": {
+                "description": "The port phones reach the page on.",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "state": {
+                "const": "on",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "port",
+              "address"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -8943,6 +9013,106 @@
         },
         "summary": "This document",
         "x-cli": "openapi"
+      }
+    },
+    "/v1/remote": {
+      "delete": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "remote_off",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteStatus"
+                }
+              }
+            },
+            "description": "Whether phones can reach it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Turn the phone remote off and forget its password",
+        "x-cli": "remote off",
+        "x-people-only": true,
+        "x-scope": "admin"
+      },
+      "get": {
+        "operationId": "remote_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteStatus"
+                }
+              }
+            },
+            "description": "Whether phones can reach it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether phones on this network can run the screens, and where they reach them",
+        "x-cli": "remote status",
+        "x-scope": "admin"
+      },
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "remote_on",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteOn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteStatus"
+                }
+              }
+            },
+            "description": "Whether phones can reach it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Turn the phone remote on with a password, or change its password",
+        "x-cli": "remote on",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     },
     "/v1/screens/audience/frame.png": {

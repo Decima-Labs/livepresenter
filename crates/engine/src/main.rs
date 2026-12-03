@@ -9,6 +9,7 @@ mod decklink;
 mod ffmpeg;
 mod home;
 mod inputs;
+mod keychain;
 mod layouts;
 mod macros;
 mod media;
@@ -17,6 +18,7 @@ mod ndi;
 mod openlyrics;
 mod pictures;
 mod pptx;
+mod remote;
 mod render;
 mod server;
 mod settings;
@@ -132,6 +134,7 @@ fn main() -> Result<()> {
                 home.dir().join(livepresenter_api::home::SETTINGS_FILE),
             )?,
             sound: settings::Store::open(home.dir().join(livepresenter_api::home::SOUND_FILE))?,
+            remote: remote::Remote::open(home.dir().join(livepresenter_api::home::REMOTE_FILE))?,
             engine_file: home.engine_file(),
             decklink,
             ndi: ndi.clone(),

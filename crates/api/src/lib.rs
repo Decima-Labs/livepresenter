@@ -27,6 +27,7 @@ pub mod picture_folder;
 pub mod playlists;
 pub mod problem;
 pub mod propresenter;
+pub mod remote;
 pub mod screens;
 pub mod settings;
 pub mod song_find;
@@ -125,6 +126,7 @@ pub mod routes {
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
     pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
     pub const SETTINGS: &str = "/v1/settings";
+    pub const REMOTE: &str = "/v1/remote";
     pub const BACKUPS: &str = "/v1/backups";
     pub const BACKUP_RESTORE: &str = "/v1/backups/restore";
     pub const SYNC: &str = "/v1/sync";
@@ -152,6 +154,7 @@ pub mod home {
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const NDI_FILE: &str = "ndi.json";
     pub const SETTINGS_FILE: &str = "settings.json";
+    pub const REMOTE_FILE: &str = "remote.json";
     pub const SOUND_FILE: &str = "sound.json";
     pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";
