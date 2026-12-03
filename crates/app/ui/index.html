@@ -179,6 +179,7 @@
       <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
       <button type="button" data-pane="decklink" aria-current="false">DeckLink</button>
       <button type="button" data-pane="ndi" aria-current="false">NDI</button>
+      <button type="button" data-pane="sound" aria-current="false">Sound</button>
       <div class="sep"></div>
       <button type="button" data-pane="themes" aria-current="false">Themes</button>
       <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
@@ -247,6 +248,14 @@
         </form>
         <span class="err" id="ndiErr" role="alert" hidden></span>
         <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">ndi.video</button></p>
+      </section>
+      <section class="spane" id="pane-sound" hidden>
+        <h1>Sound</h1>
+        <p class="lead">Choose where walk-in music and video sound play, such as the sound desk. A change takes effect the next time something starts playing.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Sound output</span><span class="v small" id="soundState"></span><select class="input" id="soundOutput" aria-label="The sound output"></select></div>
+        </div>
+        <span class="err" id="soundErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-ccli" hidden>
         <h1>SongSelect &amp; CCLI</h1>

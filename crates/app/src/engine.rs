@@ -292,6 +292,28 @@ pub fn ndi_choose(
     Ok(engine.client()?.ndi_choose(&choice)?)
 }
 
+#[tauri::command(async)]
+pub fn inputs(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::inputs::VideoInputs, Fault> {
+    Ok(engine.client()?.inputs()?)
+}
+
+#[tauri::command(async)]
+pub fn audio_outputs(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::audio::AudioOutputs, Fault> {
+    Ok(engine.client()?.audio_outputs()?)
+}
+
+#[tauri::command(async)]
+pub fn audio_output_choose(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::audio::AudioOutputChoice,
+) -> Result<livepresenter_api::audio::AudioOutputs, Fault> {
+    Ok(engine.client()?.audio_output_choose(&choice)?)
+}
+
 #[derive(serde::Serialize)]
 pub struct Outputs {
     decklink: livepresenter_api::DeckLinkStatus,
