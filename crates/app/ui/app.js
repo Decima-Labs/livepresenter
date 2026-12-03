@@ -1528,13 +1528,13 @@ async function openMacros() {
 
 const IMPORT_KINDS = {
   usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
-  pro: "propresenter", pptx: "pptx", pdf: "pdf",
+  pro: "propresenter", pro6: "propresenter", pptx: "pptx", pdf: "pdf",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle",
 };
 // What each choice under Import lets the file picker show.
 const IMPORT_ACCEPT = {
-  pro: ".pro",
+  pro: ".pro,.pro6",
   songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml",
   pptx: ".pptx",
   pdf: ".pdf",
