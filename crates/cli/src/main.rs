@@ -9,6 +9,7 @@ mod layouts;
 mod macros;
 mod messages;
 mod playlists;
+mod remote;
 mod screens;
 mod songs;
 mod stage;
@@ -114,6 +115,9 @@ enum Action {
     /// Sharing the library with other engines through a folder this Mac syncs
     #[command(subcommand)]
     Sync(sync::SyncAction),
+    /// The phone remote: a page phones on this network sign in to and step the live cue from
+    #[command(subcommand)]
+    Remote(remote::RemoteAction),
     /// The operator's settings, kept across restarts
     #[command(subcommand)]
     Settings(SettingsAction),
@@ -704,6 +708,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,
+        Action::Remote(action) => remote::run(&action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?

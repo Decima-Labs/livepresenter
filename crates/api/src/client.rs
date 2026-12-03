@@ -329,6 +329,21 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn remote(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.get_json(routes::REMOTE)
+    }
+
+    pub fn remote_on(
+        &self,
+        on: &crate::remote::RemoteOn,
+    ) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.post_json(routes::REMOTE, on)
+    }
+
+    pub fn remote_off(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.delete_json(routes::REMOTE)
+    }
+
     pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
         self.get_json(routes::BACKUPS)
     }

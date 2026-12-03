@@ -56,6 +56,7 @@ mod media_routes;
 mod message_routes;
 mod pattern_routes;
 mod playlist_routes;
+mod remote_routes;
 mod settings_routes;
 mod song_routes;
 mod stage_routes;
@@ -82,6 +83,7 @@ pub struct Config {
     pub sync: Sharing,
     pub settings: crate::settings::Store,
     pub sound: crate::settings::Store<crate::sound_outputs::Kept>,
+    pub remote: crate::remote::Remote,
     pub backups: crate::backups::Backups,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
@@ -128,6 +130,9 @@ struct Shared {
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
     sound: Arc<crate::settings::Store<crate::sound_outputs::Kept>>,
+    remote: Arc<crate::remote::Remote>,
+    /// The listener phones reach, while the remote is on.
+    lan: Arc<tokio::sync::Mutex<Option<remote_routes::Lan>>>,
     backups: Arc<crate::backups::Backups>,
     player: Arc<Player>,
     audio: Arc<crate::audio::Audio>,
@@ -176,6 +181,8 @@ pub fn spawn(
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
         sound: Arc::new(config.sound),
+        remote: Arc::new(config.remote),
+        lan: Arc::default(),
         backups: Arc::new(config.backups),
         player: config.player,
         audio: Arc::default(),
@@ -246,6 +253,7 @@ async fn serve(
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
+    remote_routes::open_kept(&shared).await;
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -351,6 +359,7 @@ fn router(shared: Shared) -> Router {
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = router
         .merge(settings_routes::routes())
+        .merge(remote_routes::routes())
         .merge(backup_routes::routes())
         .merge(bundle_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
