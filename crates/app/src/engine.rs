@@ -34,6 +34,7 @@ use livepresenter_api::planning_center::{
 };
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
+use livepresenter_api::remote::{RemoteOn, RemoteStatus};
 use livepresenter_api::settings::Settings;
 use livepresenter_api::song_find::{SongFind, SongHits};
 use livepresenter_api::songs::Song;
@@ -212,6 +213,7 @@ impl Engine {
 pub struct Remotes {
     address: String,
     tokens: Vec<TokenInfo>,
+    phone: RemoteStatus,
 }
 
 /// Only device keys are remotes: listing a person's or an agent's key here would let the pane
@@ -228,7 +230,22 @@ pub fn remotes(engine: tauri::State<'_, Engine>) -> Result<Remotes, Fault> {
     Ok(Remotes {
         tokens: remote_keys(&client)?,
         address: client.base().to_owned(),
+        phone: client.remote()?,
     })
+}
+
+#[tauri::command(async)]
+pub fn phone_on(
+    engine: tauri::State<'_, Engine>,
+    password: String,
+    port: Option<u16>,
+) -> Result<RemoteStatus, Fault> {
+    Ok(engine.client()?.remote_on(&RemoteOn { password, port })?)
+}
+
+#[tauri::command(async)]
+pub fn phone_off(engine: tauri::State<'_, Engine>) -> Result<RemoteStatus, Fault> {
+    Ok(engine.client()?.remote_off()?)
 }
 
 /// A key for a remote: one that runs the screens, or one that only watches them.

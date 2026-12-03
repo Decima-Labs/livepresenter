@@ -4,7 +4,7 @@
 # stored macros with their steps; that Run on a stored macro runs its steps in the engine and closes the sheet; that
 # the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
 # says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
-# no CLI.
+# no CLI; and that saving an edited macro keeps a step's theme, which the sheet doesn't show.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -70,6 +70,16 @@ python3 -I - "$evidence/after-del.json" <<'PY' && ok "the engine no longer has C
 import json, sys
 ids = [m["id"] for m in json.load(open(sys.argv[1]))["macros"]]
 assert "clear-freeze" not in ids, ids
+PY
+
+printf '%s' '[{"area":"live","type":"show_text","text":"Welcome","theme":"lyrics"}]' | "$cli" macro add welcome "Welcome" > /dev/null 2>> "$log"
+ask edited 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.ids.split(",").includes("welcome"));d.$("#macroList > [data-macro=\"welcome\"] [data-act=\"edit\"]").click();d.type("#macNewName","Welcome all");await d.until(s=>!s.saveDisabled&&s.steps.length===1);d.$("#macSave").click();await d.until(s=>s.rows.includes("Welcome all")&&s.name==="")'
+"$cli" macro list > "$evidence/after-edit.json" 2>> "$log"
+python3 -I - "$evidence/after-edit.json" <<'PY' && ok "saving an edited macro keeps the step settings the sheet doesn't show" || fail "engine macros after edit: $(cat "$evidence/after-edit.json"), app $(cat "$evidence/edited.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "welcome"]
+assert made["name"] == "Welcome all", made
+assert made["commands"][0].get("theme") == "lyrics", made
 PY
 
 finish

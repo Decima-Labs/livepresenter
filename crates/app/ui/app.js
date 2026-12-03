@@ -880,7 +880,7 @@ function renderLink() {
   const states = {
     looking: ["off", "Looking for the engine", "Engine: not found yet"],
     up: ["", "Connected", "Engine: connected"],
-    down: ["off", "Engine not running", "Engine: not running. Start it with livepresenterd"],
+    down: ["off", "Engine not running", "Engine: not running. Quit LivePresenter and open it again"],
     refused: ["fail", "Engine refused this app", "Engine: refused the token"],
     badToken: ["fail", "Token isn't valid", "Engine: LIVEPRESENTER_TOKEN isn't a valid token"],
     lost: ["fail", "Can't reach the engine", "Engine: not answering"],
@@ -1311,7 +1311,10 @@ function macroStepKind(type) {
 }
 
 function stepCommand(step) {
-  const command = { area: "live", type: step.type };
+  // The sheet edits a few fields; the rest of a stored step is saved back as it was.
+  const command = { ...step.stored, area: step.stored?.area ?? "live", type: step.type };
+  // A message's filled-in words belong to that message.
+  if (step.message !== step.stored?.message) delete command.values;
   if (step.timer) command.timer = step.timer;
   if (step.message) command.message = step.message;
   if (step.text != null) command.text = step.text;
@@ -1428,7 +1431,7 @@ function editMacro(stored) {
     name: stored.name,
     edit: stored.id,
     steps: stored.commands.map((command) => {
-      const step = { type: command.type };
+      const step = { type: command.type, stored: command };
       if (command.timer) step.timer = command.timer;
       if (command.message) step.message = command.message;
       if (command.text != null) step.text = command.text;
@@ -4065,6 +4068,42 @@ function remoteRevoke(id) {
   remoteDo(async () => ({ tokens: (await invoke("remote_revoke", { id })).tokens, revoking: null }));
 }
 
+// One request at a time, and its fault shows under the phone remote's own form.
+async function phoneDo(work) {
+  if (app.remote?.phoneBusy) return;
+  const remote = app.remote;
+  Object.assign(remote, { phoneBusy: true, phoneError: null });
+  renderRemotes();
+  try {
+    remote.phone = await work();
+    $("#phonePass").value = "";
+  } catch (fault) {
+    remote.phoneError = fault;
+  }
+  remote.phoneBusy = false;
+  renderRemotes();
+}
+
+function phoneOn(event) {
+  event.preventDefault();
+  const password = $("#phonePass").value;
+  const port = Number($("#phonePort").value) || null;
+  phoneDo(() => invoke("phone_on", { password, port }));
+}
+
+function renderPhone() {
+  const remote = app.remote;
+  const phone = remote?.address ? remote.phone : null;
+  const on = phone?.state === "on";
+  $("#phoneForm").hidden = !phone;
+  $("#phoneState").textContent = !on ? "Off" : `On, ${phone.signed_in === 1 ? "1 phone" : `${phone.signed_in} phones`} signed in`;
+  $("#phoneOff").hidden = $("#phoneAt").hidden = !on;
+  $("#phoneAddress").textContent = on ? phone.address : "";
+  $("#phoneOn").textContent = on ? "Change password" : "Turn on";
+  $("#phoneOn").disabled = $("#phoneOff").disabled = !!remote?.phoneBusy;
+  sheetError($("#phoneErr"), remote?.phoneError ?? null);
+}
+
 // A new key shows only while someone is looking at it.
 function hideKey() {
   if (!app.remote?.minted) return;
@@ -4081,6 +4120,7 @@ function grantText(grant) {
 }
 
 function renderRemotes() {
+  renderPhone();
   const remote = app.remote;
   const loaded = !!remote?.address;
   emptyInto("remote", remote?.fault ? ["Can't read the remotes", faultText(remote.fault)] : !loaded ? ["Reading the remotes", ""] : null);
@@ -4322,6 +4362,8 @@ $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#remoteKeyDone").addEventListener("click", hideKey);
+$("#phoneForm").addEventListener("submit", phoneOn);
+$("#phoneOff").addEventListener("click", () => phoneDo(() => invoke("phone_off")));
 $("#pcoForm").addEventListener("submit", pcoConnect);
 $("#pcoDisconnect").addEventListener("click", () => { app.pco.asking = true; renderPco(); });
 $("#pcoAskNo").addEventListener("click", () => { app.pco.asking = false; renderPco(); });

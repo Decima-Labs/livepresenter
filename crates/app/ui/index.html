@@ -218,7 +218,7 @@
         <h1>Themes</h1>
         <p class="lead">How words look on the screens. Pick a theme to change it, or bring in a theme file from another Mac.</p>
         <div class="kvlist boxed">
-          <div><span class="k grow">Import</span><span class="v">A theme file, as livepresenter theme export writes it<button type="button" class="btn sm" id="themeImportBtn">Import a theme file</button></span></div>
+          <div><span class="k grow">Import</span><span class="v">A theme file exported from LivePresenter<button type="button" class="btn sm" id="themeImportBtn">Import a theme file</button></span></div>
         </div>
         <input type="file" id="themeFile" accept=".json,application/json" hidden>
         <div class="empty-state" id="themePaneEmpty" hidden><b id="themePaneEmptyHead"></b><span id="themePaneEmptyWhy"></span></div>
@@ -342,7 +342,7 @@
         <div class="empty-state" id="remoteEmpty" hidden><b id="remoteEmptyHead"></b><span id="remoteEmptyWhy"></span></div>
         <div class="kvlist boxed" id="remoteFacts" hidden>
           <div><span class="k grow">Address</span><code id="remoteAddress"></code><button class="btn sm" type="button" data-copy="remoteAddress">Copy</button></div>
-          <div><span class="k grow">Reaches</span><span class="v">This Mac only. Run Companion on this Mac; phones and other computers can't connect yet.</span></div>
+          <div><span class="k grow">Reaches</span><span class="v">Keys work on this Mac only, so run Companion here. For a volunteer's phone, use the phone remote below.</span></div>
         </div>
         <div class="kvlist boxed" id="remoteNew" hidden>
           <div><span class="k grow" id="remoteNewName"></span><code class="code-big" id="remoteKey"></code><button class="btn sm" type="button" data-copy="remoteKey">Copy</button></div>
@@ -356,6 +356,15 @@
             <button class="btn sm primary" type="submit" id="remoteAdd">Add</button></div>
         </form>
         <span class="err" id="remoteErr" role="alert" hidden></span>
+        <form class="kvlist boxed" id="phoneForm" hidden>
+          <div><span class="k grow">Phone remote</span><span class="v" id="phoneState"></span><button class="btn sm" type="button" id="phoneOff">Turn off</button></div>
+          <div id="phoneAt"><span class="k grow">Open on the phone</span><code id="phoneAddress"></code><button class="btn sm" type="button" data-copy="phoneAddress">Copy</button></div>
+          <div><span class="v">A phone on the church's network signs in with a password and runs Next, Back and Clear. Anyone on that network can try to sign in, and the page isn't encrypted, so use a password you use nowhere else.</span></div>
+          <div><input class="input grow" type="password" id="phonePass" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Password, 8 characters or more" aria-label="Phone remote password">
+            <input class="input" type="number" id="phonePort" min="1" max="65535" placeholder="Port 1025" aria-label="Phone remote port">
+            <button class="btn sm primary" type="submit" id="phoneOn">Turn on</button></div>
+        </form>
+        <span class="err" id="phoneErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-look" hidden>
         <h1>Appearance</h1>
