@@ -2623,6 +2623,7 @@ function renderBatch() {
 }
 
 const THEME_SAMPLE = "Holy, holy, holy\nLord God Almighty";
+const TRANSLATION_SAMPLE = "Santo, santo, santo\nSeñor omnipotente";
 
 // An id the engine takes, from a name, that nothing in `taken` has yet, like "evening-2".
 function freeId(name, taken, max, fallback) {
@@ -2699,6 +2700,11 @@ function fillThemeForm() {
   $("#thFont").value = theme.text.font_name ? `installed:${theme.text.font_name}` : theme.text.font;
   $("#thSize").value = theme.text.size;
   $("#thMargin").value = theme.text.margin;
+  const tr = theme.translation;
+  $("#thTrOn").checked = Boolean(tr);
+  $("#thTrSize").value = tr?.size ?? Math.max(16, Math.round(theme.text.size * 0.7));
+  $("#thTrColor").value = tr?.color ?? theme.text.color;
+  $("#thTrSize").disabled = $("#thTrColor").disabled = !tr;
   for (const [name, { key, start, size }] of Object.entries(EFFECTS)) {
     const effect = theme.text.effects?.[key];
     $(`#th${name}On`).checked = Boolean(effect);
@@ -2721,6 +2727,7 @@ function renderThemeSheet() {
   $("#themeForm").hidden = !theme || Boolean(e.fault);
   if (theme) {
     const preview = slide(THEME_SAMPLE, theme);
+    if (theme.translation) preview.querySelector(".txt").append(el("span", { className: "tr", style: { fontSize: `${theme.translation.size / CANVAS_PX_PER_CQW}cqw`, color: theme.translation.color } }, TRANSLATION_SAMPLE));
     if (theme.copyright) preview.append(el("div", { className: "credit", style: { color: theme.text.color, fontFamily: fontFamily(theme.text) } }, COPYRIGHT_SAMPLE));
     $("#themePrev").replaceChildren(preview);
     for (const [group, value] of [["#thAlign", theme.text.align], ["#thPosition", theme.text.position], ["#thCopyright", theme.copyright ?? ""]]) {
@@ -2730,7 +2737,7 @@ function renderThemeSheet() {
   $("#themeNote").textContent = e.mode === "copy" ? "Starter themes stay as they are, so saving keeps your changes as a new theme."
     : replace && file ? "A theme with this id is here already. Importing replaces it."
     : replace ? "Everything shown in this theme changes when you save, including what's on screen now." : "";
-  const sized = theme && Number.isInteger(theme.text.size) && Number.isInteger(theme.text.margin) && effectSizesFit(theme);
+  const sized = theme && Number.isInteger(theme.text.size) && Number.isInteger(theme.text.margin) && effectSizesFit(theme) && (!theme.translation || Number.isInteger(theme.translation.size));
   $("#themeSave").disabled = app.link !== "up" || e.busy || !sized || Boolean(e.fault) || !theme.name.trim();
   $("#themeSave").textContent = e.busy ? "Saving…" : file ? (e.exists ? "Replace theme" : "Import theme") : e.mode === "copy" ? "Save as a new theme" : "Save theme";
 }
@@ -5144,6 +5151,15 @@ $$("#thCopyright [data-v]").forEach((button) => button.addEventListener("click",
   if (button.dataset.v) t.copyright = button.dataset.v;
   else delete t.copyright;
 })));
+const translationInput = () => themeInput((t) => {
+  const on = $("#thTrOn").checked;
+  $("#thTrSize").disabled = $("#thTrColor").disabled = !on;
+  if (on) t.translation = { size: $("#thTrSize").valueAsNumber, color: $("#thTrColor").value };
+  else delete t.translation;
+});
+$("#thTrOn").addEventListener("change", translationInput);
+$("#thTrSize").addEventListener("input", translationInput);
+$("#thTrColor").addEventListener("input", translationInput);
 $("#ccliLicence").addEventListener("change", saveLicence);
 for (const name of Object.keys(EFFECTS)) {
   const effect = () => themeInput((t) => { setEffect(t, name, $(`#th${name}On`).checked, $(`#th${name}`).valueAsNumber); });
