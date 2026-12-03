@@ -110,3 +110,47 @@ no_cameras() {
   setup_to "$1/ffmpeg.txt" printf '%s\n' '[AVFoundation indev @ 0x1] AVFoundation video devices:' '[AVFoundation indev @ 0x1] AVFoundation audio devices:'
   export LIVEPRESENTER_VIDEO_INPUTS="$1"
 }
+# A Keychain dialog lands on the screen of whoever is at this Mac, and a loop must never put one there. A loop
+# makes its keychain and its items only through these; repo-rules refuses `add-generic-password` anywhere else
+# and a loop that runs `security create-keychain` without no_keychain_dialogs.
+#   scratch_keychain <path>   makes an unlocked keychain at <path> that never locks itself, and starts
+#       no_keychain_dialogs. The engine turns off Keychain dialogs for a keychain it is given by path, so a
+#       read the keychain refuses fails at once rather than asking.
+#   keychain_item <keychain> <binary> <service> <account> <secret>   adds a password item that <binary> reads
+#       without a dialog: trusted for <binary> by -T, and by the partition list for its code signature.
+#   no_keychain_dialogs   waits up to 30 s for a dialog already up to close, else stops this shell, then
+#       watches for a dialog while this shell runs. One that comes up fails the run: it stops this shell's own
+#       children, such as the engine that asked, which closes the dialog, then this shell.
+scratch_keychain() {
+  no_keychain_dialogs
+  setup security create-keychain -p scratch "$1"
+  setup security unlock-keychain -p scratch "$1"
+  setup security set-keychain-settings "$1"
+}
+keychain_item() {
+  local keychain="$1" binary="$2" service="$3" account="$4" cdhash
+  setup security add-generic-password -s "$service" -a "$account" -w "$5" -T "$binary" "$keychain"
+  cdhash="$(codesign -dvvv "$binary" 2>&1 | sed -n 's/^CDHash=//p')"
+  setup security set-generic-password-partition-list -S "apple-tool:,apple:,unsigned:${cdhash:+,cdhash:$cdhash}" \
+    -k scratch -s "$service" -a "$account" "$keychain"
+}
+no_keychain_dialogs() {
+  [ -z "${keychain_watcher:-}" ] || return 0
+  wait_for --within 30 "a Keychain dialog already on the screen to close" '! pgrep -x SecurityAgent > /dev/null' 'pgrep -lx SecurityAgent' \
+    || { printf '%s\n' "a Keychain dialog is on the screen; not starting" >&2; exit 2; }
+  # Its own bash, so $$ there is the watcher, which it leaves out when it stops this shell's children
+  bash -c '
+    while kill -0 "$1" 2> /dev/null; do
+      if pgrep -x SecurityAgent > /dev/null; then
+        line="$(date +%H:%M:%S) FAIL a Keychain dialog came up on the screen; stopping the run so it closes"
+        printf "%s\n" "$line" >&2
+        [ -z "$2" ] || printf "%s\n" "$line" >> "$2" 2> /dev/null
+        for child in $(pgrep -P "$1"); do [ "$child" = $$ ] || kill -TERM "$child" 2> /dev/null; done
+        kill -TERM "$1" 2> /dev/null
+        exit 1
+      fi
+      sleep 0.2
+    done
+  ' keychain-watcher "$$" "${log:-}" > /dev/null &
+  keychain_watcher=$!
+}

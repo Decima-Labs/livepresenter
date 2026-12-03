@@ -432,12 +432,36 @@ def from_decima_labs(files: list[pathlib.Path], problems: list[str]) -> None:
                                 "instead of the old brand")
 
 
+KEYCHAIN_ITEM = re.compile(r"\badd-generic-password\b")
+KEYCHAIN_OPENED = re.compile(r"\bsecurity\s+(create|unlock)-keychain\b")
+KEYCHAIN_WATCHED = re.compile(r"^\s*(no_keychain_dialogs|scratch_keychain)\b", re.M)
+
+
+def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or not name.startswith("scripts/") or name in (SETUP_HELPER, PLANTER):
+            continue
+        text = path.read_text()
+        opened = False
+        for number, masked, _ in shell_commands(text):
+            if KEYCHAIN_ITEM.search(masked):
+                problems.append(f"{name}:{number}: a Keychain item the security tool adds is closed to the engine, which "
+                                "then puts a password dialog on this Mac's screen; add it with `keychain_item <keychain> "
+                                f"<binary> <service> <account> <secret>` from {SETUP_HELPER}")
+            opened = opened or bool(KEYCHAIN_OPENED.search(masked))
+        if opened and not KEYCHAIN_WATCHED.search(text):
+            problems.append(f"{name}: it makes or unlocks a keychain, so a Keychain dialog could land on this Mac's screen; "
+                            f"make a scratch one with `scratch_keychain <path>` from {SETUP_HELPER}, or call "
+                            "`no_keychain_dialogs` before it, which fails the run if a dialog comes up")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
-                  loops_say_what_they_prove, nothing_on_the_desktop,
+                  loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
                   every_path_mapped, from_decima_labs):
         check(files, problems)
     for problem in problems:

@@ -660,11 +660,7 @@ mod keychain {
     const NOT_FOUND: i32 = -25300;
 
     fn open(path: Option<&Path>) -> Result<SecKeychain> {
-        match path {
-            Some(path) => SecKeychain::open(path)
-                .with_context(|| format!("opening the keychain at {}", path.display())),
-            None => SecKeychain::default().context("opening the login keychain"),
-        }
+        crate::keychain::imp::open_at(path)
     }
 
     pub(super) fn store(path: Option<&Path>, account: &str, secret: &[u8]) -> Result<()> {
