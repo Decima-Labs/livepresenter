@@ -2,8 +2,9 @@
 # Proves: A big, long-lived church's library works within its time budgets: on a scratch home holding 3,000
 # made-up songs, 200 playlists (a year of Sunday services) and their usage log, the engine opens within 3 s,
 # `song list` holds all 3,000 and a word search answers within 1 s, a 3,001st song adds and an edit saves each
-# within 1 s and both survive a restart, and the first sync into an empty folder writes all 3,201 items within the
-# CLI's 10 s answer; and on a home holding the most songs a library can, 10,000, the engine
+# within 1 s and both survive a restart, the first sync into an empty folder writes all 3,201 items within the
+# CLI's 10 s answer, and a second engine on an empty home joins and takes them all within 10 s, even after a pass
+# that couldn't save what it took was refused and the engine restarted; and on a home holding the most songs a library can, 10,000, the engine
 # still opens within 5 s and the next song is refused with a fix
 # Paths: ^crates/engine/src/(shelf|songs|tokens|home)\.rs$
 # Paths: ^crates/engine/src/songs/
@@ -34,17 +35,22 @@ setup mkdir -p "$evidence"
 setup_into home mktemp -d "${TMPDIR:-/tmp}/scale-home.XXXXXX"
 setup_into full mktemp -d "${TMPDIR:-/tmp}/scale-full.XXXXXX"
 setup_into shared mktemp -d "${TMPDIR:-/tmp}/scale-shared.XXXXXX"
+setup_into joiner mktemp -d "${TMPDIR:-/tmp}/scale-join.XXXXXX"
+# The library's code is a secret, so it stays here and out of the evidence.
+setup_into files mktemp -d "${TMPDIR:-/tmp}/scale-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
+joiner_pid=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   stop_pid "$engine_pid"
-  rm -rf "${home:?}" "${full:?}" "${shared:?}"
+  stop_pid "$joiner_pid"
+  rm -rf "${home:?}" "${full:?}" "${shared:?}" "${joiner:?}" "${files:?}"
 }
 trap cleanup EXIT
 
@@ -106,11 +112,35 @@ open_home "$home" 3000 3,001-song
 within 1000 "song list answers after a restart" "$cli" song list
 [ "$(count songs)" = 3001 ] && grep -qF '"Lantern Shore Again"' "$evidence/out.json" && ok "the added and edited song survive a restart" \
   || fail "after a restart: $(count songs) songs, $(grep -c 'Lantern Shore Again' "$evidence/out.json") edited"
-within 10000 "the library is set to sync into an empty folder" "$cli" sync create --folder "$shared"
+"$cli" sync create --folder "$shared" > "$files/created.json" 2> "$evidence/create.err" \
+  && python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["code"])' "$files/created.json" > "$files/code" 2>> "$log" \
+  && ok "the library is set to sync into an empty folder" || fail "sync create: $(head -c 300 "$evidence/create.err")"
 within 10000 "the first sync writes the whole library" "$cli" sync now
 pushed="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pushed"])' "$evidence/out.json" 2>> "$log")"
 [ "$pushed" = 3201 ] && ok "it wrote all 3,001 songs and 200 playlists" || fail "the first sync wrote ${pushed:-nothing}, not 3,201: $(head -c 300 "$evidence/out.json")"
 stop_pid "$engine_pid"
+# open_joiner <name>: starts the second engine on its home.
+open_joiner() {
+  "$engine" --home "$joiner" > "$evidence/engine-joiner-$1.log" 2>&1 &
+  joiner_pid=$!
+  wait_engine "$joiner_pid" "$joiner" || { fail "the second engine never opened: $(tail -c 300 "$evidence/engine-joiner-$1.log")"; exit 1; }
+}
+open_joiner first
+export LIVEPRESENTER_HOME="$joiner"
+# Another program writes the songs file under the engine, so its first pass can't save what it took.
+setup_to "$joiner/songs.json" printf '{"songs": []}\n'
+"$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2> "$evidence/join.err" || fail "sync join: $(head -c 300 "$evidence/join.err")"
+"$cli" sync now > "$evidence/unsaved.out" 2>&1 && fail "a pass that couldn't save what it took passed: $(head -c 300 "$evidence/unsaved.out")" \
+  || ok "a pass that can't save what it took is refused: $(head -c 200 "$evidence/unsaved.out")"
+stop_pid "$joiner_pid"
+open_joiner again
+within 10000 "after a restart, the second engine takes the whole library" "$cli" sync now
+within 1000 "song list answers on the second engine" "$cli" song list
+songs="$(count songs)"
+within 1000 "playlist list answers on the second engine" "$cli" playlist list
+[ "$songs" = 3001 ] && [ "$(count playlists)" = 200 ] && ok "the second engine holds all 3,001 songs and 200 playlists" \
+  || fail "the second engine holds ${songs:-no} songs and $(count playlists) playlists, not 3,001 and 200"
+stop_pid "$joiner_pid"
 
 setup python3 -I "$root/scripts/verify/make_library.py" "$full" 10000
 note "made a library of 10,000 songs: songs.json is $(( $(wc -c < "$full/songs.json") / 1024 )) KiB"
