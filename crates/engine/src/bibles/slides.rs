@@ -160,6 +160,7 @@ pub fn slides(
                 theme: theme.id.clone(),
                 background: None,
                 chords: None,
+                copyright: None,
             })
         })
         .collect()

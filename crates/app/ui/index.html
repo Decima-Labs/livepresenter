@@ -265,9 +265,11 @@
         <p class="lead">Import songs from SongSelect files. Every song that goes live is logged with its CCLI number for reporting.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">Import</span><span class="v">A .usr or .txt file from SongSelect<button type="button" class="btn sm" id="ccliImport">Import a SongSelect file</button></span></div>
+          <div><label class="k grow" for="ccliLicence">Church licence number</label><span class="v">Shown in a song's copyright line on themes that have one<span class="small" id="licenceNote" role="status"></span><input class="input" id="ccliLicence" inputmode="numeric" maxlength="8" autocomplete="off" spellcheck="false" placeholder="None" aria-describedby="licenceErr"></span></div>
           <div><span class="k grow">Usage this quarter</span><span class="v" id="ccliCount"></span></div>
           <div><span class="k grow">Report</span><span class="v">Every song since <span id="ccliFrom"></span>, as CSV<span class="small" id="exportNote" role="status"></span><button type="button" class="btn sm" id="ccliExport">Export report</button></span></div>
         </div>
+        <span class="err" id="licenceErr" role="alert" hidden></span>
         <div class="empty-state" id="usageEmpty" hidden><b id="usageEmptyHead"></b><span id="usageEmptyWhy"></span></div>
         <div class="kvlist boxed" id="usageList"></div>
       </section>
@@ -488,6 +490,7 @@
         <div class="row"><span class="seg-ctl" role="group" aria-label="Line up the words" id="thAlign"><button type="button" data-v="left">Left</button><button type="button" data-v="center">Centre</button><button type="button" data-v="right">Right</button></span>
           <span class="seg-ctl" role="group" aria-label="Where the words sit" id="thPosition"><button type="button" data-v="top">Top</button><button type="button" data-v="middle">Middle</button><button type="button" data-v="bottom">Bottom</button></span></div>
         <div class="row" role="group" aria-label="Help the words read over busy video"><label class="field"><span class="lab"><input type="checkbox" id="thShadowOn"> Shadow</span><input class="input" type="number" id="thShadow" min="1" max="40" aria-label="Shadow distance"></label><label class="field"><span class="lab"><input type="checkbox" id="thOutlineOn"> Outline</span><input class="input" type="number" id="thOutline" min="1" max="40" aria-label="Outline width"></label><label class="field"><span class="lab"><input type="checkbox" id="thGlowOn"> Glow</span><input class="input" type="number" id="thGlow" min="1" max="40" aria-label="Glow size"></label></div>
+        <div class="row"><span class="lab">Copyright line</span><span class="seg-ctl" role="group" aria-label="Which song slides show the copyright line" id="thCopyright"><button type="button" data-v="">Off</button><button type="button" data-v="first">First slide</button><button type="button" data-v="last">Last slide</button><button type="button" data-v="every">Every slide</button></span></div>
         <p class="small" id="themeNote"></p>
       </div>
     </div>

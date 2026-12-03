@@ -190,6 +190,9 @@ enum SettingsAction {
         /// At most this many verses on a Bible slide; left out, as many as fit
         #[arg(long)]
         verses_per_slide: Option<std::num::NonZeroU8>,
+        /// The church's CCLI copyright licence number, shown in a song's copyright line
+        #[arg(long)]
+        ccli_licence: Option<livepresenter_api::settings::LicenceNumber>,
     },
 }
 
@@ -673,9 +676,15 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Health => serde_json::to_string(&client.health()?)?,
         Action::Backup(action) => backup(action, client)?,
         Action::Settings(SettingsAction::Show) => serde_json::to_string(&client.settings()?)?,
-        Action::Settings(SettingsAction::Set { verses_per_slide }) => serde_json::to_string(
-            &client.settings_set(&livepresenter_api::settings::Settings { verses_per_slide })?,
-        )?,
+        Action::Settings(SettingsAction::Set {
+            verses_per_slide,
+            ccli_licence,
+        }) => serde_json::to_string(&client.settings_set(
+            &livepresenter_api::settings::Settings {
+                verses_per_slide,
+                ccli_licence,
+            },
+        )?)?,
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,

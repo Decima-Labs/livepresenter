@@ -1,6 +1,7 @@
+use std::borrow::Cow;
 use std::num::NonZeroU8;
 
-use schemars::{JsonSchema, SchemaGenerator};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -14,6 +15,70 @@ pub struct Settings {
     /// fit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verses_per_slide: Option<NonZeroU8>,
+    /// The church's CCLI copyright licence number, shown on song slides whose theme carries the
+    /// copyright line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ccli_licence: Option<LicenceNumber>,
+}
+
+pub const LICENCE_NUMBER_MAX: u32 = 99_999_999;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+pub struct LicenceNumber(u32);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("a CCLI licence number is 1 to {LICENCE_NUMBER_MAX}")]
+pub struct LicenceNumberError;
+
+impl LicenceNumber {
+    #[must_use]
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl TryFrom<u32> for LicenceNumber {
+    type Error = LicenceNumberError;
+
+    fn try_from(number: u32) -> Result<Self, Self::Error> {
+        if (1..=LICENCE_NUMBER_MAX).contains(&number) {
+            Ok(Self(number))
+        } else {
+            Err(LicenceNumberError)
+        }
+    }
+}
+
+impl From<LicenceNumber> for u32 {
+    fn from(number: LicenceNumber) -> Self {
+        number.0
+    }
+}
+
+impl std::str::FromStr for LicenceNumber {
+    type Err = LicenceNumberError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse::<u32>()
+            .map_err(|_| LicenceNumberError)
+            .and_then(Self::try_from)
+    }
+}
+
+impl JsonSchema for LicenceNumber {
+    fn schema_name() -> Cow<'static, str> {
+        "LicenceNumber".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": LICENCE_NUMBER_MAX,
+            "description": "A church's CCLI copyright licence number",
+        })
+    }
 }
 
 pub(crate) fn add_paths(

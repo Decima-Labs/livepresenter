@@ -302,6 +302,9 @@ pub enum Slide {
         /// for the stage screen. Left out when the song has no chords.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chords: Option<SlideText>,
+        /// The song's copyright line, along the bottom of the slide, when its theme shows one here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copyright: Option<SlideText>,
     },
     /// A still page of media, such as one slide of an imported presentation.
     Page {

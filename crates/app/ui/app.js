@@ -157,6 +157,8 @@ function effectStyle(effects, cqw) {
   };
 }
 
+const COPYRIGHT_SAMPLE = "Song title · Author · © Holder · CCLI Song # · CCLI Licence #";
+
 // Each effect's one size, and what turning it on starts with.
 const EFFECTS = {
   Shadow: { key: "shadow", start: 4, size: (e) => Math.max(Math.abs(e.x), Math.abs(e.y)), make: (n, color) => ({ color, x: n, y: n }) },
@@ -1754,8 +1756,10 @@ function renderThemeSheet() {
   emptyInto("theme", e.fault ? ["Can't import it", faultText(e.fault)] : !theme ? ["Reading the file", ""] : null);
   $("#themeForm").hidden = !theme || Boolean(e.fault);
   if (theme) {
-    $("#themePrev").replaceChildren(slide(THEME_SAMPLE, theme));
-    for (const [group, value] of [["#thAlign", theme.text.align], ["#thPosition", theme.text.position]]) {
+    const preview = slide(THEME_SAMPLE, theme);
+    if (theme.copyright) preview.append(el("div", { className: "credit", style: { color: theme.text.color, fontFamily: FONTS[theme.text.font] ?? FONTS.sans } }, COPYRIGHT_SAMPLE));
+    $("#themePrev").replaceChildren(preview);
+    for (const [group, value] of [["#thAlign", theme.text.align], ["#thPosition", theme.text.position], ["#thCopyright", theme.copyright ?? ""]]) {
       for (const button of $$(`${group} [data-v]`)) button.setAttribute("aria-pressed", String(button.dataset.v === value));
     }
   }
@@ -2948,7 +2952,10 @@ function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
-  if (pane === "ccli") loadUsage();
+  if (pane === "ccli") {
+    loadUsage();
+    renderLicence();
+  }
   if (pane === "screens") loadNeeds();
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
@@ -3024,6 +3031,30 @@ function renderBackups() {
 function quarterStart(now = new Date()) {
   const month = Math.floor(now.getMonth() / 3) * 3 + 1;
   return `${now.getFullYear()}-${String(month).padStart(2, "0")}-01`;
+}
+
+function renderLicence() {
+  if (document.activeElement !== $("#ccliLicence")) $("#ccliLicence").value = app.settings?.ccli_licence ?? "";
+}
+
+// Keeps the rest of the settings as they are, and an empty box takes the licence number away.
+async function saveLicence() {
+  const typed = $("#ccliLicence").value.trim();
+  const number = Number(typed);
+  sheetError($("#licenceErr"), null);
+  $("#licenceNote").textContent = "";
+  if (typed && !(/^[0-9]{1,8}$/.test(typed) && number >= 1)) {
+    sheetError($("#licenceErr"), { detail: "A CCLI licence number is 1 to 99999999" });
+    return;
+  }
+  const { ccli_licence: _, ...rest } = app.settings ?? {};
+  try {
+    app.settings = await invoke("settings_set", { settings: { ...rest, ...(typed ? { ccli_licence: number } : {}) } });
+    $("#licenceNote").textContent = "Saved";
+  } catch (fault) {
+    sheetError($("#licenceErr"), fault);
+  }
+  renderLicence();
 }
 
 async function loadUsage() {
@@ -3630,6 +3661,11 @@ $("#thSize").addEventListener("input", () => themeInput((t) => { t.text.size = $
 $("#thMargin").addEventListener("input", () => themeInput((t) => { t.text.margin = $("#thMargin").valueAsNumber; }));
 $$("#thAlign [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.align = button.dataset.v; })));
 $$("#thPosition [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.position = button.dataset.v; })));
+$$("#thCopyright [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => {
+  if (button.dataset.v) t.copyright = button.dataset.v;
+  else delete t.copyright;
+})));
+$("#ccliLicence").addEventListener("change", saveLicence);
 for (const name of Object.keys(EFFECTS)) {
   const effect = () => themeInput((t) => { setEffect(t, name, $(`#th${name}On`).checked, $(`#th${name}`).valueAsNumber); });
   $(`#th${name}On`).addEventListener("change", () => { $(`#th${name}`).disabled = !$(`#th${name}On`).checked; effect(); });
