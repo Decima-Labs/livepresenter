@@ -1,6 +1,7 @@
 //! The API on the church's network, for Companion or a second Mac. It is the same API this Mac's
 //! apps reach, on a listener of its own that only a person on this Mac can open, and its guard
-//! ([`super::Door::Network`]) takes no request without a token of the computer's own.
+//! ([`super::Door::Network`]) takes no request without a token of the computer's own. The same
+//! port takes OSC over UDP from a lighting desk ([`super::osc`]).
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -15,8 +16,9 @@ use axum::{Json, Router};
 use livepresenter_api::network::{DEFAULT_PORT, NetworkOn, NetworkStatus};
 use livepresenter_api::{ProblemCode, Scope, routes};
 use serde::{Deserialize, Serialize};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::oneshot;
+use tokio::task::AbortHandle;
 
 use super::remote_routes::{capped, mac_name};
 use super::{Access, Door, Shared, guarded, object_body, problem};
@@ -34,7 +36,14 @@ pub struct Kept {
 pub(super) struct Wide {
     port: u16,
     number: u64,
-    stop: oneshot::Sender<()>,
+    _stop: oneshot::Sender<()>,
+    osc: AbortHandle,
+}
+
+impl Drop for Wide {
+    fn drop(&mut self) {
+        self.osc.abort();
+    }
 }
 
 /// Refuses a request that came in on a network listener since closed or replaced.
@@ -67,9 +76,9 @@ pub(super) async fn open_kept(shared: &Shared) {
         return;
     };
     if port != 0
-        && let Ok(listener) = bind(port).await
+        && let Ok(sockets) = bind(port).await
     {
-        *shared.wide.lock().await = Some(start(shared, listener, port));
+        *shared.wide.lock().await = Some(start(shared, sockets, port));
         return;
     }
     // Turned off rather than left waiting, so status says what other computers find and the
@@ -122,7 +131,7 @@ async fn turn_on(
         None
     } else {
         match bind(port).await {
-            Ok(listener) => Some(listener),
+            Ok(sockets) => Some(sockets),
             Err(response) => return response,
         }
     };
@@ -131,11 +140,9 @@ async fn turn_on(
     if !matches!(kept, Ok(Ok(_))) {
         return store_failed(kept, "nothing was changed; see the engine log");
     }
-    if let Some(listener) = fresh {
-        if let Some(old) = wide.take() {
-            let _ = old.stop.send(());
-        }
-        *wide = Some(start(&shared, listener, port));
+    if let Some(sockets) = fresh {
+        wide.take();
+        *wide = Some(start(&shared, sockets, port));
     }
     drop(wide);
     tracing::info!(by = caller.id, port, "opened the API to this Mac's network");
@@ -154,9 +161,7 @@ async fn turn_off(
         );
     }
     let mut wide = shared.wide.lock().await;
-    if let Some(old) = wide.take() {
-        let _ = old.stop.send(());
-    }
+    wide.take();
     let network = Arc::clone(&shared.network);
     let kept = tokio::task::spawn_blocking(move || network.set(Kept::default())).await;
     drop(wide);
@@ -186,25 +191,27 @@ fn store_failed(
     problem(ProblemCode::NetworkStoreFailed, detail)
 }
 
-async fn bind(port: u16) -> Result<TcpListener, Response> {
-    TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))
-        .await
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AddrInUse {
-                problem(
-                    ProblemCode::NetworkPortTaken,
-                    &format!("port {port} is in use"),
-                )
-            } else {
-                problem(
-                    ProblemCode::InvalidRequest,
-                    &format!("the API can't listen on port {port}: {error}"),
-                )
-            }
-        })
+async fn bind(port: u16) -> Result<(TcpListener, UdpSocket), Response> {
+    let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+    let refused = |error: std::io::Error| {
+        if error.kind() == std::io::ErrorKind::AddrInUse {
+            problem(
+                ProblemCode::NetworkPortTaken,
+                &format!("port {port} is in use"),
+            )
+        } else {
+            problem(
+                ProblemCode::InvalidRequest,
+                &format!("the API can't listen on port {port}: {error}"),
+            )
+        }
+    };
+    let listener = TcpListener::bind(address).await.map_err(refused)?;
+    let socket = UdpSocket::bind(address).await.map_err(refused)?;
+    Ok((listener, socket))
 }
 
-fn start(shared: &Shared, listener: TcpListener, port: u16) -> Wide {
+fn start(shared: &Shared, (listener, socket): (TcpListener, UdpSocket), port: u16) -> Wide {
     static OPENED: AtomicU64 = AtomicU64::new(0);
     let number = OPENED.fetch_add(1, Ordering::Relaxed);
     let (stop, stopped) = oneshot::channel::<()>();
@@ -222,6 +229,15 @@ fn start(shared: &Shared, listener: TcpListener, port: u16) -> Wide {
             tracing::error!(%error, "the API on the network stopped");
         }
     });
-    tracing::info!(port, "the API is listening on this Mac's network");
-    Wide { port, number, stop }
+    let osc = super::osc::listen(shared.clone(), socket, number);
+    tracing::info!(
+        port,
+        "the API is listening on this Mac's network, and for OSC"
+    );
+    Wide {
+        port,
+        number,
+        _stop: stop,
+        osc,
+    }
 }
