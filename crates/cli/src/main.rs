@@ -680,9 +680,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Stage(action) => stage::run(action, client)?,
         Action::Audio(action) => audio::run(action, client)?,
         Action::Input(action) => inputs::run(action, client)?,
-        Action::Screens(screens::ScreensAction::Identify) => {
-            serde_json::to_string(&client.screens_identify()?)?
-        }
+        Action::Screens(action) => screens::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,

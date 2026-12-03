@@ -70,6 +70,7 @@ pub mod routes {
     pub const STAGE_FRAME: &str = "/v1/screens/stage/frame.png";
     pub const STAGE_PREVIEW: &str = "/v1/screens/stage/preview.png";
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
+    pub const SCREEN_PATTERN: &str = "/v1/screens/{screen}/pattern";
     pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
     pub const AUDIO: &str = "/v1/audio";
     pub const AUDIO_PLAY: &str = "/v1/audio/play";

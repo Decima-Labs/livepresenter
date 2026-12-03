@@ -2,7 +2,8 @@ use anyhow::{Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use livepresenter_api::client::Client;
 use livepresenter_api::screens::{
-    Layers, MovingScreen, SetLook, SetTransition, StageShows, TransitionKind, TransitionMs,
+    Layers, MovingScreen, Pattern, ScreenName, SetLook, SetTransition, StageShows, TransitionKind,
+    TransitionMs,
 };
 use livepresenter_api::{Command, LiveCmd};
 
@@ -39,12 +40,6 @@ enum Kind {
     Push,
 }
 
-#[derive(Debug, Subcommand)]
-pub enum ScreensAction {
-    /// Put each output's name on it for 5 seconds: the screens, each DeckLink output and NDI sender
-    Identify,
-}
-
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Stage {
     Slides,
@@ -59,6 +54,60 @@ pub enum Screen {
     #[default]
     Audience,
     Stream,
+}
+
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum ScreensAction {
+    /// Put each output's name on it for 5 seconds: the screens, each DeckLink output and NDI sender
+    Identify,
+    /// Put a test pattern on one screen in place of what it draws, or take it off with --off
+    Pattern {
+        screen: PatternScreen,
+        #[arg(required_unless_present = "off", conflicts_with = "off")]
+        pattern: Option<PatternName>,
+        /// Take the pattern off, so the screen draws what is live again
+        #[arg(long)]
+        off: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum PatternScreen {
+    Audience,
+    Stream,
+    Stage,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum PatternName {
+    /// Lines every sixteenth of the width, a border and a circle, for focus and keystone
+    Grid,
+    /// Colour bars over a grey ramp, for colour and levels
+    Bars,
+    /// Full white, for brightness
+    White,
+}
+
+pub fn run(action: ScreensAction, client: &Client) -> Result<String> {
+    let ScreensAction::Pattern {
+        screen, pattern, ..
+    } = action
+    else {
+        return Ok(serde_json::to_string(&client.screens_identify()?)?);
+    };
+    let screen = match screen {
+        PatternScreen::Audience => ScreenName::Audience,
+        PatternScreen::Stream => ScreenName::Stream,
+        PatternScreen::Stage => ScreenName::Stage,
+    };
+    let pattern = pattern.map(|pattern| match pattern {
+        PatternName::Grid => Pattern::Grid,
+        PatternName::Bars => Pattern::Bars,
+        PatternName::White => Pattern::White,
+    });
+    Ok(serde_json::to_string(
+        &client.screen_pattern(screen, pattern)?,
+    )?)
 }
 
 pub fn look(args: &LookArgs, client: &Client) -> Result<String> {

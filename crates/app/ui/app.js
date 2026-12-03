@@ -3082,16 +3082,28 @@ function renderSync() {
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
+const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
 const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
+
+// A test pattern takes one screen's picture over, for lining up a projector, until it is turned off.
+async function showPattern(screen, pattern) {
+  showError(null);
+  try {
+    took(await invoke("screen_pattern", { screen, pattern }));
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+  renderSetup();
+}
 
 // What each of the engine's three screens shows, with the picture it sends now.
 function renderSetup() {
   if (app.mode !== "setup") return;
   const up = app.link === "up";
-  const { look } = app.screens;
+  const { look, patterns = {} } = app.screens;
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
-  if (unchanged("setup", JSON.stringify([up, look, pictures, sends]))) return;
+  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends]))) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -3105,11 +3117,20 @@ function renderSetup() {
         return button;
       })));
   };
+  const pattern = (screen) => el("div", { className: "pattern" }, el("span", { className: "k small" }, "Test pattern"),
+    el("div", { className: "seg-ctl", role: "group", ariaLabel: `The ${screen} screen's test pattern` },
+      ...[...Object.entries(PATTERNS), [null, "Off"]].map(([value, label]) => {
+        const button = el("button", { type: "button", disabled: !up }, label);
+        button.dataset.pattern = value ?? "off";
+        button.setAttribute("aria-pressed", String((patterns[screen] ?? null) === value));
+        button.addEventListener("click", () => showPattern(screen, value));
+        return button;
+      })));
   const card = (screen, name, what, controls) => {
     const picture = slide(null, null, up ? "" : "Not connected");
     if (up && pictures[screen]) picture.append(el("img", { className: "frame", src: pictures[screen], alt: "" }));
     const article = el("article", { className: "scard" }, picture,
-      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls));
+      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls, pattern(screen)));
     article.dataset.screen = screen;
     return article;
   };

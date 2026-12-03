@@ -280,6 +280,15 @@ pub fn send(engine: tauri::State<'_, Engine>, command: Command) -> Result<State,
 }
 
 #[tauri::command(async)]
+pub fn screen_pattern(
+    engine: tauri::State<'_, Engine>,
+    screen: livepresenter_api::screens::ScreenName,
+    pattern: Option<livepresenter_api::screens::Pattern>,
+) -> Result<State, Fault> {
+    Ok(engine.client()?.screen_pattern(screen, pattern)?)
+}
+
+#[tauri::command(async)]
 pub fn ndi(engine: tauri::State<'_, Engine>) -> Result<livepresenter_api::NdiStatus, Fault> {
     Ok(engine.client()?.ndi()?)
 }

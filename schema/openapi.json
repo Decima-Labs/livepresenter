@@ -2907,6 +2907,63 @@
         ],
         "type": "object"
       },
+      "Pattern": {
+        "description": "A picture for lining up a projector or checking a feed end to end.",
+        "oneOf": [
+          {
+            "const": "grid",
+            "description": "White lines on black every sixteenth of the width, a border and a circle in the middle,\nfor focus, keystone and the edges of the picture.",
+            "type": "string"
+          },
+          {
+            "const": "bars",
+            "description": "Colour bars at 75% over a grey ramp from black to white, for colour and levels.",
+            "type": "string"
+          },
+          {
+            "const": "white",
+            "description": "Full white, for brightness and an even picture.",
+            "type": "string"
+          }
+        ]
+      },
+      "Patterns": {
+        "additionalProperties": false,
+        "description": "The test pattern on each screen.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Pause": {
         "additionalProperties": false,
         "description": "Holds the live video on the frame it has reached.",
@@ -3227,6 +3284,15 @@
         ],
         "type": "string"
       },
+      "ScreenName": {
+        "description": "A screen a test pattern can go on.",
+        "enum": [
+          "audience",
+          "stream",
+          "stage"
+        ],
+        "type": "string"
+      },
       "Screens": {
         "additionalProperties": false,
         "description": "How the screens stand now.",
@@ -3249,6 +3315,10 @@
               }
             ],
             "description": "The note for the stage; absent when there is none."
+          },
+          "patterns": {
+            "$ref": "#/components/schemas/Patterns",
+            "description": "The test pattern each screen shows in place of what it draws; absent when none does."
           },
           "transitions": {
             "$ref": "#/components/schemas/Transitions",
@@ -3479,6 +3549,19 @@
         },
         "required": [
           "message"
+        ],
+        "type": "object"
+      },
+      "ShowPattern": {
+        "additionalProperties": false,
+        "description": "Puts a test pattern on one screen in place of what it draws, until it is taken off.",
+        "properties": {
+          "pattern": {
+            "$ref": "#/components/schemas/Pattern"
+          }
+        },
+        "required": [
+          "pattern"
         ],
         "type": "object"
       },
@@ -8858,6 +8941,94 @@
         "summary": "Capture the stream screen as it looks now",
         "x-cli": "frame --screen stream",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/{screen}/pattern": {
+      "delete": {
+        "operationId": "screen_pattern_off",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ScreenName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "How the screens stand now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the test pattern off one screen, so it draws what is live again",
+        "x-cli": "screens pattern",
+        "x-scope": "live:control"
+      },
+      "post": {
+        "operationId": "screen_pattern",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ScreenName"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowPattern"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "How the screens stand now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a test pattern on one screen in place of what it draws: grid, bars or white; the other screens carry on",
+        "x-cli": "screens pattern",
+        "x-scope": "live:control"
       }
     },
     "/v1/settings": {
