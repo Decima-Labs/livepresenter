@@ -97,16 +97,20 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
             })?)?
         }
         SongAction::Duplicates => serde_json::to_string(&client.song_duplicates()?)?,
-        SongAction::Merge { keep, merge } => serde_json::to_string(&client.song_merge(&SongMerge {
-            keep: SongId::try_from(keep)?,
-            merge: merge
-                .into_iter()
-                .map(SongId::try_from)
-                .collect::<Result<_, _>>()?,
-        })?)?,
-        SongAction::MergeUndo { undo } => serde_json::to_string(&client.song_merge_undo(&MergeUndo {
-            undo: MergeId::try_from(undo)?,
-        })?)?,
+        SongAction::Merge { keep, merge } => serde_json::to_string(
+            &client.song_merge(&SongMerge {
+                keep: SongId::try_from(keep)?,
+                merge: merge
+                    .into_iter()
+                    .map(SongId::try_from)
+                    .collect::<Result<_, _>>()?,
+            })?,
+        )?,
+        SongAction::MergeUndo { undo } => {
+            serde_json::to_string(&client.song_merge_undo(&MergeUndo {
+                undo: MergeId::try_from(undo)?,
+            })?)?
+        }
         SongAction::Import { file, id, preview } => {
             let import = SongImport {
                 file: read_songselect(&file)?,

@@ -10,6 +10,7 @@ use tauri::Manager;
 pub const INSTALL_CLI: &str = "install-cli";
 const SHORTCUTS: &str = "shortcuts";
 const PROPRESENTER: &str = "propresenter";
+const DUPLICATES: &str = "duplicates";
 
 /// The app's `Contents/MacOS` folder, when it runs from an app bundle.
 fn bundle_dir() -> Option<PathBuf> {
@@ -82,9 +83,8 @@ fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
         .ok()
 }
 
-/// Adds Install Command-Line Tool… to the app menu, and Keyboard Shortcuts and Coming from
-/// ProPresenter to the Help menu, when
-/// the app runs from a bundle.
+/// Adds Install Command-Line Tool… to the app menu, a Library menu with Find Duplicate Songs…, and
+/// Keyboard Shortcuts and Coming from ProPresenter to the Help menu, when the app runs from a bundle.
 pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     if bundle_dir().is_none() {
         return Ok(());
@@ -109,6 +109,26 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let duplicates = tauri::menu::MenuItem::with_id(
+        app,
+        DUPLICATES,
+        "Find Duplicate Songs…",
+        true,
+        None::<&str>,
+    )?;
+    let library = tauri::menu::Submenu::with_items(app, "Library", true, &[&duplicates])?;
+    let mut before_window = None;
+    for (at, submenu) in menu.items()?.iter().enumerate() {
+        if let tauri::menu::MenuItemKind::Submenu(window) = submenu
+            && window.text()? == "Window"
+        {
+            before_window = Some(at);
+        }
+    }
+    match before_window {
+        Some(at) => menu.insert(&library, at)?,
+        None => menu.append(&library)?,
+    }
     for submenu in menu.items()? {
         if let tauri::menu::MenuItemKind::Submenu(help) = submenu
             && help.text()? == "Help"
@@ -123,10 +143,12 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
             tauri::async_runtime::spawn(install_cli());
         } else if event.id() == PROPRESENTER {
             let _ = crate::engine::open_link(crate::engine::Link::Propresenter);
-        } else if event.id() == SHORTCUTS
-            && let Some(window) = app.get_webview_window("main")
-        {
-            let _ = window.eval("openShortcuts()");
+        } else if let Some(window) = app.get_webview_window("main") {
+            if event.id() == SHORTCUTS {
+                let _ = window.eval("openShortcuts()");
+            } else if event.id() == DUPLICATES {
+                let _ = window.eval("openDuplicates()");
+            }
         }
     });
     Ok(())
