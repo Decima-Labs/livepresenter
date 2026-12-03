@@ -662,6 +662,56 @@
         },
         "type": "object"
       },
+      "BundleImported": {
+        "additionalProperties": false,
+        "description": "What importing a bundle did: the playlist it made, and of the songs, themes and media the\nbundle carried, which the library took and which it already held and kept as they were.",
+        "properties": {
+          "added": {
+            "$ref": "#/components/schemas/BundleItems"
+          },
+          "kept": {
+            "$ref": "#/components/schemas/BundleItems"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/Playlist"
+          }
+        },
+        "required": [
+          "playlist",
+          "added",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "BundleItems": {
+        "additionalProperties": false,
+        "properties": {
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/MediaId"
+            },
+            "type": "array"
+          },
+          "songs": {
+            "items": {
+              "$ref": "#/components/schemas/SongId"
+            },
+            "type": "array"
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "songs",
+          "themes",
+          "media"
+        ],
+        "type": "object"
+      },
       "BundleManifest": {
         "additionalProperties": false,
         "description": "What a bundle holds, besides the media files themselves.",
@@ -2907,6 +2957,63 @@
         ],
         "type": "object"
       },
+      "Pattern": {
+        "description": "A picture for lining up a projector or checking a feed end to end.",
+        "oneOf": [
+          {
+            "const": "grid",
+            "description": "White lines on black every sixteenth of the width, a border and a circle in the middle,\nfor focus, keystone and the edges of the picture.",
+            "type": "string"
+          },
+          {
+            "const": "bars",
+            "description": "Colour bars at 75% over a grey ramp from black to white, for colour and levels.",
+            "type": "string"
+          },
+          {
+            "const": "white",
+            "description": "Full white, for brightness and an even picture.",
+            "type": "string"
+          }
+        ]
+      },
+      "Patterns": {
+        "additionalProperties": false,
+        "description": "The test pattern on each screen.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Pause": {
         "additionalProperties": false,
         "description": "Holds the live video on the frame it has reached.",
@@ -3169,7 +3276,8 @@
           "input_failed",
           "input_list_failed",
           "bundle_incomplete",
-          "bundle_too_large"
+          "bundle_too_large",
+          "bundle_invalid"
         ],
         "type": "string"
       },
@@ -3227,6 +3335,15 @@
         ],
         "type": "string"
       },
+      "ScreenName": {
+        "description": "A screen a test pattern can go on.",
+        "enum": [
+          "audience",
+          "stream",
+          "stage"
+        ],
+        "type": "string"
+      },
       "Screens": {
         "additionalProperties": false,
         "description": "How the screens stand now.",
@@ -3249,6 +3366,10 @@
               }
             ],
             "description": "The note for the stage; absent when there is none."
+          },
+          "patterns": {
+            "$ref": "#/components/schemas/Patterns",
+            "description": "The test pattern each screen shows in place of what it draws; absent when none does."
           },
           "transitions": {
             "$ref": "#/components/schemas/Transitions",
@@ -3479,6 +3600,19 @@
         },
         "required": [
           "message"
+        ],
+        "type": "object"
+      },
+      "ShowPattern": {
+        "additionalProperties": false,
+        "description": "Puts a test pattern on one screen in place of what it draws, until it is taken off.",
+        "properties": {
+          "pattern": {
+            "$ref": "#/components/schemas/Pattern"
+          }
+        },
+        "required": [
+          "pattern"
         ],
         "type": "object"
       },
@@ -5850,6 +5984,48 @@
         "summary": "Find the verses that have every one of some words, in canon order",
         "x-cli": "bible search",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/library/bundles": {
+      "post": {
+        "operationId": "playlist_import",
+        "requestBody": {
+          "content": {
+            "application/zip": {
+              "schema": {
+                "contentMediaType": "application/zip",
+                "maxLength": 4294967295,
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleImported"
+                }
+              }
+            },
+            "description": "What the import added and kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
+        "x-cli": "playlist import",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/imports/propresenter": {
@@ -8858,6 +9034,94 @@
         "summary": "Capture the stream screen as it looks now",
         "x-cli": "frame --screen stream",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/{screen}/pattern": {
+      "delete": {
+        "operationId": "screen_pattern_off",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ScreenName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "How the screens stand now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the test pattern off one screen, so it draws what is live again",
+        "x-cli": "screens pattern",
+        "x-scope": "live:control"
+      },
+      "post": {
+        "operationId": "screen_pattern",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ScreenName"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowPattern"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "How the screens stand now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a test pattern on one screen in place of what it draws: grid, bars or white; the other screens carry on",
+        "x-cli": "screens pattern",
+        "x-scope": "live:control"
       }
     },
     "/v1/settings": {

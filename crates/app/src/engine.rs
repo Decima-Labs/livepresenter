@@ -17,6 +17,7 @@ use livepresenter_api::auth::{
 use livepresenter_api::bible::{
     BIBLE_FILE_MAX_BYTES, BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch, BibleVerses,
 };
+use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
@@ -280,6 +281,22 @@ pub fn send(engine: tauri::State<'_, Engine>, command: Command) -> Result<State,
 }
 
 #[tauri::command(async)]
+pub fn screens_identify(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::screens::Identified, Fault> {
+    Ok(engine.client()?.screens_identify()?)
+}
+
+#[tauri::command(async)]
+pub fn screen_pattern(
+    engine: tauri::State<'_, Engine>,
+    screen: livepresenter_api::screens::ScreenName,
+    pattern: Option<livepresenter_api::screens::Pattern>,
+) -> Result<State, Fault> {
+    Ok(engine.client()?.screen_pattern(screen, pattern)?)
+}
+
+#[tauri::command(async)]
 pub fn ndi(engine: tauri::State<'_, Engine>) -> Result<livepresenter_api::NdiStatus, Fault> {
     Ok(engine.client()?.ndi()?)
 }
@@ -290,6 +307,28 @@ pub fn ndi_choose(
     choice: livepresenter_api::NdiChoice,
 ) -> Result<livepresenter_api::NdiStatus, Fault> {
     Ok(engine.client()?.ndi_choose(&choice)?)
+}
+
+#[tauri::command(async)]
+pub fn inputs(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::inputs::VideoInputs, Fault> {
+    Ok(engine.client()?.inputs()?)
+}
+
+#[tauri::command(async)]
+pub fn audio_outputs(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::audio::AudioOutputs, Fault> {
+    Ok(engine.client()?.audio_outputs()?)
+}
+
+#[tauri::command(async)]
+pub fn audio_output_choose(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::audio::AudioOutputChoice,
+) -> Result<livepresenter_api::audio::AudioOutputs, Fault> {
+    Ok(engine.client()?.audio_output_choose(&choice)?)
 }
 
 #[derive(serde::Serialize)]
@@ -1022,6 +1061,21 @@ pub fn media_file_import(
     Ok(stored?)
 }
 
+/// Imports the playlist bundle the web view sent in pieces, with its songs, themes and media.
+#[tauri::command(async)]
+pub fn bundle_import(engine: tauri::State<'_, Engine>) -> Result<BundleImported, Fault> {
+    let client = engine.client()?;
+    let upload = engine
+        .upload
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .ok_or_else(|| unreadable("the app sent no file"))?;
+    let file = std::fs::File::open(&upload.path)
+        .map_err(|error| unreadable(format!("couldn't read the file back: {error}")))?;
+    Ok(client.playlist_import(file)?)
+}
+
 /// The largest file of each kind the engine takes, so the web view can refuse a bigger one
 /// before reading it into memory.
 #[derive(Debug, Serialize)]
@@ -1031,6 +1085,7 @@ pub struct ImportLimits {
     pptx: u64,
     theme: u64,
     bible: usize,
+    bundle: u64,
 }
 
 #[tauri::command]
@@ -1041,6 +1096,7 @@ pub fn import_limits() -> ImportLimits {
         pptx: MEDIA_FILE_MAX_BYTES,
         theme: THEME_FILE_MAX_BYTES,
         bible: BIBLE_FILE_MAX_BYTES,
+        bundle: BUNDLE_MAX_BYTES,
     }
 }
 

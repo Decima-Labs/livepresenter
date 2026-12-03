@@ -3,16 +3,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use livepresenter_api::bundles::{
-    BUNDLE_FORMAT, BUNDLE_MANIFEST, BUNDLE_MAX_BYTES, BundleManifest, media_part,
+    BUNDLE_FORMAT, BUNDLE_MANIFEST, BUNDLE_MAX_BYTES, BundleImported, BundleItems, BundleManifest,
+    media_part,
 };
-use livepresenter_api::library::{Cue, PlaylistId};
+use livepresenter_api::library::{Cue, MEDIA_PAGES_MAX, MediaId, MediaKind, Playlist, PlaylistId};
+use livepresenter_api::theme::ThemeId;
 
-use crate::media::Media;
+use crate::media::{Media, PAGE_FILE_MAX_BYTES};
 use crate::songs::Songs;
 use crate::themes::Themes;
 
@@ -234,4 +237,435 @@ fn each_chunk(path: &Path, size: u64, mut emit: impl FnMut(Vec<u8>) -> Result<()
         path.display()
     );
     Ok(hasher.finalize())
+}
+
+/// The most a manifest may take, far beyond what a playlist's songs come to.
+const MANIFEST_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const CENTRAL_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const COMMENT_MAX_BYTES: u64 = 0xffff;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("that isn't a bundle this LivePresenter can import: {0}")]
+    Invalid(String),
+    #[error("a playlist called {0} is already in the library; delete or rename it first")]
+    PlaylistExists(PlaylistId),
+    #[error(transparent)]
+    Media(crate::media::ImportError),
+    #[error(transparent)]
+    Failed(anyhow::Error),
+}
+
+fn invalid(why: impl std::fmt::Display) -> ImportError {
+    ImportError::Invalid(why.to_string())
+}
+
+/// A stored part: where its bytes start in the file, how many, and their CRC.
+#[derive(Debug, Clone, Copy)]
+struct Part {
+    at: u64,
+    size: u64,
+    crc: u32,
+}
+
+type PartMap = BTreeMap<String, Part>;
+
+fn le16(bytes: &[u8], at: usize) -> Result<u16, ImportError> {
+    bytes
+        .get(at..at + 2)
+        .and_then(|b| b.try_into().ok())
+        .map(u16::from_le_bytes)
+        .ok_or_else(|| invalid("a zip header is cut short"))
+}
+
+fn le32(bytes: &[u8], at: usize) -> Result<u32, ImportError> {
+    bytes
+        .get(at..at + 4)
+        .and_then(|b| b.try_into().ok())
+        .map(u32::from_le_bytes)
+        .ok_or_else(|| invalid("a zip header is cut short"))
+}
+
+fn read_at(file: &File, at: u64, len: u64) -> Result<Vec<u8>, ImportError> {
+    let mut bytes = vec![0; usize::try_from(len).map_err(|_| invalid("a part is too large"))?];
+    file.read_exact_at(&mut bytes, at)
+        .map_err(|_| invalid("the file is cut short"))?;
+    Ok(bytes)
+}
+
+/// Finds the end record, answering where the central directory starts, its size and its entries.
+fn end_record(file: &File) -> Result<(u64, u64, u16), ImportError> {
+    let len = file
+        .metadata()
+        .map_err(|error| ImportError::Failed(error.into()))?
+        .len();
+    if len > BUNDLE_MAX_BYTES {
+        return Err(invalid("it's larger than a bundle can be"));
+    }
+    let tail_len = len.min(END_BYTES + COMMENT_MAX_BYTES);
+    let tail_at = len - tail_len;
+    let tail = read_at(file, tail_at, tail_len)?;
+    let end = (0..tail.len().saturating_sub(21))
+        .rev()
+        .find(|&at| {
+            le32(&tail, at).is_ok_and(|sig| sig == 0x0605_4b50)
+                && le16(&tail, at + 20)
+                    .is_ok_and(|comment| at + 22 + usize::from(comment) == tail.len())
+        })
+        .ok_or_else(|| invalid("it isn't a zip"))?;
+    let entries = le16(&tail, end + 10)?;
+    let central_size = u64::from(le32(&tail, end + 12)?);
+    let central_at = u64::from(le32(&tail, end + 16)?);
+    if le16(&tail, end + 4)? != 0 || le16(&tail, end + 8)? != entries {
+        return Err(invalid("it's a zip split across files"));
+    }
+    if central_size > CENTRAL_MAX_BYTES || central_at + central_size > tail_at + end as u64 {
+        return Err(invalid("its directory is out of place"));
+    }
+    Ok((central_at, central_size, entries))
+}
+
+/// Lists a zip's parts, refusing anything but a plain zip of stored parts that don't overlap.
+fn parts(file: &File) -> Result<PartMap, ImportError> {
+    let (central_at, central_size, entries) = end_record(file)?;
+    let central = read_at(file, central_at, central_size)?;
+    let mut found = BTreeMap::new();
+    let mut at = 0_usize;
+    for _ in 0..entries {
+        if le32(&central, at)? != 0x0201_4b50 {
+            return Err(invalid("its directory is broken"));
+        }
+        let flags = le16(&central, at + 8)?;
+        let method = le16(&central, at + 10)?;
+        let crc = le32(&central, at + 16)?;
+        let packed = le32(&central, at + 20)?;
+        let size = le32(&central, at + 24)?;
+        let name_len = usize::from(le16(&central, at + 28)?);
+        let skip = usize::from(le16(&central, at + 30)?) + usize::from(le16(&central, at + 32)?);
+        let local_at = u64::from(le32(&central, at + 42)?);
+        let name = central
+            .get(at + 46..at + 46 + name_len)
+            .and_then(|name| std::str::from_utf8(name).ok())
+            .ok_or_else(|| invalid("a part's name isn't readable"))?
+            .to_owned();
+        at += 46 + name_len + skip;
+        if flags & !0x0800 != 0 || method != 0 || packed != size {
+            return Err(invalid(format!("{name} is compressed or encrypted")));
+        }
+        let local = read_at(file, local_at, LOCAL_HEADER_BYTES)?;
+        let local_name_len = u64::from(le16(&local, 26)?);
+        let data_at = local_at + LOCAL_HEADER_BYTES + local_name_len + u64::from(le16(&local, 28)?);
+        if le32(&local, 0)? != 0x0403_4b50
+            || read_at(file, local_at + LOCAL_HEADER_BYTES, local_name_len)? != name.as_bytes()
+            || data_at + u64::from(size) > central_at
+        {
+            return Err(invalid(format!(
+                "{name}'s header doesn't match the directory"
+            )));
+        }
+        let part = Part {
+            at: data_at,
+            size: u64::from(size),
+            crc,
+        };
+        if found.insert(name.clone(), part).is_some() {
+            return Err(invalid(format!("{name} is in it twice")));
+        }
+    }
+    let mut spans: Vec<_> = found.values().map(|part| (part.at, part.size)).collect();
+    spans.sort_unstable();
+    if spans
+        .windows(2)
+        .any(|pair| matches!(pair, [(at, size), (next, _)] if at + size > *next))
+    {
+        return Err(invalid("its parts overlap"));
+    }
+    Ok(found)
+}
+
+/// Hands a part to `emit` a chunk at a time, refusing it when its CRC doesn't match.
+fn each_part_chunk(
+    file: &File,
+    name: &str,
+    part: Part,
+    mut emit: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut hasher = crc32fast::Hasher::new();
+    let mut done = 0;
+    let mut buffer = vec![0; CHUNK_BYTES];
+    while done < part.size {
+        let len = usize::try_from((part.size - done).min(CHUNK_BYTES as u64))?;
+        let chunk = buffer.get_mut(..len).context("a chunk out of range")?;
+        file.read_exact_at(chunk, part.at + done)?;
+        hasher.update(chunk);
+        emit(chunk)?;
+        done += len as u64;
+    }
+    ensure!(
+        hasher.finalize() == part.crc,
+        "{name} is damaged: its CRC doesn't match"
+    );
+    Ok(())
+}
+
+fn read_manifest(file: &File, parts: &PartMap) -> Result<BundleManifest, ImportError> {
+    let part = *parts
+        .get(BUNDLE_MANIFEST)
+        .ok_or_else(|| invalid("it has no bundle.json"))?;
+    if part.size > MANIFEST_MAX_BYTES {
+        return Err(invalid("its bundle.json is too large"));
+    }
+    let mut bytes = Vec::new();
+    each_part_chunk(file, BUNDLE_MANIFEST, part, |chunk| {
+        bytes.extend_from_slice(chunk);
+        Ok(())
+    })
+    .map_err(|error| invalid(format!("{error:#}")))?;
+    serde_json::from_slice(&bytes).map_err(|error| invalid(format!("its bundle.json: {error}")))
+}
+
+/// Imports the bundle at `path`: checks all of it first, then adds what the library lacks, and
+/// takes back what it added when anything fails partway. What the library already holds is kept.
+///
+/// # Errors
+/// The bundle doesn't check out, the playlist's id is taken, or the library couldn't keep it.
+pub fn import(
+    path: &Path,
+    songs: &Songs,
+    themes: &Themes,
+    media: &Media,
+) -> Result<BundleImported, ImportError> {
+    let file = File::open(path).map_err(|error| ImportError::Failed(error.into()))?;
+    let parts = parts(&file)?;
+    let manifest = read_manifest(&file, &parts)?;
+    let plan = check(&manifest, &parts, songs, themes, media)?;
+    let mut added = BundleItems::default();
+    let library = (songs, themes, media);
+    match add(&manifest, &plan, &file, &parts, library, &mut added) {
+        Ok(playlist) => {
+            let kept = BundleItems {
+                songs: kept(&manifest.songs, |s| &s.id, &added.songs),
+                themes: kept(&manifest.themes, |t| &t.id, &added.themes),
+                media: kept(&manifest.media, |m| &m.id, &added.media),
+            };
+            Ok(BundleImported {
+                playlist,
+                added,
+                kept,
+            })
+        }
+        Err(error) => {
+            for id in &added.songs {
+                let _ = songs.delete(id);
+            }
+            for id in &added.themes {
+                let _ = themes.delete(id);
+            }
+            for id in &added.media {
+                let _ = media.delete(id);
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Which of the bundle's songs, themes and media the library lacks, by their place in it.
+struct Plan {
+    songs: Vec<usize>,
+    themes: Vec<usize>,
+    media: Vec<usize>,
+}
+
+/// The ids in `all` that weren't `added`, which the library already held.
+fn kept<T, I: Clone + PartialEq>(all: &[T], id: impl Fn(&T) -> &I, added: &[I]) -> Vec<I> {
+    all.iter()
+        .map(id)
+        .filter(|item| !added.contains(item))
+        .cloned()
+        .collect()
+}
+
+fn unique(ids: impl Iterator<Item = String>, what: &str) -> Result<BTreeSet<String>, ImportError> {
+    let mut set = BTreeSet::new();
+    for id in ids {
+        if !set.insert(id) {
+            return Err(invalid(format!("it lists a {what} twice")));
+        }
+    }
+    Ok(set)
+}
+
+/// The parts a manifest's media come in, and bundle.json.
+fn wanted_parts(manifest: &BundleManifest) -> BTreeSet<String> {
+    let mut wanted = BTreeSet::from([BUNDLE_MANIFEST.to_owned()]);
+    for item in &manifest.media {
+        let pages = match item.kind {
+            MediaKind::Presentation => item.pages.min(MEDIA_PAGES_MAX),
+            MediaKind::Audio => 0,
+            MediaKind::Image | MediaKind::Video => 1,
+        };
+        wanted.extend((0..pages).map(|page| media_part(&item.id, &format!("page-{page}.png"))));
+        if matches!(item.kind, MediaKind::Video | MediaKind::Audio) {
+            wanted.insert(media_part(&item.id, "source"));
+        }
+    }
+    wanted
+}
+
+fn check(
+    manifest: &BundleManifest,
+    parts: &PartMap,
+    songs: &Songs,
+    themes: &Themes,
+    media: &Media,
+) -> Result<Plan, ImportError> {
+    if manifest.format != BUNDLE_FORMAT {
+        return Err(invalid(format!(
+            "it's format {}, and this LivePresenter reads format {BUNDLE_FORMAT}; update it",
+            manifest.format
+        )));
+    }
+    let playlist = &manifest.playlist;
+    if songs.playlist(&playlist.id).is_some() {
+        return Err(ImportError::PlaylistExists(playlist.id.clone()));
+    }
+    let song_ids = unique(manifest.songs.iter().map(|s| s.id.to_string()), "song")?;
+    let theme_ids = unique(
+        manifest.themes.iter().map(|t| t.id.as_str().to_owned()),
+        "theme",
+    )?;
+    let media_ids = unique(
+        manifest.media.iter().map(|m| m.id.to_string()),
+        "media item",
+    )?;
+    let has_theme = |id: &ThemeId| theme_ids.contains(id.as_str()) || themes.find(id).is_some();
+    let has_media = |id: &MediaId| media_ids.contains(&id.to_string()) || media.holds(id);
+    for cue in &playlist.items {
+        let missing = match cue {
+            Cue::Song { song } => (!song_ids.contains(&song.to_string())
+                && songs.find(song).is_none())
+            .then(|| format!("the song {song}")),
+            Cue::Scripture { theme, .. } => theme
+                .as_ref()
+                .filter(|id| !has_theme(id))
+                .map(|id| format!("the theme {}", id.as_str())),
+            Cue::Media { media: id } => (!has_media(id)).then(|| format!("the media item {id}")),
+            Cue::Input { .. } => None,
+        };
+        if let Some(missing) = missing {
+            return Err(invalid(format!(
+                "the playlist names {missing}, which it doesn't carry"
+            )));
+        }
+    }
+    for song in &manifest.songs {
+        let theme = song.theme.as_ref().filter(|id| !has_theme(id));
+        let background = song.background.as_ref().filter(|id| !has_media(id));
+        if let Some(missing) = theme
+            .map(|id| format!("the theme {}", id.as_str()))
+            .or(background.map(|id| format!("the media item {id}")))
+        {
+            return Err(invalid(format!(
+                "the song {} needs {missing}, which it doesn't carry",
+                song.id
+            )));
+        }
+    }
+    let wanted = wanted_parts(manifest);
+    if let Some(name) = parts.keys().find(|name| !wanted.contains(*name)) {
+        return Err(invalid(format!(
+            "it holds {name}, which bundle.json doesn't list"
+        )));
+    }
+    if let Some(name) = wanted.iter().find(|name| !parts.contains_key(*name)) {
+        return Err(invalid(format!("{name} is missing")));
+    }
+    if let Some(name) = parts.iter().find_map(|(name, part)| {
+        let page = Path::new(name)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        (page && part.size > PAGE_FILE_MAX_BYTES).then_some(name)
+    }) {
+        return Err(invalid(format!(
+            "{name} is larger than a page can be, {} MiB",
+            PAGE_FILE_MAX_BYTES >> 20
+        )));
+    }
+    let plan = Plan {
+        songs: lacking(&manifest.songs, |s| songs.find(&s.id).is_none()),
+        themes: lacking(&manifest.themes, |t| themes.find(&t.id).is_none()),
+        media: lacking(&manifest.media, |m| !media.holds(&m.id)),
+    };
+    if plan.media.len() > media.room() {
+        return Err(ImportError::Media(crate::media::ImportError::Full));
+    }
+    Ok(plan)
+}
+
+fn lacking<T>(all: &[T], lacks: impl Fn(&T) -> bool) -> Vec<usize> {
+    all.iter()
+        .enumerate()
+        .filter(|(_, item)| lacks(item))
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Copies one media item's parts into the folder it's adopted from.
+fn fill_media(file: &File, parts: &PartMap, id: &MediaId, dir: &Path) -> Result<()> {
+    let prefix = format!("media/{id}/");
+    for (name, part) in parts.range(prefix.clone()..) {
+        let Some(file_name) = name.strip_prefix(&prefix) else {
+            break;
+        };
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.join(file_name))?;
+        each_part_chunk(file, name, *part, |chunk| Ok(out.write_all(chunk)?))?;
+        out.sync_all()?;
+    }
+    Ok(())
+}
+
+fn add(
+    manifest: &BundleManifest,
+    plan: &Plan,
+    file: &File,
+    parts: &PartMap,
+    (songs, themes, media): (&Songs, &Themes, &Media),
+    added: &mut BundleItems,
+) -> Result<Playlist, ImportError> {
+    let failed = |what: String, error: &dyn std::fmt::Display| {
+        ImportError::Failed(anyhow::anyhow!("{what}: {error}"))
+    };
+    for item in plan.media.iter().filter_map(|&at| manifest.media.get(at)) {
+        let mut damaged = None;
+        let adopted = media.adopt(item.clone(), |dir| {
+            fill_media(file, parts, &item.id, dir).inspect_err(|error| {
+                damaged = Some(format!("{error:#}"));
+            })
+        });
+        match (adopted, damaged) {
+            (Ok(_), _) => {}
+            (Err(_), Some(why)) => return Err(invalid(why)),
+            (Err(error), None) => return Err(ImportError::Media(error)),
+        }
+        added.media.push(item.id.clone());
+    }
+    for theme in plan.themes.iter().filter_map(|&at| manifest.themes.get(at)) {
+        themes
+            .import(theme.clone())
+            .map_err(|error| invalid(format!("the theme {}: {error}", theme.id.as_str())))?;
+        added.themes.push(theme.id.clone());
+    }
+    for song in plan.songs.iter().filter_map(|&at| manifest.songs.get(at)) {
+        songs
+            .add(song.clone())
+            .map_err(|error| failed(format!("the song {}", song.id), &error))?;
+        added.songs.push(song.id.clone());
+    }
+    songs
+        .playlist_create(manifest.playlist.clone())
+        .map_err(|error| failed(format!("the playlist {}", manifest.playlist.id), &error))
 }

@@ -1,0 +1,75 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home with a stand-in camera and capture card and a made-up list of sound
+# devices, and the operator app headless against it, through `app_drive.sh`. It checks that the Media shelf lists the
+# camera and capture card by name beside the media, that picking the camera and clicking its card puts it live on the
+# screens, that Setup › Sound offers the Mac's default and each output and starts on the default, that choosing the
+# desk reaches the engine and Default goes back, and that a chosen desk that is unplugged stays chosen, named as not
+# connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+loop=app-inputs
+usage="usage: scripts/verify/app-inputs.sh [--bin <dir>]: starts the engine with a stand-in camera, capture card and sound devices and the operator app headless against it, then puts the camera live from the Media shelf and chooses, clears and unplugs a sound output in Setup › Sound"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),cards:$$("#cueSlides .card").length,meta:$("#cueMeta").textContent,pane:v("#pane-sound"),options:[...($("#soundOutput")||{options:[]}).options].map(o=>o.value+"="+o.textContent),chosen:($("#soundOutput")||{}).value,state:($("#soundState")||{}).textContent,err:v("#soundErr")?$("#soundErr").textContent:""}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+inputs="$scratch/inputs" devices="$scratch/devices"
+setup mkdir -p "$inputs" "$devices"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=red:s=640x360:r=30:d=30" -c:v mpeg4 -pix_fmt yuv420p "$inputs/0.mp4"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=blue:s=640x360:r=30:d=30" -c:v mpeg4 -pix_fmt yuv420p "$inputs/1.mp4"
+setup_to "$inputs/ffmpeg.txt" cat <<'LIST'
+[AVFoundation indev @ 0x600003a1c000] AVFoundation video devices:
+[AVFoundation indev @ 0x600003a1c000] [0] Pulpit Camera  [uid:CAM-1]
+[AVFoundation indev @ 0x600003a1c000] [1] Capture Card  [uid:CAPTURE-42]
+[AVFoundation indev @ 0x600003a1c000] AVFoundation audio devices:
+LIST
+desk="AppleUSBAudioEngine:Behringer:X32:0002:1"
+# sound_devices <with desk: yes|no>: FFmpeg's and macOS's lists as a Mac with the desk plugged in or not would give them
+sound_devices() {
+  {
+    echo "[AudioToolbox @ 0x7a73808300] CoreAudio devices:"
+    echo "[AudioToolbox @ 0x7a73808300] [0]    Studio Display Speakers, AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11"
+    [ "$1" = yes ] && echo "[AudioToolbox @ 0x7a73808300] [1]           Sound Desk, $desk"
+  } > "$devices/ffmpeg.txt"
+  local more=""
+  [ "$1" = yes ] && more=', { "_name": "Sound Desk", "coreaudio_device_output": 32 }'
+  printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "Studio Display Speakers", "coreaudio_default_audio_output_device": "spaudio_yes", "coreaudio_device_output": 8 }'"$more"' ] } ] }' > "$devices/profiler.json"
+}
+sound_devices yes
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_VIDEO_INPUTS=$inputs" "LIVEPRESENTER_AUDIO_DEVICES=$devices" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+status() { "$cli" live status | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["live"].get("slide"), sort_keys=True))'; }
+chosen() { "$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["chosen"]; print(c and c["device"])'; }
+
+ask shelf 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.length>=2)'
+[[ "$(ui shelf rows)" == '["Pulpit Camera|Live input", "Capture Card|Live input"'* ]] \
+  && ok "the Media shelf lists the camera and the capture card by name: $(ui shelf rows)" || fail "the Media shelf: $(cat "$evidence/shelf.json")"
+
+ask live 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Pulpit Camera").click();await d.until(s=>s.cards===1);d.$("#cueSlides .card").click();await d.hold(500)'
+wait_for "the camera to go live" '[ "$(status)" = "{\"input\": \"CAM-1\", \"kind\": \"input\"}" ]' status
+[ "$(status)" = '{"input": "CAM-1", "kind": "input"}' ] && pgrep -f "file:$inputs/0.mp4" > /dev/null \
+  && ok "picking the camera and clicking its card puts it live, with its feed running" || fail "putting the camera live: engine $(status), app $(cat "$evidence/live.json")"
+
+ask sound 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=sound]").click();await d.until(s=>s.pane&&s.options.length===3)'
+[ "$(ui sound options)" = "[\"=The Mac's default (Studio Display Speakers)\", \"AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11=Studio Display Speakers\", \"$desk=Sound Desk\"]" ] \
+  && [ "$(ui sound chosen)" = "" ] && [ "$(chosen)" = None ] \
+  && ok "Setup › Sound offers the Mac's default and each output, and starts on the default" || fail "the Sound pane: $(cat "$evidence/sound.json")"
+
+ask desk "{const p=d.\$(\"#soundOutput\");p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(s=>s.chosen!==""&&!s.err);await d.hold(300)'
+[ "$(chosen)" = "$desk" ] && [ "$(ui desk chosen)" = "$desk" ] && [ -z "$(ui desk state)" ] \
+  && ok "choosing the desk reaches the engine" || fail "choosing the desk: engine $(chosen), app $(cat "$evidence/desk.json")"
+
+sound_devices no
+ask unplugged 'd.$(".snav [data-pane=ndi]").click();d.$(".snav [data-pane=sound]").click();await d.until(s=>s.state!=="")'
+[ "$(ui unplugged chosen)" = "$desk" ] && [[ "$(ui unplugged options)" == *"$desk=Sound Desk (not connected)"* ]] && [[ "$(ui unplugged state)" == "Not connected."* ]] \
+  && ok "an unplugged desk stays chosen, named as not connected, with why nothing plays" || fail "with the desk unplugged: $(cat "$evidence/unplugged.json")"
+
+sound_devices yes
+ask default '{const p=d.$("#soundOutput");p.value="";p.dispatchEvent(new Event("change"));}await d.until(s=>s.chosen===""&&s.state==="")'
+[ "$(chosen)" = None ] && [ -z "$(ui default error)" ] \
+  && ok "choosing the Mac's default clears the choice in the engine" || fail "going back to the default: engine $(chosen), app $(cat "$evidence/default.json")"
+
+finish

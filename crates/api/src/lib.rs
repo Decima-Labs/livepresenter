@@ -70,6 +70,7 @@ pub mod routes {
     pub const STAGE_FRAME: &str = "/v1/screens/stage/frame.png";
     pub const STAGE_PREVIEW: &str = "/v1/screens/stage/preview.png";
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
+    pub const SCREEN_PATTERN: &str = "/v1/screens/{screen}/pattern";
     pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
     pub const AUDIO: &str = "/v1/audio";
     pub const AUDIO_PLAY: &str = "/v1/audio/play";
@@ -98,6 +99,7 @@ pub mod routes {
     pub const PLAYLIST_ITEM: &str = "/v1/library/playlists/{id}/items/{at}";
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
     pub const PLAYLIST_BUNDLE: &str = "/v1/library/playlists/{id}/bundle";
+    pub const BUNDLES: &str = "/v1/library/bundles";
     pub const USAGE: &str = "/v1/library/usage";
     pub const BIBLES: &str = "/v1/library/bibles";
     pub const BIBLE: &str = "/v1/library/bibles/{id}";
