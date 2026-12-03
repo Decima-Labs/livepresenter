@@ -12,7 +12,7 @@ use glyphon::{
 };
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
-use livepresenter_api::layouts::Content;
+use livepresenter_api::layouts::{BoxStyle, Content};
 use livepresenter_api::library::Slide;
 use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, Pattern, Screens, StageShows, Transition, TransitionKind,
@@ -22,7 +22,9 @@ use livepresenter_api::screens::{
 /// How long a soft loop dissolves into the video's first frame.
 const SOFT_LOOP_MS: u16 = 400;
 use livepresenter_api::stage::StageView;
-use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Rgb, TextStyle, Theme};
+use livepresenter_api::theme::{
+    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontSize, LINE_SPACING, Position, Rgb, TextStyle, Theme,
+};
 use winit::window::Window;
 
 use fade::{FULL, Fade};
@@ -44,6 +46,9 @@ const MESSAGE_PAD: f32 = 28.0;
 const MESSAGE_MIN_SIZE: f32 = 28.0;
 /// Identify puts an output's name in a band across the middle, over whatever it shows.
 const NAME_SIZE: f32 = 80.0;
+/// A song's copyright line: small, centred, this far above the bottom edge of the canvas.
+const COPYRIGHT_SIZE: u16 = 30;
+const COPYRIGHT_GAP: f32 = 28.0;
 const NAME_BAND: [f32; 4] = [-1.0, 0.2, 1.0, -0.2];
 const STAGE_MARGIN: f32 = 60.0;
 const STAGE_CORNER: f32 = 72.0;
@@ -320,6 +325,31 @@ impl Renderer {
         self.background = look.background;
         let fs = &mut self.font_system;
         self.keyed.fill(fs, text.as_str(), &self.keyed_style);
+        if let Live::Cue {
+            slide:
+                Slide::Text {
+                    copyright: Some(line),
+                    ..
+                },
+            ..
+        } = live
+        {
+            let small = BoxStyle {
+                size: FontSize::try_from(COPYRIGHT_SIZE).ok(),
+                align: Some(Align::Center),
+                position: Some(Position::Bottom),
+                ..BoxStyle::default()
+            };
+            let rect = [
+                COPYRIGHT_GAP,
+                0.0,
+                canvas_width() - 2.0 * COPYRIGHT_GAP,
+                canvas_height() - COPYRIGHT_GAP,
+            ];
+            let mut credit = TextBox::new(fs);
+            credit.lay_out(fs, line.as_str(), style, &small, rect);
+            self.boxes.push(credit);
+        }
         let Some(placed) = &scene.placed else {
             self.words.fill(fs, text.as_str(), style);
             return;
