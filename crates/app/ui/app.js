@@ -819,14 +819,16 @@ function renderSheet() {
 }
 
 function pickBible(bible) {
+  // Going from one translation to another keeps the typed passage and opens it in the new one.
+  if (app.pick.kind !== "bible") $("#ref").value = "";
   app.pick = { kind: "bible", bible, cue: null };
   fillSecond();
   app.refTicket += 1;
   app.refFault = null;
   showHits(null);
-  $("#ref").value = "";
   renderShelf();
-  loadSlides(null);
+  if ($("#ref").value.trim()) pickPassage();
+  else loadSlides(null);
   $("#ref").focus();
 }
 
