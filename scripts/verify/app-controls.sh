@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`. It
-# checks that Page a parent says when there are no stored messages; that it lists them, asks for each blank and holds
+# checks that Page a parent says when there are no stored messages; that an empty Messages sheet adds the Nursery page in one click and an empty Timers sheet a 30-minute Sermon countdown; that it lists them, asks for each blank and holds
 # Show until they're filled; that Show message puts the filled words over the screens and the live column shows them;
 # that Take down clears it and leaves the words under it; that Esc inside the sheet doesn't clear the screens; that
 # the Timers sheet starts, stops and resets a timer in the engine while the header shows it counting; and that the
@@ -20,7 +20,7 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 
 # status <expr>: evaluates a Python expression over the engine's live state, as `s`.
 status() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1]), ensure_ascii=False))' "$1"; }
-close() { printf 'for(const d of d.$$("dialog[open]"))d.close();await d.until(s=>!s.pageOpen&&!s.timersOpen);'; }
+close() { printf 'for(const g of d.$$("dialog[open]"))g.close();await d.until(s=>!s.pageOpen&&!s.timersOpen);'; }
 fill() { printf 'd.type("#msgFields input[data-blank=%s]",%s);' "$1" "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$2")"; }
 # stage_lit <tag> [<test of lit>]: waits up to 30 s for the Stage picture's count of near-white
 # pixels to pass the test, then reports its size and that count.
@@ -31,6 +31,13 @@ press() { printf 'd.$$("#timerList > div").find(r=>r.dataset.timer==="%s").query
 ask page-empty 'await d.until(s=>s.link==="up");d.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.msgEmpty!=="Loading")'
 [ "$(ui page-empty msgEmpty)" = "No messages yet" ] && [[ "$(ui page-empty msgEmptyWhy)" == "Write one below"* ]] && [ "$(ui page-empty showDisabled)" = True ] && [ "$(ui page-empty msgNew)" = True ] && [ "$(ui page-empty msgSaveOff)" = True ] \
   && ok "Messages with none stored says so, and shows the New message form" || fail "empty Messages: $(cat "$evidence/page-empty.json")"
+ask msg-starter 'd.$("#msgStarter").click();await d.until(s=>s.kinds.length===1)'
+[ "$("$cli" message list | python3 -I -c 'import json,sys; print(" | ".join(m["id"]+"="+m["text"] for m in json.load(sys.stdin)["messages"]))')" = "nursery=Parent of {Child}, please come to the nursery." ] \
+  && [ "$(ui msg-starter picked)" = Nursery ] && [ "$(ui msg-starter fields)" = '["Child"]' ] \
+  && ok "Add the Nursery message on an empty Messages sheet stores the nursery page and picks it, asking for the child" \
+  || fail "the Nursery starter: engine $("$cli" message list), app $(cat "$evidence/msg-starter.json")"
+"$cli" message delete nursery > /dev/null 2>> "$log"
+ask page-empty-again "$(close)"'d.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.msgEmpty==="No messages yet")'
 
 # A volunteer writes the nursery page in the app; a message the engine refuses says why and stores nothing.
 ask msg-bad 'd.type("#msgNewName","Broken");d.type("#msgNewText","Parent of {Child");d.$("#msgSave").click();await d.until(s=>s.msgNewErr!=="")'
@@ -82,6 +89,13 @@ ask fire-closed "$(close)"
 ask timers-empty 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerEmpty!=="Loading")'
 [ "$(ui timers-empty timerEmpty)" = "No timers yet" ] && [[ "$(ui timers-empty timerEmptyWhy)" == "Make one below"* ]] && [ "$(ui timers-empty chip)" = "" ] && [ "$(ui timers-empty timKind)" = "Counts down from" ] \
   && ok "the Timers sheet with none stored says so and offers a new countdown, and the header shows no timer" || fail "empty Timers: $(cat "$evidence/timers-empty.json")"
+ask tim-starter 'd.$("#timStarter").click();await d.until(s=>s.timerRows.length===1)'
+[ "$("$cli" timer list | python3 -I -c 'import json,sys; print(" | ".join(t["id"]+"="+json.dumps(t["kind"],sort_keys=True) for t in json.load(sys.stdin)["timers"]))')" = 'sermon={"seconds": 1800, "type": "countdown"}' ] \
+  && [[ "$(ui tim-starter timerActs)" == '["Start"]' ]] \
+  && ok "Add a 30-minute Sermon timer on an empty Timers sheet stores it, ready to start" \
+  || fail "the Sermon starter: engine $("$cli" timer list), app $(cat "$evidence/tim-starter.json")"
+"$cli" timer delete sermon > /dev/null 2>> "$log"
+ask timers-empty-again "$(close)"'d.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerEmpty==="No timers yet")'
 
 # A volunteer makes the timers in the app: a countdown, a count-up with no length, and a time of day.
 timers() { "$cli" timer list | python3 -I -c 'import json,sys; print(" | ".join(t["id"]+"="+json.dumps(t["kind"],sort_keys=True) for t in json.load(sys.stdin)["timers"]))'; }
