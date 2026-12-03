@@ -233,6 +233,11 @@ impl TryFrom<BTreeMap<String, String>> for Values {
 
 impl Values {
     #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[must_use]
     pub fn has(&self, name: &str) -> bool {
         self.0.contains_key(name)
     }
@@ -312,6 +317,9 @@ pub struct ClearMessage {}
 pub struct ShownMessage {
     pub message: MessageId,
     pub text: SlideText,
+    /// The values it was shown with, so a backup Mac can show it the same way.
+    #[serde(default, skip_serializing_if = "Values::is_empty")]
+    pub values: Values,
 }
 
 pub(crate) fn add_paths(

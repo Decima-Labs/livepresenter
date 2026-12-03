@@ -395,6 +395,26 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn follow(&self) -> Result<crate::follow::FollowStatus, ClientError> {
+        self.get_json(routes::FOLLOW)
+    }
+
+    pub fn follow_set(
+        &self,
+        set: &crate::follow::FollowSet,
+    ) -> Result<crate::follow::FollowStatus, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::FOLLOW)))
+                .send_json(set)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn follow_stop(&self) -> Result<crate::follow::FollowStatus, ClientError> {
+        self.delete_json(routes::FOLLOW)
+    }
+
     pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
         self.get_json(routes::BACKUPS)
     }

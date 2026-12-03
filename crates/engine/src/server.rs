@@ -56,6 +56,7 @@ mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
 mod display_routes;
+mod follow_routes;
 mod identify_routes;
 mod input_routes;
 mod layout_routes;
@@ -161,6 +162,8 @@ struct Shared {
     wide: Arc<tokio::sync::Mutex<Option<network_routes::Wide>>>,
     midi: Arc<crate::settings::Store<livepresenter_api::midi::MidiTriggers>>,
     midi_seen: Arc<crate::midi::Seen>,
+    /// The main Mac this one follows as its backup, if any.
+    follow: Arc<crate::follow::Follow>,
     backups: Arc<crate::backups::Backups>,
     planning_center: Arc<crate::planning_center::PlanningCenter>,
     player: Arc<Player>,
@@ -232,6 +235,11 @@ pub fn spawn(
                 .with_file_name(livepresenter_api::home::MIDI_FILE),
         )?),
         midi_seen: Arc::default(),
+        follow: Arc::new(crate::follow::Follow::open(
+            config
+                .engine_file
+                .with_file_name(livepresenter_api::home::FOLLOW_FILE),
+        )?),
         backups: Arc::new(config.backups),
         planning_center: Arc::new(config.planning_center),
         player: config.player,
@@ -450,6 +458,7 @@ fn router(shared: Shared, door: Door) -> Router {
         .merge(remote_routes::routes())
         .merge(network_routes::routes())
         .merge(midi_routes::routes())
+        .merge(follow_routes::routes())
         .merge(backup_routes::routes())
         .merge(bundle_routes::routes())
         .merge(planning_center_routes::routes());
@@ -1935,6 +1944,7 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
             let shown = ShownMessage {
                 message: ticking.message.clone(),
                 text,
+                values: ticking.values.clone(),
             };
             *shared
                 .ticking

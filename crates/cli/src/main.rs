@@ -3,6 +3,7 @@
 mod audio;
 mod bibles;
 mod decklink;
+mod follow;
 mod inputs;
 mod install;
 mod layouts;
@@ -133,6 +134,9 @@ enum Action {
     /// MIDI in: a note or program change from a pad or keyboard on this Mac runs a stored macro
     #[command(subcommand)]
     Midi(midi::MidiAction),
+    /// A backup Mac: follow the main Mac's live screens, and take over when it fails
+    #[command(subcommand)]
+    Follow(follow::FollowAction),
     /// Bringing a ProPresenter library over
     #[command(subcommand)]
     Propresenter(ProPresenterAction),
@@ -837,6 +841,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Remote(action) => remote::run(&action, client)?,
         Action::Network(action) => network::run(&action, client)?,
         Action::Midi(action) => midi::run(&action, client)?,
+        Action::Follow(action) => follow::run(action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?

@@ -2608,6 +2608,116 @@
           }
         ]
       },
+      "FollowSet": {
+        "additionalProperties": false,
+        "description": "The main Mac to follow, and its key.",
+        "properties": {
+          "address": {
+            "description": "The main's address from its `network status`, such as `http://booth-mac.local:1026`.",
+            "type": "string"
+          },
+          "key": {
+            "description": "A key made on the main that only watches: `livepresenter tokens new --kind device --scope\nlive:view \"Backup Mac\"`, or Setup › Remote there. A key that can do more is refused.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "key"
+        ],
+        "type": "object"
+      },
+      "FollowStatus": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "This Mac runs its own screens.",
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "This Mac shows what the main shows, and its own live controls are locked.",
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "heard_ago_ms": {
+                "description": "How long ago the main last answered; absent until it first does.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "main": {
+                "description": "The main's name, from its address.",
+                "type": "string"
+              },
+              "problem": {
+                "description": "Why the main's last answer didn't come or couldn't be read.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "quiet": {
+                "description": "The main hasn't answered for over 3 seconds. The backup offers to take over, and\nnever does on its own.",
+                "type": "boolean"
+              },
+              "state": {
+                "const": "following",
+                "type": "string"
+              },
+              "waiting": {
+                "description": "What the backup can't show yet, such as a video its library doesn't hold.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "main",
+              "address",
+              "quiet"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A person took over: this Mac runs its own screens from where the main left them.",
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "main": {
+                "type": "string"
+              },
+              "state": {
+                "const": "took_over",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "main",
+              "address"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "FontFamily": {
         "description": "The fonts a theme can use, each bundled with the engine under the SIL Open Font License, so\na theme looks the same on every computer and never names a font someone has to buy.",
         "oneOf": [
@@ -4630,7 +4740,12 @@
           "remote_store_failed",
           "network_port_taken",
           "network_store_failed",
-          "far_device"
+          "far_device",
+          "following",
+          "follow_off",
+          "follow_refused",
+          "follow_unreachable",
+          "follow_store_failed"
         ],
         "type": "string"
       },
@@ -5254,6 +5369,10 @@
           },
           "text": {
             "$ref": "#/components/schemas/SlideText"
+          },
+          "values": {
+            "$ref": "#/components/schemas/MessageValues",
+            "description": "The values it was shown with, so a backup Mac can show it the same way."
           }
         },
         "required": [
@@ -7584,6 +7703,106 @@
         "summary": "Send the audience screen, the stream screen and the keyed Words Overlay over NDI under the names given, and stop sending any left out; the choice is kept across restarts",
         "x-cli": "output ndi set",
         "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/follow": {
+      "delete": {
+        "description": "Only a person's token on this Mac may call this",
+        "operationId": "follow_stop",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowStatus"
+                }
+              }
+            },
+            "description": "Whether this Mac follows a main Mac, and how that is going"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop being a backup: forget the main and its key, leaving the screens as they are",
+        "x-cli": "follow stop",
+        "x-people-only": true,
+        "x-scope": "admin"
+      },
+      "get": {
+        "operationId": "follow_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowStatus"
+                }
+              }
+            },
+            "description": "Whether this Mac follows a main Mac, and how that is going"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether this Mac follows a main Mac's live screens as its backup, when the main last answered, and anything the backup can't show",
+        "x-cli": "follow status",
+        "x-scope": "live:view"
+      },
+      "put": {
+        "description": "Only a person's token on this Mac may call this",
+        "operationId": "follow_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowStatus"
+                }
+              }
+            },
+            "description": "Whether this Mac follows a main Mac, and how that is going"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Follow a main Mac's live screens as its backup: this Mac's outputs show what the main's show and its own live controls lock until a person takes over. The main is asked first, and a key that can do more than watch is refused",
+        "x-cli": "follow set",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     },
     "/v1/health": {

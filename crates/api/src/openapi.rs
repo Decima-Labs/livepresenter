@@ -312,6 +312,7 @@ fn add_resources(
     crate::remote::add_paths(paths, generator, problems);
     crate::network::add_paths(paths, generator, problems);
     crate::midi::add_paths(paths, generator, problems);
+    crate::follow::add_paths(paths, generator, problems);
     crate::backups::add_paths(paths, generator, problems);
     crate::bundles::add_paths(paths, generator, problems);
 }
