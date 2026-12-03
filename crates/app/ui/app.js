@@ -26,7 +26,7 @@ const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuterono
   + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
   .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
 
-const ALL_LAYERS = { slide: true, media: true, message: true };
+const ALL_LAYERS = { slide: true, media: true, message: true, props: true };
 const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage: "slides" }, frozen: false };
 
 const app = {
@@ -578,7 +578,7 @@ function renderShelf() {
 function renderPick() {
   renderPlayer();
   renderSoundCue();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.propPick, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -602,6 +602,9 @@ function renderPick() {
   $("#logoSet").hidden = !picture;
   $("#logoSet").disabled = picture && cue.media === app.logo;
   $("#logoSet").textContent = picture && cue.media === app.logo ? "This is the logo" : "Use as logo";
+  $("#propSet").hidden = !picture;
+  $("#propSet").disabled = picture && cue.media === app.propPick;
+  $("#propSet").textContent = picture && cue.media === app.propPick ? "This is the prop" : "Use as prop";
   const from = app.pick.from;
   const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
   $("#plItemCtl").hidden = !from;
@@ -709,7 +712,7 @@ function renderSheet() {
     app.sheet = null;
     loadSheet(items);
   }
-  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
+  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = playlist?.name ?? "Playlist";
@@ -862,6 +865,26 @@ function renderScreenControls() {
   $("#freezeTog").disabled = !ready;
   $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
   $("#allTog").disabled = !ready;
+  const prop = named("media", app.prop?.media ?? app.propPick);
+  $("#propTog").setAttribute("aria-pressed", String(!!app.prop));
+  $("#propTog").disabled = !ready || !prop;
+  $("#propWhat").textContent = prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop";
+}
+
+// Props puts the chosen picture above the slides on each screen whose look shows props, or takes it down.
+function toggleProp() {
+  if ($("#propTog").disabled) return;
+  if (app.prop) send({ area: "live", type: "clear_prop" });
+  else send({ area: "live", type: "show_prop", media: app.propPick });
+}
+
+function useAsProp() {
+  const cue = app.pick.cue;
+  if (cue?.kind !== "media") return;
+  app.propPick = cue.media;
+  localStorage.setItem("prop", cue.media);
+  renderPick();
+  renderButtons();
 }
 
 function toggleWords() {
@@ -1155,6 +1178,7 @@ const PINNED_MACROS = [
 const MACRO_STEP_KINDS = [
   { type: "clear", label: "Clear all" },
   { type: "clear_message", label: "Clear message" },
+  { type: "clear_prop", label: "Clear prop" },
   { type: "freeze", label: "Freeze" },
   { type: "unfreeze", label: "Unfreeze" },
   { type: "start_timer", label: "Start timer", needs: "timer" },
@@ -2787,6 +2811,7 @@ function libraryStale(was) {
 function took(state) {
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
+  app.prop = state?.prop ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
   app.level = state?.sound ?? null;
@@ -3715,7 +3740,7 @@ function renderSync() {
   ]));
 }
 
-const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
+const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props" };
 const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
 const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
 
@@ -3876,6 +3901,8 @@ for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((
 $("#clearAll").addEventListener("click", clearAll);
 $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
+$("#propSet").addEventListener("click", useAsProp);
+$("#propTog").addEventListener("click", toggleProp);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
@@ -4160,6 +4187,7 @@ $("#ccliExport").addEventListener("click", exportUsage);
 setAppearance(localStorage.getItem("appearance"));
 app.logo = localStorage.getItem("logo");
 app.folded = new Set(foldedNames(localStorage.getItem("folded")));
+app.propPick = localStorage.getItem("prop");
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
 $("#lockForm").addEventListener("submit", lockNow);

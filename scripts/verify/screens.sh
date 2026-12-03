@@ -121,7 +121,7 @@ import json, sys
 s = json.load(open(sys.argv[1]))
 screens = s.get("screens", {})
 look = screens.get("look", {})
-layers = lambda name: ",".join(k for k, v in look.get(name, {"slide": 1, "media": 1, "message": 1}).items() if v) or "none"
+layers = lambda name: ",".join(k for k, v in look.get(name, {"slide": 1, "media": 1, "message": 1, "props": 1}).items() if v) or "none"
 print(s.get("live", {}).get("text", "-"), "frozen" if screens.get("frozen") else "free", layers("audience"), layers("stream"), look.get("stage", "slides"), screens.get("note", "-"), sep="|")
 PY
 }
@@ -146,7 +146,7 @@ held="$(shot held audience)"
 stream="$(shot held-stream stream)"
 [ "$(top "$stream")" = "$(top "$before")" ] && ok "and so does the stream screen" || fail "the frozen stream frame changed: $stream against $before"
 expect stage-follows 0 '"current":"After the freeze"' "the stage follows what goes live while frozen" stage show
-[ "$(live frozen)" = "After the freeze|frozen|slide,media,message|slide,media,message|slides|-" ] && ok "the live state has the new words and says the screens are frozen" || fail "frozen live state: $(live frozen)"
+[ "$(live frozen)" = "After the freeze|frozen|slide,media,message,props|slide,media,message,props|slides|-" ] && ok "the live state has the new words and says the screens are frozen" || fail "frozen live state: $(live frozen)"
 quiet message show car-lights
 banded="$(shot banded audience)"
 [ "$(parts "$banded")" = "1 1 0" ] && [ "$(top "$banded")" = "$(top "$before")" ] && ok "a message still shows over the held frame" || fail "a message while frozen: $banded"
@@ -333,7 +333,7 @@ expect run-freeze 0 '"frozen":true' "the Freeze macro freezes the screens" macro
 quiet live show "Moved on"
 [ "$(top "$(shot macro-held audience)")" = "$(top "$macro_before")" ] && ok "and the audience screen holds its frame" || fail "after the Freeze macro: $(shot macro-held audience)"
 expect run-all 0 "" "the All Screens macro runs" macro run all-screens
-[ "$(live all-screens)" = "Moved on|free|slide,media,message|slide,media,message|slides|-" ] && ok "every screen shows everything again, unfrozen" || fail "after All Screens: $(live all-screens)"
+[ "$(live all-screens)" = "Moved on|free|slide,media,message,props|slide,media,message,props|slides|-" ] && ok "every screen shows everything again, unfrozen" || fail "after All Screens: $(live all-screens)"
 [ "$(parts "$(shot macro-all-stream stream)")" = "1 0 0" ] && ok "the stream screen shows the live words again" || fail "the stream after All Screens: $(shot macro-all-stream stream)"
 expect run-notes 0 "" "the Stage Notes macro runs" macro run stage-notes
 expect macro-stage 0 '"shows":"notes"' "the stage shows notes" stage show

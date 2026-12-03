@@ -7,6 +7,7 @@ use anyhow::Result;
 use livepresenter_api::NdiFeed;
 use livepresenter_api::library::{MediaId, Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
+use livepresenter_api::props::ShownProp;
 use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, Pattern, Patterns, ScreenName, SetLook, SetTransition,
     StageShows, Transition,
@@ -74,6 +75,8 @@ pub enum ScreenOp {
     Transition(SetTransition),
     Note(Option<NoteText>),
     Pattern(ScreenName, Option<Pattern>),
+    /// Puts a prop above the slides, or takes it down.
+    Prop(Option<(ShownProp, Picture)>),
 }
 
 /// How often a moving screen is drawn while it goes from one slide to the next.
@@ -323,6 +326,7 @@ impl App {
                         slide: true,
                         media: true,
                         message: false,
+                        props: false,
                     },
                     None,
                 ),
@@ -363,6 +367,13 @@ impl App {
             }
             ScreenOp::Note(note) => screens.note = note,
             ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
+            ScreenOp::Prop(shown) => {
+                let (prop, picture) = shown.unzip();
+                self.state.prop = prop;
+                if let Some(screen) = &mut self.screen {
+                    screen.renderer.set_prop(picture.as_ref());
+                }
+            }
         }
         self.state.screens.frozen = self.held.is_some();
         if let Some(screen) = &mut self.screen {
@@ -405,6 +416,7 @@ impl App {
                         slide: false,
                         media: false,
                         message: false,
+                        props: false,
                     },
                     None,
                 ),
