@@ -34,6 +34,10 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
             guarded(Access::Scope(Scope::LibraryRead), post(find)),
         )
         .route(
+            routes::SONG_DUPLICATES,
+            guarded(Access::Scope(Scope::LibraryRead), get(duplicates)),
+        )
+        .route(
             routes::USAGE,
             guarded(Access::Scope(Scope::LibraryRead), get(usage)),
         )
@@ -60,6 +64,10 @@ async fn find(State(shared): State<Shared>, body: Body) -> Response {
         Ok(wanted) => Json(shared.songs.find_words(&wanted, usize::from(limit))).into_response(),
         Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
     }
+}
+
+async fn duplicates(State(shared): State<Shared>) -> Response {
+    Json(shared.songs.duplicates()).into_response()
 }
 
 async fn usage(State(shared): State<Shared>) -> Response {

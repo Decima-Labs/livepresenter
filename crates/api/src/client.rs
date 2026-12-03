@@ -602,6 +602,10 @@ impl Client {
         self.post_json(routes::SONG_FIND, find)
     }
 
+    pub fn song_duplicates(&self) -> Result<crate::duplicates::SongDuplicates, ClientError> {
+        self.get_json(routes::SONG_DUPLICATES)
+    }
+
     pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
         self.post_json(routes::SONGS, song)
     }

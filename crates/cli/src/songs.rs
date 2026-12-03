@@ -41,6 +41,9 @@ pub enum SongAction {
         #[arg(long, default_value_t = SONG_HITS_DEFAULT)]
         limit: u16,
     },
+    /// Print, as JSON, the songs that look like copies of each other, grouped by CCLI number or
+    /// by title and words, the one to keep first
+    Duplicates,
     /// Add a song from a CCLI lyrics .txt or .usr file, as CCLI gives them to download, a `ChordPro`
     /// song or an `OpenLyrics` .xml song
     Import {
@@ -83,6 +86,7 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
                 limit: Some(limit),
             })?)?
         }
+        SongAction::Duplicates => serde_json::to_string(&client.song_duplicates()?)?,
         SongAction::Import { file, id, preview } => {
             let import = SongImport {
                 file: read_songselect(&file)?,
