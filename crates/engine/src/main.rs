@@ -15,6 +15,7 @@ mod layouts;
 mod macros;
 mod media;
 mod messages;
+mod midi;
 mod ndi;
 mod openlyrics;
 mod pdf;

@@ -22,6 +22,7 @@ pub mod library;
 pub mod looks;
 pub mod macros;
 pub mod messages;
+pub mod midi;
 pub mod network;
 pub mod openapi;
 #[cfg(feature = "client")]
@@ -138,6 +139,7 @@ pub mod routes {
     pub const SETTINGS: &str = "/v1/settings";
     pub const REMOTE: &str = "/v1/remote";
     pub const NETWORK: &str = "/v1/network";
+    pub const MIDI: &str = "/v1/midi";
     pub const BACKUPS: &str = "/v1/backups";
     pub const BACKUP_RESTORE: &str = "/v1/backups/restore";
     pub const SYNC: &str = "/v1/sync";
@@ -171,6 +173,7 @@ pub mod home {
     pub const SETTINGS_FILE: &str = "settings.json";
     pub const REMOTE_FILE: &str = "remote.json";
     pub const NETWORK_FILE: &str = "network.json";
+    pub const MIDI_FILE: &str = "midi.json";
     pub const SOUND_FILE: &str = "sound.json";
     pub const DISPLAYS_FILE: &str = "displays.json";
     pub const BACKUPS_DIR: &str = "backups";

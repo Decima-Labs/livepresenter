@@ -62,6 +62,7 @@ mod layout_routes;
 mod macro_routes;
 mod media_routes;
 mod message_routes;
+mod midi_routes;
 mod network_routes;
 mod osc;
 mod pattern_routes;
@@ -158,6 +159,8 @@ struct Shared {
     network: Arc<crate::settings::Store<network_routes::Kept>>,
     /// The listener other computers reach the API on, while it is open to the network.
     wide: Arc<tokio::sync::Mutex<Option<network_routes::Wide>>>,
+    midi: Arc<crate::settings::Store<livepresenter_api::midi::MidiTriggers>>,
+    midi_seen: Arc<crate::midi::Seen>,
     backups: Arc<crate::backups::Backups>,
     planning_center: Arc<crate::planning_center::PlanningCenter>,
     player: Arc<Player>,
@@ -198,6 +201,7 @@ pub fn spawn(
         .port();
     let (backing, follows) = backing::Backing::new();
     let (run_on, watches) = run_on::RunOn::new();
+    let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
     let shared = Shared {
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
@@ -222,6 +226,12 @@ pub fn spawn(
         lan: Arc::default(),
         network: Arc::new(config.network),
         wide: Arc::default(),
+        midi: Arc::new(crate::settings::Store::open(
+            config
+                .engine_file
+                .with_file_name(livepresenter_api::home::MIDI_FILE),
+        )?),
+        midi_seen: Arc::default(),
         backups: Arc::new(config.backups),
         planning_center: Arc::new(config.planning_center),
         player: config.player,
@@ -245,6 +255,8 @@ pub fn spawn(
         .spawn(move || {
             runtime.spawn(backing::run(shared.clone(), follows));
             runtime.spawn(run_on::run(shared.clone(), watches));
+            crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
+            runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
             runtime.block_on(serve(
                 listener,
                 shared,
@@ -437,6 +449,7 @@ fn router(shared: Shared, door: Door) -> Router {
         .merge(settings_routes::routes())
         .merge(remote_routes::routes())
         .merge(network_routes::routes())
+        .merge(midi_routes::routes())
         .merge(backup_routes::routes())
         .merge(bundle_routes::routes())
         .merge(planning_center_routes::routes());

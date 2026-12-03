@@ -4193,7 +4193,7 @@ function showPane(pane) {
   if (pane === "decklink") loadDecklink(true);
   hideCode();
   if (pane === "cloud") loadSync();
-  if (pane === "remote") loadRemotes();
+  if (pane === "remote") { loadRemotes(); loadMidi(); }
   else hideKey();
   if (pane === "backups") loadBackups();
   if (pane === "pco") loadPco();
@@ -4620,6 +4620,88 @@ function renderRemotes() {
   })));
 }
 
+async function loadMidi() {
+  try {
+    const [status, list] = await Promise.all([invoke("midi"), invoke("macros")]);
+    app.midi = { ...app.midi, status, macros: list.macros, fault: null };
+  } catch (fault) {
+    app.midi = { fault };
+  }
+  renderMidiMacros();
+  renderMidi();
+}
+
+// Read again while the pane is open, so a pad pressed now shows as heard.
+async function loadMidiStatus() {
+  if (!app.midi?.status || app.midi.busy) return;
+  try {
+    app.midi.status = await invoke("midi");
+  } catch (fault) {
+    app.midi = { fault };
+  }
+  renderMidi();
+}
+
+async function midiSave(triggers) {
+  if (app.midi?.busy) return;
+  Object.assign(app.midi, { busy: true, error: null });
+  renderMidi();
+  try {
+    app.midi.status = await invoke("midi_set", { triggers: { triggers } });
+    $("#midiNumber").value = $("#midiChannel").value = "";
+  } catch (fault) {
+    app.midi.error = fault;
+  }
+  app.midi.busy = false;
+  renderMidi();
+}
+
+function midiAdd(event) {
+  event.preventDefault();
+  const on = { kind: $("#midiKind").value, number: Number($("#midiNumber").value) };
+  if ($("#midiChannel").value !== "") on.channel = Number($("#midiChannel").value);
+  midiSave([...app.midi.status.triggers, { on, macro: $("#midiMacro").value }]);
+}
+
+function midiLearn() {
+  const heard = app.midi?.status?.heard;
+  if (!heard) return;
+  $("#midiKind").value = heard.kind;
+  $("#midiNumber").value = heard.number;
+  $("#midiChannel").value = heard.channel;
+}
+
+function midiWords(on) {
+  return `${on.kind === "note" ? "Note" : "Program change"} ${on.number}, ${on.channel ? `channel ${on.channel}` : "any channel"}`;
+}
+
+function renderMidi() {
+  const midi = app.midi;
+  const status = midi?.status;
+  $("#midiForm").hidden = !status;
+  sheetError($("#midiErr"), midi?.fault ?? midi?.error ?? null);
+  if (!status) return;
+  const devices = status.devices;
+  $("#midiDevices").textContent = !devices.length ? "No MIDI device on this Mac" : `Listening to ${devices.join(", ")}`;
+  const heard = status.heard;
+  $("#midiHeard").textContent = !heard ? "Press a pad or key to see what it sends." : `Last heard: ${midiWords(heard)} from ${heard.device}` + (heard.macro ? `, which ran ${heard.macro}` : "");
+  $("#midiLearn").hidden = !heard;
+  const names = new Map(midi.macros.map((m) => [m.id, m.name]));
+  $("#midiList").replaceChildren(...(!status.triggers.length ? [el("span", { className: "v grow" }, "No MIDI trigger yet.")] : status.triggers.map((trigger, index) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, midiWords(trigger.on)), el("span", { className: "v" }, `Runs ${names.get(trigger.macro) ?? trigger.macro}`),
+      el("button", { className: "btn sm", type: "button", disabled: !!midi.busy, textContent: "Remove", onclick: () => midiSave(status.triggers.filter((_, at) => at !== index)) }));
+    row.dataset.trigger = index;
+    return row;
+  })));
+  $("#midiAdd").disabled = !!midi.busy || !midi.macros.length;
+}
+
+// Only when the macros are read, so the second-by-second refresh never closes an open picker.
+function renderMidiMacros() {
+  const macros = app.midi?.macros ?? [];
+  $("#midiMacro").replaceChildren(...(!macros.length ? [el("option", { value: "", textContent: "Make a macro first" })] : macros.map((m) => el("option", { value: m.id, textContent: m.name }))));
+}
+
 function renderSync() {
   const sync = app.sync;
   const status = sync?.status;
@@ -4854,6 +4936,8 @@ $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pic
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#remoteKeyDone").addEventListener("click", hideKey);
 $("#phoneForm").addEventListener("submit", phoneOn);
+$("#midiForm").addEventListener("submit", midiAdd);
+$("#midiLearn").addEventListener("click", midiLearn);
 $("#phoneOff").addEventListener("click", () => phoneDo(() => invoke("phone_off")));
 $("#pcoForm").addEventListener("submit", pcoConnect);
 $("#pcoDisconnect").addEventListener("click", () => { app.pco.asking = true; renderPco(); });
@@ -5201,6 +5285,7 @@ renderShelf();
 poll();
 setInterval(poll, POLL_MS);
 setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
+setInterval(() => { if (app.mode === "setup" && app.pane === "remote") loadMidiStatus(); }, 1000);
 $("#ndiForm").addEventListener("submit", ndiSave);
 $("#soundOutput").addEventListener("change", soundChoose);
 $("#videoSoundOutput").addEventListener("change", soundChoose);

@@ -379,6 +379,22 @@ impl Client {
         self.delete_json(routes::NETWORK)
     }
 
+    pub fn midi(&self) -> Result<crate::midi::MidiStatus, ClientError> {
+        self.get_json(routes::MIDI)
+    }
+
+    pub fn midi_set(
+        &self,
+        triggers: &crate::midi::MidiTriggers,
+    ) -> Result<crate::midi::MidiStatus, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::MIDI)))
+                .send_json(triggers)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
         self.get_json(routes::BACKUPS)
     }

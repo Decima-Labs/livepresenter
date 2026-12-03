@@ -50,6 +50,8 @@ ureq = { workspace = true, features = ["native-tls-no-default"] }
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+coremidi = "0.9"
 security-framework = "3"
 
 [lints]

@@ -44,6 +44,8 @@ macro_rules! handler {
             engine::phone_off,
             engine::remote_add,
             engine::remote_revoke,
+            engine::midi,
+            engine::midi_set,
             engine::send,
             engine::screen_pattern,
             engine::stage_preview,

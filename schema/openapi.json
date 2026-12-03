@@ -3420,6 +3420,159 @@
         "maxProperties": 8,
         "type": "object"
       },
+      "MidiHeard": {
+        "additionalProperties": false,
+        "description": "A message the engine heard, whether or not it ran a macro, so a person can see what a pad sends.",
+        "properties": {
+          "channel": {
+            "format": "uint8",
+            "maximum": 16,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "device": {
+            "description": "The MIDI device it came from, as macOS names it.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MidiKind"
+          },
+          "macro": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MacroId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The macro it ran, if a trigger matched."
+          },
+          "number": {
+            "format": "uint8",
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device",
+          "kind",
+          "channel",
+          "number"
+        ],
+        "type": "object"
+      },
+      "MidiKind": {
+        "oneOf": [
+          {
+            "const": "note",
+            "description": "A note on, from a key or pad; its number is the note, 60 being middle C. A note on at\nvelocity 0 is a note off, and runs nothing.",
+            "type": "string"
+          },
+          {
+            "const": "program",
+            "description": "A program change; its number is the program, 0 to 127 as sent.",
+            "type": "string"
+          }
+        ]
+      },
+      "MidiMessage": {
+        "additionalProperties": false,
+        "description": "A MIDI message a trigger waits for.",
+        "properties": {
+          "channel": {
+            "description": "1 to 16; any channel when not given.",
+            "format": "uint8",
+            "maximum": 16,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MidiKind"
+          },
+          "number": {
+            "format": "uint8",
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "number"
+        ],
+        "type": "object"
+      },
+      "MidiStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "devices": {
+            "description": "The MIDI devices this Mac has now; the engine listens to all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "heard": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MidiHeard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last note or program change heard since the engine started."
+          },
+          "triggers": {
+            "items": {
+              "$ref": "#/components/schemas/MidiTrigger"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "triggers",
+          "devices"
+        ],
+        "type": "object"
+      },
+      "MidiTrigger": {
+        "additionalProperties": false,
+        "properties": {
+          "macro": {
+            "$ref": "#/components/schemas/MacroId"
+          },
+          "on": {
+            "$ref": "#/components/schemas/MidiMessage"
+          }
+        },
+        "required": [
+          "on",
+          "macro"
+        ],
+        "type": "object"
+      },
+      "MidiTriggers": {
+        "additionalProperties": false,
+        "description": "Which MIDI messages run which macros. The first trigger that matches a message runs.",
+        "properties": {
+          "triggers": {
+            "items": {
+              "$ref": "#/components/schemas/MidiTrigger"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "triggers"
+        ],
+        "type": "object"
+      },
       "MintedToken": {
         "additionalProperties": false,
         "properties": {
@@ -10748,6 +10901,74 @@
         "summary": "Let the audience and stream screens show what is live again",
         "x-cli": "live unfreeze",
         "x-scope": "live:control"
+      }
+    },
+    "/v1/midi": {
+      "get": {
+        "operationId": "midi_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MidiStatus"
+                }
+              }
+            },
+            "description": "The MIDI triggers, the MIDI devices on this Mac and the last message heard"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the MIDI triggers, the MIDI devices on this Mac and the last note or program change heard",
+        "x-cli": "midi status",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "midi_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MidiTriggers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MidiStatus"
+                }
+              }
+            },
+            "description": "The MIDI triggers, the MIDI devices on this Mac and the last message heard"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace the MIDI triggers: each note or program change runs a stored macro, as a remote that runs the screens would; they are kept across restarts",
+        "x-cli": "midi set",
+        "x-scope": "library:write"
       }
     },
     "/v1/network": {
