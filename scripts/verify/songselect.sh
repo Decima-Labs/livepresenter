@@ -8,7 +8,9 @@
 # nothing but invisible characters, an unknown section heading, and a `.usr` whose Fields and Words don't match. It
 # imports a Post-Chorus, a "Chorus (x2)", bare CR line ends and a Windows-1252 file that grows past 32 KiB as UTF-8.
 # It shows a file's name with escape codes escaped, and 150 imports of a file swapped for a FIFO never block. Last, it
-# shows that a `library:read` token can't import and that an assistant can import through MCP
+# shows that a `library:read` token can't import and that an assistant can import through MCP. A Korean title imports
+# under its CCLI number's id, or with none under the same id each time, and a Spanish title's accents fold into its id
+# Paths: ^crates/api/src/songselect\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
@@ -132,7 +134,9 @@ put("long-line.txt", "Long Song\n\nVerse 1\n" + "MARKER " * 400 + "\n")
 put("many.txt", "Many Parts\n\n" + "".join(f"Verse {n}\nLine MARKER {n}\n\n" for n in range(1, 42)))
 put("big-ccli.txt", "Big Number\n\nVerse 1\nA line\n\nCCLI Song # 999999999\n")
 put("bad-title.txt", "Bad ​ Title MARKER\n\nVerse 1\nA line\n")
-put("no-id.txt", "!!!\n\nVerse 1\nA line\n")
+put("ko.txt", "주 하나님 지으신 모든 세계\n\nVerse 1\n내 마음 속에 그리어 볼 때\n\nCCLI Song # 7000021\n")
+put("ko-plain.txt", "나 같은 죄인 살리신\n\nVerse 1\n그 은혜 놀라워\n")
+put("es.txt", "Canción del Alba\n\nVerse 1\nLa luz del día\n")
 put("oversized.txt", "Huge\n\nVerse 1\n" + "MARKER line\n" * 4000)
 put("lines.txt", "Lines\n\nVerse 1\n" + "\n" * 2100)
 os.mkdir(os.path.join(d, "folder.txt"))
@@ -166,6 +170,10 @@ expect import-id 0 '"id":"harbour-2"' "--id keeps it under another id" song impo
 expect import-crlf 0 '"title":"Harbour Lights Again"' "a .txt with a byte-order mark and CRLF line ends imports" song import "$files/harbour-crlf.txt"
 expect import-utf16 0 '"title":"Tidewater"' "a UTF-16 .txt imports" song import "$files/utf16.txt"
 expect import-usr 0 '"id":"quiet-sails"' "a Windows-1252 .usr imports" song import "$files/quiet.usr"
+expect import-ko 0 '"id":"song-7000021"' "a Korean title imports under its CCLI number's id" song import "$files/ko.txt"
+expect import-ko-plain 0 '"id":"song-' "a Korean title with no CCLI number imports under an id of its own" song import "$files/ko-plain.txt"
+expect import-ko-again 4 "(song_exists)" "importing that Korean song again finds the same id" song import "$files/ko-plain.txt"
+expect import-es 0 '"id":"cancion-del-alba"' "a Spanish title's accents fold into its id" song import "$files/es.txt"
 python3 -I - "$evidence/import-usr.out" > "$evidence/usr-check.txt" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -190,7 +198,6 @@ for case in "no-sections:a heading SongSelect doesn't use:a file with no section
   "many:1 to 40 sections:a song of 41 sections" \
   "big-ccli:CCLI song number isn't:a CCLI number past the largest" \
   "bad-title:control or invisible character:a title holding a zero-width space" \
-  "no-id:give one with --id:a title that makes no id" \
   "oversized:at most 32768 bytes:a file over 32 KiB" \
   "lines:2000 lines:a file of more than 2000 lines"; do
   name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; what="${rest#*:}"
@@ -253,7 +260,7 @@ for case in "rlm:control or invisible character:a title hiding a left-to-right m
   if [ "$code" = 422 ] && grep -qF "$want" "$evidence/api-$name.json"; then ok "$what is refused over HTTP: 422"; else fail "$what over HTTP: $code $(head -c 300 "$evidence/api-$name.json")"; fi
   grep -q MARKER "$evidence/api-$name.json" && fail "refusing $what over HTTP quoted the file" || ok "refusing $what over HTTP quotes nothing from the file"
 done
-[ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 5 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
+[ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 8 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
 
 setup python3 -I - "$files" <<'PY'
 import json, os, sys
