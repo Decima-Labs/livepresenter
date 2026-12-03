@@ -66,8 +66,8 @@ within() {
     fail "$what: exit $code in $took ms (budget $budget ms); $(head -c 300 "$evidence/out.err")"
   fi
 }
-# open <home> <budget ms> <name>: starts the engine on the home and passes when it answers within the budget.
-open() {
+# open_home <home> <budget ms> <name>: starts the engine on the home and passes when it answers within the budget.
+open_home() {
   local at="$1" budget="$2" name="$3" start
   start="$(ms)"
   "$engine" --home "$at" > "$evidence/engine-$name.log" 2>&1 &
@@ -88,7 +88,7 @@ note "made a library of 3,000 songs: songs.json is $(( $(wc -c < "$home/songs.js
 setup_to "$evidence/new-song.json" python3 -I -c 'import json; print(json.dumps({"id": "new-song", "title": "Lantern Shore", "ccli": 7654321, "author": "A. Example", "copyright": "Made up for testing", "sections": [{"id": "verse-1", "text": "Light upon the harbour wall"}], "arrangement": ["verse-1"]}))'
 setup_to "$evidence/edited-song.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["title"]="Lantern Shore Again"; print(json.dumps(s))' "$evidence/new-song.json"
 
-open "$home" 3000 3,000-song
+open_home "$home" 3000 3,000-song
 within 1000 "song list answers" "$cli" song list
 [ "$(count songs)" = 3000 ] && ok "song list holds all 3,000 songs" || fail "song list holds $(count songs) songs, not 3,000"
 within 1000 "a word search across 3,000 songs answers" "$cli" song find "lantern shore"
@@ -96,7 +96,7 @@ within 1000 "a word search across 3,000 songs answers" "$cli" song find "lantern
 within 1000 "a 3,001st song adds" "$cli" song add "$evidence/new-song.json"
 within 1000 "an edit to it saves" "$cli" song update "$evidence/edited-song.json"
 stop_pid "$engine_pid"
-open "$home" 3000 3,001-song
+open_home "$home" 3000 3,001-song
 within 1000 "song list answers after a restart" "$cli" song list
 [ "$(count songs)" = 3001 ] && grep -qF '"Lantern Shore Again"' "$evidence/out.json" && ok "the added and edited song survive a restart" \
   || fail "after a restart: $(count songs) songs, $(grep -c 'Lantern Shore Again' "$evidence/out.json") edited"
@@ -104,7 +104,7 @@ stop_pid "$engine_pid"
 
 setup python3 -I "$root/scripts/verify/make_library.py" "$full" 10000
 note "made a library of 10,000 songs: songs.json is $(( $(wc -c < "$full/songs.json") / 1024 )) KiB"
-open "$full" 5000 10,000-song
+open_home "$full" 5000 10,000-song
 "$cli" song add "$evidence/new-song.json" > "$evidence/over.out" 2> "$evidence/over.err"
 code=$?
 [ "$code" != 0 ] && grep -qF "already holds 10000 songs" "$evidence/over.err" && grep -qF "delete one first" "$evidence/over.err" \
