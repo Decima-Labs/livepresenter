@@ -537,7 +537,7 @@ async function itemDropped(event) {
     return { ...place, at };
   };
   app.pick = { ...app.pick, from: moved(app.pick.from) };
-  app.liveFrom = moved(app.liveFrom);
+  keepLiveFrom(moved(app.liveFrom));
   app.held = moved(app.held);
   storePlaylist(stored);
 }
@@ -1195,7 +1195,7 @@ async function playlistEdit(command, args, to) {
   }
   showError(null);
   const was = app.liveFrom;
-  if (was?.playlist === from.playlist && was.at === from.at) app.liveFrom = to === null ? null : { ...was, at: to };
+  if (was?.playlist === from.playlist && was.at === from.at) keepLiveFrom(to === null ? null : { ...was, at: to });
   app.pick = { ...app.pick, from: to === null ? null : { ...from, at: to } };
   app.held = app.pick.from;
   storePlaylist(stored);
@@ -3004,10 +3004,28 @@ function endedForNext(ran) {
 // Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
 // up, as a click on one does in ProPresenter.
 async function showSlide(cue, slide, from) {
-  app.liveFrom = from ? { ...from, key: cueKey(cue) } : null;
+  keepLiveFrom(from ? { ...from, key: cueKey(cue) } : null);
   const refused = await send({ area: "live", type: "show_cue", cue, slide });
   if (refused || liveCue()?.slide.kind !== "video" || app.video?.playing) return refused;
   return send({ area: "live", type: "play" });
+}
+
+// The playlist place is kept on this Mac, so an app quit by accident mid-service still runs on
+// through the playlist when it opens again.
+function keepLiveFrom(place) {
+  app.liveFrom = place;
+  if (place) localStorage.setItem("liveFrom", JSON.stringify(place));
+  else localStorage.removeItem("liveFrom");
+}
+
+function storedPlace(saved) {
+  try {
+    const place = JSON.parse(saved ?? "null");
+    return typeof place?.playlist === "string" && Number.isInteger(place.at) && place.at >= 0 && typeof place.key === "string"
+      ? { playlist: place.playlist, at: place.at, key: place.key } : null;
+  } catch {
+    return null;
+  }
 }
 
 // The playlist item before or after the live one, when the live cue went up from a playlist and
@@ -4744,6 +4762,7 @@ app.advance = storedAdvance(localStorage.getItem("advance"));
 $("#advSel").addEventListener("change", setAdvance);
 app.nextAtEnd = new Set(storedNames(localStorage.getItem("nextAtEnd")));
 app.propPick = localStorage.getItem("prop");
+app.liveFrom = storedPlace(localStorage.getItem("liveFrom"));
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
 $("#lockForm").addEventListener("submit", lockNow);
