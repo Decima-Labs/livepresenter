@@ -364,6 +364,21 @@ impl Client {
         self.delete_json(routes::REMOTE)
     }
 
+    pub fn network(&self) -> Result<crate::network::NetworkStatus, ClientError> {
+        self.get_json(routes::NETWORK)
+    }
+
+    pub fn network_on(
+        &self,
+        on: &crate::network::NetworkOn,
+    ) -> Result<crate::network::NetworkStatus, ClientError> {
+        self.post_json(routes::NETWORK, on)
+    }
+
+    pub fn network_off(&self) -> Result<crate::network::NetworkStatus, ClientError> {
+        self.delete_json(routes::NETWORK)
+    }
+
     pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
         self.get_json(routes::BACKUPS)
     }

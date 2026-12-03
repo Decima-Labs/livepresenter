@@ -59,6 +59,7 @@ mod layout_routes;
 mod macro_routes;
 mod media_routes;
 mod message_routes;
+mod network_routes;
 mod pattern_routes;
 mod planning_center_routes;
 mod playlist_routes;
@@ -90,6 +91,7 @@ pub struct Config {
     pub settings: crate::settings::Store,
     pub sound: crate::settings::Store<crate::sound_outputs::Kept>,
     pub remote: crate::remote::Remote,
+    pub network: crate::settings::Store<network_routes::Kept>,
     pub backups: crate::backups::Backups,
     pub planning_center: crate::planning_center::PlanningCenter,
     pub engine_file: PathBuf,
@@ -148,6 +150,9 @@ struct Shared {
     remote: Arc<crate::remote::Remote>,
     /// The listener phones reach, while the remote is on.
     lan: Arc<tokio::sync::Mutex<Option<remote_routes::Lan>>>,
+    network: Arc<crate::settings::Store<network_routes::Kept>>,
+    /// The listener other computers reach the API on, while it is open to the network.
+    wide: Arc<tokio::sync::Mutex<Option<network_routes::Wide>>>,
     backups: Arc<crate::backups::Backups>,
     planning_center: Arc<crate::planning_center::PlanningCenter>,
     player: Arc<Player>,
@@ -206,6 +211,8 @@ pub fn spawn(
         sound: Arc::new(config.sound),
         remote: Arc::new(config.remote),
         lan: Arc::default(),
+        network: Arc::new(config.network),
+        wide: Arc::default(),
         backups: Arc::new(config.backups),
         planning_center: Arc::new(config.planning_center),
         player: config.player,
@@ -289,8 +296,9 @@ async fn serve(
     let stage = tokio::spawn(stage_routes::every_view(shared.clone()));
     let ticks = tokio::spawn(message_routes::every_tick(shared.clone()));
     remote_routes::open_kept(&shared).await;
+    network_routes::open_kept(&shared).await;
     settings_routes::send_stream_theme(&shared);
-    let router = router(shared);
+    let router = router(shared, Door::Local);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             let _ = shutdown.await;
@@ -340,7 +348,14 @@ fn output_routes(router: Router<Shared>) -> Router<Shared> {
         )
 }
 
-fn router(shared: Shared) -> Router {
+/// Where a request came in: this Mac's loopback port, or the port open to the church's network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Door {
+    Local,
+    Network,
+}
+
+fn router(shared: Shared, door: Door) -> Router {
     let mut router = Router::new()
         .route(routes::HEALTH, get(health))
         .route(
@@ -402,6 +417,7 @@ fn router(shared: Shared) -> Router {
     router = router
         .merge(settings_routes::routes())
         .merge(remote_routes::routes())
+        .merge(network_routes::routes())
         .merge(backup_routes::routes())
         .merge(bundle_routes::routes())
         .merge(planning_center_routes::routes());
@@ -428,7 +444,10 @@ fn router(shared: Shared) -> Router {
             )
         })
         .layer(DefaultBodyLimit::max(livepresenter_api::BODY_MAX_BYTES))
-        .layer(axum::middleware::from_fn_with_state(shared.clone(), guard))
+        .layer(axum::middleware::from_fn_with_state(
+            (shared.clone(), door),
+            guard,
+        ))
         .with_state(shared)
 }
 
@@ -1173,37 +1192,83 @@ fn scope_missing(caller: &Caller, scope: Scope) -> Response {
 }
 
 async fn guard(
-    axum::extract::State(shared): axum::extract::State<Shared>,
+    axum::extract::State((shared, door)): axum::extract::State<(Shared, Door)>,
     mut request: Request,
     next: Next,
 ) -> Response {
     let headers = request.headers();
     let path = request.uri().path().to_owned();
-    if let Some(code) = refusal(&shared, headers) {
-        tracing::warn!(path, code = <&str>::from(code), "refused a request");
-        return problem(code, code.title());
+    let peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip());
+    if let Some((code, detail)) = refusal(&shared, door, peer, headers) {
+        tracing::warn!(
+            path,
+            ?door,
+            ?peer,
+            code = <&str>::from(code),
+            "refused a request"
+        );
+        return problem(code, detail);
     }
-    if path != routes::HEALTH {
+    // On the network every route, health too, needs a token, and never this Mac's own: it sits
+    // in a file any app here can read, so it proves nothing about a computer elsewhere.
+    if door == Door::Network || path != routes::HEALTH {
         let presented = headers
             .get(header::AUTHORIZATION)
             .map(axum::http::HeaderValue::as_bytes)
             .unwrap_or_default();
-        let Some(caller) = shared.tokens.resolve(presented) else {
-            tracing::warn!(path, "refused a request without a valid token");
+        let Some(caller) = shared
+            .tokens
+            .resolve(presented)
+            .filter(|caller| door == Door::Local || caller.id != crate::tokens::LOCAL_ID)
+        else {
+            tracing::warn!(
+                path,
+                ?door,
+                ?peer,
+                "refused a request without a valid token"
+            );
             return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
         };
         request.extensions_mut().insert(caller);
     }
+    request.extensions_mut().insert(door);
     next.run(request).await
 }
 
-fn refusal(shared: &Shared, headers: &HeaderMap) -> Option<ProblemCode> {
+fn refusal(
+    shared: &Shared,
+    door: Door,
+    peer: Option<std::net::IpAddr>,
+    headers: &HeaderMap,
+) -> Option<(ProblemCode, &'static str)> {
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
-    if !host.is_some_and(|host| shared.allowed_hosts.iter().any(|allowed| allowed == host)) {
-        return Some(ProblemCode::ForeignHost);
+    match door {
+        Door::Local => {
+            if !host.is_some_and(|host| shared.allowed_hosts.iter().any(|allowed| allowed == host))
+            {
+                return Some((ProblemCode::ForeignHost, ProblemCode::ForeignHost.title()));
+            }
+        }
+        Door::Network => {
+            if !peer.is_some_and(remote_routes::nearby) {
+                return Some((ProblemCode::FarDevice, ProblemCode::FarDevice.title()));
+            }
+            if !host.is_some_and(remote_routes::own_name) {
+                return Some((
+                    ProblemCode::ForeignHost,
+                    "reach the API by this Mac's .local name or its address",
+                ));
+            }
+        }
     }
     if headers.contains_key(header::ORIGIN) {
-        return Some(ProblemCode::BrowserRequest);
+        return Some((
+            ProblemCode::BrowserRequest,
+            ProblemCode::BrowserRequest.title(),
+        ));
     }
     None
 }

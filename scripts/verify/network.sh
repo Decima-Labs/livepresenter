@@ -1,0 +1,186 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home and opens its API to the network as Companion or a second Mac would
+# reach it: `network status` says it is off and nothing listens; a device's token can't open it; `network on` opens a
+# port and says its address; there, every route, health included, refuses a request with no token, a wrong one or this
+# Mac's own token (401), a foreign Host and an Origin (403); a token made with `tokens new` reads and runs the live
+# screens; even a person's admin token can't open or close the network from the network (403); a restart keeps it
+# open; a port another program holds is refused (`network_port_taken`); and `network off` closes the port and stays
+# off after a restart, while this Mac's own apps reach the API throughout
+# Owns: ^crates/engine/src/server/network_routes\.rs$
+# Owns: ^crates/cli/src/network\.rs$
+# Owns: ^crates/api/src/network\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/network.sh [--bin <dir>]: launches the built engine on a scratch home and opens its API to the network: off by default, opened only by a person on this Mac, a token of the computer's own on every route, and closed again"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "network: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "network: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/network/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/network-home.XXXXXX"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/network-scratch.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+holder_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+stop_engine() {
+  stop_pid "$engine_pid"
+  engine_pid=""
+}
+cleanup() {
+  stop_engine
+  stop_pid "$holder_pid"
+  rm -rf "${home:?}" "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
+
+start_engine() {
+  "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home"
+}
+
+# Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
+expect() {
+  local name="$1" want="$2" grep_for="$3" what="$4"
+  shift 4
+  "$cli" "$@" > "$evidence/$name.out" 2> "$evidence/$name.err" < /dev/null
+  local code=$?
+  if [ "$code" = "$want" ] && { [ -z "$grep_for" ] || grep -qF -- "$grep_for" "$evidence/$name.out" "$evidence/$name.err"; }; then
+    ok "$what"
+  else
+    fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
+  fi
+}
+
+# Asks the network port as another computer would, as step $1: $2 the method, $3 the path, then curl's own
+# arguments. Prints the status; the body goes to the evidence.
+far() {
+  local name="$1" method="$2" path="$3"
+  shift 3
+  curl -s -m 5 -o "$evidence/$name.body" -w '%{http_code}' -X "$method" "$@" "http://127.0.0.1:$port$path"
+}
+bearer() { printf 'Authorization: Bearer %s' "$1"; }
+listening() { curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/"; }
+# Step $1 should answer $2 with the problem code $3.
+refused() {
+  local name="$1" want="$2" code="$3" what="$4" got
+  shift 4
+  got="$(far "$name" "$@")"
+  if [ "$got" = "$want" ] && grep -qF "\"$code\"" "$evidence/$name.body"; then
+    ok "$what ($want $code)"
+  else
+    fail "$what: $got $(head -c 300 "$evidence/$name.body" 2>/dev/null)"
+  fi
+}
+
+port="$(free_port)"
+start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+local_token="$(cat "$home/api-token")"
+
+expect off 0 '"state":"off"' "network status says the API is off the network" network status
+listening && fail "something answers on port $port while the network is off" || ok "and nothing listens on its port"
+
+"$cli" tokens new "Companion" --kind device --scope live:view --scope live:control > "$scratch/companion.json" 2>> "$log" < /dev/null
+companion="$(jq_ 'v["token"]' < "$scratch/companion.json" 2>/dev/null)"
+"$cli" tokens new "Booth iPad" --kind device --scope admin > "$scratch/device.json" 2>> "$log" < /dev/null
+device="$(jq_ 'v["token"]' < "$scratch/device.json" 2>/dev/null)"
+"$cli" tokens new "Second Mac" --kind human --scope admin --scope live:view > "$scratch/person.json" 2>> "$log" < /dev/null
+person="$(jq_ 'v["token"]' < "$scratch/person.json" 2>/dev/null)"
+[ -n "$companion" ] && [ -n "$device" ] && [ -n "$person" ] && ok "made a token each for Companion, a device and a second Mac" || fail "making tokens: $(tail -c 300 "$log")"
+
+expect device-on 5 "(people_only)" "a device's admin token can't open the API to the network (exit 5)" --token "$device" network on --port "$port"
+listening && fail "port $port answers after a device tried to open it" || ok "and nothing listens"
+
+expect on 0 "\"address\":\"http://" "network on opens the API and says its address" network on --port "$port"
+grep -qF ":$port\"" "$evidence/on.out" && ok "on port $port" || fail "network on: $(cat "$evidence/on.out")"
+wait_for "port $port to listen" listening || fail "nothing listens on $port after network on"
+
+refused health-bare 401 unauthorized "the network asks a token even for health" GET /v1/health
+refused live-bare 401 unauthorized "and for the live screens" GET /v1/live
+refused live-wrong 401 unauthorized "a made-up token is refused" GET /v1/live -H "$(bearer lp_dev_0000000000000000000000000000000000000000000000000000000000000000)"
+refused live-local 401 unauthorized "this Mac's own token is refused on the network" GET /v1/live -H "$(bearer "$local_token")"
+refused health-local 401 unauthorized "even for health" GET /v1/health -H "$(bearer "$local_token")"
+refused host 403 foreign_host "a foreign Host is refused" GET /v1/live -H "$(bearer "$companion")" -H 'Host: attacker.example'
+refused origin 403 browser_request "a web page's request is refused" GET /v1/live -H "$(bearer "$companion")" -H 'Origin: http://attacker.example'
+
+got="$(far live-companion GET /v1/live -H "$(bearer "$companion")")"
+[ "$got" = 200 ] && grep -qF '"live"' "$evidence/live-companion.body" && ok "Companion's own token reads the live screens over the network" || fail "Companion reading live: $got $(head -c 300 "$evidence/live-companion.body")"
+got="$(far health-companion GET /v1/health -H "$(bearer "$companion")")"
+[ "$got" = 200 ] && ok "and health" || fail "Companion reading health: $got"
+got="$(far clear-companion POST /v1/live/clear -H "$(bearer "$companion")" -H 'Content-Type: application/json' --data '{}')"
+[ "$got" = 200 ] || [ "$got" = 204 ] && ok "and clears the screens ($got)" || fail "Companion clearing: $got $(head -c 300 "$evidence/clear-companion.body")"
+lan_ip="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)"
+if [ -n "$lan_ip" ]; then
+  got="$(curl -s -m 5 -o "$evidence/live-lan.body" -w '%{http_code}' -H "$(bearer "$companion")" "http://$lan_ip:$port/v1/live")"
+  [ "$got" = 200 ] && ok "and by this Mac's network address $lan_ip" || fail "Companion by $lan_ip: $got $(head -c 300 "$evidence/live-lan.body")"
+else
+  note "skip this Mac has no network address on en0 or en1"
+fi
+
+refused far-on 403 far_device "a person's admin token can't open the network from the network" POST /v1/network -H "$(bearer "$person")" -H 'Content-Type: application/json' --data '{}'
+refused far-off 403 far_device "nor close it" DELETE /v1/network -H "$(bearer "$person")"
+got="$(far far-status GET /v1/network -H "$(bearer "$person")")"
+[ "$got" = 200 ] && ok "but can read whether it is open" || fail "reading network status from the network: $got"
+expect device-off 5 "(people_only)" "a device's admin token can't close it (exit 5)" --token "$device" network off
+
+expect local-live 0 '"live"' "this Mac's own apps still reach the API on loopback" live status
+
+stop_engine
+start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+expect restarted 0 "\"port\":$port" "the API is still open to the network after a restart" network status
+wait_for "port $port to listen again" listening || fail "nothing listens on $port after a restart"
+got="$(far after-restart GET /v1/live -H "$(bearer "$companion")")"
+[ "$got" = 200 ] && ok "and Companion's token still works" || fail "Companion after a restart: $got"
+
+taken="$(free_port)"
+python3 -I -c 'import socket,sys,signal; s=socket.socket(); s.bind(("0.0.0.0", int(sys.argv[1]))); s.listen(); open(sys.argv[2], "w").close(); signal.pause()' "$taken" "$scratch/held" &
+holder_pid=$!
+wait_for "port $taken to be held" '[ -e "$scratch/held" ]'
+"$cli" network on --port "$taken" > "$evidence/taken.out" 2> "$evidence/taken.err" < /dev/null
+[ $? = 4 ] && grep -qF "(network_port_taken)" "$evidence/taken.err" && listening \
+  && ok "a port another program holds is refused (network_port_taken) and the API stays where it was" \
+  || fail "a taken port: $(cat "$evidence/taken.out" "$evidence/taken.err")"
+stop_pid "$holder_pid"; holder_pid=""
+
+expect off-again 0 '"state":"off"' "network off closes the API to the network" network off
+wait_for "port $port to close" '! listening' && ok "and closes its port" || fail "port $port still answers after network off"
+stop_engine
+start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+expect off-restarted 0 '"state":"off"' "and it stays off after a restart" network status
+listening && fail "port $port answers after a restart with the network off" || ok "with nothing listening"
+
+stop_engine
+note "evidence in $evidence"
+[ "$failures" = 0 ] || { note "$failures step(s) failed"; exit 1; }
+note "all steps passed"

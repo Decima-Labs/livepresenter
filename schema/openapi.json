@@ -3462,6 +3462,67 @@
         ],
         "type": "object"
       },
+      "NetworkOn": {
+        "additionalProperties": false,
+        "description": "Opens the API to this Mac's network. The token on this Mac (`api-token`) is never accepted\nthere; give each computer a token of its own.",
+        "properties": {
+          "port": {
+            "description": "1026 when not given.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "NetworkStatus": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Only apps on this Mac can reach the API.",
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "description": "The address to give Companion or a second Mac, such as `http://booth-mac.local:1026`.",
+                "type": "string"
+              },
+              "port": {
+                "description": "The port other computers reach the API on.",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "state": {
+                "const": "on",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "port",
+              "address"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "NewToken": {
         "additionalProperties": false,
         "properties": {
@@ -4199,7 +4260,10 @@
           "planning_center_unreachable",
           "planning_center_store_failed",
           "remote_port_taken",
-          "remote_store_failed"
+          "remote_store_failed",
+          "network_port_taken",
+          "network_store_failed",
+          "far_device"
         ],
         "type": "string"
       },
@@ -10478,6 +10542,106 @@
         "summary": "Let the audience and stream screens show what is live again",
         "x-cli": "live unfreeze",
         "x-scope": "live:control"
+      }
+    },
+    "/v1/network": {
+      "delete": {
+        "description": "Only a person's admin token on this Mac may call this",
+        "operationId": "network_off",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkStatus"
+                }
+              }
+            },
+            "description": "Whether other computers can reach the API"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Close the API to other computers, so only apps on this Mac reach it",
+        "x-cli": "network off",
+        "x-people-only": true,
+        "x-scope": "admin"
+      },
+      "get": {
+        "operationId": "network_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkStatus"
+                }
+              }
+            },
+            "description": "Whether other computers can reach the API"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether other computers on this network can reach the API, and where",
+        "x-cli": "network status",
+        "x-scope": "admin"
+      },
+      "post": {
+        "description": "Only a person's admin token on this Mac may call this",
+        "operationId": "network_on",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkOn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkStatus"
+                }
+              }
+            },
+            "description": "Whether other computers can reach the API"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Let other computers on this network reach the API, each with a token of its own",
+        "x-cli": "network on",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     },
     "/v1/openapi.json": {
