@@ -319,6 +319,9 @@ impl JsonSchema for SlideText {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+// One Live is held at a time, so a small Nothing saves nothing, and a boxed slide would stop
+// the engine matching on what is inside it.
+#[allow(clippy::large_enum_variant)]
 pub enum Live {
     #[default]
     Nothing,

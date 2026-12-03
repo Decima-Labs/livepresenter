@@ -129,6 +129,10 @@ pub struct Section {
     /// `[G]Amazing [C]grace`, for the stage screen. Left out when the song has no chords.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chords: Option<SlideText>,
+    /// The same words in a second language, split at blank lines like `text`, so that its nth
+    /// part goes with the nth slide. An empty part leaves its slide without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<SlideText>,
 }
 
 impl Section {
@@ -161,6 +165,25 @@ impl Section {
         } else {
             words.into_iter().map(|words| (words, None)).collect()
         }
+    }
+
+    /// Each slide's words in the second language, if it has them.
+    #[must_use]
+    pub fn translated_slides(&self) -> Vec<Option<&str>> {
+        let mut parts = self.translation.as_ref().map(|translation| {
+            translation
+                .as_str()
+                .split("\n\n")
+                .map(|chunk| chunk.trim_matches(['\n', ' ', '\t']))
+        });
+        self.slides()
+            .map(|_| {
+                parts
+                    .as_mut()
+                    .and_then(Iterator::next)
+                    .filter(|part| !part.is_empty())
+            })
+            .collect()
     }
 
     /// True when the chords, taken out, leave the section's words line for line.

@@ -248,6 +248,7 @@ pub fn parallel(
             background: None,
             chords: None,
             beside,
+            translation: None,
             copyright: None,
         })
     };
@@ -320,6 +321,7 @@ pub fn slides(
                 background: None,
                 chords: None,
                 beside: None,
+                translation: None,
                 copyright: None,
             })
         })

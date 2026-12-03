@@ -1870,7 +1870,7 @@ function openEditor() {
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "" })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -1910,7 +1910,7 @@ function editedSong() {
   const e = app.edit;
   // A blank line would split a slide in two, so one slide's words never hold one.
   const sections = e.sections
-    .map((s) => ({ id: s.id, text: s.slides.map((t) => t.trim().replace(/\n\s*\n/g, "\n")).filter(Boolean).join("\n\n") }))
+    .map((s) => ({ id: s.id, text: s.slides.map((t) => t.trim().replace(/\n\s*\n/g, "\n")).filter(Boolean).join("\n\n"), translation: s.translation?.trim() || undefined }))
     .filter((s) => s.text)
     .map((s) => {
       // Chords stay only on words left as they were; changed words would no longer match them.
@@ -2196,6 +2196,9 @@ function renderEditor() {
     return button;
   }));
   if (e.asText && document.activeElement !== $("#edText")) $("#edText").value = songText(e);
+  $("#edTrLabel").textContent = here ? `${sectionLabel(here.id)} in a second language` : "Second language";
+  $("#edTr").disabled = !here;
+  if (document.activeElement !== $("#edTr")) $("#edTr").value = here ? e.sections[here.at[0]].translation ?? "" : "";
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
   renderEditLive();
@@ -2313,7 +2316,7 @@ function textTyped() {
   const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
   const ids = sections.map((s) => s.id);
   if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
-  e.sections = sections;
+  e.sections = sections.map((s) => ({ ...s, translation: e.sections.find((o) => o.id === s.id)?.translation }));
   e.at = [0, 0];
   renderEditor();
   saveEdit(400);
@@ -5018,6 +5021,13 @@ $("#edScreens").addEventListener("click", (event) => {
 });
 $("#edAsText").addEventListener("click", () => editAsText(!app.edit.asText));
 $("#edText").addEventListener("input", textTyped);
+$("#edTr").addEventListener("input", () => {
+  const e = app.edit;
+  const section = e.sections[e.at[0]];
+  if (!section) return;
+  section.translation = $("#edTr").value;
+  saveEdit(400);
+});
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
