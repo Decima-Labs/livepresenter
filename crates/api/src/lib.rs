@@ -15,6 +15,7 @@ mod chordpro;
 pub mod client;
 pub mod command;
 pub mod devices;
+pub mod inputs;
 pub mod layouts;
 pub mod library;
 pub mod looks;
@@ -74,6 +75,7 @@ pub mod routes {
     pub const AUDIO_PLAY: &str = "/v1/audio/play";
     pub const AUDIO_STOP: &str = "/v1/audio/stop";
     pub const AUDIO_OUTPUT: &str = "/v1/audio/output";
+    pub const INPUTS: &str = "/v1/inputs";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";

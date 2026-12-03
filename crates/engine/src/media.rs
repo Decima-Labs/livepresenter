@@ -340,6 +340,8 @@ impl Media {
                 source,
                 device: None,
             }),
+            first: None,
+            live: false,
         })
     }
 

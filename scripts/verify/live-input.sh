@@ -1,0 +1,139 @@
+#!/bin/bash
+# Proves: `input list` gives the cameras and capture cards FFmpeg's AVFoundation listing names, by macOS's unique id,
+# leaving out screens and microphones; an input cue shows that input live on the audience frame, fitted inside it with
+# black at the sides; showing another input switches to it and ends the first one's FFmpeg; words shown over an input
+# end it; an input that isn't connected is refused with `input_not_connected` and the screens left as they were; one
+# that is listed but won't start is reported with `input_failed`; an id with a control character is refused. Stand-in
+# feeds play in place of real cameras, so no camera is opened
+# Owns: ^crates/engine/src/(inputs\.rs|server/input_routes\.rs)$
+# Owns: ^crates/cli/src/inputs\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/live-input.sh [--bin <dir>]: lists two stand-in cameras on the built engine with a scratch home and proves from the audience frame, live status and FFmpeg's processes that an input cue shows one live, that another replaces it, that words end it, and that an input not connected, one that won't start and a malformed id are refused"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "live-input: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "live-input: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "live-input: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+ffmpeg="$ffmpeg_cache/bin/ffmpeg"
+
+evidence="$root/evidence/live-input/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/live-input.XXXXXX"
+home="$scratch/home"
+inputs="$scratch/inputs"
+setup mkdir -p "$inputs"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_VIDEO_INPUTS
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  rm -rf "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli" "$ffmpeg"
+} > "$evidence/revision.txt"
+
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
+at() {
+  "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$1" -vf "crop=2:2:$2:$3,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p
+}
+near() { python3 -I -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(0 if len(a) == len(b) == 3 and all(abs(p - q) <= 24 for p, q in zip(a, b)) else 1)' "$1" "$2"; }
+shot() { "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"; }
+looks() { near "$(at "$evidence/frame-$1.png" "$2" "$3")" "$4"; }
+status() { "$cli" live status > "$evidence/status-$1.json" 2>> "$log"; }
+slide() { field "$evidence/status-$1.json" live slide 2>/dev/null; }
+feeding() { pgrep -f "file:$inputs/$1.mp4" 2>/dev/null; }
+show() { "$cli" live cue "{\"kind\":\"input\",\"input\":\"$2\"}" > "$evidence/cue-$1.json" 2> "$evidence/cue-$1.err"; }
+
+# A wide red camera, a 4:3 blue capture card, a screen, a microphone, and a camera whose feed is
+# missing so it can't start, as FFmpeg lists them.
+make -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$inputs/0.mp4"
+make -f lavfi -i "color=c=blue:s=480x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$inputs/1.mp4"
+setup_to "$inputs/ffmpeg.txt" cat <<'LIST'
+[AVFoundation indev @ 0x600003a1c000] AVFoundation video devices:
+[AVFoundation indev @ 0x600003a1c000] [0] Studio Camera  [uid:0x1100000a1234]
+[AVFoundation indev @ 0x600003a1c000] [1] Capture Card  [uid:CAPTURE-42] [serial:S0042]
+[AVFoundation indev @ 0x600003a1c000] [2] Broken Camera  [uid:BROKEN-7]
+[AVFoundation indev @ 0x600003a1c000] [3] Capture screen 0
+[AVFoundation indev @ 0x600003a1c000] AVFoundation audio devices:
+[AVFoundation indev @ 0x600003a1c000] [0] Studio Mic  [uid:MIC-1]
+LIST
+
+LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+
+"$cli" input list > "$evidence/inputs.json" 2> "$evidence/inputs.err"
+listed="$(python3 -I -c 'import json,sys; print(" ".join("{}={}".format(i["input"], i["name"]) for i in json.load(open(sys.argv[1]))["inputs"]))' "$evidence/inputs.json" 2>/dev/null)"
+[ "$listed" = "0x1100000a1234=Studio Camera CAPTURE-42=Capture Card BROKEN-7=Broken Camera" ] \
+  && ok "input list gives the cameras and capture cards by id, without screens or microphones" || fail "input list: '$listed' $(head -c 300 "$evidence/inputs.err")"
+
+show camera 0x1100000a1234
+status camera
+wait_for "the camera's picture" 'shot camera && looks camera 960 540 ff0000' 'at "$evidence/frame-camera.png" 960 540'
+[ "$(field "$evidence/status-camera.json" live slide kind 2>/dev/null)" = input ] && looks camera 960 540 ff0000 && looks camera 8 540 ff0000 && [ -n "$(feeding 0)" ] \
+  && ok "an input cue shows the camera live, filling the frame" || fail "camera cue: slide $(slide camera), centre $(at "$evidence/frame-camera.png" 960 540), edge $(at "$evidence/frame-camera.png" 8 540), feed $(feeding 0) $(head -c 300 "$evidence/cue-camera.err")"
+
+show card CAPTURE-42
+wait_for "the capture card's picture" 'shot card && looks card 960 540 0000ff' 'at "$evidence/frame-card.png" 960 540'
+wait_for "the camera's FFmpeg to end" '[ -z "$(feeding 0)" ]' 'feeding 0'
+looks card 960 540 0000ff && looks card 8 540 000000 && [ -n "$(feeding 1)" ] && [ -z "$(feeding 0)" ] \
+  && ok "another input replaces the first, fitted with black at the sides, and the first one's FFmpeg ends" || fail "card cue: centre $(at "$evidence/frame-card.png" 960 540), edge $(at "$evidence/frame-card.png" 8 540), feeds $(feeding 0)/$(feeding 1) $(head -c 300 "$evidence/cue-card.err")"
+
+"$cli" live show "After the camera" > /dev/null 2>> "$log"
+wait_for "the capture card's FFmpeg to end" '[ -z "$(feeding 1)" ]' 'feeding 1'
+shot words && status words
+[ -z "$(feeding 1)" ] && ! looks words 960 540 0000ff && [ "$(field "$evidence/status-words.json" live type 2>/dev/null)" = text ] \
+  && ok "words shown over an input end it" || fail "words over an input: centre $(at "$evidence/frame-words.png" 960 540), feed $(feeding 1), status $(head -c 300 "$evidence/status-words.json")"
+
+show unplugged UNPLUGGED-9
+status unplugged
+grep -qF "(input_not_connected)" "$evidence/cue-unplugged.err" && [ "$(field "$evidence/status-unplugged.json" live type 2>/dev/null)" = text ] \
+  && ok "an input that isn't connected is refused and the screens keep what they showed" || fail "unplugged input: $(head -c 300 "$evidence/cue-unplugged.err") status $(head -c 300 "$evidence/status-unplugged.json")"
+
+show broken BROKEN-7
+grep -qF "(input_failed)" "$evidence/cue-broken.err" && [ -z "$(feeding 2)" ] \
+  && ok "an input that won't start is reported" || fail "broken input: $(head -c 300 "$evidence/cue-broken.err") $(head -c 300 "$evidence/cue-broken.json")"
+
+"$cli" live show "Before the bad id" > /dev/null 2>> "$log"
+base="http://127.0.0.1:$(field "$home/engine.json" port)"
+curl -s -o "$evidence/cue-control.json" --max-time 5 -H "Authorization: Bearer $(cat "$home/api-token")" -H 'Content-Type: application/json' \
+  -d '{"cue":{"kind":"input","input":"CAM\u0001"}}' "$base/v1/live/show-cue"
+status control
+[ "$(field "$evidence/cue-control.json" code 2>/dev/null)" = invalid_request ] && grep -qF "Before the bad id" "$evidence/status-control.json" \
+  && ok "an id with a control character is refused" || fail "control character id: $(head -c 300 "$evidence/cue-control.json") status $(head -c 300 "$evidence/status-control.json")"
+
+kill -0 "$engine_pid" 2>/dev/null && ok "the engine is still running" || fail "the engine died; $(tail -c 300 "$evidence/engine.log")"
+
+if [ "$failures" -eq 0 ]; then
+  note "live-input: passed; evidence in ${evidence#"$root"/}"
+else
+  note "live-input: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi
