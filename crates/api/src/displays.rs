@@ -33,10 +33,12 @@ pub struct Display {
 #[serde(rename_all = "snake_case")]
 pub enum DisplayScreen {
     Audience,
+    /// The stage screen: the words, what's next, notes and the clock, for those up front.
+    Stage,
 }
 
 impl DisplayScreen {
-    pub const ALL: [Self; 1] = [Self::Audience];
+    pub const ALL: [Self; 2] = [Self::Audience, Self::Stage];
 }
 
 /// Where a screen goes.

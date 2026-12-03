@@ -43,7 +43,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use livepresenter_api::home::DISPLAYS_FILE;
+use livepresenter_api::home::{DISPLAYS_FILE, PLANNING_CENTER_FILE, SETTINGS_FILE};
 use winit::event_loop::EventLoop;
 
 #[derive(Debug, Parser)]
@@ -145,12 +145,9 @@ fn run() -> Result<()> {
             )?,
             backups: backups::Backups::open(home.dir().join(livepresenter_api::home::BACKUPS_DIR))?,
             planning_center: planning_center::PlanningCenter::open(
-                home.dir()
-                    .join(livepresenter_api::home::PLANNING_CENTER_FILE),
+                home.dir().join(PLANNING_CENTER_FILE),
             )?,
-            settings: settings::Store::open(
-                home.dir().join(livepresenter_api::home::SETTINGS_FILE),
-            )?,
+            settings: settings::Store::open(home.dir().join(SETTINGS_FILE))?,
             sound: settings::Store::open(home.dir().join(livepresenter_api::home::SOUND_FILE))?,
             remote: remote::Remote::open(home.dir().join(livepresenter_api::home::REMOTE_FILE))?,
             engine_file: home.engine_file(),
@@ -170,7 +167,10 @@ fn run() -> Result<()> {
         looping,
         args.cut,
     )
-    .placing(settings::Store::open(home.dir().join(DISPLAYS_FILE))?)
+    .placing(
+        settings::Store::open(home.dir().join(DISPLAYS_FILE))?,
+        server.staging(),
+    )
     .metering(levels);
     let run = event_loop.run_app(&mut app);
     server.stop();

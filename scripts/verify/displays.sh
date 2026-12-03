@@ -7,14 +7,16 @@
 # projectors with its name it takes the one in its old place. `--windowed` sits it in a window on the display, `--window`
 # lets macOS place it and `--off` takes it off. An id the Mac lacks answers 404, and a blank, overlong or
 # control-character id, an unknown field and an unknown screen answer 422, each leaving displays.json untouched; a
-# `live:view` token may list but not choose, and an unarmed assistant can't choose
+# `live:view` token may list but not choose, and an unarmed assistant can't choose. The stage screen goes nowhere until
+# it's given a display, then fills a second monitor while the audience screen stays on the projector, keeps it across a
+# restart, goes nowhere while that monitor is unplugged and finds it again under a new number
 # Owns: ^crates/engine/src/displays\.rs$
 # Owns: ^crates/engine/src/server/display_routes\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/displays.sh [--bin <dir>]: gives the built engine a made-up list of displays on a scratch home and proves the audience screen fills the display chosen, keeps the choice across a restart, leaves every display while it's unplugged, finds it again under a new number, and refuses bad choices and callers without outputs:admin"
+usage="usage: scripts/verify/displays.sh [--bin <dir>]: gives the built engine a made-up list of displays on a scratch home and proves the audience screen fills the display chosen, keeps the choice across a restart, leaves every display while it's unplugged, finds it again under a new number, does the same for the stage screen on a second monitor, and refuses bad choices and callers without outputs:admin"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -59,7 +61,7 @@ trap cleanup EXIT
 } > "$evidence/revision.txt"
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
-holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); a=r["screens"][0] if "screens" in r else None; sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>>"$log"; }
+holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); a=r["screens"][0] if "screens" in r else None; s=r["screens"][1] if "screens" in r else None; sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>>"$log"; }
 start_engine() {
   "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
@@ -81,9 +83,11 @@ placed() { wait_for "the audience screen $1" "listed '$1' \"$2\"" "cat '$evidenc
 choose() { "$cli" screens display audience "$@" > "$evidence/choose.json" 2> "$evidence/choose.err"; }
 
 plug "$mac" "$(projector 2 3024)"
+setup mkdir -m 700 -p "$home"
+setup_to "$home/displays.json" printf '{"audience":{"to":"window"}}\n'
 start_engine
-listed first "r['displays'] == [json.loads('$mac'), {'id': '2', 'name': 'EPSON PJ', 'width': 1920, 'height': 1080, 'x': 3024, 'y': 0, 'main': False}] and a == {'screen': 'audience', 'chosen': {'to': 'window'}, 'shown': True, 'on': None, 'full_screen': False} and r['windows'] is False" \
-  && ok "both displays are listed with the main one marked, and the audience screen goes in a window until one is chosen" \
+listed first "r['displays'] == [json.loads('$mac'), {'id': '2', 'name': 'EPSON PJ', 'width': 1920, 'height': 1080, 'x': 3024, 'y': 0, 'main': False}] and a == {'screen': 'audience', 'chosen': {'to': 'window'}, 'shown': True, 'on': None, 'full_screen': False} and s == {'screen': 'stage', 'chosen': {'to': 'off'}, 'shown': False, 'on': None, 'full_screen': False} and r['windows'] is False" \
+  && ok "both displays are listed with the main one marked; kept from before the stage screen could be placed, the audience screen goes in a window and the stage screen nowhere" \
   || fail "screens displays: $(head -c 600 "$evidence/displays-first.json")"
 
 choose 2 && holds "$evidence/choose.json" "a == {'screen': 'audience', 'chosen': {'to': 'display', 'display': '2', 'name': 'EPSON PJ', 'full_screen': True, 'connected': True}, 'shown': True, 'on': '2', 'full_screen': True}" \
@@ -125,6 +129,26 @@ choose --window && holds "$evidence/choose.json" "a == {'screen': 'audience', 'c
 choose --off && holds "$evidence/choose.json" "a == {'screen': 'audience', 'chosen': {'to': 'off'}, 'shown': False, 'on': None, 'full_screen': False}" \
   && ok "--off takes it off every display" || fail "--off: $(head -c 400 "$evidence/choose.json")"
 choose 7 > /dev/null || fail "choosing the projector again: $(head -c 300 "$evidence/choose.err")"
+
+monitor() { printf '{"id":"%s","name":"DELL U2723QE","width":2560,"height":1440,"x":-2560,"y":0,"main":false}' "$1"; }
+plug "$mac" "$(projector 7 3024)" "$(monitor 4)"
+"$cli" screens display stage 4 > "$evidence/stage.json" 2> "$evidence/stage.err" \
+  && holds "$evidence/stage.json" "s == {'screen': 'stage', 'chosen': {'to': 'display', 'display': '4', 'name': 'DELL U2723QE', 'full_screen': True, 'connected': True}, 'shown': True, 'on': '4', 'full_screen': True} and a['on'] == '7'" \
+  && ok "the stage screen fills the second monitor while the audience screen stays on the projector" \
+  || fail "screens display stage 4: $(head -c 600 "$evidence/stage.json") $(head -c 300 "$evidence/stage.err")"
+grep -q 'screen placed screen="stage" plan=On { display: "4", full_screen: true }' "$evidence/engine.log" \
+  && ok "the engine says it put the stage screen full screen on the monitor" || fail "no stage placement line: $(grep 'screen="stage"' "$evidence/engine.log" | tail -n 2)"
+stop_engine
+start_engine
+listed stage-restart "s['on'] == '4' and s['full_screen'] and a['on'] == '7'" && ok "the stage screen's monitor is kept across a restart" \
+  || fail "the stage screen after a restart: $(head -c 600 "$evidence/displays-stage-restart.json")"
+plug "$mac" "$(projector 7 3024)"
+placed stage-unplugged "s['chosen']['connected'] is False and not s['shown'] and s['on'] is None and a['on'] == '7'" \
+  && ok "with the monitor unplugged the stage screen goes nowhere and the audience screen stays put" \
+  || fail "with the monitor unplugged: $(head -c 600 "$evidence/displays-stage-unplugged.json")"
+plug "$mac" "$(projector 7 3024)" "$(monitor 5)"
+placed stage-replugged "s['on'] == '5' and s['chosen']['connected']" && ok "plugged back in under a new number, the monitor is found and filled again" \
+  || fail "with the monitor plugged back in: $(head -c 600 "$evidence/displays-stage-replugged.json")"
 
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"

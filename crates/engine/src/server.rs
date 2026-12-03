@@ -99,9 +99,15 @@ pub struct Config {
 pub struct Server {
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
+    staging: Arc<AtomicBool>,
 }
 
 impl Server {
+    /// The flag the screens set while the stage screen is in a window.
+    pub fn staging(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.staging)
+    }
+
     pub fn stop(mut self) {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
@@ -145,6 +151,8 @@ struct Shared {
     live: Arc<tokio::sync::Mutex<()>>,
     importing: Arc<tokio::sync::Mutex<()>>,
     uploads: Arc<tokio::sync::Semaphore>,
+    /// Set while the stage screen is in a window, so its view is sent to be drawn there.
+    staging: Arc<AtomicBool>,
 }
 
 pub fn spawn(
@@ -195,7 +203,9 @@ pub fn spawn(
         live: Arc::default(),
         importing: Arc::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
+        staging: Arc::default(),
     };
+    let staging = Arc::clone(&shared.staging);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
         .name("api".into())
@@ -214,6 +224,7 @@ pub fn spawn(
     Ok(Server {
         shutdown: Some(shutdown_tx),
         thread: Some(thread),
+        staging,
     })
 }
 
@@ -259,6 +270,7 @@ async fn serve(
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
+    let stage = tokio::spawn(stage_routes::every_view(shared.clone()));
     remote_routes::open_kept(&shared).await;
     let router = router(shared);
     let served = axum::serve(listener, router)
@@ -269,6 +281,7 @@ async fn serve(
         .await;
     passes.abort();
     backups.abort();
+    stage.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
