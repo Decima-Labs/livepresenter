@@ -932,7 +932,12 @@ pub fn timer_add(
             detail: error.to_string(),
         }
     })?;
-    Ok(client.timer_add(&Timer { id, name, kind })?)
+    Ok(client.timer_add(&Timer {
+        id,
+        name,
+        kind,
+        at_zero: None,
+    })?)
 }
 
 /// Puts a song, passage or media item in a playlist, at the end unless `at` says where.

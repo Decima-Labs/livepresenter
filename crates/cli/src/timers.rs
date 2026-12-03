@@ -1,8 +1,9 @@
 use anyhow::{Result, bail};
 use clap::{ArgGroup, Args, Subcommand};
+use livepresenter_api::audio::FadeMs;
 use livepresenter_api::client::Client;
-use livepresenter_api::library::{Label, TimerId};
-use livepresenter_api::timers::{ClockTime, CountdownSeconds, Timer, TimerKind, TimerRef};
+use livepresenter_api::library::{Label, PlaylistId, PlaylistPlace, TimerId};
+use livepresenter_api::timers::{AtZero, ClockTime, CountdownSeconds, Timer, TimerKind, TimerRef};
 use livepresenter_api::{Command, LiveCmd};
 
 #[derive(Debug, Subcommand)]
@@ -37,6 +38,12 @@ pub struct TimerArgs {
     /// Count down to this time of day, as HH:MM on a 24-hour clock
     #[arg(long, value_name = "HH:MM", group = "kind")]
     at: Option<String>,
+    /// At zero, put this playlist's item up, as PLAYLIST or PLAYLIST:ITEM counting from 0
+    #[arg(long, value_name = "PLAYLIST[:ITEM]")]
+    then_go: Option<String>,
+    /// At zero, fade the walk-in music out over this many milliseconds
+    #[arg(long, value_name = "MS")]
+    fade_music: Option<u32>,
 }
 
 pub fn run(action: TimerAction, client: &Client) -> Result<String> {
@@ -72,10 +79,23 @@ fn timer(args: TimerArgs) -> Result<Timer> {
         },
         _ => bail!("give one of --countdown, --count-up or --at"),
     };
+    let go = args
+        .then_go
+        .map(|place| -> Result<PlaylistPlace> {
+            let (playlist, at) = place.split_once(':').unwrap_or((&place, "0"));
+            Ok(PlaylistPlace {
+                playlist: PlaylistId::try_from(playlist.to_owned())?,
+                at: at.parse()?,
+            })
+        })
+        .transpose()?;
+    let fade_music_ms = args.fade_music.map(FadeMs::try_from).transpose()?;
+    let at_zero = (go.is_some() || fade_music_ms.is_some()).then_some(AtZero { go, fade_music_ms });
     Ok(Timer {
         id: TimerId::try_from(args.id)?,
         name: Label::try_from(args.name)?,
         kind,
+        at_zero,
     })
 }
 

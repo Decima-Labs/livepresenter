@@ -6,7 +6,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::library::{Label, TimerId};
+use crate::audio::FadeMs;
+use crate::library::{Label, PlaylistPlace, TimerId};
 use crate::routes;
 
 pub const TIMERS_MAX: usize = 50;
@@ -19,6 +20,22 @@ pub struct Timer {
     pub id: TimerId,
     pub name: Label,
     pub kind: TimerKind,
+    /// What happens as a countdown reaches zero; left out, it runs on past zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_zero: Option<AtZero>,
+}
+
+/// What happens as a countdown or time of day reaches zero, as the slides before a service give
+/// way to its first item: a message counting it down comes off the screens, then these.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AtZero {
+    /// The playlist item that goes up, such as the service's first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go: Option<PlaylistPlace>,
+    /// How long the walk-in music takes to fade out; left out, it plays on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_music_ms: Option<FadeMs>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

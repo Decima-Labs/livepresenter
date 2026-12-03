@@ -1,0 +1,94 @@
+//! A countdown reaching zero: the message counting it down comes off, the walk-in music fades
+//! and the service's first item goes up, as the slides before a service give way to it.
+
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
+
+use livepresenter_api::command::{Command, LiveCmd, ShowCue};
+use livepresenter_api::library::TimerId;
+use livepresenter_api::messages::ClearMessage;
+use livepresenter_api::timers::AtZero;
+
+use super::{Shared, UserEvent, ask, perform};
+
+/// How often the timers are read, so zero is acted on at most this long after it shows.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// Acts on each timer with something to do at zero as it comes down to zero from above, so a
+/// countdown started after its time of day, or one already past zero, does nothing.
+pub(super) async fn every_tick(shared: Shared) {
+    let mut above: Vec<TimerId> = Vec::new();
+    loop {
+        tokio::time::sleep(LOOK).await;
+        let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+            continue;
+        };
+        let mut now_above = Vec::new();
+        for reading in &state.timers {
+            if reading.seconds > 0 {
+                now_above.push(reading.timer.clone());
+            } else if reading.running
+                && above.contains(&reading.timer)
+                && let Some(at_zero) = shared
+                    .timers
+                    .find(&reading.timer)
+                    .and_then(|timer| timer.at_zero)
+            {
+                reached(&shared, &reading.timer, at_zero).await;
+            }
+        }
+        above = now_above;
+    }
+}
+
+async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
+    tracing::info!(%timer, "a timer reached zero");
+    let reads_it = shared
+        .ticking
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|ticking| ticking.timers.iter().any(|(_, id)| id == timer));
+    if reads_it {
+        let cleared = perform(
+            shared,
+            Command::Live(LiveCmd::ClearMessage(ClearMessage {})),
+            None,
+        )
+        .await;
+        if !cleared.status().is_success() {
+            tracing::warn!(status = %cleared.status(), "the countdown's message didn't come off at zero");
+        }
+    }
+    if let Some(fade) = at_zero.fade_music_ms {
+        let fade = Duration::from_millis(u32::from(fade).into());
+        let audio = shared.audio.clone();
+        if tokio::task::spawn_blocking(move || audio.stop(fade))
+            .await
+            .is_err()
+        {
+            tracing::warn!("the walk-in music didn't fade at zero");
+        }
+    }
+    let Some(place) = at_zero.go else {
+        return;
+    };
+    let Some(cue) = shared
+        .songs
+        .playlist(&place.playlist)
+        .and_then(|playlist| playlist.items.get(usize::try_from(place.at).ok()?).cloned())
+    else {
+        tracing::warn!(playlist = %place.playlist, at = place.at, "nothing to put up at zero");
+        return;
+    };
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    let show = ShowCue {
+        cue,
+        slide: 0,
+        from: Some(place),
+    };
+    let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "the service's first item didn't go up at zero");
+    }
+}
