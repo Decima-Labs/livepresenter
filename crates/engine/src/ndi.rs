@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use livepresenter_api::{
@@ -10,6 +10,7 @@ use livepresenter_api::{
 };
 use livepresenter_decklink_sys::ndi as sys;
 
+use crate::ffmpeg::SOUND_RATE;
 use crate::home::{parse_own_file, replace_own_file};
 use crate::tokens::{digest_bytes, read_if_present};
 
@@ -21,6 +22,11 @@ const STARTING: &str = "not going out yet; the NDI runtime hasn't started it";
 /// joins late gets a picture.
 const RESEND: Duration = Duration::from_secs(1);
 const STOP_WAIT: Duration = Duration::from_secs(2);
+/// Video sound held for the senders, a second of stereo, past which the oldest is dropped so a
+/// stalled runtime can't grow it.
+const SOUND_HELD: usize = SOUND_RATE as usize * 2;
+/// The feeds that carry video sound; the words overlay is keyed over a picture that has its own.
+const SOUNDED: [NdiFeed; 2] = [NdiFeed::Audience, NdiFeed::Stream];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -61,6 +67,8 @@ struct State {
     on_disk: Option<String>,
     /// Frames drawn since the sender thread last looked, newest per feed.
     frames: HashMap<NdiFeed, Frame>,
+    /// Video sound mixed since the sender thread last looked, interleaved stereo.
+    sound: Vec<f32>,
     /// What the sender thread last did with each feed: the name it went out under, its
     /// receivers and why it isn't going out, if it isn't.
     senders: HashMap<NdiFeed, (String, u32, Option<String>)>,
@@ -97,6 +105,7 @@ impl Ndi {
                 path,
                 on_disk: on_disk.as_deref().map(digest_bytes),
                 frames: HashMap::new(),
+                sound: Vec::new(),
                 senders: HashMap::new(),
                 receiving: None,
                 stopping: false,
@@ -163,6 +172,20 @@ impl Ndi {
         self.inner.wake.notify_all();
     }
 
+    /// Sends video sound, interleaved stereo at [`SOUND_RATE`], with the audience and stream
+    /// screens.
+    pub fn send_sound(&self, stereo: &[f32]) {
+        let mut state = self.inner.lock();
+        if !state.runtime.available || SOUNDED.iter().all(|&feed| state.chosen.get(feed).is_none())
+        {
+            return;
+        }
+        state.sound.extend_from_slice(stereo);
+        let over = state.sound.len().saturating_sub(SOUND_HELD);
+        state.sound.drain(..over);
+        self.inner.wake.notify_all();
+    }
+
     /// Sends each feed of `choice` under its name and stops the rest, keeping the choice across
     /// restarts.
     ///
@@ -219,9 +242,9 @@ impl Ndi {
         let mut state = self.inner.lock();
         state.stopping = true;
         self.inner.wake.notify_all();
-        let deadline = std::time::Instant::now() + STOP_WAIT;
+        let deadline = Instant::now() + STOP_WAIT;
         while !state.stopped {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 tracing::warn!("the NDI runtime didn't shut down in time");
                 return;
@@ -325,10 +348,12 @@ fn send_until_stopped(inner: &Inner) {
     }
     let mut running: HashMap<NdiFeed, (String, sys::Sender)> = HashMap::new();
     let mut frames: HashMap<NdiFeed, Frame> = HashMap::new();
+    let mut pictured = Instant::now();
     loop {
-        let (chosen, drawn) = {
+        let (chosen, drawn, sound) = {
             let state = inner.lock();
-            let mut state = if state.frames.is_empty() && !state.stopping {
+            let mut state = if state.frames.is_empty() && state.sound.is_empty() && !state.stopping
+            {
                 inner
                     .wake
                     .wait_timeout(state, RESEND)
@@ -340,8 +365,16 @@ fn send_until_stopped(inner: &Inner) {
             if state.stopping {
                 return;
             }
-            (state.chosen.clone(), std::mem::take(&mut state.frames))
+            (
+                state.chosen.clone(),
+                std::mem::take(&mut state.frames),
+                std::mem::take(&mut state.sound),
+            )
         };
+        let picture_due = !drawn.is_empty() || pictured.elapsed() >= RESEND;
+        if picture_due {
+            pictured = Instant::now();
+        }
         frames.extend(drawn);
         running.retain(|feed, (name, _)| chosen.get(*feed) == Some(name));
         frames.retain(|feed, _| chosen.get(*feed).is_some());
@@ -364,7 +397,10 @@ fn send_until_stopped(inner: &Inner) {
             let Some((_, sender)) = running.get_mut(&feed) else {
                 continue;
             };
-            let sent = frames.get(&feed).map(|frame| {
+            if SOUNDED.contains(&feed) {
+                sender.send_sound(&sound, SOUND_RATE);
+            }
+            let sent = frames.get(&feed).filter(|_| picture_due).map(|frame| {
                 sender.send(
                     &frame.bgra,
                     frame.width,

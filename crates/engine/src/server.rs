@@ -1798,6 +1798,7 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
     let library = Arc::clone(&shared.media);
     let kept = Arc::clone(&shared.sound);
     let looping = shared.player.looping();
+    let ndi = (*shared.ndi).clone();
     let media = media.clone();
     Arc::new(move |from| {
         let mut stream = library.playback(&media, from)?;
@@ -1807,6 +1808,7 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
                 Ok(device) => {
                     sound.device = device;
                     sound.looping = Some(Arc::clone(&looping));
+                    sound.ndi = Some(ndi.clone());
                     Some(sound)
                 }
                 Err(error) => {

@@ -138,21 +138,21 @@ impl Audio {
     }
 
     /// Plays `tracks` in turn in place of anything playing, each dissolving into the next over
-    /// `crossfade`, from the first again after the last when `repeat`, through the sound output and
-    /// channels of `device`, or the Mac's default for none, each track at its volume in `levels`.
+    /// `crossfade`, from the first again after the last when `repeat`, where `to`
+    /// says, each track at its volume in `levels`.
     pub fn play(
         &self,
         tools: &Tools,
         tracks: Vec<Track>,
         crossfade: Duration,
         repeat: bool,
-        device: Option<Route>,
+        to: Destination,
         levels: &Arc<Levels>,
     ) -> Result<AudioStatus> {
         let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         let first = tracks.first().context("no tracks to play")?;
         let current = Voice::start(tools, first, 0)?;
-        let out = Output::open(tools, device)?;
+        let out = Output::open(tools, to.device)?;
         if let Some(old) = now.take() {
             old.end();
         }
@@ -177,6 +177,7 @@ impl Audio {
             next: None,
             status: Arc::clone(&status),
             levels: Arc::clone(levels),
+            tap: to.tap,
         };
         let thread = std::thread::Builder::new()
             .name("audio".into())
@@ -219,6 +220,14 @@ impl Drop for Audio {
     }
 }
 
+/// Where a mix plays: the sound output and its channels, None for the Mac's default, and where
+/// else it goes as it's written.
+#[derive(Debug, Default)]
+pub struct Destination {
+    pub device: Option<Route>,
+    pub tap: Option<crate::ndi::Ndi>,
+}
+
 struct Mixer {
     tools: Tools,
     tracks: Vec<Track>,
@@ -228,6 +237,8 @@ struct Mixer {
     next: Option<Voice>,
     status: Arc<Mutex<AudioStatus>>,
     levels: Arc<Levels>,
+    /// Where else the mix goes as it's written: video sound to the NDI screens.
+    tap: Option<crate::ndi::Ndi>,
 }
 
 impl Mixer {
@@ -267,6 +278,9 @@ impl Mixer {
                 mix.iter()
                     .fold(0.0, |loudest, sample| loudest.max(sample.abs())),
             );
+            if let Some(tap) = &self.tap {
+                tap.send_sound(&mix);
+            }
             bytes.clear();
             for sample in mix {
                 bytes.extend_from_slice(&sample.to_le_bytes());
