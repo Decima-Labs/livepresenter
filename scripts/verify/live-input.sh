@@ -3,8 +3,10 @@
 # leaving out screens and microphones; an input cue shows that input live on the audience frame, fitted inside it with
 # black at the sides; showing another input switches to it and ends the first one's FFmpeg; words shown over an input
 # end it; an input that isn't connected is refused with `input_not_connected` and the screens left as they were; one
-# that is listed but won't start is reported with `input_failed`; an id with a control character is refused. Stand-in
-# feeds play in place of real cameras, so no camera is opened
+# that is listed but won't start is reported with `input_failed` and taken off the screens; words go out at once while a
+# camera that never sends is starting, and end its start, as stopping the engine does; a camera whose feed dies leaves the screens; a name that
+# carries another camera's id, or an id with a bracket, lists the right id; an id with a control character is refused.
+# Stand-in feeds play in place of real cameras, so no camera is opened
 # Owns: ^crates/engine/src/(inputs\.rs|server/input_routes\.rs)$
 # Owns: ^crates/cli/src/inputs\.rs$
 # Paths: ^crates/engine/
@@ -75,12 +77,16 @@ show() { "$cli" live cue "{\"kind\":\"input\",\"input\":\"$2\"}" > "$evidence/cu
 # missing so it can't start, as FFmpeg lists them.
 make -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$inputs/0.mp4"
 make -f lavfi -i "color=c=blue:s=480x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$inputs/1.mp4"
+setup mkfifo "$inputs/4.mp4"
 setup_to "$inputs/ffmpeg.txt" cat <<'LIST'
 [AVFoundation indev @ 0x600003a1c000] AVFoundation video devices:
 [AVFoundation indev @ 0x600003a1c000] [0] Studio Camera  [uid:0x1100000a1234]
 [AVFoundation indev @ 0x600003a1c000] [1] Capture Card  [uid:CAPTURE-42] [serial:S0042]
 [AVFoundation indev @ 0x600003a1c000] [2] Broken Camera  [uid:BROKEN-7]
 [AVFoundation indev @ 0x600003a1c000] [3] Capture screen 0
+[AVFoundation indev @ 0x600003a1c000] [4] Stuck Camera  [uid:STUCK-4]
+[AVFoundation indev @ 0x600003a1c000] [5] Lookalike  [uid:0x1100000a1234] Cam  [uid:LOOKALIKE-5]
+[AVFoundation indev @ 0x600003a1c000] [6] Bracket Cam  [uid:ODD]ID] [serial:S6]
 [AVFoundation indev @ 0x600003a1c000] AVFoundation audio devices:
 [AVFoundation indev @ 0x600003a1c000] [0] Studio Mic  [uid:MIC-1]
 LIST
@@ -91,8 +97,8 @@ wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fa
 
 "$cli" input list > "$evidence/inputs.json" 2> "$evidence/inputs.err"
 listed="$(python3 -I -c 'import json,sys; print(" ".join("{}={}".format(i["input"], i["name"]) for i in json.load(open(sys.argv[1]))["inputs"]))' "$evidence/inputs.json" 2>/dev/null)"
-[ "$listed" = "0x1100000a1234=Studio Camera CAPTURE-42=Capture Card BROKEN-7=Broken Camera" ] \
-  && ok "input list gives the cameras and capture cards by id, without screens or microphones" || fail "input list: '$listed' $(head -c 300 "$evidence/inputs.err")"
+[ "$listed" = "0x1100000a1234=Studio Camera CAPTURE-42=Capture Card BROKEN-7=Broken Camera STUCK-4=Stuck Camera LOOKALIKE-5=Lookalike  [uid:0x1100000a1234] Cam ODD]ID=Bracket Cam" ] \
+  && ok "input list gives the cameras and capture cards by id, without screens or microphones, each by the last id on its line, read whole" || fail "input list: '$listed' $(head -c 300 "$evidence/inputs.err")"
 
 show camera 0x1100000a1234
 status camera
@@ -118,8 +124,31 @@ grep -qF "(input_not_connected)" "$evidence/cue-unplugged.err" && [ "$(field "$e
   && ok "an input that isn't connected is refused and the screens keep what they showed" || fail "unplugged input: $(head -c 300 "$evidence/cue-unplugged.err") status $(head -c 300 "$evidence/status-unplugged.json")"
 
 show broken BROKEN-7
-grep -qF "(input_failed)" "$evidence/cue-broken.err" && [ -z "$(feeding 2)" ] \
-  && ok "an input that won't start is reported" || fail "broken input: $(head -c 300 "$evidence/cue-broken.err") $(head -c 300 "$evidence/cue-broken.json")"
+status broken
+grep -qF "(input_failed)" "$evidence/cue-broken.err" && [ -z "$(feeding 2)" ] && [ "$(field "$evidence/status-broken.json" live type 2>/dev/null)" = nothing ] \
+  && ok "an input that won't start is reported and taken off the screens" || fail "broken input: $(head -c 300 "$evidence/cue-broken.err") status $(head -c 300 "$evidence/status-broken.json")"
+
+# A camera that never sends would hold every other command until it gave up.
+"$cli" live show "Before the stuck camera" > /dev/null 2>> "$log"
+show stuck STUCK-4 &
+stuck_pid=$!
+wait_for "the stuck camera's FFmpeg" '[ -n "$(feeding 4)" ]' 'feeding 4'
+started="$(perl -MTime::HiRes=time -e 'print time')"
+"$cli" live show "Over the stuck camera" > /dev/null 2>> "$log"
+took="$(perl -MTime::HiRes=time -e "printf '%.1f', time - $started")"
+wait "$stuck_pid"
+gave_up="$(perl -MTime::HiRes=time -e "printf '%.1f', time - $started")"
+status stuck
+perl -e "exit($took < 2 ? 0 : 1)" && perl -e "exit($gave_up < 3 ? 0 : 1)" && grep -qF "(input_failed)" "$evidence/cue-stuck.err" \
+  && [ -z "$(feeding 4)" ] && grep -qF "Over the stuck camera" "$evidence/status-stuck.json" \
+  && ok "words go out at once while a camera is starting, and its start gives up" || fail "stuck camera: words took ${took}s, the cue ended after ${gave_up}s, $(head -c 300 "$evidence/cue-stuck.err"), feed $(feeding 4), status $(head -c 300 "$evidence/status-stuck.json")"
+
+show dying 0x1100000a1234
+wait_for "the camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'
+kill $(feeding 0) 2>/dev/null
+wait_for "the dead camera to leave the screens" 'status dying && [ "$(field "$evidence/status-dying.json" live type 2>/dev/null)" = nothing ]' 'head -c 300 "$evidence/status-dying.json"'
+[ "$(field "$evidence/status-dying.json" live type 2>/dev/null)" = nothing ] \
+  && ok "a camera whose feed dies is taken off the screens" || fail "dead feed: status $(head -c 300 "$evidence/status-dying.json")"
 
 "$cli" live show "Before the bad id" > /dev/null 2>> "$log"
 base="http://127.0.0.1:$(field "$home/engine.json" port)"
@@ -130,6 +159,17 @@ status control
   && ok "an id with a control character is refused" || fail "control character id: $(head -c 300 "$evidence/cue-control.json") status $(head -c 300 "$evidence/status-control.json")"
 
 kill -0 "$engine_pid" 2>/dev/null && ok "the engine is still running" || fail "the engine died; $(tail -c 300 "$evidence/engine.log")"
+
+show quitting STUCK-4 &
+quitting_pid=$!
+wait_for "the stuck camera's FFmpeg" '[ -n "$(feeding 4)" ]' 'feeding 4'
+started="$(perl -MTime::HiRes=time -e 'print time')"
+kill "$engine_pid"
+wait "$engine_pid"
+took="$(perl -MTime::HiRes=time -e "printf '%.1f', time - $started")"
+wait "$quitting_pid"
+perl -e "exit($took < 3 ? 0 : 1)" && [ -z "$(feeding 4)" ] \
+  && ok "the engine stops at once while a camera is starting" || fail "stopping while a camera starts took ${took}s, feed $(feeding 4)"
 
 if [ "$failures" -eq 0 ]; then
   note "live-input: passed; evidence in ${evidence#"$root"/}"

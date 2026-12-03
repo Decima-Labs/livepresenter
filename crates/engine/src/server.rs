@@ -25,7 +25,7 @@ use livepresenter_api::{
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
 use livepresenter_api::{Live, LiveCmd, ShowCue, ShowText};
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedMutexGuard, oneshot};
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Rewind, ScreenOp, Shot, Ticket, TimerOp, UserEvent};
@@ -221,9 +221,11 @@ async fn serve(
     }
     let stop = stop_signal();
     let signal_proxy = proxy.clone();
+    let player = Arc::clone(&shared.player);
     tokio::spawn(async move {
         stop.await;
         tracing::info!("stop signal received; shutting down");
+        player.stop();
         let _ = signal_proxy.send_event(UserEvent::Shutdown);
     });
     let engine = livepresenter_api::EngineFile {
@@ -1230,7 +1232,7 @@ async fn run(
         Command::Live(LiveCmd::RunMacro(on)) => {
             macro_routes::run(shared, &caller, &on.r#macro, turn).await
         }
-        command @ Command::Live(_) => perform(&shared, command).await,
+        command @ Command::Live(_) => perform(&shared, command, Some(turn)).await,
     }
 }
 
@@ -1255,8 +1257,8 @@ fn unarmed_agent(shared: &Shared, caller: &Caller, scope: Scope) -> Option<Respo
     None
 }
 
-/// Carries out one command, with the turn already held by the caller.
-async fn perform(shared: &Shared, command: Command) -> Response {
+/// Carries out one command with the turn held: passed in, or held by the caller for a macro's steps.
+async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard<()>>) -> Response {
     let shared = shared.clone();
     let shown = match command {
         Command::Live(LiveCmd::Play(_)) => return play_now(&shared).await,
@@ -1349,7 +1351,7 @@ async fn perform(shared: &Shared, command: Command) -> Response {
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
-            input_routes::start(&shared, input)
+            input_routes::start(&shared, input, turn)
                 .await
                 .unwrap_or_else(|| Json::<State>(state).into_response())
         }
@@ -1491,7 +1493,7 @@ async fn live_video(shared: &Shared) -> Result<(Live, MediaId), Response> {
 
 /// Starts the live video. It runs to the end in its own task, so a caller that hangs up while a
 /// slow video starts can't leave the status saying it isn't playing.
-async fn play(shared: Shared, turn: tokio::sync::OwnedMutexGuard<()>) -> Response {
+async fn play(shared: Shared, turn: OwnedMutexGuard<()>) -> Response {
     let task = tokio::spawn(async move {
         let _turn = turn;
         play_now(&shared).await
@@ -1523,7 +1525,7 @@ async fn play_now(shared: &Shared) -> Response {
 }
 
 /// Starts the live video again from a point in it, in its own task as `play` does.
-async fn seek(shared: Shared, turn: tokio::sync::OwnedMutexGuard<()>, at_ms: u64) -> Response {
+async fn seek(shared: Shared, turn: OwnedMutexGuard<()>, at_ms: u64) -> Response {
     let task = tokio::spawn(async move {
         let _turn = turn;
         seek_now(&shared, at_ms).await
