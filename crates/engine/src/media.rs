@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use livepresenter_api::SetLoop;
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
     Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_THUMBNAIL_HEIGHT, MEDIA_THUMBNAIL_WIDTH,
@@ -68,6 +69,9 @@ struct Item {
     duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Volume::is_full")]
     volume: Volume,
+    /// Whether this video loops when it ends, kept from the last `live loop` while it was live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    looping: Option<SetLoop>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -205,6 +209,27 @@ impl Media {
         Ok(kept)
     }
 
+    /// Whether a video loops when it ends, when it has been set while the video was live.
+    pub fn looping(&self, id: &MediaId) -> Option<SetLoop> {
+        self.lock().items.get(id)?.looping.clone()
+    }
+
+    /// Keeps whether a video loops when it ends, for each time it goes live after.
+    pub fn set_looping(&self, id: &MediaId, looping: &SetLoop) -> Result<()> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let Some(item) = next.items.get_mut(id) else {
+            return Ok(());
+        };
+        if item.looping.as_ref() == Some(looping) {
+            return Ok(());
+        }
+        item.looping = Some(looping.clone());
+        self.save(&mut next)?;
+        *store = next;
+        Ok(())
+    }
+
     pub fn list(&self) -> MediaList {
         MediaList {
             media: self.lock().items.values().map(summary).collect(),
@@ -258,6 +283,7 @@ impl Media {
                 height: item.height,
                 duration_ms: item.duration_ms,
                 volume: item.volume,
+                looping: item.looping,
             },
             files,
         ))
@@ -465,6 +491,7 @@ impl Media {
                 Item {
                     id: id.clone(),
                     volume: Volume::FULL,
+                    looping: None,
                     name,
                     kind: MediaKind::Audio,
                     pages: 0,
@@ -509,6 +536,7 @@ impl Media {
             Item {
                 id: id.clone(),
                 volume: Volume::FULL,
+                looping: None,
                 name,
                 kind,
                 pages: 1,
@@ -590,6 +618,7 @@ impl Media {
             Item {
                 id: id.clone(),
                 volume: Volume::FULL,
+                looping: None,
                 name,
                 kind: MediaKind::Presentation,
                 pages,
@@ -678,6 +707,7 @@ impl Media {
             Item {
                 id: bundled.id,
                 volume: bundled.volume,
+                looping: bundled.looping,
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,

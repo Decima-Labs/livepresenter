@@ -131,7 +131,8 @@ pub struct Seek {
 }
 
 /// Whether videos start again from their first frame when they end, rather than stopping. It
-/// holds for every video until set again.
+/// holds for every video until set again, and a video live as it's set keeps it for itself: it
+/// loops or stops as set each time it goes live after.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetLoop {

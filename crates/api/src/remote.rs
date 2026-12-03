@@ -31,7 +31,8 @@ pub enum RemoteStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteOn {
-    /// What a phone signs in with, 8 to 128 characters. It is kept in the Keychain.
+    /// What a phone signs in with, 8 to 128 characters and no control characters. It is kept in
+    /// the Keychain.
     pub password: String,
     /// 1025 when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]

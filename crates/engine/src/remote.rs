@@ -101,23 +101,38 @@ impl Remote {
         })
     }
 
-    /// Keeps a new password, signing out every phone.
+    /// Keeps a new password, signing out every phone. If it fails, the old password and the
+    /// phones signed in with it stay as they were, on this run and after a restart.
     /// # Errors
     /// The Keychain or remote.json couldn't be written.
     pub fn turn_on(&self, password: &str, port: u16) -> Result<()> {
         let mut state = self.lock();
+        let before = self.password.find()?;
         self.password.store(password.as_bytes())?;
-        self.kept
-            .set(Kept {
-                on: true,
-                port: Some(port),
-            })
-            .context("saving remote.json")?;
+        let kept = self.kept.set(Kept {
+            on: true,
+            port: Some(port),
+        });
+        if let Err(error) = kept {
+            let restored = match before {
+                Some(old) => self.password.store(&old),
+                None => self.password.forget(),
+            };
+            if let Err(also) = restored {
+                tracing::error!(
+                    error = format!("{also:#}"),
+                    "couldn't put the phone remote's old password back in the Keychain"
+                );
+            }
+            return Err(error.context("saving remote.json"));
+        }
         state.hash = Some(hash(&state.salt, password.as_bytes()));
         state.sessions.clear();
         Ok(())
     }
 
+    /// The password leaves the Keychain first, so the remote stays off after a restart even when
+    /// remote.json can't be written.
     /// # Errors
     /// The password couldn't be taken out of the Keychain, or remote.json couldn't be written;
     /// every phone is signed out and refused either way.
@@ -125,10 +140,9 @@ impl Remote {
         let mut state = self.lock();
         state.hash = None;
         state.sessions.clear();
-        self.kept
-            .set(Kept::default())
-            .context("saving remote.json")?;
-        self.password.forget()
+        let forgot = self.password.forget();
+        let kept = self.kept.set(Kept::default()).context("saving remote.json");
+        forgot.and(kept).map(drop)
     }
 
     /// # Errors

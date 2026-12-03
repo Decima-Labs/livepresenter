@@ -611,7 +611,17 @@ function renderPick() {
   $("#plUp").disabled = !up || !from || from.at === 0;
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
   $("#plRemove").disabled = !up || !from;
-  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => groupChip(id)));
+  let next = 0;
+  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => {
+    const at = next;
+    const count = sectionSlides(app.slides.song, id);
+    next += count;
+    const chip = groupChip(id, "", "button");
+    chip.type = "button";
+    chip.disabled = !up || app.sending || !count;
+    chip.addEventListener("click", () => showSlide(cue, at, app.pick.from));
+    return chip;
+  }));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
     const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
@@ -663,6 +673,7 @@ async function loadSlides(cue) {
 
 function pickCue(cue, from = null, at = null) {
   app.pick = { kind: "cue", cue, from, at };
+  if (from) app.held = from;
   if (pickedSound()) soundCommand("audio_status");
   warnPlaylist(from?.playlist ?? null);
   renderShelf();
@@ -996,11 +1007,14 @@ function renderPlaylistSheet() {
   $("#plList").replaceChildren(...lists.map((playlist) => {
     const has = playlist.items.some((item) => cueKey(item) === cueKey(cue));
     const add = el("button", { className: "btn sm primary", type: "button", disabled: !up }, has ? "Add again" : "Add");
-    add.addEventListener("click", () => addToPlaylist(playlist));
+    add.addEventListener("click", () => addToPlaylist(playlist, false));
+    const held = heldAt(playlist);
+    const swap = held < 0 ? [] : [el("button", { className: "btn sm", type: "button", disabled: !up, "data-replace": "" }, `Replace ${cueLabel(playlist.items[held])}`)];
+    swap[0]?.addEventListener("click", () => addToPlaylist(playlist, true));
     const n = playlist.items.length;
     const line = el("div", {},
       el("div", { className: "grow" }, el("div", { className: "k" }, playlist.name), el("div", { className: "v" }, `${n} item${n === 1 ? "" : "s"}${has ? ", already has it" : ""}`)),
-      add);
+      ...swap, add);
     line.dataset.playlist = playlist.id;
     return line;
   }));
@@ -1008,17 +1022,30 @@ function renderPlaylistSheet() {
   $("#plCreate").disabled = !up || !$("#plName").value.trim();
 }
 
-async function addToPlaylist(playlist) {
+// The playlist item last opened from this playlist, if it's still there: a song added to the
+// playlist goes in after it, or replaces it, as a last-minute swap does.
+function heldAt(playlist) {
+  const held = app.held;
+  return held?.playlist === playlist.id && playlist.items[held.at] ? held.at : -1;
+}
+
+async function addToPlaylist(playlist, replace) {
+  const held = heldAt(playlist);
+  const old = held < 0 ? null : cueLabel(playlist.items[held]);
+  const at = held < 0 ? null : replace ? held : held + 1;
   let stored;
   try {
-    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor });
+    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor, at });
+    if (replace) stored = await invoke("playlist_remove", { id: playlist.id, at: held + 1 });
   } catch (fault) {
     sheetError($("#plErr"), fault);
+    loadLibrary();
     return;
   }
+  if (at !== null) app.held = { playlist: playlist.id, at };
   $("#sheetPlaylist").close();
   storePlaylist(stored);
-  toast(`Added to ${stored.name}`);
+  toast(replace ? `Put ${cueLabel(app.plFor)} in place of ${old} in ${stored.name}` : `Added to ${stored.name}`);
 }
 
 async function createPlaylist() {
@@ -1052,6 +1079,7 @@ async function playlistEdit(command, args, to) {
   const was = app.liveFrom;
   if (was?.playlist === from.playlist && was.at === from.at) app.liveFrom = to === null ? null : { ...was, at: to };
   app.pick = { ...app.pick, from: to === null ? null : { ...from, at: to } };
+  app.held = app.pick.from;
   storePlaylist(stored);
 }
 
@@ -1446,17 +1474,42 @@ function arrangement(song) {
 // blank lines. Null when that doesn't account for every slide, so no slide is mislabelled.
 function slideGroups(song, list) {
   if (!song || !list) return null;
-  const groups = arrangement(song).flatMap((id) => {
-    const text = song.sections.find((s) => s.id === id)?.text ?? "";
-    return text.split("\n\n").filter((chunk) => chunk.trim()).map(() => id);
-  });
+  const groups = arrangement(song).flatMap((id) => Array(sectionSlides(song, id)).fill(id));
   return groups.length === list.length ? groups : null;
 }
 
-function groupChip(id, className = "") {
+function sectionSlides(song, id) {
+  const text = song.sections.find((s) => s.id === id)?.text ?? "";
+  return text.split("\n\n").filter((chunk) => chunk.trim()).length;
+}
+
+// The keys that go to a group: its first letter, and a verse's number too, so V steps through the
+// verses and 2 goes straight to Verse 2.
+function groupKeys(id) {
+  const label = sectionLabel(id).toLowerCase();
+  return [label.charAt(0), /^verse ([1-9])$/.exec(label)?.[1]].filter(Boolean);
+}
+
+// The slide a group key goes to in the song on show: where the next group with that key starts
+// after the live slide, else the first one; -1 when no group has the key.
+function groupSlide(key) {
+  const groups = app.mode === "run" && app.pick.kind === "cue" ? slideGroups(app.slides?.song, app.slides?.list) : null;
+  if (!groups) return -1;
+  const live = liveCue();
+  const at = live && cueKey(live.cue) === cueKey(app.pick.cue) ? live.index : -1;
+  const starts = groups.flatMap((id, i) => (i === 0 || groups[i - 1] !== id) && groupKeys(id).includes(key) ? [i] : []);
+  return starts.find((i) => i > at) ?? starts[0] ?? -1;
+}
+
+function showGroup(event) {
+  const at = groupSlide(event.key.toLowerCase());
+  if (at >= 0 && app.link === "up" && !app.sending) showSlide(app.pick.cue, at, app.pick.from);
+}
+
+function groupChip(id, className = "", tag = "span") {
   const label = sectionLabel(id);
   const kind = /^verse/i.test(label) ? "verse" : /^(chorus|bridge|tag)/i.exec(label)?.[1].toLowerCase() ?? "other";
-  const chip = el("span", { className }, label);
+  const chip = el(tag, { className }, label);
   chip.style.setProperty("--gc", `var(--g-${kind})`);
   return chip;
 }
@@ -2686,10 +2739,13 @@ function followLive() {
   }
 }
 
-// Puts a slide live, remembering the playlist place it came from, if any.
-function showSlide(cue, slide, from) {
+// Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
+// up, as a click on one does in ProPresenter.
+async function showSlide(cue, slide, from) {
   app.liveFrom = from ? { ...from, key: cueKey(cue) } : null;
-  return send({ area: "live", type: "show_cue", cue, slide });
+  const refused = await send({ area: "live", type: "show_cue", cue, slide });
+  if (refused || liveCue()?.slide.kind !== "video" || app.video?.playing) return refused;
+  return send({ area: "live", type: "play" });
 }
 
 // The playlist item before or after the live one, when the live cue went up from a playlist and
@@ -4017,6 +4073,9 @@ const KEYS = [
   // presentation clicker sends Page Down and Page Up.
   { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide", run: () => step(1) },
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1) },
+  // ProPresenter's group hot keys. Z stays Undo, as it comes first.
+  { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
+  { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
   { group: "Help", keys: ["Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: true },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
@@ -4038,7 +4097,9 @@ function keyMatches(event, spec) {
 }
 
 function keyFor(event, field, typing) {
-  return KEYS.find((k) => (k.field ?? null) === field && k.keys.some((spec) => keyMatches(event, spec)) && (field || k.anywhere || !typing) && (!k.when || k.when()));
+  const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+  const hit = (k) => (k.match ? plain && k.match(event) : k.keys.some((spec) => keyMatches(event, spec)));
+  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && (field || k.anywhere || !typing) && (!k.when || k.when()));
 }
 
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "Return" };
@@ -4053,7 +4114,7 @@ function openShortcuts() {
   let group = null;
   for (const k of KEYS) {
     if (k.group !== group) rows.push(el("div", {}, el("span", { className: "k" }, (group = k.group))));
-    const caps = k.keys.flatMap((spec, n) => [...(n ? [" or "] : []), el("kbd", {}, keyCap(spec))]);
+    const caps = (k.caps ?? k.keys.map(keyCap)).flatMap((cap, n) => [...(n ? [" or "] : []), el("kbd", {}, cap)]);
     rows.push(el("div", {}, el("span", { className: "grow" }, k.label), el("span", { className: "v" }, ...caps)));
   }
   $("#keysList").replaceChildren(...rows);
@@ -4066,7 +4127,7 @@ for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
     if (!k) return;
     event.preventDefault();
     if (k.own) event.stopPropagation();
-    k.run();
+    k.run(event);
   });
 }
 document.addEventListener("keydown", (event) => {
@@ -4077,7 +4138,7 @@ document.addEventListener("keydown", (event) => {
   const k = keyFor(event, null, typing);
   if (!k) return;
   event.preventDefault();
-  k.run();
+  k.run(event);
 });
 $("#toastUndo").addEventListener("click", undoClear);
 $("#editBtn").addEventListener("click", openEditor);
