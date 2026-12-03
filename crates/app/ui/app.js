@@ -466,9 +466,55 @@ function playlistRows(playlist, find, folderFound) {
   return [
     head,
     ...(items.length
-      ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : "Media", { playlist: playlist.id, at }))
+      ? items.map(({ cue, at }) => itemRow(playlist, cue, at))
       : [el("div", { className: "small seg" }, "Nothing in it yet")]),
   ];
+}
+
+function itemRow(playlist, cue, at) {
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : "Media", { playlist: playlist.id, at });
+  Object.assign(item, { draggable: true, title: "Drag to move it in the playlist" });
+  item.dataset.playlist = playlist.id;
+  item.dataset.at = String(at);
+  item.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    app.draggingItem = { playlist: playlist.id, at };
+    event.dataTransfer?.setData("text/plain", cueLabel(cue));
+  });
+  item.addEventListener("dragend", endPlaylistDrag);
+  return item;
+}
+
+function itemTarget(event) {
+  const over = event.target.closest?.("#shelf .item[data-at]");
+  return over?.dataset.playlist === app.draggingItem?.playlist ? over : null;
+}
+
+// The open, live and last-opened places follow their items to where the move leaves them.
+async function itemDropped(event) {
+  const { playlist, at: from } = app.draggingItem;
+  const over = itemTarget(event);
+  event.preventDefault();
+  endPlaylistDrag();
+  const to = over ? Number(over.dataset.at) : from;
+  if (to === from) return;
+  let stored;
+  try {
+    stored = await invoke("playlist_move", { id: playlist, from, to });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  const moved = (place) => {
+    if (place?.playlist !== playlist) return place;
+    const at = place.at === from ? to : from < place.at && place.at <= to ? place.at - 1 : to <= place.at && place.at < from ? place.at + 1 : place.at;
+    return { ...place, at };
+  };
+  app.pick = { ...app.pick, from: moved(app.pick.from) };
+  app.liveFrom = moved(app.liveFrom);
+  app.held = moved(app.held);
+  storePlaylist(stored);
 }
 
 // Folders come first, by name, each a heading that folds its playlists away; the playlists in
@@ -514,6 +560,7 @@ function foldFolder(name) {
 
 function endPlaylistDrag() {
   app.dragging = null;
+  app.draggingItem = null;
   $("#shelf").classList.remove("dragging");
   for (const over of document.querySelectorAll("#shelf .is-over")) over.classList.remove("is-over");
 }
@@ -4253,13 +4300,13 @@ $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter")
 $("#plCreate").addEventListener("click", createPlaylist);
 $("#plFolder").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#shelf").addEventListener("dragover", (event) => {
-  if (!app.dragging) return;
+  if (!app.dragging && !app.draggingItem) return;
   event.preventDefault();
-  const over = dropTarget(event).over;
+  const over = app.draggingItem ? itemTarget(event) : dropTarget(event).over;
   for (const was of document.querySelectorAll("#shelf .is-over")) if (was !== over) was.classList.remove("is-over");
   over?.classList.add("is-over");
 });
-$("#shelf").addEventListener("drop", fileDropped);
+$("#shelf").addEventListener("drop", (event) => (app.draggingItem ? itemDropped(event) : fileDropped(event)));
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
