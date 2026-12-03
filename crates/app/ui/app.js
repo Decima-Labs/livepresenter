@@ -52,6 +52,7 @@ const app = {
   shelf: "playlists",
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
+  nextAtEnd: new Set(),
   // The playlist being dragged to a folder, or null.
   dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
@@ -491,7 +492,7 @@ function playlistShelf(list, find) {
   return [...filed, ...loose, ...(folders.size ? [el("div", { className: "unfold" }, "Drop here to take it out of its folder")] : [])];
 }
 
-function foldedNames(saved) {
+function storedNames(saved) {
   try {
     const names = JSON.parse(saved ?? "[]");
     return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
@@ -2482,8 +2483,9 @@ function renderPlayer() {
   $("#tcE").textContent = clockText(Math.floor(at / 1000));
   $("#tcR").textContent = length ? `-${clockText(Math.ceil((length - at) / 1000))}` : "";
   const looping = !!app.video?.looping;
+  const end = looping ? "1" : app.nextAtEnd.has(app.pick.cue?.media) ? "next" : "0";
   $$("#player [data-loop]").forEach((button) => {
-    button.setAttribute("aria-pressed", String((button.dataset.loop === "1") === looping));
+    button.setAttribute("aria-pressed", String(button.dataset.loop === end));
     button.disabled = !up || app.sending;
   });
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
@@ -2739,6 +2741,16 @@ function followLive() {
   }
 }
 
+// Whether the video that was playing has just reached its end, still live, and is set to go on to
+// the playlist's next item then. Only a poll asks, so a pause sent from here never counts.
+function endedForNext(ran) {
+  const now = liveCue();
+  const media = now?.slide.kind === "video" ? now.slide.media : null;
+  const length = named("media", media)?.duration_ms;
+  return !!media && cueKey(now.cue) === cueKey(ran.cue) && app.nextAtEnd.has(media) && !!app.video
+    && !app.video.playing && !!length && app.video.position_ms >= length - 1000;
+}
+
 // Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
 // up, as a click on one does in ProPresenter.
 async function showSlide(cue, slide, from) {
@@ -2889,7 +2901,9 @@ async function poll() {
     const state = await invoke("live");
     if (epoch !== app.epoch) return;
     app.link = "up";
+    const ran = app.video?.playing ? liveCue() : null;
     took(state);
+    if (ran && endedForNext(ran)) step(1);
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
@@ -4010,7 +4024,12 @@ $("#scrub").addEventListener("pointerup", (event) => {
 });
 $("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
 $$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
-  if (!button.disabled) send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
+  if (button.disabled) return;
+  const media = app.pick.cue?.media;
+  if (button.dataset.loop === "next") app.nextAtEnd.add(media);
+  else app.nextAtEnd.delete(media);
+  localStorage.setItem("nextAtEnd", JSON.stringify([...app.nextAtEnd]));
+  send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
 }));
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key works while typing in a box; a
@@ -4247,7 +4266,8 @@ $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 app.logo = localStorage.getItem("logo");
-app.folded = new Set(foldedNames(localStorage.getItem("folded")));
+app.folded = new Set(storedNames(localStorage.getItem("folded")));
+app.nextAtEnd = new Set(storedNames(localStorage.getItem("nextAtEnd")));
 app.propPick = localStorage.getItem("prop");
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));

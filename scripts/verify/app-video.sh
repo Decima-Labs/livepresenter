@@ -6,14 +6,15 @@
 # screen and shows the time still to run; that dragging the scrubber, Back 10 seconds and the Left arrow move the
 # playing video; that Loop and Stop at end set whether the engine loops it; that after Clear all the player shows it
 # off screen, and that Undo puts the video back where it was, playing or held as it was; and that one click on the
-# video's slide in a playlist's running order puts it up playing
+# video's slide in a playlist's running order puts it up playing, and that a video set to Next goes on to the
+# playlist's next item when it ends
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-video
-usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the program picture moves while it plays, the scrubber and Back 10 seconds move it, the remaining time counts down, Loop or Stop at end sets what happens at its end, and Undo after Clear all puts the video back where it was"
+usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the program picture moves while it plays, the scrubber and Back 10 seconds move it, the remaining time counts down, Loop, Stop at end or Next sets what happens at its end, Next going on to the playlist's next item, and Undo after Clear all puts the video back where it was"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item .t").map(t=>t.textContent),cueEmpty:($("#cueEmpty")||{hidden:true}).hidden?"":text("#cueEmptyHead"),meta:text("#cueMeta"),player:!($("#player")||{hidden:true}).hidden,cards:!($("#cueSlides")||{hidden:true}).hidden,pp:($("#ppBtn")||{getAttribute:()=>""}).getAttribute("aria-label"),ppDisabled:($("#ppBtn")||{}).disabled,rewindDisabled:($("#rewindBtn")||{}).disabled,tc:text("#tcE"),state:text("#vidState"),rem:text("#tcR"),scrubOff:($("#scrub")||{getAttribute:()=>""}).getAttribute("aria-disabled"),loop:($("#player [data-loop=\"1\"]")||{getAttribute:()=>""}).getAttribute("aria-pressed"),whatson:$("#whatson").textContent,program:($("#program img.frame")||{src:""}).src.slice(-48)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -21,8 +22,10 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL 
 files="$scratch/files"
 setup mkdir -p "$files"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=60" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=2" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/bumper.mp4"
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
 "$cli" media import "$files/clip.mp4" --id clip --name "Harbour clip" > /dev/null 2>> "$log" || fail "importing the video"
+"$cli" media import "$files/bumper.mp4" --id bumper --name "Countdown" > /dev/null 2>> "$log" || fail "importing the short video"
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
@@ -105,5 +108,12 @@ python3 -I -c 'import json,sys; w,b=(json.loads(a) for a in sys.argv[1:]); sys.e
 ask clicked 'd.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$("#shelf .seg[data-playlist=sunday]"));d.$("#shelf .item").click();await d.until(()=>!d.$("#sheetBtn").hidden);d.$("#sheetBtn").click();await d.until(()=>d.$$("#cueSlides .card").length>0);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.whatson.includes("video playing"))'
 [ "$(status 's["live"].get("slide")')" = '{"kind": "video", "media": "clip"}' ] && [ "$(status 's.get("video",{}).get("playing")')" = true ] \
   && ok "one click on the video's slide in the playlist's running order puts it up playing, as in ProPresenter" || fail "a click on the video's slide: engine $(status 's'), app $(cat "$evidence/clicked.json")"
+
+"$cli" live clear > /dev/null 2>> "$log"
+"$cli" playlist create before "Before service" > /dev/null 2>> "$log" && "$cli" playlist add before '{"kind":"media","media":"bumper"}' > /dev/null 2>> "$log" \
+  && "$cli" playlist add before '{"kind":"media","media":"clip"}' > /dev/null 2>> "$log" || fail "making a playlist of the short video then the clip"
+ask nexted 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Countdown"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Countdown").click();await d.until(s=>s.player);d.$("#player [data-loop=next]").click();await d.until(()=>d.$("#player [data-loop=next]").getAttribute("aria-pressed")==="true");d.$("#sheetBtn").click();await d.until(()=>d.$$("#cueSlides .card").length>0);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.whatson.includes("Harbour clip"))'
+[ "$(status 's["live"].get("slide")')" = '{"kind": "video", "media": "clip"}' ] && [ "$(status 's.get("video",{}).get("playing")')" = true ] \
+  && ok "a video set to Next goes on to the playlist's next item when it ends, playing it, as in ProPresenter" || fail "after the short video ended: engine $(status 's'), app $(cat "$evidence/nexted.json")"
 
 finish
