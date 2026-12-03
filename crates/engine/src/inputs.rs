@@ -1,17 +1,20 @@
-//! Cameras and capture cards, read through FFmpeg's `AVFoundation` input and shown live on the
-//! media layer. macOS's unique id names each, so a cue finds the same one again after a restart.
+//! Cameras and capture cards, read through FFmpeg's `AVFoundation` input, and NDI sources on the
+//! network, shown live on the media layer. macOS's unique id names each camera, and `ndi:` and its
+//! name each NDI source, so a cue finds the same one again after a restart.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::Child;
-use std::sync::mpsc;
+use std::process::{Child, ChildStdin};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use livepresenter_api::inputs::{InputId, VideoInput};
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
+use livepresenter_decklink_sys::ndi::{Picture, Receiver};
 
 use crate::ffmpeg::{Tools, VIDEO_DEVICES};
+use crate::ndi::Ndi;
 use crate::video::Stream;
 
 /// A folder holding `ffmpeg.txt`, read in place of asking the Mac, and `<index>.mp4` for each
@@ -22,8 +25,16 @@ pub const INPUTS_ENV: &str = "LIVEPRESENTER_VIDEO_INPUTS";
 const RATES: [&str; 6] = ["30", "29.97", "60", "59.94", "25", "50"];
 /// Long enough for a capture card to lock onto its signal.
 const FIRST_FRAME_WITHIN: Duration = Duration::from_secs(10);
+/// An NDI source sends as soon as it is connected, and a cue waiting longer outlasts the 10
+/// seconds the CLI and the app wait for an answer.
+const NDI_FIRST_FRAME_WITHIN: Duration = Duration::from_secs(5);
 /// How often a start that is waiting checks it is still wanted.
 const WANTED_EVERY: Duration = Duration::from_millis(100);
+const NDI: &str = "ndi:";
+const REPLACED: &str = "something else was shown before it started";
+
+/// Whether a start, or an NDI source being passed on, is still wanted.
+pub type Wanted = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// An input and its place in FFmpeg's list.
 struct Listed {
@@ -31,12 +42,22 @@ struct Listed {
     input: VideoInput,
 }
 
-/// The cameras and capture cards connected now, screens left out.
+/// The cameras and capture cards connected now, screens left out, then the NDI sources found.
 ///
 /// # Errors
-/// FFmpeg couldn't list them.
-pub fn list(tools: &Tools) -> Result<Vec<VideoInput>> {
-    Ok(listed(tools)?.into_iter().map(|l| l.input).collect())
+/// FFmpeg couldn't list the cameras.
+pub fn list(tools: &Tools, ndi: &Ndi) -> Result<Vec<VideoInput>> {
+    let cameras = listed(tools)?.into_iter().map(|l| l.input);
+    Ok(cameras.chain(ndi_sources(ndi)).collect())
+}
+
+fn ndi_sources(ndi: &Ndi) -> impl Iterator<Item = VideoInput> {
+    ndi.sources().into_iter().filter_map(|name| {
+        Some(VideoInput {
+            input: InputId::try_from(format!("{NDI}{name}")).ok()?,
+            name,
+        })
+    })
 }
 
 fn listed(tools: &Tools) -> Result<Vec<Listed>> {
@@ -56,11 +77,14 @@ fn listed(tools: &Tools) -> Result<Vec<Listed>> {
         .collect())
 }
 
-/// Whether `input` is connected now.
+/// Whether `input` is connected now, or found on the network.
 ///
 /// # Errors
-/// FFmpeg couldn't list the inputs.
-pub fn connected(tools: &Tools, input: &InputId) -> Result<bool> {
+/// FFmpeg couldn't list the cameras.
+pub fn connected(tools: &Tools, ndi: &Ndi, input: &InputId) -> Result<bool> {
+    if let Some(name) = input.as_str().strip_prefix(NDI) {
+        return Ok(ndi.sources().iter().any(|found| found == name));
+    }
     Ok(listed(tools)?.iter().any(|l| l.input.input == *input))
 }
 
@@ -69,7 +93,11 @@ pub fn connected(tools: &Tools, input: &InputId) -> Result<bool> {
 ///
 /// # Errors
 /// It isn't connected, it didn't start, or it was no longer wanted.
-pub fn start(tools: &Tools, input: &InputId, wanted: &dyn Fn() -> bool) -> Result<Stream> {
+pub fn start(tools: &Tools, ndi: &Ndi, input: &InputId, wanted: &Wanted) -> Result<Stream> {
+    if let Some(name) = input.as_str().strip_prefix(NDI) {
+        return start_ndi(tools, ndi, name, wanted);
+    }
+    let wanted = &**wanted;
     let found = listed(tools)?
         .into_iter()
         .find(|l| l.input.input == *input)
@@ -81,7 +109,7 @@ pub fn start(tools: &Tools, input: &InputId, wanted: &dyn Fn() -> bool) -> Resul
     }
     for rate in RATES {
         if !wanted() {
-            bail!("something else was shown before it started");
+            bail!(REPLACED);
         }
         let child = tools.camera(input.as_str(), rate, width, height)?;
         match first_frame(child, rate.parse()?, width, height, wanted) {
@@ -97,6 +125,86 @@ pub fn start(tools: &Tools, input: &InputId, wanted: &dyn Fn() -> bool) -> Resul
         found.input.name,
         RATES.join(", ")
     )
+}
+
+/// An NDI source arrives as frames in the engine, so FFmpeg is handed them on its standard input
+/// and fits them to the canvas as it does a camera. The source ending, changing size or no longer
+/// being wanted closes that input, which ends FFmpeg and takes the source off the screens.
+fn start_ndi(tools: &Tools, ndi: &Ndi, name: &str, wanted: &Wanted) -> Result<Stream> {
+    let mut receiver = ndi.receiver(name)?;
+    let until = Instant::now() + NDI_FIRST_FRAME_WITHIN;
+    let picture = loop {
+        if !wanted() {
+            bail!(REPLACED);
+        }
+        if let Some(picture) = receiver.capture(wanted_ms())? {
+            break picture;
+        }
+        if Instant::now() >= until {
+            bail!("{name} sent no picture");
+        }
+    };
+    let (num, den) = picture.rate;
+    let rate = Some(f64::from(num) / f64::from(den.max(1)))
+        .filter(|rate| (1.0..=240.0).contains(rate))
+        .unwrap_or(30.0);
+    let (width, height) = (CANVAS_WIDTH, CANVAS_HEIGHT);
+    let mut child = tools.raw_feed((picture.width, picture.height), rate, width, height)?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow!("FFmpeg has no input to write to"))?;
+    let passing = Arc::clone(wanted);
+    let source = name.to_owned();
+    let passed = std::thread::Builder::new()
+        .name("ndi input".to_owned())
+        .spawn(move || pass_on(receiver, stdin, &picture, &*passing, &source));
+    if let Err(error) = passed {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error).context("starting the NDI input");
+    }
+    let stream = first_frame(child, rate, width, height, &**wanted)?;
+    tracing::info!(name, rate, "the NDI source is live");
+    Ok(stream)
+}
+
+fn pass_on(
+    mut receiver: Receiver,
+    mut feed: ChildStdin,
+    first: &Picture,
+    wanted: &dyn Fn() -> bool,
+    name: &str,
+) {
+    let size = (first.width, first.height);
+    if feed.write_all(&first.bgra).is_err() {
+        return;
+    }
+    while wanted() {
+        match receiver.capture(wanted_ms()) {
+            Ok(None) => {}
+            Ok(Some(picture)) if (picture.width, picture.height) == size => {
+                if feed.write_all(&picture.bgra).is_err() {
+                    return;
+                }
+            }
+            Ok(Some(_)) => {
+                tracing::warn!(
+                    name,
+                    "the NDI source changed size, so it's taken off the screens"
+                );
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(name, %error, "the NDI source stopped");
+                return;
+            }
+        }
+    }
+}
+
+fn wanted_ms() -> u32 {
+    u32::try_from(WANTED_EVERY.as_millis()).unwrap_or(u32::MAX)
 }
 
 fn first_frame(
@@ -175,6 +283,9 @@ fn device_line(line: &str) -> Option<Listed> {
         .map_or(rest, |(before, _)| before);
     let (name, id) = rest.rsplit_once("  [uid:")?;
     let id = id.strip_suffix(']')?;
+    if id.starts_with(NDI) {
+        return None;
+    }
     let name = name.trim();
     if name.is_empty() {
         return None;

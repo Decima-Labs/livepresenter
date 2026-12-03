@@ -249,7 +249,7 @@ function cueLabel(cue) {
     case "song": return named("songs", cue.song)?.title ?? cue.song;
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
-    case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Camera";
+    case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Live input";
     default: return "Cue";
   }
 }
@@ -266,7 +266,7 @@ function liveCue() {
 
 function slideFace(s) {
   if (s.kind === "text") return { text: s.text, theme: s.theme };
-  if (s.kind === "input") return { text: "Camera · live", theme: null };
+  if (s.kind === "input") return { text: `${cueLabel(s)} · live`, theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }

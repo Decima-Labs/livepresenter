@@ -6,15 +6,20 @@
 # that is listed but won't start is reported with `input_failed` and taken off the screens; words go out at once while a
 # camera that never sends is starting, and end its start, as stopping the engine does; a camera whose feed dies leaves the screens; a name that
 # carries another camera's id, or an id with a bracket, lists the right id; an id with a control character is refused.
-# Stand-in feeds play in place of real cameras, so no camera is opened
+# NDI sources a fake NDI runtime (`crates/decklink-sys/shim/fake_ndi.c`) finds are listed as `ndi:` and their name,
+# hostile and overlong names left out and a camera claiming an `ndi:` id skipped; an NDI cue shows the source live and
+# words end it, letting the source go; a source that never sends is refused with `input_failed` and let go, one that
+# is lost leaves the screens, and one not on the network is refused with `input_not_connected`.
+# Stand-in feeds and a fake NDI runtime play in place of real cameras and sources, so no camera is opened
 # Owns: ^crates/engine/src/(inputs\.rs|server/input_routes\.rs)$
 # Owns: ^crates/cli/src/inputs\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
+# Paths: ^crates/decklink-sys/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/live-input.sh [--bin <dir>]: lists two stand-in cameras on the built engine with a scratch home and proves from the audience frame, live status and FFmpeg's processes that an input cue shows one live, that another replaces it, that words end it, and that an input not connected, one that won't start and a malformed id are refused"
+usage="usage: scripts/verify/live-input.sh [--bin <dir>]: lists two stand-in cameras on the built engine with a scratch home and proves from the audience frame, live status and FFmpeg's processes that an input cue shows one live, that another replaces it, that words end it, and that an input not connected, one that won't start and a malformed id are refused, and shows, ends and refuses NDI sources from a fake NDI runtime"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -40,7 +45,8 @@ setup_into scratch mktemp -d "${TMPDIR:-/tmp}/live-input.XXXXXX"
 home="$scratch/home"
 inputs="$scratch/inputs"
 setup mkdir -p "$inputs"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_VIDEO_INPUTS
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_VIDEO_INPUTS LIVEPRESENTER_NDI_LIBRARY
+unset LP_FAKE_NDI_LOG LP_FAKE_NDI_INIT_FAIL LP_FAKE_NDI_SLOW_MS LP_FAKE_NDI_CONNECTIONS LP_FAKE_NDI_VERSION LP_FAKE_NDI_SOURCES LP_FAKE_NDI_LOST
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
@@ -87,18 +93,32 @@ setup_to "$inputs/ffmpeg.txt" cat <<'LIST'
 [AVFoundation indev @ 0x600003a1c000] [4] Stuck Camera  [uid:STUCK-4]
 [AVFoundation indev @ 0x600003a1c000] [5] Lookalike  [uid:0x1100000a1234] Cam  [uid:LOOKALIKE-5]
 [AVFoundation indev @ 0x600003a1c000] [6] Bracket Cam  [uid:ODD]ID] [serial:S6]
+[AVFoundation indev @ 0x600003a1c000] [7] Sneaky Cam  [uid:ndi:STUDIO (Program)]
 [AVFoundation indev @ 0x600003a1c000] AVFoundation audio devices:
 [AVFoundation indev @ 0x600003a1c000] [0] Studio Mic  [uid:MIC-1]
 LIST
 
-LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+# A green NDI source, one that never sends, and names NDI wouldn't give: a control character, a
+# bidi override, space-edged and over 253 bytes.
+command -v cc > /dev/null || { echo "live-input: no C compiler; run xcode-select --install" >&2; exit 2; }
+ndi_library="$scratch/libndi.dylib"
+cc -dynamiclib -Wall -Werror -o "$ndi_library" "$root/crates/decklink-sys/shim/fake_ndi.c" 2> "$evidence/cc.log" \
+  || { fail "the fake NDI runtime doesn't compile: $(tail -c 300 "$evidence/cc.log")"; exit 1; }
+ndi_log="$scratch/ndi.log"
+ndi_lost="$scratch/ndi-lost"
+overlong="$(printf 'x%.0s' $(seq 254))"
+ndi_sources="STUDIO (Program)=00ff00;STUDIO (Silent)=none;Evil"$'\x01'"Feed=ff00ff;Bidi "$'\xe2\x80\xae'"Feed=ff00ff; Edged=ff00ff;$overlong=ff00ff"
+
+LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LIVEPRESENTER_NDI_LIBRARY="$ndi_library" \
+  LP_FAKE_NDI_SOURCES="$ndi_sources" LP_FAKE_NDI_LOG="$ndi_log" LP_FAKE_NDI_LOST="$ndi_lost" \
+  "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" input list > "$evidence/inputs.json" 2> "$evidence/inputs.err"
 listed="$(python3 -I -c 'import json,sys; print(" ".join("{}={}".format(i["input"], i["name"]) for i in json.load(open(sys.argv[1]))["inputs"]))' "$evidence/inputs.json" 2>/dev/null)"
-[ "$listed" = "0x1100000a1234=Studio Camera CAPTURE-42=Capture Card BROKEN-7=Broken Camera STUCK-4=Stuck Camera LOOKALIKE-5=Lookalike  [uid:0x1100000a1234] Cam ODD]ID=Bracket Cam" ] \
-  && ok "input list gives the cameras and capture cards by id, without screens or microphones, each by the last id on its line, read whole" || fail "input list: '$listed' $(head -c 300 "$evidence/inputs.err")"
+[ "$listed" = "0x1100000a1234=Studio Camera CAPTURE-42=Capture Card BROKEN-7=Broken Camera STUCK-4=Stuck Camera LOOKALIKE-5=Lookalike  [uid:0x1100000a1234] Cam ODD]ID=Bracket Cam ndi:STUDIO (Program)=STUDIO (Program) ndi:STUDIO (Silent)=STUDIO (Silent)" ] \
+  && ok "input list gives the cameras and capture cards by id, without screens or microphones, each by the last id on its line, read whole, then the NDI sources without hostile names or a camera claiming one's id" || fail "input list: '$listed' $(head -c 300 "$evidence/inputs.err")"
 
 show camera 0x1100000a1234
 status camera
@@ -149,6 +169,42 @@ kill $(feeding 0) 2>/dev/null
 wait_for "the dead camera to leave the screens" 'status dying && [ "$(field "$evidence/status-dying.json" live type 2>/dev/null)" = nothing ]' 'head -c 300 "$evidence/status-dying.json"'
 [ "$(field "$evidence/status-dying.json" live type 2>/dev/null)" = nothing ] \
   && ok "a camera whose feed dies is taken off the screens" || fail "dead feed: status $(head -c 300 "$evidence/status-dying.json")"
+
+received() { grep -cxF "receive $1" "$ndi_log" 2>/dev/null; }
+let_go() { grep -cxF "unreceive $1" "$ndi_log" 2>/dev/null; }
+
+show ndi "ndi:STUDIO (Program)"
+status ndi
+wait_for "the NDI source's picture" 'shot ndi && looks ndi 960 540 00ff00' 'at "$evidence/frame-ndi.png" 960 540'
+[ "$(field "$evidence/status-ndi.json" live slide kind 2>/dev/null)" = input ] && looks ndi 960 540 00ff00 && looks ndi 8 540 00ff00 \
+  && [ "$(received "STUDIO (Program)")" = 1 ] \
+  && ok "an NDI cue shows the source live, filling the frame" || fail "NDI cue: slide $(slide ndi), centre $(at "$evidence/frame-ndi.png" 960 540), edge $(at "$evidence/frame-ndi.png" 8 540), received $(received "STUDIO (Program)") $(head -c 300 "$evidence/cue-ndi.err")"
+
+"$cli" live show "After the NDI source" > /dev/null 2>> "$log"
+wait_for "the NDI source to be let go" '[ "$(let_go "STUDIO (Program)")" = 1 ]' 'cat "$ndi_log"'
+shot ndi-words && status ndi-words
+[ "$(let_go "STUDIO (Program)")" = 1 ] && ! looks ndi-words 960 540 00ff00 && [ "$(field "$evidence/status-ndi-words.json" live type 2>/dev/null)" = text ] \
+  && ok "words shown over an NDI source end it and let the source go" || fail "words over NDI: centre $(at "$evidence/frame-ndi-words.png" 960 540), let go $(let_go "STUDIO (Program)"), status $(head -c 300 "$evidence/status-ndi-words.json")"
+
+show silent "ndi:STUDIO (Silent)"
+status silent
+grep -qF "(input_failed)" "$evidence/cue-silent.err" && [ "$(let_go "STUDIO (Silent)")" = 1 ] && [ "$(field "$evidence/status-silent.json" live type 2>/dev/null)" = nothing ] \
+  && ok "an NDI source that never sends is reported, let go and taken off the screens" || fail "silent NDI source: $(head -c 300 "$evidence/cue-silent.err") let go $(let_go "STUDIO (Silent)") status $(head -c 300 "$evidence/status-silent.json")"
+
+show lost "ndi:STUDIO (Program)"
+wait_for "the NDI source's picture" 'shot lost && looks lost 960 540 00ff00' 'at "$evidence/frame-lost.png" 960 540'
+setup touch "$ndi_lost"
+wait_for "the lost NDI source to leave the screens" 'status lost && [ "$(field "$evidence/status-lost.json" live type 2>/dev/null)" = nothing ]' 'head -c 300 "$evidence/status-lost.json"'
+wait_for "the lost NDI source to be let go" '[ "$(let_go "STUDIO (Program)")" = 2 ]' 'cat "$ndi_log"'
+rm -f "$ndi_lost"
+[ "$(field "$evidence/status-lost.json" live type 2>/dev/null)" = nothing ] && [ "$(let_go "STUDIO (Program)")" = 2 ] \
+  && ok "an NDI source that is lost is taken off the screens and let go" || fail "lost NDI source: status $(head -c 300 "$evidence/status-lost.json") let go $(let_go "STUDIO (Program)")"
+
+"$cli" live show "Before the missing source" > /dev/null 2>> "$log"
+show gone "ndi:STUDIO (Gone)"
+status gone
+grep -qF "(input_not_connected)" "$evidence/cue-gone.err" && grep -qF "Before the missing source" "$evidence/status-gone.json" \
+  && ok "an NDI source not on the network is refused and the screens keep what they showed" || fail "missing NDI source: $(head -c 300 "$evidence/cue-gone.err") status $(head -c 300 "$evidence/status-gone.json")"
 
 "$cli" live show "Before the bad id" > /dev/null 2>> "$log"
 base="http://127.0.0.1:$(field "$home/engine.json" port)"
