@@ -6,7 +6,8 @@
 # that corner, inset from the edges, leaving the middle of the slide uncovered, and with `--width 20` sits wider, while
 # a width past 50 or one without a corner is refused; `live clear --props` takes the prop down and leaves the words, and
 # `live clear --all` takes the words, the message and the prop down together; and in the app, Use as prop on a picture in Media and the Props
-# switch put it up and take it down, and the prop's place picker moves the prop that is up into a corner
+# switch put it up and take it down, the prop's place picker moves the prop that is up into a corner, and F4
+# (ProPresenter's Clear props) takes it down
 # Paths: ^crates/engine/src/(render|app)\.rs$
 # Paths: ^crates/api/src/(props|screens|command)\.rs$
 # Paths: ^crates/cli/src/(props|screens)\.rs$
@@ -121,5 +122,8 @@ ask cornered 'const c=d.$("#propCorner");c.value="top_left";c.dispatchEvent(new 
 grep -qF '"place":{"corner":"top_left","width":12}' "$evidence/app-corner.out" && ok "with the place picker on the top left, Props puts the prop there" || fail "the app's corner prop: $(head -c 300 "$evidence/app-corner.out")"
 ask moved 'const c=d.$("#propCorner");c.value="bottom_right";c.dispatchEvent(new Event("change"));await d.until(s=>s.tog==="true")'
 wait_for "the prop that is up to move to the bottom right" '"$cli" live status 2>/dev/null | grep -qF "\"corner\":\"bottom_right\""' '"$cli" live status' && ok "picking another place moves the prop that is up" || fail "the prop didn't move"
+ask f4 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F4",bubbles:true,cancelable:true}));await d.until(s=>s.tog==="false")'
+"$cli" live status > "$evidence/app-f4.out" 2>> "$log"
+grep -qF '"prop"' "$evidence/app-f4.out" && fail "F4 left the prop up: $(head -c 300 "$evidence/app-f4.out")" || ok "F4, ProPresenter's Clear props, takes the prop down"
 
 finish

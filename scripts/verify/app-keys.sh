@@ -1,8 +1,9 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`.
 # It checks ⌘/ opens Keyboard shortcuts, which lists every key the app binds by group in ProPresenter's words (F1
-# Clear all, F2 Clear slide, F3 Clear media, F6 Clear message, F12 Logo, the slide keys, the song group keys, and the keys that work only
-# in a box), read from the same table the key handlers use; that Done closes it; that ⌘F puts the cursor in the
+# Clear all, F2 Clear slide, F3 Clear media, F4 Clear props, F5 Clear audio, F6 Clear message, F12 Logo, the slide keys, the song group keys, and the keys that work only
+# in a box), read from the same table the key handlers use; that Done closes it; that ? opens it too, but types
+# a ? in the search box; that ⌘F puts the cursor in the
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
 # and Esc closes a sheet without clearing them.
@@ -25,11 +26,11 @@ python3 -I - "$evidence/sheet.json" <<'PY' && ok "⌘/ opens Keyboard shortcuts 
 import json, sys
 seen = json.load(open(sys.argv[1]))["keys"]
 want = [
-    "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear message = F6", "Logo = F12", "Undo the last clear = Z",
+    "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Logo = F12", "Undo the last clear = Z",
     "Slides", "Next slide = → or Space or Page Down", "Previous slide = ← or Page Up",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Library", "Search the library = ⌘F",
-    "Help", "Keyboard shortcuts = ⌘/",
+    "Help", "Keyboard shortcuts = ? or ⌘/",
     "Search box", "Empty the search box = Esc",
     "Words box", "Show the words = ⌘Return",
     "Bible reference", "Put the passage's first slide live = ⇧Return", "Open the passage = Return", "Add the passage to a playlist = ⌘Return",
@@ -42,6 +43,11 @@ PY
 
 ask done 'd.$("#sheetKeys [data-close]").click();await d.until(s=>!s.open)'
 [ "$(ui done open)" = False ] && ok "Done closes the sheet" || fail "the sheet stayed open: $(cat "$evidence/done.json")"
+
+ask question "$(press document '{key:"?",shiftKey:true}')await d.until(s=>s.open)"
+ask question-box "d.\$(\"#sheetKeys [data-close]\").click();await d.until(s=>!s.open);d.\$(\"#find\").focus();$(press 'd.$("#find")' '{key:"?",shiftKey:true}')await d.hold(300)"
+[ "$(ui question open)" = True ] && [ "$(ui question-box open)" = False ] \
+  && ok "? opens Keyboard shortcuts, and in the search box it stays a ?" || fail "?: $(cat "$evidence/question.json") $(cat "$evidence/question-box.json")"
 
 ask find "$(press document '{key:"f",metaKey:true}')await d.until(s=>s.focus===\"find\")"
 [ "$(ui find focus)" = find ] && ok "⌘F puts the cursor in the search box" || fail "⌘F: $(cat "$evidence/find.json")"
