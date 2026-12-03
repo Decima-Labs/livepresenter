@@ -13,6 +13,8 @@
 # words, 33 more invisible format characters, U+FFFC and runs of variation selectors are refused in slides, titles and
 # songs added as JSON while one selector still imports, and a query field holding escape codes isn't quoted back.
 # Last, a `library:read` token can't import
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/propresenter.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up ProPresenter 7 .pro files through the CLI and HTTP, cues one, and proves oversized, malformed and hostile files are refused without their words echoed back"

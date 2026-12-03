@@ -9,6 +9,9 @@
 # lists, shows and clears one over MCP, that a deleted message on the screens stays up until cleared, that messages
 # survive a restart with none up, that a hand-edited messages file is never overwritten, and that a broken, symlinked
 # or bad-blank messages file stops the engine quoting nothing from it
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/messages.sh [--bin <dir>]: launches the built engine on a scratch home, stores a kids-page message with {Child} and {Room} blanks through the CLI, shows it over live words and reads the audience frame, keeps a very long message to the bottom quarter, clears it, and proves missing, unknown, repeated, oversized and invisible values, bad blanks, unscoped tokens, an assistant over MCP, a hand-edited or symlinked messages file and a restart are handled"

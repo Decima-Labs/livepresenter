@@ -59,6 +59,181 @@
         ],
         "type": "object"
       },
+      "AudioOutput": {
+        "additionalProperties": false,
+        "description": "A sound output on this Mac that walk-in music can play through.",
+        "properties": {
+          "default": {
+            "description": "Whether it is the Mac's default sound output.",
+            "type": "boolean"
+          },
+          "device": {
+            "description": "macOS's id for the device, which stays the same when it's unplugged and plugged back in.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "default"
+        ],
+        "type": "object"
+      },
+      "AudioOutputChoice": {
+        "additionalProperties": false,
+        "description": "The output for walk-in music, kept across restarts.",
+        "properties": {
+          "device": {
+            "description": "A `device` from the list of outputs, or null for the Mac's default output.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AudioOutputs": {
+        "additionalProperties": false,
+        "description": "The Mac's sound outputs and the one walk-in music and video sound play through.",
+        "properties": {
+          "chosen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChosenOutput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null plays through the Mac's default output."
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/AudioOutput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "outputs"
+        ],
+        "type": "object"
+      },
+      "AudioPlay": {
+        "additionalProperties": false,
+        "description": "Sound items to play in turn, each dissolving into the next.",
+        "properties": {
+          "crossfade_ms": {
+            "$ref": "#/components/schemas/FadeMs",
+            "default": 3000,
+            "description": "How long each track dissolves into the next; 3000 if left out."
+          },
+          "media": {
+            "description": "The sound items, in the order they play; 1 to 200 of them.",
+            "items": {
+              "$ref": "#/components/schemas/MediaId"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "repeat": {
+            "default": true,
+            "description": "Whether the list starts again after its last track; true if left out.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "media"
+        ],
+        "type": "object"
+      },
+      "AudioStatus": {
+        "additionalProperties": false,
+        "description": "What the walk-in music is doing.",
+        "properties": {
+          "crossfade_ms": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fading_out": {
+            "description": "Whether the music is fading out after a stop.",
+            "type": "boolean"
+          },
+          "media": {
+            "description": "The list playing; empty when nothing is.",
+            "items": {
+              "$ref": "#/components/schemas/MediaId"
+            },
+            "type": "array"
+          },
+          "playing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioTrack"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The track playing, or null when nothing is."
+          },
+          "repeat": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "media",
+          "crossfade_ms",
+          "repeat",
+          "fading_out"
+        ],
+        "type": "object"
+      },
+      "AudioStop": {
+        "additionalProperties": false,
+        "description": "How long the music takes to fade out.",
+        "properties": {
+          "fade_ms": {
+            "$ref": "#/components/schemas/FadeMs",
+            "default": 2000,
+            "description": "2000 if left out; 0 stops at once."
+          }
+        },
+        "type": "object"
+      },
+      "AudioTrack": {
+        "additionalProperties": false,
+        "description": "The track playing now.",
+        "properties": {
+          "index": {
+            "description": "Its place in the list, from 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "media": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "position_ms": {
+            "description": "How far into it the music is, in milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "media",
+          "index",
+          "position_ms"
+        ],
+        "type": "object"
+      },
       "Backup": {
         "additionalProperties": false,
         "description": "A copy of the library and settings, without media, imported Bibles, tokens or the sync key.",
@@ -574,6 +749,28 @@
           "pages",
           "width",
           "height"
+        ],
+        "type": "object"
+      },
+      "ChosenOutput": {
+        "additionalProperties": false,
+        "description": "The output walk-in music is set to play through.",
+        "properties": {
+          "connected": {
+            "description": "False while it isn't connected; the music won't start until it is, or another is chosen.",
+            "type": "boolean"
+          },
+          "device": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "connected"
         ],
         "type": "object"
       },
@@ -1643,6 +1840,11 @@
         "description": "Pixels on a 1920 by 1080 canvas",
         "maximum": 40,
         "minimum": 1,
+        "type": "integer"
+      },
+      "FadeMs": {
+        "maximum": 10000,
+        "minimum": 0,
         "type": "integer"
       },
       "Fit": {
@@ -2937,6 +3139,9 @@
           "ndi_unavailable",
           "ndi_store_failed",
           "media_not_missing",
+          "audio_failed",
+          "audio_no_output",
+          "audio_list_failed",
           "bundle_incomplete",
           "bundle_too_large"
         ],
@@ -3319,6 +3524,17 @@
                 ],
                 "description": "A picture from the media library behind the words, over the theme's colour."
               },
+              "chords": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SlideText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The same words with each chord in square brackets before the syllable it falls on,\nfor the stage screen. Left out when the song has no chords."
+              },
               "kind": {
                 "const": "text",
                 "type": "string"
@@ -3474,6 +3690,13 @@
           },
           "title": {
             "$ref": "#/components/schemas/Label"
+          },
+          "transpose": {
+            "default": 0,
+            "format": "int8",
+            "maximum": 11,
+            "minimum": -11,
+            "type": "integer"
           }
         },
         "required": [
@@ -3506,6 +3729,10 @@
               }
             ],
             "description": "The id to keep it under; made from its title when left out."
+          },
+          "preview": {
+            "description": "Read the file and give back the song it would add, storing nothing.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3620,6 +3847,17 @@
         "additionalProperties": false,
         "description": "Words to draw on the stage screen as the people on stage would see them, for any slide and\nnot only the live one. The look, the note, the timer and the clock are the live ones.",
         "properties": {
+          "chords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slide's words with their chords in square brackets; left out, it has none."
+          },
           "current": {
             "anyOf": [
               {
@@ -3665,6 +3903,11 @@
             "type": "string"
           },
           {
+            "const": "chords",
+            "description": "The live words with each chord above the syllable it falls on, the next slide's words, a\ntimer and the clock. A slide with no chords shows its words alone.",
+            "type": "string"
+          },
+          {
             "const": "notes",
             "description": "The note for the stage, a timer and the clock.",
             "type": "string"
@@ -3685,6 +3928,17 @@
         "additionalProperties": false,
         "description": "What the stage screen shows now.",
         "properties": {
+          "chords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The live words with their chords in square brackets, as in `[G]Amazing [C]grace`; absent\nwhen the live slide has no chords."
+          },
           "clock": {
             "description": "The time of day on the engine's clock, such as 9:05 AM.",
             "type": "string"
@@ -4469,6 +4723,184 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/audio": {
+      "get": {
+        "operationId": "audio_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                }
+              }
+            },
+            "description": "What is playing"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "What the walk-in music is playing",
+        "x-cli": "audio status",
+        "x-scope": "live:view"
+      }
+    },
+    "/v1/audio/output": {
+      "get": {
+        "operationId": "audio_outputs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioOutputs"
+                }
+              }
+            },
+            "description": "The outputs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the Mac's sound outputs and the one walk-in music and video sound play through",
+        "x-cli": "audio outputs",
+        "x-scope": "live:view"
+      },
+      "put": {
+        "operationId": "audio_output_choose",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioOutputChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioOutputs"
+                }
+              }
+            },
+            "description": "The outputs, with the choice kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
+        "x-cli": "audio output",
+        "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/audio/play": {
+      "post": {
+        "operationId": "audio_play",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioPlay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                }
+              }
+            },
+            "description": "The music has started"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Play sound items in turn through the Mac's sound output, each dissolving into the next, in place of any playing",
+        "x-cli": "audio play",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/audio/stop": {
+      "post": {
+        "operationId": "audio_stop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioStop"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                }
+              }
+            },
+            "description": "The music is fading out, or stopped"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Fade the walk-in music out and stop it",
+        "x-cli": "audio stop",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/auth/me": {
       "get": {
         "operationId": "me",
@@ -5402,7 +5834,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
+        "summary": "Add a song from a SongSelect .txt or .usr file, a ChordPro song or an OpenLyrics song, or with preview read it and store nothing; one with the id of a song already there is refused",
         "x-cli": "song import",
         "x-scope": "library:write"
       }

@@ -6,6 +6,9 @@
 # first backup undoes it, that an unknown backup exits 3 (`backup_not_found`), an id that isn't a date is refused, a
 # backup with a file that won't load is refused naming the file and changing nothing (`backup_invalid`), only the
 # newest 20 are kept, and a restore is refused while sync is on (`sync_on`)
+# Owns: ^crates/engine/src/(backups\.rs|server/backup_routes\.rs)$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/backups.sh [--bin <dir>]: launches the built engine on a scratch home and drives library backups: the one taken at start, one taken on request, a restore and its undo, a broken or unknown backup refused, the oldest pruned, no secret in a backup, and a restore refused while sync is on"

@@ -6,6 +6,9 @@
 # alone can read but not change one, that an assistant can build, reorder and delete one through MCP, that playlists
 # survive a restart, that a hand-edited playlists file is never overwritten, that a broken, symlinked or over-long
 # playlists file stops the engine quoting nothing from it, and that deleting a playlist keeps the songs it named
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/playlists.sh [--bin <dir>]: launches the built engine on a scratch home, builds a service's running order through the CLI, reorders it, cues from it and deletes it, and proves malformed, oversized, unscoped and out-of-range requests, a hand-edited or symlinked playlists file and a restart are handled"

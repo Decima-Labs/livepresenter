@@ -4,6 +4,8 @@
 # makes the playlist Sample service with a song (Amazing Grace, imported as a SongSelect file), John 3:16-17 and a
 # Welcome announcement picture, all kept in the engine, and opens the song's slides; and that clicking a slide then
 # puts it live in the engine. A volunteer can see a slide live within a minute of opening the app.
+# Paths: ^crates/app/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-welcome
 usage="usage: scripts/verify/app-welcome.sh [--bin <dir>]: starts the engine on an empty scratch home and the operator app headless against it, then makes the sample playlist from the empty Playlists shelf and puts its first slide live. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",empty:text("#shelf .empty-state b"),offer:text("#sampleOffer span"),offerBtn:text("#sampleBtn"),groups:$$("#shelf .seg").map(e=>e.textContent),rows:$$("#shelf .item .t").map(e=>e.textContent),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),slides:$$("#cueSlides .card").length,live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),onair:$("#onair").textContent,toast:$("#toast").classList.contains("on")?text("#toastText"):""}'

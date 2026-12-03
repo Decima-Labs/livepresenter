@@ -7,6 +7,10 @@
 # the stage, is refused. Every other loop sets
 # `LIVEPRESENTER_CUT` through `setup_step.sh`, so the engine always cuts and a frame read just after a change shows
 # it; this loop unsets it
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/transitions.sh [--bin <dir>]: launches the built engine on a scratch home, sets the audience screen to dissolve and then push and the stream screen to cut, puts a red and a blue picture live in turn, and reads frames part way through and after each transition; it loops a red-then-blue clip softly and plainly and reads whether its loop point dissolves; it also proves a too-long transition is refused"

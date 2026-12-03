@@ -9,6 +9,12 @@
 # answering; a live:view token can't read, and an assistant reads layouts through MCP. Layouts survive a restart, a
 # hand-edited file makes a change fail rather than lose it, and a hand-written file with two words boxes or a
 # symlinked file keeps the engine from starting.
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Owns: ^crates/cli/src/layouts\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/layouts.sh [--bin <dir>]: launches the built engine on a scratch home, stores a layout of a shape, a picture, fixed text and the words through the CLI, reads, updates and deletes it, and proves bad layouts, videos and missing pictures, unscoped tokens, a preview flood, MCP, a restart and hand-written layouts files are handled"
