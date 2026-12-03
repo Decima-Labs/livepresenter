@@ -731,6 +731,21 @@ impl Client {
         self.media_send(id, name, file)
     }
 
+    /// Sends the pictures a folder holds, as [`crate::picture_folder::pictures`] lists them, as
+    /// one presentation of a page per picture.
+    pub fn media_import_pictures(
+        &self,
+        id: &MediaId,
+        name: &Label,
+        pictures: Vec<PathBuf>,
+    ) -> Result<MediaSummary, ClientError> {
+        self.media_send(
+            id,
+            name,
+            ureq::SendBody::from_owned_reader(crate::picture_folder::pack(pictures)),
+        )
+    }
+
     fn media_send(
         &self,
         id: &MediaId,

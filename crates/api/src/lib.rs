@@ -22,6 +22,8 @@ pub mod looks;
 pub mod macros;
 pub mod messages;
 pub mod openapi;
+#[cfg(feature = "client")]
+pub mod picture_folder;
 pub mod playlists;
 pub mod problem;
 pub mod propresenter;

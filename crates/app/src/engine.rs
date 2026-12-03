@@ -1073,6 +1073,66 @@ pub fn media_file_import(
     Ok(stored?)
 }
 
+/// The Mac's own folder picker, for a folder of pictures to import. A headless run never opens
+/// it, since nothing a loop starts may put a window on screen.
+#[tauri::command]
+pub async fn pick_picture_folder() -> Result<Option<String>, Fault> {
+    if headless() {
+        return Err(Fault::NoPicker {
+            detail: "the folder picker doesn't open in a headless run",
+        });
+    }
+    let Some(picked) = rfd::AsyncFileDialog::new()
+        .set_title("Choose a folder of pictures")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    match picked.path().to_str() {
+        Some(path) => Ok(Some(path.to_owned())),
+        None => Err(Fault::NoPicker {
+            detail: "that folder's path isn't valid text; rename it or pick another",
+        }),
+    }
+}
+
+/// What a folder of pictures would come in as, before it's sent.
+#[derive(Debug, Serialize)]
+pub struct PictureFolder {
+    pictures: usize,
+    bytes: u64,
+}
+
+/// How many pictures the folder holds and their size, or why it can't come in.
+#[tauri::command(async)]
+pub fn picture_folder(folder: PathBuf) -> Result<PictureFolder, Fault> {
+    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    let bytes = pictures
+        .iter()
+        .filter_map(|picture| std::fs::metadata(picture).ok())
+        .map(|meta| meta.len())
+        .sum();
+    Ok(PictureFolder {
+        pictures: pictures.len(),
+        bytes,
+    })
+}
+
+/// Sends a folder's pictures to the media library as one presentation, a page per picture.
+#[tauri::command(async)]
+pub fn media_folder_import(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+    name: Label,
+    folder: PathBuf,
+) -> Result<MediaSummary, Fault> {
+    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    Ok(engine
+        .client()?
+        .media_import_pictures(&id, &name, pictures)?)
+}
+
 /// Imports the playlist bundle the web view sent in pieces, with its songs, themes and media.
 #[tauri::command(async)]
 pub fn bundle_import(engine: tauri::State<'_, Engine>) -> Result<BundleImported, Fault> {
