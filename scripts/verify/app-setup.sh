@@ -57,7 +57,7 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 look() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); l=(s.get("screens") or {}).get("look") or {"audience":{"slide":True,"media":True,"message":True},"stream":{"slide":True,"media":True,"message":True},"stage":"slides"}; print(json.dumps(eval(sys.argv[1])))' "$1"; }
 
 ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup&&s.pictures===3)'
-[ "$(ui opened cards)" = "audience:slide+media+message+props+both stream:slide+media+message+props+ stage:slides" ] && [ "$(ui opened run)" = False ] && [ "$(ui opened screens)" = True ] \
+[ "$(ui opened cards)" = "audience:slide+media+message+props+lower_third+both stream:slide+media+message+props+lower_third+ stage:slides" ] && [ "$(ui opened run)" = False ] && [ "$(ui opened screens)" = True ] \
   && ok "Setup opens on Screens & outputs: the audience, words overlay and stage screens, each with what it shows and its picture" || fail "the Screens & outputs pane: $(cat "$evidence/opened.json")"
 ask needs 'await d.until(s=>s.needs.split("|").length===4)'
 [[ "$(ui needs needs)" == "SDI output through a DeckLink card"*"Desktop Video isn't installed"*"|Install Blackmagic Desktop Video, free from https://www.blackmagicdesign.com/support/family/capture-and-playbackCopy|"* ]] \
@@ -68,7 +68,7 @@ ask needs 'await d.until(s=>s.needs.split("|").length===4)'
   || fail "what to install comes before the screens: $(cat "$evidence/needs.json")"
 
 ask layer 'd.$("#screenCards [data-screen=audience] [data-layer=message]").click();await d.until(s=>s.cards.startsWith("audience:slide+media+message-"))'
-[ "$(look 'l["audience"]')" = '{"slide": true, "media": true, "message": false, "props": true}' ] && [ "$(look 'l["stream"]["message"]')" = true ] \
+[ "$(look 'l["audience"]')" = '{"slide": true, "media": true, "message": false, "props": true, "lower_third": true}' ] && [ "$(look 'l["stream"]["message"]')" = true ] \
   && ok "switching Messages off on the audience screen changes only the audience screen in the engine" || fail "the audience layer: engine $(look l), app $(cat "$evidence/layer.json")"
 
 ask stage 'const s=d.$("#screenCards [data-screen=stage] select:not([data-shows-on])");s.value="notes";s.dispatchEvent(new Event("change"));await d.until(s=>s.cards.endsWith("stage:notes"))'

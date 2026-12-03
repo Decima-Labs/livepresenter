@@ -31,7 +31,7 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Props | Props | In **Media**, pick a picture and choose **Use as prop**, then switch **Props** on in the live column |
 | Messages | Messages | The **Messages** button in the live column |
 | Logo | Logo | Choose **Use as logo** on a picture in **Media**; **Logo** in the live column, or F12, puts it up |
-| Clear buttons and Clear groups | Clear slide, Clear all and the clear keys | The live column, and F1 to F7. Z undoes the last clear. There are no custom clear groups |
+| Clear buttons and Clear groups | Clear slide, Clear all and the clear keys | The live column, and F1 to F8. Z undoes the last clear. There are no custom clear groups |
 | Stage Display | Stage screen | **Setup › Screens & outputs**, on the stage card |
 | Looks | What each screen shows | **Setup › Screens & outputs**: each screen's card picks the layers it shows |
 | Screens and outputs, Identify | Screens & outputs | **Setup › Screens & outputs**, with **Identify screens** |
@@ -59,6 +59,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Clear audio | F5 |
 | Clear message | F6 |
 | Clear announcements | F7 |
+| Clear lower third | F8 |
 | Logo | F12 |
 | Undo the last clear | Z |
 | **Slides** | |
@@ -84,4 +85,4 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Back 5 seconds | ← |
 <!-- /keys -->
 
-F1 to F7, F12, Page Down and Page Up work with a window open and with the cursor in a search or name box, so a clicker always moves the slides.
+F1 to F8, F12, Page Down and Page Up work with a window open and with the cursor in a search or name box, so a clicker always moves the slides.

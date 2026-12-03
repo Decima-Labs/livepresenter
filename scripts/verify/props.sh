@@ -61,7 +61,7 @@ red stream-shown && ok "the stream frame shows the prop too" || fail "the stream
 expect look 0 "" "the stream's look leaves props out" live look --stream slide,media,message
 frame stream-off stream; frame audience-on
 ! red stream-off && red audience-on && ok "the prop leaves the stream and stays on the audience screen" || fail "after the look: stream $(at "$evidence/stream-off.png" 1740 120), audience $(at "$evidence/audience-on.png" 1740 120)"
-expect look-back 0 "" "the stream's look shows props again" live look --stream slide,media,message,props
+expect look-back 0 "" "the stream's look shows props again" live look --stream slide,media,message,props,lower-third
 
 expect clear 0 '"prop":{"media":"church-logo"}' "live clear leaves the prop up" live clear
 frame cleared

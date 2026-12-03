@@ -9,6 +9,7 @@ use livepresenter_api::ProblemCode;
 use livepresenter_api::SlideText;
 use livepresenter_api::displays::{Display, DisplayChoice, DisplayScreen, Displays, Placement};
 use livepresenter_api::library::{MediaId, Slide, TimerId};
+use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::ShownProp;
 use livepresenter_api::screens::{
@@ -50,6 +51,12 @@ pub enum UserEvent {
     Playback(Option<bool>, Rewind, oneshot::Sender<State>),
     /// Puts a message over what is live, or takes it down.
     Message(Option<ShownMessage>, Ticket, oneshot::Sender<State>),
+    /// Puts a lower third up in its theme, or takes it down.
+    LowerThird(
+        Option<Box<(ShowLowerThird, Theme)>>,
+        Ticket,
+        oneshot::Sender<State>,
+    ),
     /// Starts, stops or resets a timer on the stage.
     Timer(TimerOp, Ticket, oneshot::Sender<(Outcome, State)>),
     /// A video session's frame and how far into the video it is, in milliseconds.
@@ -525,6 +532,7 @@ impl App {
                         media: true,
                         message: false,
                         props: false,
+                        lower_third: false,
                     },
                     None,
                 ),
@@ -665,6 +673,35 @@ impl App {
                 self.naming.as_ref().map(|(_, names)| names),
             );
         }
+    }
+
+    fn lower_third(
+        &mut self,
+        shown: Option<&(ShowLowerThird, Theme)>,
+        ticket: &Ticket,
+        reply: oneshot::Sender<State>,
+    ) {
+        if !ticket.take() {
+            return;
+        }
+        let fading = !self.cut && (shown.is_some() || self.state.lower_third.is_some());
+        self.state.lower_third = shown.map(|shown| shown.0.clone());
+        if let Some(screen) = &mut self.screen {
+            if fading {
+                screen.renderer.overlays_changing(&self.state.screens);
+            }
+            screen
+                .renderer
+                .set_lower_third(shown.map(|(shown, theme)| (shown, theme)));
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.state.screens.patterns,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
+        }
+        let _ = reply.send(self.snapshot());
     }
 
     fn show_picture(&mut self, picture: Picture) {
@@ -1014,6 +1051,7 @@ impl ApplicationHandler<UserEvent> for App {
                     let _ = reply.send(self.snapshot());
                 }
             }
+            UserEvent::LowerThird(up, at, reply) => self.lower_third(up.as_deref(), &at, reply),
             UserEvent::Screens(op, ticket, reply) => {
                 if ticket.take() {
                     self.change_screens(op);
@@ -1140,6 +1178,7 @@ fn stage_draw(look: Look, view: &StageView) -> Draw<'_> {
                 media: false,
                 message: false,
                 props: false,
+                lower_third: false,
             },
             None,
         ),

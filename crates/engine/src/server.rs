@@ -1,6 +1,6 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -19,6 +19,7 @@ use livepresenter_api::layouts::Layout;
 use livepresenter_api::library::{
     Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Slide, SlideList,
 };
+use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
 use livepresenter_api::props::{ShowProp, ShownProp};
 use livepresenter_api::screens::SetLook;
@@ -178,6 +179,8 @@ struct Shared {
     staging: Arc<AtomicBool>,
     /// The shown message, while it has blanks that read a timer.
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
+    /// How many times a lower third has gone up or come down.
+    lower_thirds: Arc<AtomicU64>,
     /// Where what was last put live is kept, for a crashed engine to put back.
     live_file: Arc<std::path::Path>,
 }
@@ -251,6 +254,7 @@ pub fn spawn(
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
         staging: Arc::default(),
         ticking: Arc::default(),
+        lower_thirds: Arc::default(),
         live_file: config
             .engine_file
             .with_file_name(livepresenter_api::home::LIVE_FILE)
@@ -1697,7 +1701,7 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
     }
 }
 
-/// Takes the message and prop off when asked, and says whether the live slide goes too: words for
+/// Takes the message, prop and lower third off when asked, and says whether the live slide goes too: words for
 /// `slide`, a picture or video for `media`. When it stays, a look left as it is answers with the state.
 async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Response> {
     let state = ask(&shared.proxy, None, UserEvent::State).await?;
@@ -1709,6 +1713,12 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
     }
     if layers.has(ClearLayer::Props) && state.prop.is_some() {
         let gone = screens(shared, ScreenOp::Prop(None)).await;
+        if !gone.status().is_success() {
+            return Err(gone);
+        }
+    }
+    if layers.has(ClearLayer::LowerThird) && state.lower_third.is_some() {
+        let gone = lower_third(shared, None).await;
         if !gone.status().is_success() {
             return Err(gone);
         }
@@ -1762,6 +1772,8 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
         LiveCmd::ClearMessage(_) => message(shared, None).await,
         LiveCmd::ShowProp(show) => show_prop(shared, show).await,
         LiveCmd::ClearProp(_) => screens(shared, ScreenOp::Prop(None)).await,
+        LiveCmd::ShowLowerThird(show) => show_lower_third(shared, show).await,
+        LiveCmd::ClearLowerThird(_) => lower_third(shared, None).await,
         LiveCmd::Freeze(_) => screens(shared, ScreenOp::Freeze).await,
         LiveCmd::Unfreeze(_) => screens(shared, ScreenOp::Unfreeze).await,
         LiveCmd::SetLook(change) => screens(shared, ScreenOp::Look(change)).await,
@@ -2037,6 +2049,53 @@ async fn screens(shared: &Shared, op: ScreenOp) -> Response {
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Screens(op, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// A lower third in the chosen lower-third theme, or the starter one, which takes itself down
+/// after the seconds asked unless another has gone up or it was cleared first.
+async fn show_lower_third(shared: &Shared, show: ShowLowerThird) -> Response {
+    let theme = shared
+        .settings
+        .get()
+        .lower_third_theme
+        .and_then(|id| shared.themes.find(&id))
+        .or_else(|| {
+            livepresenter_api::theme::starter_pack()
+                .into_iter()
+                .find(|theme| theme.id.as_str() == "lower-third")
+        });
+    let Some(theme) = theme else {
+        return problem(
+            ProblemCode::ThemeNotFound,
+            "the lower-third theme is missing",
+        );
+    };
+    let hide = show.hide_after_s;
+    let response = lower_third(shared, Some(Box::new((show, theme)))).await;
+    if let Some(after) = hide.filter(|_| response.status().is_success()) {
+        let up = shared.lower_thirds.load(Ordering::SeqCst);
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(u64::from(after.seconds()))).await;
+            if shared.lower_thirds.load(Ordering::SeqCst) == up {
+                let _ = lower_third(&shared, None).await;
+            }
+        });
+    }
+    response
+}
+
+/// Puts up or takes down the lower third; each change counts, so a lower third's timer only
+/// takes down the one it went up with.
+async fn lower_third(shared: &Shared, shown: Option<Box<(ShowLowerThird, Theme)>>) -> Response {
+    let ticket = Ticket::default();
+    let event = |reply| UserEvent::LowerThird(shown, ticket.clone(), reply);
+    let state = ask(&shared.proxy, Some(&ticket), event).await;
+    shared.lower_thirds.fetch_add(1, Ordering::SeqCst);
+    match state {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
     }
