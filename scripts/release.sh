@@ -36,12 +36,21 @@ keychain="${LIVEPRESENTER_SIGN_KEYCHAIN:-$HOME/Library/Keychains/livepresenter-s
 [ -f "$keychain" ] || fail "no keychain at $keychain; set LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds the Developer ID Application certificate"
 password_file="${LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE:-$HOME/.config/livepresenter-signing/keychain-password}"
 unlocked=false
+# A killed run can't lock the keychain, so the keychain locks itself after this long unused. Each signing
+# and notarizing step unlocks it again first, so a long build or notary wait never meets it locked.
+autolock_seconds="${LIVEPRESENTER_SIGN_AUTOLOCK_SECONDS:-1800}"
+autolocking=false
+restore_settings=()
 work=""
 released=false
 finish() {
   local status=$?
   # bash 3.2 hands this trap a 0 after an unbound variable or a ${name:?} error
   if [ "$status" -eq 0 ] && ! "$released"; then status=1; fi
+  if "$autolocking"; then
+    { security unlock-keychain "$keychain" < "$password_file" >/dev/null && security set-keychain-settings ${restore_settings[@]+"${restore_settings[@]}"} "$keychain"; } \
+      || echo "release: couldn't put back $keychain's lock settings ($settings); set them with security set-keychain-settings" >&2
+  fi
   if "$unlocked"; then security lock-keychain "$keychain" || echo "release: couldn't lock $keychain again; lock it with security lock-keychain" >&2; fi
   if [ -n "$work" ]; then
     if [ -d "$work/src/evidence" ]; then mkdir -p "$root/evidence" && cp -R "$work/src/evidence/." "$root/evidence/"; fi
@@ -55,12 +64,22 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 trap 'exit 131' QUIT
+unlock() {
+  # On stdin, not -p, so the password never sits in an argv that ps shows
+  if "$unlocked"; then security unlock-keychain "$keychain" < "$password_file" >/dev/null || fail "couldn't unlock $keychain with the password in $password_file"; fi
+}
 if [ -e "$password_file" ] || [ -L "$password_file" ]; then
   [ ! -L "$password_file" ] && [ -f "$password_file" ] || fail "$password_file must be a plain file, not a link or anything else"
   [ "$(stat -f %Su:%Lp "$password_file")" = "$(id -un):600" ] || fail "$password_file must be yours and readable by you alone: chmod 600 it"
   unlocked=true
-  # On stdin, not -p, so the password never sits in an argv that ps shows
-  security unlock-keychain "$keychain" < "$password_file" >/dev/null || fail "couldn't unlock $keychain with the password in $password_file"
+  unlock
+  # Read only while unlocked: on a locked keychain this asks for the password in a window
+  settings="$(security show-keychain-info "$keychain" 2>&1)" || fail "couldn't read $keychain's lock settings: $settings"
+  case "$settings" in *lock-on-sleep*) restore_settings+=(-l) ;; esac
+  timeout="$(sed -nE 's/.* timeout=([0-9]+)s$/\1/p' <<<"$settings")"
+  if [ -n "$timeout" ]; then restore_settings+=(-u -t "$timeout"); fi
+  autolocking=true
+  security set-keychain-settings -l -u -t "$autolock_seconds" "$keychain" || fail "couldn't set $keychain to lock itself after ${autolock_seconds}s"
 fi
 identity="${LIVEPRESENTER_SIGN_IDENTITY:-}"
 if [ -z "$identity" ]; then
@@ -96,6 +115,7 @@ app="$(scripts/assemble-app.sh --bin "$root/target/release" --version "$base" --
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
 
 step "signing with $identity"
+unlock
 for binary in "$app/Contents/MacOS/"*; do
   [ "$(basename "$binary")" = livepresenter-app ] && continue
   entitlements=()
@@ -113,8 +133,10 @@ notarize() {
     ditto -c -k --keepParent "$target" "$submission"
   fi
   step "notarizing $(basename "$target")"
+  unlock
   xcrun notarytool submit "$submission" "${notary[@]}" --wait --timeout 30m --output-format json > "$result"
   if [ "$(plutil -extract status raw "$result")" != Accepted ]; then
+    unlock
     xcrun notarytool log "$(plutil -extract id raw "$result")" "${notary[@]}" >&2 || true
     fail "Apple didn't accept $(basename "$target"); its log is above"
   fi
@@ -129,6 +151,7 @@ mkdir -p "$work/image"
 ditto "$app" "$work/image/LivePresenter.app"
 ln -s /Applications "$work/image/Applications"
 hdiutil create -quiet -volname "LivePresenter $version" -srcfolder "$work/image" -format UDZO -fs APFS "$dmg"
+unlock
 codesign --force --sign "$identity" --keychain "$keychain" --timestamp "$dmg"
 notarize "$dmg"
 checked="$(shasum -a 256 "$dmg" | cut -d' ' -f1)"
