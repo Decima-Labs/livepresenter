@@ -6,7 +6,8 @@
 # puts the audience picture on the stage, and off gives it its slides view again; and that clicking a screen's picture
 # opens Setup › Screens, where the stage can be set to show slides with chords, the stream can draw its words in a theme of its own, and the audience screen's Shows on lists
 # the Mac's displays from a made-up list, puts it full screen on the projector picked, and says when that projector is
-# unplugged that nothing shows until it's back; the stage card's Shows on starts at Not shown and puts the stage screen
+# unplugged that nothing shows until it's back, and lists a display plugged in while the pane stays open; the stage
+# card's Shows on starts at Not shown and puts the stage screen
 # full screen on the display picked
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/engine/src/server/identify_routes\.rs$
@@ -95,8 +96,12 @@ ask stage-on 'const pick=d.$("[data-screen=stage] .shows-on select");if(pick.val
   && ok "the stage card's Shows on starts at Not shown, and picking a display puts the stage screen full screen on it" \
   || fail "the stage's Shows on: app $(cat "$evidence/stage-on.json"), engine $(head -c 600 "$evidence/stage-displays.json")"
 setup_to "$scratch/displays.json" printf '[%s]\n' "$mac"
-ask unplugged "$on"'const end=Date.now()+30000;while(!said().includes("Not connected")&&Date.now()<end){d.$(".snav [data-pane=look]").click();d.$(".snav [data-pane=screens]").click();await d.hold(300)}if(!said().includes("Not connected"))throw new Error("said: "+said());if(pick().selectedOptions[0].textContent!=="EPSON PJ (not connected)")throw new Error("picked: "+pick().selectedOptions[0].textContent)'
-[ -z "$(ui unplugged error)" ] && ok "with the projector unplugged, Shows on keeps it picked as not connected and says nothing shows until it's back" \
+ask unplugged "$on"'const end=Date.now()+30000;while(!said().includes("Not connected")&&Date.now()<end)await d.hold(300);if(!said().includes("Not connected"))throw new Error("said: "+said());if(pick().selectedOptions[0].textContent!=="EPSON PJ (not connected)")throw new Error("picked: "+pick().selectedOptions[0].textContent)'
+[ -z "$(ui unplugged error)" ] && ok "with the projector unplugged while Setup › Screens is open, Shows on keeps it picked as not connected and says nothing shows until it's back" \
   || fail "the unplugged projector in Shows on: $(cat "$evidence/unplugged.json")"
+setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" '{"id":"3","name":"Sanctuary TV","width":3840,"height":2160,"x":3024,"y":0,"main":false}'
+ask plugged-open "$on"'await d.until(()=>[...pick().options].some(o=>o.textContent==="Sanctuary TV"))'
+[ -z "$(ui plugged-open error)" ] && ok "a TV plugged in while Setup › Screens is open shows up in Shows on without leaving the pane" \
+  || fail "a TV plugged in with Setup › Screens open: $(cat "$evidence/plugged-open.json")"
 
 finish

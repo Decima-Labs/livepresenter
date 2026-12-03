@@ -3164,6 +3164,7 @@ async function poll() {
     app.polling = false;
   }
   app.pollsSinceLibrary += 1;
+  if (app.link === "up" && app.mode === "setup" && app.pane === "screens") loadDisplays();
   renderLink();
   renderLive();
   followLive();
