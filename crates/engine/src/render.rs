@@ -364,7 +364,7 @@ impl Renderer {
     /// moving screen that doesn't cut keeps what it showed to move from.
     pub fn set_live(&mut self, live: &Live, scene: &Scene, screens: Option<&Screens>) {
         self.fades = screens.map_or_else(Vec::new, |screens| {
-            self.leaving(screens.look, |screen| screens.transitions.of(screen))
+            self.leaving(screens.look, |screen| screens.transitions.of(screen), false)
         });
         self.page = scene
             .picture
@@ -492,9 +492,33 @@ impl Renderer {
             kind: TransitionKind::Dissolve,
             ms: TransitionMs::try_from(SOFT_LOOP_MS).unwrap_or_default(),
         };
-        let fades = self.leaving(look, |_| soft);
+        let fades = self.leaving(look, |_| soft, false);
         self.fades
             .retain(|fade| fades.iter().all(|soft| soft.screen != fade.screen));
+        self.fades.extend(fades);
+    }
+
+    /// Each moving screen that doesn't cut, drawn whole as it looks now, so a message or prop
+    /// going up or coming down dissolves in the screen's time rather than popping. A push
+    /// dissolves too, since the slide under it stays where it is.
+    pub fn overlays_changing(&mut self, screens: &Screens) {
+        let fades = self.leaving(
+            screens.look,
+            |screen| {
+                let transition = screens.transitions.of(screen);
+                Transition {
+                    kind: if transition.cuts() {
+                        transition.kind
+                    } else {
+                        TransitionKind::Dissolve
+                    },
+                    ..transition
+                }
+            },
+            true,
+        );
+        self.fades
+            .retain(|fade| fades.iter().all(|whole| whole.screen != fade.screen));
         self.fades.extend(fades);
     }
 
@@ -502,6 +526,7 @@ impl Renderer {
         &mut self,
         look: Look,
         transition: impl Fn(MovingScreen) -> Transition,
+        whole: bool,
     ) -> Vec<Fade> {
         let now = Instant::now();
         let mut fades = Vec::new();
@@ -516,8 +541,8 @@ impl Renderer {
             let texture = self.layer_texture(CANVAS_WIDTH, CANVAS_HEIGHT, "last slide");
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let without_message = Layers {
-                message: false,
-                props: false,
+                message: layers.message && whole,
+                props: layers.props && whole,
                 ..layers
             };
             match self.draw(
@@ -530,7 +555,7 @@ impl Renderer {
             ) {
                 Ok(()) => {
                     let page = self.pages.page(&self.device, &self.queue, texture, FULL);
-                    fades.push(Fade::new(screen, page, now, transition));
+                    fades.push(Fade::new(screen, page, now, transition, whole));
                 }
                 Err(error) => tracing::warn!(%error, "couldn't keep the last slide to move from"),
             }
@@ -830,6 +855,7 @@ impl Renderer {
         let Some((at, progress)) = moving else {
             return self.draw_layers(view, width, height, layers, words, name);
         };
+        let whole = self.fades.get(at).is_some_and(|fade| fade.whole);
         let next = self.layer_texture(width, height, "next slide");
         let next_view = next.create_view(&wgpu::TextureViewDescriptor::default());
         self.draw_layers(
@@ -837,14 +863,14 @@ impl Renderer {
             width,
             height,
             Layers {
-                message: false,
-                props: false,
+                message: layers.message && whole,
+                props: layers.props && whole,
                 ..layers
             },
             words,
             None,
         )?;
-        let message = layers.message && self.band.is_some();
+        let message = layers.message && self.band.is_some() && !whole;
         let scale = f32_from(width) / canvas_width();
         if message {
             self.prepare_message(scale, width, height)?;
@@ -880,7 +906,7 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pages.pipeline);
-            let prop = self.prop.as_ref().filter(|_| layers.props);
+            let prop = self.prop.as_ref().filter(|_| layers.props && !whole);
             for page in [Some(&next), Some(&fade.from), prop].into_iter().flatten() {
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);

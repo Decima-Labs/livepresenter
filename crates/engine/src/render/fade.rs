@@ -15,6 +15,9 @@ pub(super) struct Fade {
     pub(super) from: Page,
     started: Instant,
     transition: Transition,
+    /// Whether `from` holds the message and prop too, as when one of them goes up or comes
+    /// down, so the whole screen dissolves rather than only the slide under them.
+    pub(super) whole: bool,
 }
 
 /// Where the last and next slides go at one moment of a transition.
@@ -30,12 +33,14 @@ impl Fade {
         from: Page,
         started: Instant,
         transition: Transition,
+        whole: bool,
     ) -> Self {
         Self {
             screen,
             from,
             started,
             transition,
+            whole,
         }
     }
 
