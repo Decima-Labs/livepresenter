@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: Drives the shared library contract the lanes build on: `song list`, `playlist list` and `media list` answer
-# on an empty library and `bible list` with only the seven bundled translations, `library slides` and `live cue` of a
+# on an empty library and `bible list` with only the nine bundled translations, `library slides` and `live cue` of a
 # missing song, translation or media item exit 3 with the matching code and leave the screens as they were, malformed
 # cues (a passage ending before it starts, a book outside the canon, chapter 0, a bad id, an unknown or repeated key,
 # a negative slide) are refused with 422, the lists need `library:read`, cueing needs more, and an assistant sees
@@ -68,7 +68,7 @@ for area in song:songs playlist:playlists media:media; do
 done
 
 "$cli" bible list > "$evidence/bible-list.json" 2> "$evidence/bible-list.err"
-[ "$(python3 -I -c 'import json,sys; print(" ".join(b["id"] + ":" + str(bool(b["license"])) for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json" 2>/dev/null)" = "asv:True bsb:True kjv:True lsv:True web:True webbe:True ylt:True" ] && ok "bible list answers with only the seven translations that come with LivePresenter, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json") $(head -c 300 "$evidence/bible-list.err")"
+[ "$(python3 -I -c 'import json,sys; print(" ".join(b["id"] + ":" + str(bool(b["license"])) for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json" 2>/dev/null)" = "asv:True bsb:True kjv:True kor1910:True lsv:True rv1909:True web:True webbe:True ylt:True" ] && ok "bible list answers with only the nine translations that come with LivePresenter, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json") $(head -c 300 "$evidence/bible-list.err")"
 
 missing() {
   local cue="$1" code_want="$2" what="$3"
