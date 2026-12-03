@@ -366,10 +366,17 @@
         <form class="kvlist boxed" id="phoneForm" hidden>
           <div><span class="k grow">Phone remote</span><span class="v" id="phoneState"></span><button class="btn sm" type="button" id="phoneOff">Turn off</button></div>
           <div id="phoneAt"><span class="k grow">Open on the phone</span><code id="phoneAddress"></code><button class="btn sm" type="button" data-copy="phoneAddress">Copy</button></div>
-          <div><span class="v">A phone on the church's network signs in with a password and runs Next, Back and Clear. Anyone on that network can try to sign in, and the page isn't encrypted, so use a password you use nowhere else.</span></div>
-          <div><input class="input grow" type="password" id="phonePass" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Password, 8 characters or more" aria-label="Phone remote password">
-            <input class="input" type="number" id="phonePort" min="1" max="65535" placeholder="Port 1025" aria-label="Phone remote port">
+          <div><span class="v">A phone on the church's network pairs with a six-digit PIN shown here, and runs Next, Back and Clear, or only watches. It works only on this network, and the page isn't encrypted, so unpair a phone as soon as it shouldn't run the screens.</span></div>
+          <div id="phoneOnRow"><span class="grow"></span><input class="input" type="number" id="phonePort" min="1" max="65535" placeholder="Port 1025" aria-label="Phone remote port">
             <button class="btn sm primary" type="submit" id="phoneOn">Turn on</button></div>
+        </form>
+        <div class="kvlist boxed" id="phoneList" hidden></div>
+        <form class="kvlist boxed" id="pairForm" hidden>
+          <div><input class="input grow" id="pairLabel" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Who it's for, such as the pastor's phone" aria-label="Who the phone is for">
+            <select class="input" id="pairRole" aria-label="What the phone may do"><option value="control">Runs the screens</option><option value="view">Only watches</option></select>
+            <button class="btn sm primary" type="submit" id="pairBtn">Pair a phone</button></div>
+          <div id="pairPinRow" hidden><span class="k grow" id="pairFor"></span><code class="code-big" id="pairPin"></code><span class="v" id="pairLeft"></span></div>
+          <div id="pairNoteRow" hidden><span class="v grow" id="pairNote"></span></div>
         </form>
         <span class="err" id="phoneErr" role="alert" hidden></span>
         <form class="kvlist boxed" id="midiForm" hidden>

@@ -140,7 +140,7 @@ enum Action {
     /// Bringing a ProPresenter library over
     #[command(subcommand)]
     Propresenter(ProPresenterAction),
-    /// The phone remote: a page phones on this network sign in to and step the live cue from
+    /// The phone remote: a page phones on this network pair with to run or watch the screens
     #[command(subcommand)]
     Remote(remote::RemoteAction),
     /// The operator's settings, kept across restarts

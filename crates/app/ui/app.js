@@ -4560,7 +4560,6 @@ async function phoneDo(work) {
   renderRemotes();
   try {
     remote.phone = await work();
-    $("#phonePass").value = "";
   } catch (fault) {
     remote.phoneError = fault;
   }
@@ -4570,21 +4569,88 @@ async function phoneDo(work) {
 
 function phoneOn(event) {
   event.preventDefault();
-  const password = $("#phonePass").value;
   const port = Number($("#phonePort").value) || null;
-  phoneDo(() => invoke("phone_on", { password, port }));
+  phoneDo(() => invoke("phone_on", { port }));
+}
+
+// The PIN shows until a phone pairs with it, it runs out or wrong tries stop it; the pane asks
+// the engine which every two seconds, and counts down in between.
+function phonePair(event) {
+  event.preventDefault();
+  const label = $("#pairLabel").value.trim() || null;
+  const control = $("#pairRole").value === "control";
+  phoneDo(async () => {
+    const pin = await invoke("phone_pair", { label, control });
+    const remote = app.remote;
+    remote.pin = { ...pin, until: Date.now() + pin.expires_in_s * 1000, had: (remote.phone?.phones ?? []).map((p) => p.id) };
+    remote.pairNote = null;
+    $("#pairLabel").value = "";
+    clearInterval(remote.pinTick);
+    let ticks = 0;
+    remote.pinTick = setInterval(() => phoneTick(++ticks % 2 === 0), 1000);
+    return invoke("phone_status");
+  });
+}
+
+async function phoneTick(ask) {
+  const remote = app.remote;
+  const pin = remote?.pin;
+  if (!pin) return clearInterval(remote?.pinTick);
+  if (ask) {
+    try {
+      remote.phone = await invoke("phone_status");
+    } catch (fault) {
+      remote.phoneError = fault;
+    }
+  }
+  const phones = remote.phone?.phones ?? [];
+  const paired = phones.find((p) => !pin.had.includes(p.id));
+  const waiting = remote.phone?.state === "on" && !!remote.phone.pairing && Date.now() < pin.until;
+  if (paired || !waiting) {
+    remote.pin = null;
+    clearInterval(remote.pinTick);
+    remote.pairNote = paired ? `Paired ${paired.label}.` : remote.phone?.state !== "on" ? null
+      : Date.now() >= pin.until ? "The PIN ran out before a phone used it. Pair again for a new one." : "The PIN stopped working after wrong tries. Pair again for a new one.";
+  }
+  renderPhone();
+}
+
+const PHONE_ROLES = { control: "Runs the screens", view: "Only watches" };
+
+function seenText(s) {
+  if (s == null) return "not seen since the engine started";
+  if (s < 60) return "seen just now";
+  if (s < 3600) return `seen ${Math.round(s / 60)} min ago`;
+  return `seen ${Math.round(s / 3600)} h ago`;
 }
 
 function renderPhone() {
   const remote = app.remote;
   const phone = remote?.address ? remote.phone : null;
   const on = phone?.state === "on";
+  const phones = on ? phone.phones : [];
   $("#phoneForm").hidden = !phone;
-  $("#phoneState").textContent = !on ? "Off" : `On, ${phone.signed_in === 1 ? "1 phone" : `${phone.signed_in} phones`} signed in`;
+  $("#phoneState").textContent = !on ? "Off" : `On, ${phones.length === 1 ? "1 phone" : `${phones.length} phones`} paired`;
   $("#phoneOff").hidden = $("#phoneAt").hidden = !on;
+  $("#phoneOnRow").hidden = on;
   $("#phoneAddress").textContent = on ? phone.address : "";
-  $("#phoneOn").textContent = on ? "Change password" : "Turn on";
-  $("#phoneOn").disabled = $("#phoneOff").disabled = !!remote?.phoneBusy;
+  $("#phoneOn").disabled = $("#phoneOff").disabled = $("#pairBtn").disabled = !!remote?.phoneBusy;
+  $("#pairForm").hidden = !on;
+  const pin = on ? remote.pin : null;
+  $("#pairPinRow").hidden = !pin;
+  $("#pairFor").textContent = pin ? `Type this on ${pin.label}` : "";
+  $("#pairPin").textContent = pin?.pin ?? "";
+  const left = pin ? Math.max(0, Math.ceil((pin.until - Date.now()) / 1000)) : 0;
+  $("#pairLeft").textContent = pin ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left` : "";
+  $("#pairNoteRow").hidden = !on || !remote.pairNote;
+  $("#pairNote").textContent = remote?.pairNote ?? "";
+  $("#phoneList").hidden = !on || !phones.length;
+  $("#phoneList").replaceChildren(...phones.map((p) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, p.label), el("span", { className: "v" }, `${PHONE_ROLES[p.role] ?? p.role}, ${seenText(p.seen_s_ago)}`),
+      el("button", { className: "btn sm", type: "button", disabled: !!remote.phoneBusy, textContent: "Unpair", onclick: () => phoneDo(() => invoke("phone_revoke", { id: p.id })) }));
+    row.dataset.phone = p.id;
+    return row;
+  }));
   sheetError($("#phoneErr"), remote?.phoneError ?? null);
 }
 
@@ -4956,6 +5022,7 @@ $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pic
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#remoteKeyDone").addEventListener("click", hideKey);
 $("#phoneForm").addEventListener("submit", phoneOn);
+$("#pairForm").addEventListener("submit", phonePair);
 $("#midiForm").addEventListener("submit", midiAdd);
 $("#midiLearn").addEventListener("click", midiLearn);
 $("#phoneOff").addEventListener("click", () => phoneDo(() => invoke("phone_off")));

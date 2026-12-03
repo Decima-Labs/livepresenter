@@ -105,6 +105,8 @@ pub enum ProblemCode {
     PlanningCenterStoreFailed,
     RemotePortTaken,
     RemoteStoreFailed,
+    RemoteOff,
+    PhoneNotFound,
     NetworkPortTaken,
     NetworkStoreFailed,
     FarDevice,
@@ -141,6 +143,7 @@ impl ProblemCode {
             | Self::LayoutNotFound
             | Self::BackupNotFound
             | Self::AudioNoOutput
+            | Self::PhoneNotFound
             | Self::DisplayNotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
@@ -173,6 +176,7 @@ impl ProblemCode {
             | Self::PlaceholderCue
             | Self::PlanningCenterOff
             | Self::RemotePortTaken
+            | Self::RemoteOff
             | Self::NetworkPortTaken
             | Self::Following
             | Self::FollowOff => 409,
@@ -241,7 +245,9 @@ impl ProblemCode {
                 "Whether the API is open to this network couldn't be saved; nothing was changed"
             }
             Self::FarDevice => "Only computers on this Mac's own network may reach the engine",
-            _ => "The phone remote's password couldn't be kept; phones can't reach the screens",
+            Self::RemoteOff => "The phone remote is off; turn it on first",
+            Self::PhoneNotFound => "No paired phone has that id",
+            _ => "The phone remote's settings couldn't be saved; nothing was changed",
         }
     }
 
@@ -321,6 +327,8 @@ impl ProblemCode {
             Self::MediaBusy | Self::BibleBusy | Self::PreviewBusy => self.busy_title(),
             Self::RemotePortTaken
             | Self::RemoteStoreFailed
+            | Self::RemoteOff
+            | Self::PhoneNotFound
             | Self::NetworkPortTaken
             | Self::NetworkStoreFailed
             | Self::FarDevice => self.remote_title(),

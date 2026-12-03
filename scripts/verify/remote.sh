@@ -1,26 +1,32 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and keychain and drives the phone remote: `remote status` says it is
-# off and nothing listens; a short password is refused; `remote on` keeps the password in the Keychain and nowhere in
-# the home or the engine's log; the page is served locked down by its Content-Security-Policy; /state, /next and
-# /clear are refused before signing in; a wrong password is refused and the right one sets an HttpOnly, SameSite=Strict
-# cookie; a foreign Host (421), a foreign Origin (403), a body that isn't JSON (415) and an oversized body (413) are
-# refused; with a song live, /next and /back step its slides as `live status` reads them, step past either end is
-# refused (409) and /clear clears the screens; a new password signs every phone out; a restart keeps the remote on and
-# signs phones out; a port another program holds is refused (`remote_port_taken`); `remote off` closes the port and
-# takes the password out of the Keychain; and five wrong passwords lock that phone out, even with the right one (429).
-# Against an attacker: a password with a tab is refused and trailing line endings are trimmed; a song shrunk under its
-# live slide shows no position and Back reaches its last slide, and a deleted one is refused as gone; 300 idle
-# connections leave the engine answering and are dropped once quiet; a device's token can't mint a person's; and
-# when remote.json can't be written, a new password leaves the old one kept and `remote off` still forgets it
+# off and nothing listens, and no PIN is given while it is off; `remote on` opens the page, served locked down by its
+# Content-Security-Policy; /state, /next and /clear are refused before pairing; `remote pair` gives a six-digit PIN
+# that the status names but never shows, and that appears nowhere in the home or the engine's log; a wrong PIN is
+# refused and the right one sets an HttpOnly, SameSite=Strict cookie for 30 days, kept in remote.json only as its
+# hash; the PIN pairs one phone only; the status lists the phone with its label and role; a foreign Host (421), a
+# foreign Origin (403), a body that isn't JSON (415) and an oversized body (413) are refused; with a song live, /next
+# and /back step its slides as `live status` reads them, step past either end is refused (409) and /clear clears the
+# screens; a phone paired to only watch reads the live slide but is refused Next, Back and Clear (403); `remote
+# revoke` unpairs one phone at once and an unknown id is refused (exit 3); a phone signing out unpairs itself; five
+# wrong PINs stop the PIN and lock that phone out, even with a new PIN (429); a PIN past its time is refused; a restart
+# keeps the remote on and phones paired, and drops the PIN; the password the remote used to sign in with is taken out
+# of the Keychain on start; a port another program holds is refused (`remote_port_taken`); `remote off` closes the
+# port and unpairs every phone, even when remote.json can't be written.
+# Against an attacker: a song shrunk under its live slide shows no position and Back reaches its last slide, and a
+# deleted one is refused as gone; 300 idle connections leave the engine answering and are dropped once quiet; and a
+# device's token can't pair a phone, unpair one or mint a person's token
 # Owns: ^crates/engine/src/(remote|keychain)\.rs$
 # Owns: ^crates/engine/src/server/remote_routes\.rs$
 # Owns: ^crates/engine/src/server/remote/
 # Owns: ^crates/cli/src/remote\.rs$
+# Owns: ^crates/api/src/remote\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
+# Paths: ^crates/api/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/remote.sh [--bin <dir>]: launches the built engine on a scratch home and keychain and drives the phone remote: turning it on and off, the password kept in the Keychain, signing in, the guards on Host, Origin and body, stepping and clearing a live song, signing out on a new password or a restart, a taken port, and the lockout after wrong passwords"
+usage="usage: scripts/verify/remote.sh [--bin <dir>]: launches the built engine on a scratch home and keychain and drives the phone remote: turning it on and off, pairing phones with a PIN, the guards on Host, Origin and body, stepping and clearing a live song, a phone that only watches, unpairing, the lockout after wrong PINs, a PIN past its time, a restart and a taken port"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -42,11 +48,11 @@ evidence="$root/evidence/remote/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into home mktemp -d "${TMPDIR:-/tmp}/remote-home.XXXXXX"
 setup_into scratch mktemp -d "${TMPDIR:-/tmp}/remote-scratch.XXXXXX"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_REMOTE_PIN_SECONDS
 export LIVEPRESENTER_HOME="$home"
 keychain="$scratch/remote.keychain-db"
 export LIVEPRESENTER_KEYCHAIN="$keychain"
-service="LivePresenter phone remote"
+old_service="LivePresenter phone remote"
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
@@ -78,9 +84,10 @@ trap cleanup EXIT
 jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
 free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 
+# $1, when given, shortens a PIN's life to that many seconds.
 start_engine() {
   # macOS starts an app with 256 files, which is what a flood of connections must not exhaust.
-  (ulimit -n 256; exec "$engine" --home "$home") >> "$evidence/engine.log" 2>&1 &
+  (ulimit -n 256; [ -z "${1:-}" ] || export LIVEPRESENTER_REMOTE_PIN_SECONDS="$1"; exec "$engine" --home "$home") >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home"
 }
@@ -97,7 +104,14 @@ expect() {
     fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
   fi
 }
-turn_on() { "$cli" remote on --port "$port" < "$1" > "$evidence/on.out" 2> "$evidence/on.err"; }
+status() { "$cli" remote status < /dev/null; }
+# Asks for a PIN, as step $1, with the CLI's own arguments after it; the PIN stays in the scratch folder.
+pin_for() {
+  local name="$1"
+  shift
+  "$cli" remote pair "$@" > "$scratch/$name.pin" 2>> "$log" < /dev/null || return 1
+  jq_ 'v["pin"]' < "$scratch/$name.pin"
+}
 
 # Asks the remote's page as a phone would, as step $1: $2 the method, $3 the path, then curl's own arguments. Prints
 # the status; the body goes to the evidence and the headers, which carry the cookie, stay in the scratch folder.
@@ -108,33 +122,24 @@ lan() {
 }
 post() { lan "$1" POST "$2" -H 'Content-Type: application/json' "${@:3}"; }
 with() { printf 'Cookie: lp_remote=%s' "$1"; }
-sign_in() {
+pin_json() { printf '{"pin":"%s"}' "$1"; }
+pair_with() {
   local code
-  code="$(post "$1" /login --data-binary @"$2")"
+  code="$(post "$1" /login --data-binary "$(pin_json "$2")")"
   [ "$code" = 204 ] || return 1
   sed -n 's/^[Ss]et-[Cc]ookie: lp_remote=\([0-9a-f]*\);.*/\1/p' "$scratch/$1.head"
 }
 listening() { curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/"; }
 live_slide() { "$cli" live status < /dev/null | jq_ 'v["live"].get("index")'; }
+phone_ids() { status | jq_ '",".join(p["label"] + ":" + p["role"] for p in v.get("phones", []))'; }
+id_of() { status | python3 -I -c 'import json,sys; print([p["id"] for p in json.load(sys.stdin)["phones"] if p["label"] == sys.argv[1]][0])' "$1"; }
 
 setup security create-keychain -p scratch "$keychain"
 setup security unlock-keychain -p scratch "$keychain"
 setup security set-keychain-settings "$keychain"
-in_keychain() { security find-generic-password -s "$service" "$keychain" > /dev/null 2>&1; }
-password="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24)"
-setup_to "$scratch/password" printf '%s\n' "$password"
-setup_to "$scratch/password.json" printf '{"password":"%s"}' "$password"
-setup_to "$scratch/other" printf 'another-password-entirely\n'
-setup_to "$scratch/other.json" printf '{"password":"another-password-entirely"}'
-setup_to "$scratch/wrong.json" printf '{"password":"not-the-password"}'
-setup_to "$scratch/short" printf 'short\n'
-setup_to "$scratch/tab" printf 'tab\tinside-password\n'
-setup_to "$scratch/crlf" printf 'another-password-entirely\r\n\r\n'
-setup_to "$scratch/third" printf 'a-third-password-here\n'
-setup_to "$scratch/third.json" printf '{"password":"a-third-password-here"}'
 setup python3 -I - "$scratch" <<'PY'
 import json, sys
-json.dump({"password": "x" * 2000}, open(f"{sys.argv[1]}/huge.json", "w"))
+json.dump({"pin": "1" * 2000}, open(f"{sys.argv[1]}/huge.json", "w"))
 song = {
     "id": "harbour-lights", "title": "Harbour Lights", "ccli": 1234567,
     "author": "A. Example", "copyright": "Public domain (made up for testing)",
@@ -155,23 +160,11 @@ start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never 
 
 expect off 0 '"state":"off"' "remote status says the remote is off" remote status
 listening && fail "something answers on port $port while the remote is off" || ok "and nothing listens on its port"
+expect pair-off 4 "(remote_off)" "no PIN is given while the remote is off (remote_off)" remote pair
 
-"$cli" remote on --port "$port" < "$scratch/short" > "$evidence/short.out" 2> "$evidence/short.err"
-[ $? = 1 ] && grep -qF "(invalid_request)" "$evidence/short.err" && ! in_keychain \
-  && ok "a password under 8 characters is refused and nothing is kept" \
-  || fail "a short password: $(cat "$evidence/short.out" "$evidence/short.err")"
-"$cli" remote on --port "$port" < "$scratch/tab" > "$evidence/tab.out" 2> "$evidence/tab.err"
-[ $? = 1 ] && grep -qF "(invalid_request)" "$evidence/tab.err" && ! in_keychain \
-  && ok "a password with a tab, which a phone can't type, is refused" \
-  || fail "a password with a tab: $(cat "$evidence/tab.out" "$evidence/tab.err")"
-
-turn_on "$scratch/password" && grep -qF '"state":"on"' "$evidence/on.out" && grep -qF "\"port\":$port" "$evidence/on.out" \
-  && grep -qF ".local:$port\"" "$evidence/on.out" \
-  && ok "remote on turns it on and answers its .local address" || fail "remote on: $(cat "$evidence/on.out" "$evidence/on.err")"
-in_keychain && ok "the password is kept in the Keychain" || fail "the Keychain holds no phone remote item"
-grep -rqF -- "$password" "$home" "$evidence" \
-  && fail "the password is written in the home or the evidence: $(grep -rlF -- "$password" "$home" "$evidence")" \
-  || ok "and nowhere in the home or the engine's log"
+expect on 0 '"state":"on"' "remote on turns it on" remote on --port "$port"
+grep -qF "\"port\":$port" "$evidence/on.out" && grep -qF ".local:$port\"" "$evidence/on.out" \
+  && ok "and answers its port and .local address" || fail "remote on: $(cat "$evidence/on.out")"
 wait_for "the remote to listen on $port" listening && ok "phones reach the page on port $port" || fail "nothing listens on $port"
 
 code="$(lan page GET /)"
@@ -182,23 +175,38 @@ code="$(lan page GET /)"
 code="$(lan script GET /remote.js)"
 [ "$code" = 200 ] && grep -qF "/state" "$evidence/script.body" && ok "its script is served" || fail "the script: $code"
 
-for path in /state; do
-  code="$(lan anon-state GET "$path")"
-  [ "$code" = 401 ] && ok "GET $path is refused before signing in (401)" || fail "GET $path signed out: $code"
-done
+code="$(lan anon-state GET /state)"
+[ "$code" = 401 ] && ok "GET /state is refused before pairing (401)" || fail "GET /state unpaired: $code"
 for path in /next /back /clear; do
   code="$(post "anon-${path#/}" "$path" --data-binary '{}')"
-  [ "$code" = 401 ] && ok "POST $path is refused before signing in (401)" || fail "POST $path signed out: $code"
+  [ "$code" = 401 ] && ok "POST $path is refused before pairing (401)" || fail "POST $path unpaired: $code"
 done
 
-code="$(post wrong /login --data-binary @"$scratch/wrong.json")"
+pin="$(pin_for booth --label "Booth volunteer")"
+[[ "$pin" =~ ^[0-9]{6}$ ]] && ok "remote pair gives a six-digit PIN" || fail "remote pair: $(cat "$scratch/booth.pin")"
+status > "$evidence/pairing.json"
+[ "$(jq_ '[v["pairing"]["label"], v["pairing"]["role"], 0 < v["pairing"]["expires_in_s"] <= 300]' < "$evidence/pairing.json")" = "['Booth volunteer', 'control', True]" ] \
+  && ! grep -qF -- "$pin" "$evidence/pairing.json" \
+  && ok "the status names the PIN waiting but never shows it" || fail "the status while pairing: $(cat "$evidence/pairing.json")"
+
+code="$(post wrong /login --data-binary "$(pin_json 000000)")"
 [ "$code" = 401 ] && ! grep -qi "^set-cookie" "$scratch/wrong.head" \
-  && ok "a wrong password is refused with no cookie" || fail "a wrong password: $code"
-first="$(sign_in login "$scratch/password.json")"
-[ -n "$first" ] && grep -i "^set-cookie: lp_remote=" "$scratch/login.head" | grep -qi "HttpOnly; SameSite=Strict; Path=/; Max-Age=43200" \
-  && ok "the password signs a phone in with an HttpOnly, SameSite=Strict cookie" \
-  || fail "signing in: $(grep -i '^set-cookie' "$scratch/login.head" | sed 's/lp_remote=[0-9a-f]*/lp_remote=…/')"
-expect phones 0 '"signed_in":1' "remote status counts the phone signed in" remote status
+  && ok "a wrong PIN is refused with no cookie" || fail "a wrong PIN: $code"
+first="$(pair_with login "$pin")"
+[ -n "$first" ] && grep -i "^set-cookie: lp_remote=" "$scratch/login.head" | grep -qi "HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000" \
+  && ok "the PIN pairs a phone with an HttpOnly, SameSite=Strict cookie for 30 days" \
+  || fail "pairing: $(grep -i '^set-cookie' "$scratch/login.head" | sed 's/lp_remote=[0-9a-f]*/lp_remote=…/')"
+code="$(post reuse /login --data-binary "$(pin_json "$pin")")"
+[ "$code" = 401 ] && ok "and pairs that one phone only" || fail "the PIN a second time: $code"
+[ "$(phone_ids)" = "Booth volunteer:control" ] && ! status | grep -qF '"pairing"' \
+  && ok "the status lists the phone with its label and role, and no PIN waiting" || fail "the phones: $(status)"
+grep -rqwF -- "$pin" "$home" "$evidence" \
+  && fail "the PIN is written in the home or the evidence: $(grep -rlwF -- "$pin" "$home" "$evidence")" \
+  || ok "the PIN is nowhere in the home or the engine's log"
+grep -rqF -- "$first" "$home" "$evidence" \
+  && fail "the cookie is written in the home or the evidence" \
+  || grep -qF "$(printf '%s' "$first" | shasum -a 256 | cut -c1-64)" "$home/remote.json" \
+  && ok "and remote.json keeps the phone's cookie only as its hash" || fail "remote.json: $(head -c 300 "$home/remote.json")"
 
 code="$(lan host GET /state -H "$(with "$first")" -H "Host: evil.example:$port")"
 [ "$code" = 421 ] && ok "a foreign Host is refused (421), so a site pointing its name at this Mac can't" || fail "a foreign Host: $code"
@@ -213,8 +221,8 @@ code="$(post next-nothing /next --data-binary '{}' -H "$(with "$first")")"
 [ "$code" = 409 ] && ok "next with nothing live is refused (409)" || fail "next with nothing live: $code"
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 0 > /dev/null 2>> "$log" < /dev/null
 code="$(lan state GET /state -H "$(with "$first")")"
-[ "$code" = 200 ] && [ "$(jq_ '[v["slide"], v["slides"], v["live"].startswith("Lanterns"), v["next"].startswith("Bring us in")]' < "$evidence/state.body")" = "[0, 3, True, True]" ] \
-  && ok "the signed-in phone reads the live slide, the next and where it is" || fail "the state: $code $(head -c 300 "$evidence/state.body")"
+[ "$code" = 200 ] && [ "$(jq_ '[v["role"], v["slide"], v["slides"], v["live"].startswith("Lanterns"), v["next"].startswith("Bring us in")]' < "$evidence/state.body")" = "['control', 0, 3, True, True]" ] \
+  && ok "the paired phone reads its role, the live slide, the next and where it is" || fail "the state: $code $(head -c 300 "$evidence/state.body")"
 code="$(post next /next --data-binary '{}' -H "$(with "$first")")"
 [ "$code" = 200 ] && [ "$(live_slide)" = 1 ] && ok "next steps the live song to its next slide" || fail "next: $code, live slide $(live_slide)"
 post next2 /next --data-binary '{}' -H "$(with "$first")" > /dev/null
@@ -240,33 +248,58 @@ code="$(post next-deleted /next --data-binary '{}' -H "$(with "$first")")"
   && ok "next on a live song deleted from the library is refused as gone (409)" \
   || fail "next on a deleted song: $code $(head -c 300 "$evidence/next-deleted.body")"
 "$cli" song add "$scratch/song.json" > /dev/null 2>> "$log" < /dev/null
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 1 > /dev/null 2>> "$log" < /dev/null
+
+pastor="$(pair_with pastor "$(pin_for pastor --label "Pastor" --view)")"
+code="$(lan pastor-state GET /state -H "$(with "$pastor")")"
+[ -n "$pastor" ] && [ "$code" = 200 ] && [ "$(jq_ '[v["role"], v["live"].startswith("Bring us in")]' < "$evidence/pastor-state.body")" = "['view', True]" ] \
+  && ok "a phone paired to only watch reads the live slide" || fail "the watching phone's state: $code $(head -c 300 "$evidence/pastor-state.body")"
+for path in /next /back /clear; do
+  code="$(post "pastor-${path#/}" "$path" --data-binary '{}' -H "$(with "$pastor")")"
+  [ "$code" = 403 ] && [ "$(live_slide)" = 1 ] && ok "and is refused POST $path (403), the screens unchanged" || fail "the watching phone's $path: $code, live slide $(live_slide)"
+done
 code="$(post clear /clear --data-binary '{}' -H "$(with "$first")")"
 [ "$code" = 200 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
-  && ok "clear clears the screens" || fail "clear: $code, $("$cli" live status 2>&1 | head -c 300)"
+  && ok "the phone that runs the screens clears them" || fail "clear: $code, $("$cli" live status 2>&1 | head -c 300)"
 
-turn_on "$scratch/crlf" || fail "changing the password: $(cat "$evidence/on.err")"
-code="$(lan old GET /state -H "$(with "$first")")"
-[ "$code" = 401 ] && ok "a new password signs every phone out" || fail "the old cookie after a new password: $code"
-code="$(post old-password /login --data-binary @"$scratch/password.json")"
-[ "$code" = 401 ] && ok "and the old password no longer signs in" || fail "the old password: $code"
-second="$(sign_in again "$scratch/other.json")"
-[ -n "$second" ] && ok "the new one does, with every line ending typed after it trimmed" || fail "the new password didn't sign in"
+"$cli" tokens new "Booth iPad" --kind device --scope admin > "$scratch/device.json" 2>> "$log" < /dev/null
+device="$(jq_ 'v["token"]' < "$scratch/device.json" 2>/dev/null)"
+expect device-pair 5 "(people_only)" "a device's admin token can't pair a phone (exit 5)" --token "$device" remote pair
+expect device-revoke 5 "(people_only)" "nor unpair one" --token "$device" remote revoke "$(id_of Pastor)"
+expect device-mint 5 "(people_only)" "nor mint a person's token that could" --token "$device" tokens new Minted --kind human --scope admin
+
+expect revoke 0 '"state":"on"' "remote revoke unpairs the watching phone" remote revoke "$(id_of Pastor)"
+code="$(lan revoked GET /state -H "$(with "$pastor")")"
+[ "$code" = 401 ] && [ "$(phone_ids)" = "Booth volunteer:control" ] && [ "$(lan kept GET /state -H "$(with "$first")")" = 200 ] \
+  && ok "at once, and leaves the other phone paired" || fail "after revoking: $code, phones $(phone_ids)"
+expect revoke-unknown 3 "(phone_not_found)" "an id no phone has is refused (exit 3)" remote revoke 00000000
+
+leaver="$(pair_with leaver "$(pin_for leaver --label "Leaver")")"
+code="$(post logout /logout --data-binary '{}' -H "$(with "$leaver")")"
+[ -n "$leaver" ] && [ "$code" = 204 ] && [ "$(lan left GET /state -H "$(with "$leaver")")" = 401 ] && [ "$(phone_ids)" = "Booth volunteer:control" ] \
+  && ok "a phone signing out unpairs itself" || fail "signing out: $code, phones $(phone_ids)"
 
 setup_append "$home/remote.json" printf '\n'
-turn_on "$scratch/third"
-[ $? = 1 ] && grep -qF "(remote_store_failed)" "$evidence/on.err" && [ "$(lan kept-old GET /state -H "$(with "$second")")" = 200 ] \
-  && ok "a new password remote.json can't keep is refused and the phones signed in stay so" \
-  || fail "a new password remote.json can't keep: $(cat "$evidence/on.out" "$evidence/on.err")"
+"$cli" remote on --port "$port" > "$evidence/on-unsaved.out" 2> "$evidence/on-unsaved.err" < /dev/null
+[ $? = 1 ] && grep -qF "(remote_store_failed)" "$evidence/on-unsaved.err" && [ "$(lan kept-unsaved GET /state -H "$(with "$first")")" = 200 ] \
+  && ok "a change remote.json can't keep is refused and the phones paired stay so" \
+  || fail "remote on with remote.json unwritable: $(cat "$evidence/on-unsaved.out" "$evidence/on-unsaved.err")"
 
+pin_for dropped --label "Dropped" > /dev/null
 stop_engine
-start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+setup security add-generic-password -s "$old_service" -a password -w "an-old-password" -T "$engine" "$keychain"
+start_engine 2 || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 expect restarted 0 "\"port\":$port" "the remote is still on after a restart" remote status
 wait_for "the remote to listen again" listening || fail "nothing listens on $port after a restart"
-code="$(lan after-restart GET /state -H "$(with "$second")")"
-[ "$code" = 401 ] && ok "and every phone signs in again" || fail "a cookie from before the restart: $code"
-[ -n "$(sign_in after-restart-login "$scratch/other.json")" ] && ok "with the password kept in the Keychain" || fail "signing in after a restart"
-code="$(post refused-third /login --data-binary @"$scratch/third.json")"
-[ "$code" = 401 ] && ok "and not the one remote.json couldn't keep" || fail "the password remote.json couldn't keep: $code"
+[ "$(lan after-restart GET /state -H "$(with "$first")")" = 200 ] && ok "and the phone stays paired" || fail "the paired phone after a restart: $(cat "$evidence/after-restart.body")"
+status | grep -qF '"pairing"' && fail "a PIN outlived the restart: $(status)" || ok "and the PIN waiting is dropped"
+security find-generic-password -s "$old_service" "$keychain" > /dev/null 2>&1 \
+  && fail "the old phone remote password is still in the Keychain" || ok "and the password it used to sign in with is out of the Keychain"
+
+late="$(pin_for late --label "Late")"
+hold 3
+code="$(post late /login --data-binary "$(pin_json "$late")")"
+[ "$code" = 401 ] && ! status | grep -qF '"pairing"' && ok "a PIN past its time is refused" || fail "a PIN past its time: $code"
 
 python3 -I -c '
 import resource, socket, sys, signal
@@ -290,32 +323,35 @@ taken="$(free_port)"
 python3 -I -c 'import socket,sys,signal; s=socket.socket(); s.bind(("0.0.0.0", int(sys.argv[1]))); s.listen(); open(sys.argv[2], "w").close(); signal.pause()' "$taken" "$scratch/held" &
 holder_pid=$!
 wait_for "port $taken to be held" '[ -e "$scratch/held" ]'
-"$cli" remote on --port "$taken" < "$scratch/other" > "$evidence/taken.out" 2> "$evidence/taken.err"
+"$cli" remote on --port "$taken" > "$evidence/taken.out" 2> "$evidence/taken.err" < /dev/null
 [ $? = 4 ] && grep -qF "(remote_port_taken)" "$evidence/taken.err" && listening \
   && ok "a port another program holds is refused (remote_port_taken) and the remote stays where it was" \
   || fail "a taken port: $(cat "$evidence/taken.out" "$evidence/taken.err")"
 stop_pid "$holder_pid"; holder_pid=""
 
-for n in 1 2 3 4 5; do post "guess-$n" /login --data-binary @"$scratch/wrong.json" > /dev/null; done
-code="$(post locked /login --data-binary @"$scratch/other.json")"
+stop_engine
+start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+wait_for "the remote to listen again" listening || fail "nothing listens on $port after a restart"
+guessed="$(pin_for guessed --label "Guessed")"
+for n in 1 2 3 4 5; do post "guess-$n" /login --data-binary "$(pin_json 000000)" > /dev/null; done
+! status | grep -qF '"pairing"' && ok "five wrong PINs stop the PIN" || fail "the PIN after five wrong tries: $(status)"
+code="$(post locked /login --data-binary "$(pin_json "$(pin_for again --label "Again")")")"
 [ "$code" = 429 ] && grep -qi "^retry-after: " "$scratch/locked.head" \
-  && ok "five wrong passwords lock the phone out, even with the right one (429, Retry-After)" || fail "after five wrong passwords: $code"
-
-"$cli" tokens new "Booth iPad" --kind device --scope admin > "$scratch/device.json" 2>> "$log" < /dev/null
-device="$(jq_ 'v["token"]' < "$scratch/device.json" 2>/dev/null)"
-expect device-off 5 "(people_only)" "a device's admin token can't turn the remote off (exit 5)" --token "$device" remote off
-expect device-mint 5 "(people_only)" "nor mint a person's token that could" --token "$device" tokens new Minted --kind human --scope admin
+  && ok "and lock that phone out, even with a new PIN (429, Retry-After)" || fail "after five wrong PINs: $code"
+[ "$guessed" != 000000 ] || note "the PIN drawn was 000000, so the guesses were right; run again"
 
 setup_append "$home/remote.json" printf '\n'
 "$cli" remote off > "$evidence/off-unsaved.out" 2> "$evidence/off-unsaved.err" < /dev/null
-[ $? = 1 ] && ! in_keychain && ok "remote off still takes the password out of the Keychain when remote.json can't be written" \
-  || fail "remote off with remote.json unwritable: $(cat "$evidence/off-unsaved.err")$(in_keychain && echo '; the password is still kept')"
+[ $? = 1 ] && grep -qF "(remote_store_failed)" "$evidence/off-unsaved.err" && [ "$(lan off-unsaved GET /state -H "$(with "$first")" -m 2)" != 200 ] \
+  && ok "remote off unpairs every phone at once even when remote.json can't be written" \
+  || fail "remote off with remote.json unwritable: $(cat "$evidence/off-unsaved.err")"
 stop_engine
 start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-expect off-restarted 0 '"state":"off"' "so the remote stays off after a restart" remote status
 expect off-again 0 '"state":"off"' "remote off turns it off" remote off
 wait_for "port $port to close" '! listening' && ok "and closes its port" || fail "port $port still answers after remote off"
-in_keychain && fail "the password is still in the Keychain after remote off" || ok "and takes the password out of the Keychain"
+expect on-again 0 '"phones":[]' "turned on again, no phone is paired" remote on --port "$port"
+wait_for "the remote to listen again" listening || fail "nothing listens on $port"
+[ "$(lan old-cookie GET /state -H "$(with "$first")")" = 401 ] && ok "and a phone paired before is refused" || fail "a phone paired before remote off: $(cat "$evidence/old-cookie.body")"
 
 stop_engine
 note "evidence in $evidence"
