@@ -35,6 +35,7 @@ macro_rules! handler {
             engine::remote_revoke,
             engine::send,
             engine::screen_pattern,
+            engine::stage_preview,
             engine::screens_identify,
             engine::themes,
             engine::theme_starters,
