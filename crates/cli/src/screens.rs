@@ -3,8 +3,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use livepresenter_api::client::Client;
 use livepresenter_api::displays::{DisplayChoice, DisplayScreen, Placement};
 use livepresenter_api::screens::{
-    Layers, MovingScreen, Pattern, ScreenName, SetLook, SetTransition, StageShows, TransitionKind,
-    TransitionMs,
+    Languages, Layers, MovingScreen, Pattern, ScreenName, SetLook, SetTransition, StageShows,
+    TransitionKind, TransitionMs,
 };
 use livepresenter_api::{Command, LiveCmd};
 
@@ -19,6 +19,29 @@ pub struct LookArgs {
     /// What the stage screen shows
     #[arg(long)]
     stage: Option<Stage>,
+    /// Which of a song's languages the audience screen shows, and with it the stream's words
+    #[arg(long)]
+    audience_languages: Option<LanguagesArg>,
+    /// Which of a song's languages the stage screen shows
+    #[arg(long)]
+    stage_languages: Option<LanguagesArg>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum LanguagesArg {
+    Both,
+    First,
+    Second,
+}
+
+impl From<LanguagesArg> for Languages {
+    fn from(arg: LanguagesArg) -> Self {
+        match arg {
+            LanguagesArg::Both => Self::Both,
+            LanguagesArg::First => Self::First,
+            LanguagesArg::Second => Self::Second,
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -172,9 +195,13 @@ pub fn look(args: &LookArgs, client: &Client) -> Result<String> {
             Stage::Audience => StageShows::Audience,
             Stage::Blank => StageShows::Blank,
         }),
+        audience_languages: args.audience_languages.map(Languages::from),
+        stage_languages: args.stage_languages.map(Languages::from),
     };
     if change == SetLook::default() {
-        bail!("say what changes: --audience, --stream or --stage");
+        bail!(
+            "say what changes: --audience, --stream, --stage, --audience-languages or --stage-languages"
+        );
     }
     Ok(serde_json::to_string(
         &client.send(&Command::Live(LiveCmd::SetLook(change)))?,

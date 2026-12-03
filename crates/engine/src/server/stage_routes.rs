@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::library::{Slide, TimerId};
+use livepresenter_api::screens::Languages;
 use livepresenter_api::stage::{StagePreview, StageQuery, StageView};
 use livepresenter_api::{Live, ProblemCode, Scope, SlideText, routes};
 
@@ -116,6 +117,7 @@ async fn view(
         ) => notes.clone(),
         _ => None,
     };
+    let languages = state.screens.look.stage_languages;
     let (current, next, chords) = match (instead, &state.live) {
         (Some(given), _) => given,
         (None, Live::Text { text, .. }) => (Some(text.clone()), None, None),
@@ -127,16 +129,20 @@ async fn view(
         ) => {
             let next = cue_slides(shared, cue).ok().and_then(|slides| {
                 let at = usize::try_from(*index).ok()?.checked_add(1)?;
-                words(slides.get(at)?)
+                words(slides.get(at)?, languages)
             });
             let chords = match slide {
+                Slide::Text {
+                    translation: Some(_),
+                    ..
+                } if languages == Languages::Second => None,
                 Slide::Text { chords, .. } => chords.clone(),
                 Slide::Page { .. }
                 | Slide::Video { .. }
                 | Slide::Input { .. }
                 | Slide::Layout { .. } => None,
             };
-            (words(slide), next, chords)
+            (words(slide, languages), next, chords)
         }
         (None, Live::Nothing) => (None, None, None),
     };
@@ -157,15 +163,29 @@ async fn view(
     })
 }
 
-fn words(slide: &Slide) -> Option<SlideText> {
+/// The slide's words as the stage shows them in `languages`: a second column or a translation
+/// follows the words after a blank line.
+fn words(slide: &Slide, languages: Languages) -> Option<SlideText> {
+    let joined = |text: &SlideText, after: &SlideText| {
+        SlideText::try_from(format!("{}\n\n{}", text.as_str(), after.as_str()))
+            .ok()
+            .or_else(|| Some(text.clone()))
+    };
     match slide {
         Slide::Text {
             text,
             beside: Some(beside),
             ..
-        } => SlideText::try_from(format!("{}\n\n{}", text.as_str(), beside.as_str()))
-            .ok()
-            .or_else(|| Some(text.clone())),
+        } => joined(text, beside),
+        Slide::Text {
+            translation: Some(second),
+            ..
+        } if languages == Languages::Second => Some(second.clone()),
+        Slide::Text {
+            text,
+            translation: Some(second),
+            ..
+        } if languages == Languages::Both => joined(text, second),
         Slide::Text { text, .. } => Some(text.clone()),
         Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } | Slide::Layout { .. } => {
             None

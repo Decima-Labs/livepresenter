@@ -16,8 +16,8 @@ use livepresenter_api::layouts::{BoxStyle, Content};
 use livepresenter_api::library::Slide;
 use livepresenter_api::props::{Corner, PropPlace};
 use livepresenter_api::screens::{
-    Layers, Look, MovingScreen, NoteText, Pattern, Screens, StageShows, Transition, TransitionKind,
-    TransitionMs,
+    Languages, Layers, Look, MovingScreen, NoteText, Pattern, Screens, StageShows, Transition,
+    TransitionKind, TransitionMs,
 };
 
 /// How long a soft loop dissolves into the video's first frame.
@@ -106,6 +106,7 @@ pub struct Renderer {
     lower_third: TextStyle,
     /// The stream theme, drawing the stream screen's words apart from the room's.
     stream: Option<Theme>,
+    languages: Languages,
     /// The live words, kept to lay out again when the stream theme changes.
     keyed_text: Option<String>,
     overlay: TextRenderer,
@@ -202,8 +203,11 @@ impl std::fmt::Debug for Renderer {
 
 /// The words to draw, any words beside them and any translation of them; a layout slide draws
 /// its layout with an empty words box, and a picture, video or input draws no words.
-fn live_words(live: &Live) -> (Option<&str>, Option<&SlideText>, Option<&SlideText>) {
-    match live {
+fn live_words(
+    live: &Live,
+    languages: Languages,
+) -> (Option<&str>, Option<&SlideText>, Option<&SlideText>) {
+    let (text, beside, translation) = match live {
         Live::Text { text, .. } => (Some(text.as_str()), None, None),
         Live::Cue {
             slide:
@@ -220,6 +224,11 @@ fn live_words(live: &Live) -> (Option<&str>, Option<&SlideText>, Option<&SlideTe
             ..
         } => (Some(""), None, None),
         Live::Cue { .. } | Live::Nothing => (None, None, None),
+    };
+    match (languages, translation) {
+        (Languages::First, _) => (text, beside, None),
+        (Languages::Second, Some(second)) => (Some(second.as_str()), beside, None),
+        (_, translation) => (text, beside, translation),
     }
 }
 
@@ -307,6 +316,7 @@ impl Renderer {
             keyed,
             lower_third,
             stream: None,
+            languages: Languages::Both,
             keyed_text: None,
             overlay,
             message,
@@ -396,9 +406,15 @@ impl Renderer {
             .picture
             .as_ref()
             .map(|picture| self.pages.upload(&self.device, &self.queue, picture));
+        self.lay_out_words(live, scene);
+    }
+
+    /// Lays out the words of what is live, and the layout's pictures, leaving the picture behind
+    /// them as it is.
+    pub fn lay_out_words(&mut self, live: &Live, scene: &Scene) {
         self.extras.clear();
         self.boxes.clear();
-        let (text, beside, translation) = live_words(live);
+        let (text, beside, translation) = live_words(live, self.languages);
         let (Some(text), Some(look)) = (text, scene.look.as_ref()) else {
             self.background = BLANK;
             self.words.clear();
@@ -477,6 +493,12 @@ impl Renderer {
                     .upload_at(&self.device, &self.queue, picture, *place)
             })
             .collect();
+    }
+
+    /// Chooses which of a song's languages the audience and stream screens draw from the next
+    /// `set_live` on, and says whether that changed.
+    pub fn set_languages(&mut self, languages: Languages) -> bool {
+        std::mem::replace(&mut self.languages, languages) != languages
     }
 
     /// Draws the stream screen's words, and the Words Overlay's, in `theme`; None gives the

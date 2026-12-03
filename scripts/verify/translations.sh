@@ -4,14 +4,17 @@
 # so an empty part leaves its slide without one and a section with none gives none. A translation with a bidi
 # character is refused without quoting it. A theme with a translation style draws the slide's translation in its
 # colour under the words, centred as a pair, and a slide without one, or a theme without the style, draws none; a
-# translation too wide for the screen shrinks to fit on one line inside the margins. `theme export` gives the style
+# translation too wide for the screen shrinks to fit on one line inside the margins. `live look` chooses each
+# screen's languages and the live slide is drawn again at once: first only draws the words alone, second only draws
+# the translation alone in the words' style, and an untranslated slide still shows its words. The stage follows its
+# own choice, giving the words then the translation for both, either alone otherwise. `theme export` gives the style
 # back, and a translation size past 240 is refused without quoting the file
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/translations.sh [--bin <dir>]: launches the built engine on a scratch home, adds a song with a second-language translation, and proves it is kept, laid on the slides it belongs to, refused when hostile, and drawn under the words in a theme's translation style, shrunk to fit"
+usage="usage: scripts/verify/translations.sh [--bin <dir>]: launches the built engine on a scratch home, adds a song with a second-language translation, and proves it is kept, laid on the slides it belongs to, refused when hostile, drawn under the words in a theme's translation style, shrunk to fit, and shown in the languages each screen chooses"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -82,11 +85,16 @@ json.dump({"format": "livepresenter-theme/1", "theme": theme}, open(path, "w"))
 ' "$files/theme-$1.json" "$1" "$2"
 }
 
-# Shows slide $2 of song $1 and prints the audience frame's white and red ink as JSON: how much of each, the white's
-# top and lowest rows, and the red's top and lowest rows and left and right edges, as shares of the frame.
+# Shows slide $2 of song $1 and prints the audience frame's ink, as frame_ink does.
 ink() {
   "$cli" live cue "{\"kind\":\"song\",\"song\":\"$1\"}" --slide "$2" > /dev/null 2>> "$log"
-  "$cli" frame --out "$evidence/frame-$1-$2.png" > /dev/null 2>> "$log"
+  frame_ink "$1-$2"
+}
+
+# Saves the audience frame as frame-$1.png and prints its white and red ink as JSON: how much of each, the white's
+# top and lowest rows and left edge, and the red's top and lowest rows and left and right edges, as shares of it.
+frame_ink() {
+  "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
   python3 -I -B -c '
 import json, sys
 sys.path.insert(0, sys.argv[2])
@@ -103,11 +111,17 @@ for y, row in enumerate(rows):
 print(json.dumps({"white": len(white), "red": len(red),
                   "white_high": min((y for _, y in white), default=height) / height,
                   "white_low": max((y for _, y in white), default=0) / height,
+                  "white_left": min((x for x, _ in white), default=width) / width,
                   "red_top": min((y for _, y in red), default=height) / height,
                   "red_low": max((y for _, y in red), default=0) / height,
                   "red_left": min((x for x, _ in red), default=width) / width,
                   "red_right": max((x for x, _ in red), default=0) / width}))
-' "$evidence/frame-$1-$2.png" "$root/scripts/verify" 2>> "$log"
+' "$evidence/frame-$1.png" "$root/scripts/verify" 2>> "$log"
+}
+
+# The stage view's live and next words, as JSON.
+stage_words() {
+  "$cli" stage show 2>> "$log" | python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(json.dumps([v.get("current"), v.get("next")], ensure_ascii=False))'
 }
 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
@@ -150,6 +164,39 @@ song_file harbour $'Faroles en el muro\n\n\n\nEscucha el llamado' plain
 got="$(ink harbour 0)"
 python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] == 0))' "$got" 2>> "$log" \
   && ok "a theme without a translation style draws the words alone" || fail "the plain theme's frame: $got"
+
+song_file harbour $'Faroles en el muro\n\n\n\nEscucha el llamado' duo
+"$cli" song update "$files/song-harbour.json" > /dev/null 2>> "$log"
+both="$(ink harbour 0)"
+"$cli" live look --audience-languages first > "$evidence/look-first.json" 2>> "$log"
+first="$(frame_ink first)"
+echo "first $first" >> "$log"
+python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] == 0))' "$first" 2>> "$log" \
+  && ok "choosing first only for the audience draws the live slide's words again without the translation" || fail "the first-only frame: $first"
+"$cli" live look --audience-languages second > "$evidence/look-second.json" 2>> "$log"
+second="$(frame_ink second)"
+echo "second $second" >> "$log"
+python3 -I -c 'import json,sys; f=json.loads(sys.argv[1]); v=json.loads(sys.argv[2]); sys.exit(not (v["white"] > 500 and v["red"] == 0 and abs(v["white"] - f["white"]) > 0.03 * f["white"] and abs(v["white_left"] - f["white_left"]) > 0.01))' "$first" "$second" 2>> "$log" \
+  && ok "choosing second only draws the translation alone in the words' style" || fail "the second-only frame: $second against first only $first"
+got="$(ink harbour 1)"
+python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] == 0))' "$got" 2>> "$log" \
+  && ok "an untranslated slide still shows its words with second only chosen" || fail "the untranslated second-only frame: $got"
+
+"$cli" live cue '{"kind":"song","song":"harbour"}' --slide 0 > /dev/null 2>> "$log"
+got="$(stage_words)"
+[ "$got" = '["Lanterns on the wall\n\nFaroles en el muro", "Tide is turning"]' ] \
+  && ok "the stage keeps both languages, the words then the translation, while the audience shows the second" || fail "the stage's words in both: $got"
+"$cli" live look --stage-languages second > /dev/null 2>> "$log"
+got="$(stage_words)"
+[ "$got" = '["Faroles en el muro", "Tide is turning"]' ] \
+  && ok "second only on the stage gives the translation alone" || fail "the stage's words in second: $got"
+"$cli" live look --stage-languages first > "$evidence/look-stage-first.json" 2>> "$log"
+got="$(stage_words)"
+looks="$(python3 -I -c 'import json,sys; l=json.load(open(sys.argv[1]))["screens"]["look"]; print(l.get("audience_languages"), l.get("stage_languages"))' "$evidence/look-stage-first.json" 2>> "$log")"
+[ "$got" = '["Lanterns on the wall", "Tide is turning"]' ] && [ "$looks" = "second first" ] \
+  && ok "first only on the stage gives the words alone, and the state reports each screen's choice" || fail "the stage's words in first: $got, look $looks"
+"$cli" live look --audience-languages both --stage-languages both > /dev/null 2>> "$log"
+echo "both $both" >> "$log"
 
 theme_file wide 200
 "$cli" theme import "$files/theme-wide.json" > /dev/null 2>> "$log"
