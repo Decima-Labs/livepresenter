@@ -38,10 +38,11 @@ pub(crate) enum Op {
     ProfileGet,
     Activate,
     Health,
+    Sound,
 }
 
 impl Op {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Count,
         Self::Get,
         Self::ModeCount,
@@ -53,6 +54,7 @@ impl Op {
         Self::ProfileGet,
         Self::Activate,
         Self::Health,
+        Self::Sound,
     ];
 
     /// The bytes of the raw answer that comes with a successful call.
@@ -188,7 +190,7 @@ impl Host {
                 return Err(self.crashed());
             }
         }
-        if op == Op::Frame {
+        if matches!(op, Op::Frame | Op::Sound) {
             let Some(room) = self
                 .frames
                 .writable()

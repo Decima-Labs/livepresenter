@@ -15,7 +15,7 @@ mod signer;
 use host::Op;
 pub use host::{Crash, HOST_FLAG, requested, serve};
 
-pub const ABI_VERSION: u32 = 5;
+pub const ABI_VERSION: u32 = 6;
 pub const MAX_ENDPOINTS: u32 = 256;
 pub const MAX_MODES: u32 = 256;
 pub const MAX_PROFILES: u32 = 16;
@@ -113,6 +113,7 @@ type ModeGetFn = unsafe extern "C" fn(u32, *mut RawMode) -> i32;
 type StartFn = unsafe extern "C" fn(u64, u32, u32, u32, u32) -> i32;
 type FrameFn = unsafe extern "C" fn(u64, *const u8, u32, u32, u32) -> i32;
 type StopFn = unsafe extern "C" fn(u64) -> i32;
+type SoundFn = unsafe extern "C" fn(u64, *const f32, u32) -> i32;
 type ProfileCountFn = unsafe extern "C" fn(u64) -> i32;
 type ProfileGetFn = unsafe extern "C" fn(u32, *mut RawProfile) -> i32;
 type ActivateFn = unsafe extern "C" fn(u64, u32) -> i32;
@@ -405,6 +406,7 @@ struct Here {
     start: StartFn,
     frame: FrameFn,
     stop: StopFn,
+    sound: SoundFn,
     profile_count: ProfileCountFn,
     profile_get: ProfileGetFn,
     activate: ActivateFn,
@@ -454,6 +456,7 @@ impl Shim {
             start: symbol(&library, path, "lp_dl_output_start")?,
             frame: symbol(&library, path, "lp_dl_output_frame")?,
             stop: symbol(&library, path, "lp_dl_output_stop")?,
+            sound: symbol(&library, path, "lp_dl_output_sound")?,
             profile_count: symbol(&library, path, "lp_dl_profile_count")?,
             profile_get: symbol(&library, path, "lp_dl_profile_get")?,
             activate: symbol(&library, path, "lp_dl_profile_activate")?,
@@ -612,6 +615,21 @@ impl Shim {
             0,
         ];
         self.output(Op::Frame, args, shown)
+    }
+
+    /// Plays 48 kHz stereo sound, interleaved, embedded in a started endpoint's output after what
+    /// it played before.
+    pub fn sound(&mut self, endpoint: u64, stereo: &[f32]) -> Result<(), OutputError> {
+        let bytes: Vec<u8> = stereo
+            .chunks_exact(2)
+            .flatten()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        self.output(
+            Op::Sound,
+            [endpoint, (bytes.len() / 8) as u64, 0, 0, 0],
+            &bytes,
+        )
     }
 
     pub fn stop(&mut self, endpoint: u64) -> Result<(), OutputError> {
@@ -781,6 +799,20 @@ impl Here {
                 (code, Vec::new())
             }
             Op::Stop => (call_stop(self.stop, first), Vec::new()),
+            Op::Sound => {
+                let needed = usize::try_from(second).ok().and_then(|n| n.checked_mul(8));
+                let code = match needed.and_then(|n| frame.get(..n)) {
+                    Some(bytes) => {
+                        let stereo: Vec<f32> = bytes
+                            .chunks_exact(4)
+                            .filter_map(|b| b.try_into().ok().map(f32::from_le_bytes))
+                            .collect();
+                        call_sound(self.sound, first, &stereo)
+                    }
+                    None => ERR_UNSUPPORTED,
+                };
+                (code, Vec::new())
+            }
             Op::ProfileCount => (call_profile_count(self.profile_count, first), Vec::new()),
             Op::ProfileGet => {
                 let mut raw = RawProfile::default();
@@ -1133,6 +1165,14 @@ fn call_frame(
     // SAFETY: Shim::frame checked that `bgra` holds height * row_bytes bytes, all the ABI lets the
     // shim read, and the shim copies them before returning, so the borrow outlives every read.
     unsafe { function(endpoint, bgra.as_ptr(), width, height, row_bytes) }
+}
+
+#[allow(unsafe_code)]
+fn call_sound(function: SoundFn, endpoint: u64, stereo: &[f32]) -> i32 {
+    let frames = u32::try_from(stereo.len() / 2).unwrap_or(u32::MAX);
+    // SAFETY: `stereo` holds 2 * frames samples, all the ABI lets the shim read, and the shim
+    // copies them before returning, so the borrow outlives every read.
+    unsafe { function(endpoint, stereo.as_ptr(), frames) }
 }
 
 #[allow(unsafe_code)]

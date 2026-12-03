@@ -7,7 +7,8 @@
 # still plays over the music; `audio video-output` sends video sound to an output of its own while the music keeps its
 # own, and `--same-as-music` sends it back; `--pair 3` plays it on channels 3 and 4 with 1 and 2 silent, and a pair
 # starting on an even channel or past the output's channels is refused; with a fake NDI runtime, the sound goes out
-# with the audience and stream screens as 48 kHz stereo and not with the words overlay; a video without a soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
+# with the audience and stream screens as 48 kHz stereo and not with the words overlay, and with a fake DeckLink card
+# it is embedded in the audience screen's SDI output; a video without a soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
 # engine says why
 # Owns: ^crates/engine/src/video\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|sound_outputs\.rs)$
@@ -104,9 +105,13 @@ make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=30,volume=2.5" -
 devices yes
 setup mkdir -m 700 "$scratch/runtimes"
 setup cc -dynamiclib -Wall -Werror "$root/crates/decklink-sys/shim/fake_ndi.c" -o "$scratch/runtimes/libndi.dylib"
+setup cc -dynamiclib -Wall -Werror -I "$root/crates/decklink-sys/shim" "$root/crates/decklink-sys/shim/fake.c" -o "$scratch/runtimes/decklink.dylib"
+setup mkdir -m 700 "$scratch/decklink"
 ndi_log="$evidence/ndi.log"
 
 LP_FAKE_NDI_LOG="$ndi_log" LIVEPRESENTER_NDI_LIBRARY="$scratch/runtimes/libndi.dylib" \
+  LIVEPRESENTER_DECKLINK_SHIM="$scratch/runtimes/decklink.dylib" LIVEPRESENTER_DECKLINK_FAKE='DeckLink Mini Monitor|9a|1|1' \
+  LIVEPRESENTER_DECKLINK_FAKE_FRAMES="$scratch/decklink" \
   LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
@@ -254,6 +259,9 @@ print(len(f), max(p, default=0), " ".join(sorted(":".join(x) for x in r)))' "$1"
 "$cli" output ndi set --audience "Main Hall" --stream "Live Stream" --overlay "Lower Third" > /dev/null 2>> "$log" || fail "output ndi set: $(tail -n 2 "$log")"
 wait_for "the NDI senders" 'grep -q "create Live Stream" "$ndi_log"' 'tail -n 3 "$ndi_log"'
 mark="$(($(wc -l < "$ndi_log") + 1))"
+sdi="$scratch/decklink/000000000000009a"
+"$cli" output decklink audience set --output 000000000000009a --connection sdi --mode Hp59 > /dev/null 2>> "$log" || fail "output decklink audience set: $(tail -n 2 "$log")"
+wait_for "the DeckLink audience output" '[ -s "$sdi.frame" ]' 'ls "$scratch/decklink"'
 cue talk
 "$cli" live play > /dev/null 2>> "$log" || fail "playing with NDI on: $(tail -n 2 "$log")"
 wait_for "a second of video sound over NDI" '[ "$(ndi_sound "Live Stream" | cut -d" " -f1)" -ge 100 ]' 'ndi_sound "Live Stream"'
@@ -264,8 +272,14 @@ read -r third_frames _ <<< "$(ndi_sound "Lower Third")"
   && [ "$stream_format" = "48000:2" ] && [ "$third_frames" = 0 ] \
   && ok "video sound goes out with the audience and stream screens over NDI as 48 kHz stereo, and not with the words overlay" \
   || fail "video sound over NDI: hall $hall_frames $hall_peak $hall_format, stream $stream_frames $stream_peak $stream_format, overlay $third_frames"
+wait_for "a second of video sound on SDI" '[ "$(cut -d" " -f1 "$sdi.frame.sound" 2>/dev/null || echo 0)" -ge 48000 ]' 'cat "$sdi.frame.sound" 2>/dev/null || echo 0 audio samples'
+read -r sdi_frames sdi_left sdi_right < "$sdi.frame.sound" 2>/dev/null
+[ "${sdi_frames:-0}" -ge 48000 ] && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0.3 and float(sys.argv[2]) > 0.3 else 1)' "$sdi_left" "$sdi_right" \
+  && ok "video sound is embedded in the DeckLink audience output ($sdi_frames frames, peaks $sdi_left $sdi_right)" \
+  || fail "video sound on SDI: ${sdi_frames:-0} audio samples, peaks ${sdi_left:-none} ${sdi_right:-none}"
 "$cli" live stop > /dev/null 2>> "$log"
 "$cli" output ndi set > /dev/null 2>> "$log"
+"$cli" output decklink audience off > /dev/null 2>> "$log"
 wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
 
 cue quiet

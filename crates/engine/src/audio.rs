@@ -177,7 +177,7 @@ impl Audio {
             next: None,
             status: Arc::clone(&status),
             levels: Arc::clone(levels),
-            tap: to.tap,
+            taps: to.taps,
         };
         let thread = std::thread::Builder::new()
             .name("audio".into())
@@ -225,7 +225,26 @@ impl Drop for Audio {
 #[derive(Debug, Default)]
 pub struct Destination {
     pub device: Option<Route>,
-    pub tap: Option<crate::ndi::Ndi>,
+    pub taps: Taps,
+}
+
+/// Where else a mix goes as it's written: video sound to the NDI screens and embedded in the
+/// DeckLink audience output.
+#[derive(Debug, Default, Clone)]
+pub struct Taps {
+    pub ndi: Option<crate::ndi::Ndi>,
+    pub decklink: Option<Arc<crate::decklink::Feed>>,
+}
+
+impl Taps {
+    fn send(&self, stereo: &[f32]) {
+        if let Some(ndi) = &self.ndi {
+            ndi.send_sound(stereo);
+        }
+        if let Some(decklink) = &self.decklink {
+            decklink.send_sound(stereo);
+        }
+    }
 }
 
 struct Mixer {
@@ -237,8 +256,7 @@ struct Mixer {
     next: Option<Voice>,
     status: Arc<Mutex<AudioStatus>>,
     levels: Arc<Levels>,
-    /// Where else the mix goes as it's written: video sound to the NDI screens.
-    tap: Option<crate::ndi::Ndi>,
+    taps: Taps,
 }
 
 impl Mixer {
@@ -278,9 +296,7 @@ impl Mixer {
                 mix.iter()
                     .fold(0.0, |loudest, sample| loudest.max(sample.abs())),
             );
-            if let Some(tap) = &self.tap {
-                tap.send_sound(&mix);
-            }
+            self.taps.send(&mix);
             bytes.clear();
             for sample in mix {
                 bytes.extend_from_slice(&sample.to_le_bytes());

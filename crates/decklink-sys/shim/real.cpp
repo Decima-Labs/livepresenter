@@ -9,6 +9,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -90,6 +91,8 @@ struct Output {
     Ref<IDeckLinkMutableVideoFrame> converted;
     uint32_t width, height;
     uint64_t completed;
+    bool sound = false;
+    std::vector<int32_t> samples{};
 };
 
 std::vector<Device> devices;
@@ -226,6 +229,7 @@ void stop(uint64_t id) {
     for (auto it = outputs.begin(); it != outputs.end(); ++it) {
         if (it->id != id) continue;
         if (it->keyer) it->keyer->Disable();
+        if (it->sound) it->output->DisableAudioOutput();
         it->output->DisableVideoOutput();
         outputs.erase(it);
         return;
@@ -404,6 +408,8 @@ LP_EXPORT int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection
             }
         }
         if (started.output->EnableVideoOutput(display_mode, bmdVideoOutputFlagDefault) != S_OK) return LP_DL_ERR_FAILED;
+        started.sound = started.output->EnableAudioOutput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, 2,
+                                                          bmdAudioOutputStreamContinuous) == S_OK;
         outputs.push_back(started);
         Output &output = outputs.back();
         if (keying != 0) {
@@ -429,6 +435,24 @@ LP_EXPORT int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra
         if (output == nullptr || bgra == nullptr) return LP_DL_ERR_FAILED;
         if (width != output->width || height != output->height || row_bytes / 4 < width) return LP_DL_ERR_UNSUPPORTED;
         return show(*output, bgra, row_bytes);
+    });
+}
+
+LP_EXPORT int32_t lp_dl_output_sound(uint64_t persistent_id, const float *stereo, uint32_t frames) {
+    return guarded([&] {
+        Output *output = running(persistent_id);
+        if (output == nullptr || stereo == nullptr) return LP_DL_ERR_FAILED;
+        if (!output->sound) return LP_DL_ERR_UNSUPPORTED;
+        output->samples.resize(static_cast<size_t>(frames) * 2);
+        for (size_t n = 0; n < output->samples.size(); n++) {
+            float level = std::fmax(-1.0f, std::fmin(1.0f, stereo[n]));
+            output->samples[n] = static_cast<int32_t>(static_cast<double>(level) * 2147483647.0);
+        }
+        uint32_t written = 0;
+        if (output->output->WriteAudioSamplesSync(output->samples.data(), frames, &written) != S_OK) {
+            return LP_DL_ERR_FAILED;
+        }
+        return LP_DL_OK;
     });
 }
 

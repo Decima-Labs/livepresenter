@@ -420,7 +420,7 @@ impl Media {
                 device: None,
                 levels: self.levels(),
                 looping: None,
-                ndi: None,
+                taps: crate::audio::Taps::default(),
             }),
             first: None,
             live: false,
