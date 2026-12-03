@@ -1,8 +1,9 @@
 //! A PDF drawn as one canvas-sized page per PDF page. A PDF is untrusted, so the pure-Rust
 //! hayro renderer reads it in a child process, the engine's own program started with [`FLAG`]:
 //! the file arrives on its stdin, it writes nothing to disk, and it answers with raw pages on its
-//! stdout. The engine kills it once it overruns its time or memory, checks every count and size
-//! it sends, and words every refusal itself, so nothing the file says reaches the operator.
+//! stdout, each followed by the words of the comments left on it, kept as the page's notes. The
+//! engine kills it once it overruns its time or memory, checks every count and size it sends, and
+//! words every refusal itself, so nothing the file says reaches the operator but those notes.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -13,6 +14,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::object::dict::keys::{ANNOTS, CONTENTS, SUBTYPE};
+use hayro::hayro_syntax::object::{Array, Dict, Name};
+use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
@@ -25,6 +29,8 @@ const MEMORY_MAX_BYTES: u64 = 2 << 30;
 const MEMORY_EVERY: Duration = Duration::from_millis(250);
 const HEADER_WITHIN: usize = 1024;
 const PAGE_BYTES: usize = CANVAS_WIDTH as usize * CANVAS_HEIGHT as usize * 4;
+/// The most of a page's notes the child sends; the rest is cut.
+pub const NOTES_MAX_BYTES: usize = 16 << 10;
 
 /// Why the child gave up, as its exit code.
 #[derive(Debug, Clone, Copy)]
@@ -177,23 +183,80 @@ fn draw(input: impl Read, mut out: impl Write) -> Result<(), Refusal> {
             CANVAS_HEIGHT,
         );
         out.write_all(&rgba).map_err(|_| Refusal::Gone)?;
+        let notes = notes(page);
+        let notes = cut(&notes, NOTES_MAX_BYTES).as_bytes();
+        out.write_all(&u32::try_from(notes.len()).unwrap_or(0).to_le_bytes())
+            .and_then(|()| out.write_all(notes))
+            .map_err(|_| Refusal::Gone)?;
     }
     out.flush().map_err(|_| Refusal::Gone)
+}
+
+/// The words of the comments left on the page, the sticky notes Preview and Acrobat add, one
+/// after another; a PDF has no other place for a slide's speaker notes.
+fn notes(page: &Page<'_>) -> String {
+    let Some(annotations) = page.raw().get::<Array<'_>>(ANNOTS) else {
+        return String::new();
+    };
+    annotations
+        .iter::<Dict<'_>>()
+        .filter(|annotation| {
+            annotation
+                .get::<Name<'_>>(SUBTYPE)
+                .is_some_and(|kind| kind.as_ref() == b"Text")
+        })
+        .filter_map(|annotation| {
+            annotation.get::<hayro::hayro_syntax::object::String<'_>>(CONTENTS)
+        })
+        .map(|words| text_string(words.as_bytes()))
+        .filter(|words| !words.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// A PDF text string as text: UTF-16 or UTF-8 after its byte order mark, else one character a
+/// byte, as `PDFDocEncoding` is for the letters people type.
+fn text_string(bytes: &[u8]) -> String {
+    let text = if let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        char::decode_utf16(
+            utf16
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_be_bytes(*pair)),
+        )
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
+    } else if let Some(utf8) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        String::from_utf8_lossy(utf8).into_owned()
+    } else {
+        bytes.iter().copied().map(char::from).collect()
+    };
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The longest start of `text` within `most` bytes that ends on a character.
+fn cut(text: &str, most: usize) -> &str {
+    let mut end = text.len().min(most);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// What the child sends, read off its stdout on a thread of its own.
 enum Sent {
     Count(u32),
-    Page(Vec<u8>),
+    Page(Vec<u8>, Option<String>),
     Ended,
 }
 
 /// Draws each page of the PDF at `source` as a canvas-sized page, handing each to `page` in
-/// order. Gives up once `stop` says so. The page count and size.
+/// order with its notes. Gives up once `stop` says so. The page count and size.
 pub fn render(
     source: &Path,
     stop: &dyn Fn() -> bool,
-    mut page: impl FnMut(u32, &[u8], u32, u32) -> Result<()>,
+    mut page: impl FnMut(u32, &[u8], u32, u32, Option<String>) -> Result<()>,
 ) -> Result<(u32, u32, u32)> {
     let size = std::fs::metadata(source)
         .context("reading the PDF's size")?
@@ -221,7 +284,23 @@ pub fn render(
         {
             loop {
                 let mut rgba = vec![0_u8; PAGE_BYTES];
-                if stdout.read_exact(&mut rgba).is_err() || sender.send(Sent::Page(rgba)).is_err() {
+                let mut length = [0_u8; 4];
+                if stdout.read_exact(&mut rgba).is_err() || stdout.read_exact(&mut length).is_err()
+                {
+                    break;
+                }
+                let length = u32::from_le_bytes(length) as usize;
+                if length > NOTES_MAX_BYTES {
+                    break;
+                }
+                let mut notes = vec![0_u8; length];
+                if stdout.read_exact(&mut notes).is_err() {
+                    break;
+                }
+                let notes = String::from_utf8(notes)
+                    .ok()
+                    .filter(|notes| !notes.is_empty());
+                if sender.send(Sent::Page(rgba, notes)).is_err() {
                     break;
                 }
             }
@@ -249,7 +328,7 @@ fn receive(
     child: &mut Child,
     sent: &mpsc::Receiver<Sent>,
     stop: &dyn Fn() -> bool,
-    page: &mut impl FnMut(u32, &[u8], u32, u32) -> Result<()>,
+    page: &mut impl FnMut(u32, &[u8], u32, u32, Option<String>) -> Result<()>,
 ) -> Result<u32> {
     let deadline = Instant::now() + IMPORT_WITHIN;
     let mut expected = None;
@@ -279,11 +358,11 @@ fn receive(
                 );
                 expected = Some(count);
             }
-            Ok(Sent::Page(rgba)) => {
+            Ok(Sent::Page(rgba, notes)) => {
                 let Some(count) = expected else {
                     bail!("the PDF reader went wrong");
                 };
-                page(done, &rgba, CANVAS_WIDTH, CANVAS_HEIGHT)?;
+                page(done, &rgba, CANVAS_WIDTH, CANVAS_HEIGHT, notes)?;
                 done += 1;
                 if done == count {
                     return Ok(done);

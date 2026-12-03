@@ -36,6 +36,9 @@ pub struct StageView {
     /// The note for the stage, drawn in place of the words while it shows notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<NoteText>,
+    /// The live page's speaker notes, drawn under a small copy of the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<NoteText>,
 }
 
 /// Which timer the stage screen shows.

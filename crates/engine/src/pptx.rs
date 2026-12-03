@@ -43,7 +43,7 @@ const SIDE_EMU: std::ops::RangeInclusive<u64> = 914_400..=51_206_400;
 const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 /// Draws each slide of the presentation at `source` as RGBA no larger than the canvas, handing
-/// each page to `page` in order. Pictures are decoded through `tools`, using `scratch` as the
+/// each page to `page` in order with its speaker notes. Pictures are decoded through `tools`, using `scratch` as the
 /// one file they pass through, and left out without them. Gives up once `stop` says so. The
 /// page count and size.
 pub fn render(
@@ -51,7 +51,7 @@ pub fn render(
     tools: Option<&Tools>,
     scratch: &Path,
     stop: &dyn Fn() -> bool,
-    mut page: impl FnMut(u32, &[u8], u32, u32) -> Result<()>,
+    mut page: impl FnMut(u32, &[u8], u32, u32, Option<String>) -> Result<()>,
 ) -> Result<(u32, u32, u32)> {
     let started = Instant::now();
     let mut zip = Zip::open(source)?;
@@ -119,7 +119,10 @@ pub fn render(
         drawing
             .slide(slide, &mut canvas, scale)
             .with_context(|| format!("slide {}", number + 1))?;
-        page(number, &canvas.rgba, width, height)
+        let notes = drawing
+            .notes(slide)
+            .with_context(|| format!("slide {}'s notes", number + 1))?;
+        page(number, &canvas.rgba, width, height, notes)
     })?;
     let pages = u32::try_from(slides.len())?;
     Ok((pages, width, height))
@@ -187,6 +190,43 @@ struct Rect {
 }
 
 impl Drawing<'_> {
+    /// The words in the body of the slide's notes page, where speaker notes are kept, Keynote's
+    /// exported presenter notes too; the notes page's slide picture and number aren't words.
+    fn notes(&mut self, slide: &str) -> Result<Option<String>> {
+        let Some(part) = rels(&mut self.zip, slide)?
+            .into_values()
+            .find(|rel| rel.kind == "notesSlide")
+            .map(|rel| rel.target)
+        else {
+            return Ok(None);
+        };
+        let text = self.zip.text(&part, XML_MAX_BYTES)?;
+        let notes = parse(&text)?;
+        let Some(shapes) = tree(notes.root_element()) else {
+            return Ok(None);
+        };
+        let words = shapes
+            .children()
+            .filter(|shape| shape.has_tag_name("sp"))
+            .filter(|shape| placeholder_of(*shape).is_some_and(|(_, kind)| kind == "body"))
+            .filter_map(|shape| child(shape, "txBody"))
+            .flat_map(|body| body.children().filter(|n| n.has_tag_name("p")))
+            .map(|paragraph| {
+                paragraph
+                    .descendants()
+                    .filter_map(|n| match n.tag_name().name() {
+                        "t" => n.text(),
+                        "br" => Some("\n"),
+                        _ => None,
+                    })
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let words = words.trim();
+        Ok((!words.is_empty()).then(|| words.chars().take(SLIDE_TEXT_MAX_CHARS).collect()))
+    }
+
     fn go_on(&self) -> Result<()> {
         ensure!(!(self.stop)(), "the import was stopped");
         ensure!(
