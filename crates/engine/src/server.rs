@@ -1857,7 +1857,10 @@ async fn perform_now(
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => {
-            if let Some(song) = song {
+            // While following, the main logs the song; logging it here too would count it twice.
+            if let Some(song) =
+                song.filter(|_| shared.follow.mode() != crate::follow::Mode::Following)
+            {
                 shared.songs.log_use(&song);
             }
             if let Some((cue, from)) = track {
