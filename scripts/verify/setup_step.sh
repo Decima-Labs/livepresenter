@@ -98,3 +98,11 @@ stop_pid() {
   done
   return 0
 }
+#   no_cameras <folder>   makes an empty camera list in <folder> and points every engine started from
+#       here at it, so a loop never lists or opens the Mac's own cameras. An engine started with its
+#       own LIVEPRESENTER_VIDEO_INPUTS still uses that.
+no_cameras() {
+  setup mkdir -p "$1"
+  setup_to "$1/ffmpeg.txt" printf '%s\n' '[AVFoundation indev @ 0x1] AVFoundation video devices:' '[AVFoundation indev @ 0x1] AVFoundation audio devices:'
+  export LIVEPRESENTER_VIDEO_INPUTS="$1"
+}

@@ -4,7 +4,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::library::{Cue, Playlist, PlaylistId};
+use crate::library::{Cue, Label, Playlist, PlaylistId};
 use crate::routes;
 
 pub const PLAYLISTS_MAX: usize = 500;
@@ -26,6 +26,14 @@ pub struct PlaylistAdd {
 pub struct PlaylistMove {
     pub from: u32,
     pub to: u32,
+}
+
+/// Puts a playlist in a folder, or takes it out of the one it's in when `folder` is left out.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistFolder {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Label>,
 }
 
 pub(crate) fn add_paths(
@@ -117,6 +125,19 @@ pub(crate) fn add_paths(
         json!({ "post": with_body(
             operation("playlist_move", "Move a cue to another place in a playlist", true, "move", json!([id])),
             generator.subschema_for::<PlaylistMove>().to_value(),
+        ) }),
+    );
+    paths.insert(
+        routes::PLAYLIST_FOLDER.into(),
+        json!({ "post": with_body(
+            operation(
+                "playlist_folder",
+                "Put a playlist in a folder on the Playlists shelf, or take it out of one",
+                true,
+                "folder",
+                json!([id]),
+            ),
+            generator.subschema_for::<PlaylistFolder>().to_value(),
         ) }),
     );
 }

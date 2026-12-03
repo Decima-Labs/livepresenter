@@ -10,6 +10,8 @@ mod macros;
 mod messages;
 mod planning_center;
 mod playlists;
+mod props;
+mod remote;
 mod screens;
 mod songs;
 mod stage;
@@ -88,6 +90,9 @@ enum Action {
     /// Messages shown over the audience screens, such as a page for a child's parent
     #[command(subcommand)]
     Message(messages::MessageAction),
+    /// Props: a picture, such as the church's logo, shown above the slides until taken down
+    #[command(subcommand)]
+    Prop(props::PropAction),
     /// Timers for the stage: countdowns, count-ups and countdowns to a time of day
     #[command(subcommand)]
     Timer(timers::TimerAction),
@@ -118,6 +123,9 @@ enum Action {
     /// Pulling service plans from Planning Center into playlists
     #[command(subcommand)]
     PlanningCenter(planning_center::PlanningCenterAction),
+    /// The phone remote: a page phones on this network sign in to and step the live cue from
+    #[command(subcommand)]
+    Remote(remote::RemoteAction),
     /// The operator's settings, kept across restarts
     #[command(subcommand)]
     Settings(SettingsAction),
@@ -170,6 +178,8 @@ enum MediaAction {
     Missing,
     /// Point everything naming a missing media id at an item the library holds
     Relink { from: String, to: String },
+    /// Set how loud a video or sound item plays, 0 to 100; anything playing it takes it at once
+    Volume { id: String, volume: u8 },
 }
 
 #[derive(Debug, Subcommand)]
@@ -672,6 +682,15 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
     })
 }
 
+fn media_volume(id: String, volume: u8, client: &Client) -> Result<String> {
+    let volume = livepresenter_api::library::MediaVolume {
+        volume: livepresenter_api::library::Volume::try_from(volume)?,
+    };
+    Ok(serde_json::to_string(
+        &client.media_volume(&MediaId::try_from(id)?, &volume)?,
+    )?)
+}
+
 fn run(action: Action, client: &Client) -> Result<String> {
     Ok(match action {
         Action::Live(action) => live(action, client)?,
@@ -698,6 +717,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,
+        Action::Prop(action) => props::run(action, client)?,
         Action::Timer(action) => timers::run(action, client)?,
         Action::Macro(action) => macros::run(action, client)?,
         Action::Layout(action) => layouts::run(action, client)?,
@@ -709,6 +729,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,
         Action::PlanningCenter(action) => planning_center::run(action, client)?,
+        Action::Remote(action) => remote::run(&action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?
@@ -723,6 +744,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
                 to: MediaId::try_from(to)?,
             })?,
         )?,
+        Action::Media(MediaAction::Volume { id, volume }) => media_volume(id, volume, client)?,
         Action::Media(MediaAction::Delete { id }) => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }

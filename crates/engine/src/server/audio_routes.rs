@@ -88,9 +88,10 @@ async fn play(
     let crossfade = Duration::from_millis(u32::from(request.crossfade_ms).into());
     let audio = shared.audio.clone();
     let kept = shared.sound.get();
+    let levels = shared.media.levels();
     let started = tokio::task::spawn_blocking(move || {
         let device = sound_outputs::index(&tools, &kept)?;
-        audio.play(&tools, tracks, crossfade, request.repeat, device)
+        audio.play(&tools, tracks, crossfade, request.repeat, device, &levels)
     })
     .await;
     match started {
