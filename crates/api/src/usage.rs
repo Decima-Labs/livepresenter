@@ -127,6 +127,64 @@ pub fn csv(uses: &[SongUse]) -> String {
     out
 }
 
+/// The headings of CCLI's song usage report: the song, then how often it was used each way. CCLI counts a song once a
+/// day however many services used it, so Digital is the days it was shown; Print, Record and Translate stay empty,
+/// since the operator knows those and the engine doesn't.
+pub const REPORT_HEADINGS: [&str; 8] = [
+    "Song Title",
+    "CCLI Song Number",
+    "Author",
+    "Copyright",
+    "Digital",
+    "Print",
+    "Record",
+    "Translate",
+];
+
+/// Whether a use falls between `from` and `to`, each kept, either left open.
+#[must_use]
+pub fn between(used: &SongUse, from: Option<&Day>, to: Option<&Day>) -> bool {
+    from.is_none_or(|from| used.day >= *from) && to.is_none_or(|to| used.day <= *to)
+}
+
+/// The uses as CCLI's song usage report: one row a song, its details as last shown, most used first.
+#[must_use]
+pub fn report(uses: &[SongUse]) -> String {
+    let mut songs: Vec<(&SongUse, usize)> = Vec::new();
+    for used in uses {
+        match songs.iter_mut().find(|(song, _)| song.song == used.song) {
+            Some((song, days)) => {
+                *song = used;
+                *days += 1;
+            }
+            None => songs.push((used, 1)),
+        }
+    }
+    songs.sort_by(|(a, a_days), (b, b_days)| {
+        b_days
+            .cmp(a_days)
+            .then_with(|| a.title.as_str().cmp(b.title.as_str()))
+    });
+    let mut out = row(&REPORT_HEADINGS);
+    for (song, days) in songs {
+        let ccli = song.ccli.map(|ccli| ccli.to_string()).unwrap_or_default();
+        out.push('\n');
+        out.push_str(&row(&[
+            song.title.as_str(),
+            &ccli,
+            song.author.as_ref().map_or("", |author| author.as_str()),
+            song.copyright
+                .as_ref()
+                .map_or("", |copyright| copyright.as_str()),
+            &days.to_string(),
+            "",
+            "",
+            "",
+        ]));
+    }
+    out
+}
+
 /// Quotes every cell, and puts a `'` before one a spreadsheet would run as a formula, since a
 /// song's title or author may come from an imported file.
 fn row(cells: &[&str]) -> String {

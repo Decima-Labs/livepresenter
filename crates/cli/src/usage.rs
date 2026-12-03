@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::usage::{Day, csv};
+use livepresenter_api::usage::{Day, between, csv, report};
 
 #[derive(Debug, Subcommand)]
 pub enum UsageAction {
@@ -10,8 +10,13 @@ pub enum UsageAction {
         #[command(flatten)]
         days: Days,
     },
-    /// Print the songs shown live as CSV, ready for a CCLI report
+    /// Print the songs shown live as CSV, once for each day each was shown
     Export {
+        #[command(flatten)]
+        days: Days,
+    },
+    /// Print CCLI's song usage report as CSV: each song once, with the days it was shown under Digital
+    Report {
         #[command(flatten)]
         days: Days,
     },
@@ -28,16 +33,16 @@ pub struct Days {
 }
 
 pub fn run(action: &UsageAction, client: &Client) -> Result<String> {
-    let (UsageAction::List { days } | UsageAction::Export { days }) = action;
+    let (UsageAction::List { days } | UsageAction::Export { days } | UsageAction::Report { days }) =
+        action;
     let from = days.from.clone().map(Day::try_from).transpose()?;
     let to = days.to.clone().map(Day::try_from).transpose()?;
     let mut log = client.usage()?;
-    log.uses.retain(|used| {
-        from.as_ref().is_none_or(|from| used.day >= *from)
-            && to.as_ref().is_none_or(|to| used.day <= *to)
-    });
+    log.uses
+        .retain(|used| between(used, from.as_ref(), to.as_ref()));
     Ok(match action {
         UsageAction::List { .. } => serde_json::to_string(&log)?,
         UsageAction::Export { .. } => csv(&log.uses),
+        UsageAction::Report { .. } => report(&log.uses),
     })
 }

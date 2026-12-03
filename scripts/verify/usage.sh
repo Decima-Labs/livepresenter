@@ -2,15 +2,16 @@
 # Proves: Cues made-up songs live and reads the CCLI usage log through the CLI. It shows a song is logged once a day
 # with its CCLI number, title, author and copyright however often it is cued, and that words and a failed cue aren't
 # logged. `usage export` prints CSV with every cell quoted and a `'` before a cell a spreadsheet would run as a
-# formula; `--from` and `--to` filter by day. A `library:read` token can read the log and a `live:view` one can't. The
-# log survives a restart; a hand-edited log leaves the song showing and logs a warning, and a broken one stops the
-# engine without quoting it
+# formula; `--from` and `--to` filter by day. `usage report` gives CCLI's song usage report for a range: each song
+# once, its days shown under Digital, most used first, Print, Record and Translate left for the operator. A
+# `library:read` token can read the log and a `live:view` one can't. The log survives a restart; a hand-edited log
+# leaves the song showing and logs a warning, and a broken one stops the engine without quoting it
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/usage.sh [--bin <dir>]: launches the built engine on a scratch home, cues made-up songs live, and proves the CCLI usage log keeps each song once a day with its CCLI number, skips words and missing songs, exports CSV a spreadsheet can't run as formulas, filters by day, checks scopes, survives a restart and never stops a song showing when the log can't save"
+usage="usage: scripts/verify/usage.sh [--bin <dir>]: launches the built engine on a scratch home, cues made-up songs live, and proves the CCLI usage log keeps each song once a day with its CCLI number, skips words and missing songs, exports CSV a spreadsheet can't run as formulas, filters by day, reports each song once with its days shown for CCLI, checks scopes, survives a restart and never stops a song showing when the log can't save"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -171,6 +172,19 @@ setup_to "$home/usage.json" printf '{"uses":[{"day":"%s","song":"x","title":"X",
 start_engine zero && fail "the engine started with CCLI number 0 in its usage file" || true
 stop_engine
 grep -qF "breaks a rule" "$evidence/engine-zero.log" && ok "a usage file with CCLI number 0 stops the engine" || fail "CCLI 0 in the file: $(tail -c 300 "$evidence/engine-zero.log")"
+
+use() { printf '{"day":"%s","song":"%s","title":"%s","ccli":%s}' "$@"; }
+setup_to "$home/usage.json" printf '{"uses":[%s,%s,%s,%s,%s,%s]}' \
+  "$(use 2026-02-22 quiet-sails "Quiet Sails" 7654321)" "$(use 2026-03-01 harbour-lights "Harbour Lights" 1234567)" \
+  "$(use 2026-03-08 harbour-lights "Harbour Lights" 1234567)" "$(use 2026-03-08 quiet-sails "Quiet Sails" 7654321)" \
+  "$(use 2026-03-15 harbour-lights "Harbour Lights (Live)" 1234567)" "$(use 2026-04-05 harbour-lights "Harbour Lights" 1234567)"
+start_engine history && ok "the engine starts on a log of past services" || { fail "the engine didn't start on a log of past services; $(tail -c 300 "$evidence/engine-history.log")"; exit 1; }
+expect report 0 "" "usage report prints CCLI's song usage report" usage report --from 2026-03-01 --to 2026-03-31
+want='"Song Title","CCLI Song Number","Author","Copyright","Digital","Print","Record","Translate"
+"Harbour Lights (Live)","1234567","","","3","","",""
+"Quiet Sails","7654321","","","1","","",""'
+[ "$(cat "$evidence/report.out")" = "$want" ] && ok "March's report lists each song once with the days it was shown under Digital, most used first, leaving out February and April" || fail "March's report: $(head -c 500 "$evidence/report.out")"
+stop_engine
 
 if [ "$failures" -eq 0 ]; then
   note "usage: passed; evidence in ${evidence#"$root"/}"

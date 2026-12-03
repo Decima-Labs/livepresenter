@@ -42,7 +42,7 @@ use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
 use livepresenter_api::timers::{Timer, TimerKind, TimerList};
-use livepresenter_api::usage::{UsageList, csv};
+use livepresenter_api::usage::{Day, UsageList, between, report};
 use livepresenter_api::{Command, Scope, State, Theme, ThemeFile, ThemeId, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
@@ -140,6 +140,10 @@ pub enum Fault {
     },
     /// A key that isn't a remote's, such as this app's own, which the Remote pane never takes back.
     NotARemote {
+        detail: &'static str,
+    },
+    /// A report's days that aren't dates, or run backwards.
+    Report {
         detail: &'static str,
     },
 }
@@ -626,12 +630,27 @@ pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
     Ok(engine.client()?.usage()?)
 }
 
-/// The CCLI report of every song shown live from `from`, a YYYY-MM-DD day, on.
+/// CCLI's song usage report of the songs shown live from `from` to `to`, each a YYYY-MM-DD day and kept.
 #[tauri::command(async)]
-pub fn usage_csv(engine: tauri::State<'_, Engine>, from: String) -> Result<String, Fault> {
+pub fn usage_report(
+    engine: tauri::State<'_, Engine>,
+    from: String,
+    to: String,
+) -> Result<String, Fault> {
+    let day = |day: String| {
+        Day::try_from(day).map_err(|_| Fault::Report {
+            detail: "a report runs from one day to another, each picked as a date",
+        })
+    };
+    let (from, to) = (day(from)?, day(to)?);
+    if from > to {
+        return Err(Fault::Report {
+            detail: "the report's first day comes after its last; pick an earlier From",
+        });
+    }
     let mut uses = engine.client()?.usage()?.uses;
-    uses.retain(|used| used.day.as_str() >= from.as_str());
-    Ok(csv(&uses))
+    uses.retain(|used| between(used, Some(&from), Some(&to)));
+    Ok(report(&uses))
 }
 
 /// The Mac's own save dialog for a report. The page only hands over the words; where they go is

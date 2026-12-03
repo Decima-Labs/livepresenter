@@ -4290,8 +4290,9 @@ function renderUsage() {
     song.days += 1;
     songs.set(use.song, song);
   }
-  $("#ccliFrom").textContent = from;
-  $("#ccliExport").disabled = !songs.size;
+  if (!$("#ccliFrom").value) $("#ccliFrom").value = from;
+  if (!$("#ccliTo").value) $("#ccliTo").value = localDay();
+  $("#ccliExport").disabled = !app.usage?.uses?.length;
   $("#ccliCount").textContent = !app.usage ? "Reading the log" : app.usage.fault ? "Unknown"
     : `${songs.size} song${songs.size === 1 ? "" : "s"} shown since ${from}`;
   emptyInto("usage", !app.usage ? null : app.usage.fault ? ["Can't read the usage log", faultText(app.usage.fault)]
@@ -4302,14 +4303,19 @@ function renderUsage() {
       el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
 }
 
+function localDay(now = new Date()) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
 async function exportUsage() {
-  const from = quarterStart();
+  const from = $("#ccliFrom").value;
+  const to = $("#ccliTo").value;
   $("#exportNote").textContent = "";
   try {
-    const csv = await invoke("usage_csv", { from });
+    const csv = await invoke("usage_report", { from, to });
     // A loop drives the app headless, so the debug-only drive harness may stand in for the save dialog.
     const save = window.__drive?.saveCsv ?? ((name, text) => invoke("save_csv", { name, csv: text }));
-    if (await save(`ccli-report-${from}.csv`, csv)) $("#exportNote").textContent = "Saved";
+    if (await save(`ccli-report-${from}-to-${to}.csv`, csv)) $("#exportNote").textContent = "Saved";
   } catch (fault) {
     $("#exportNote").textContent = faultText(fault);
   }
