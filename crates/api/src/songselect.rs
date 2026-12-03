@@ -289,7 +289,7 @@ fn label(text: &str) -> Result<Option<Label>, ImportError> {
 }
 
 /// Lowercase letters, digits and single dashes, at most `max` long.
-fn slug(text: &str, max: usize) -> String {
+pub(crate) fn slug(text: &str, max: usize) -> String {
     let mut slug = String::new();
     for c in text.chars().flat_map(char::to_lowercase) {
         if c.is_ascii_lowercase() || c.is_ascii_digit() {

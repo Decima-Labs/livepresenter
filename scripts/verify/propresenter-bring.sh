@@ -1,0 +1,206 @@
+#!/bin/bash
+# Proves: `propresenter bring` imports a made-up ProPresenter 7 library folder in one go: each `.pro` song under
+# Libraries, then each playlist in Playlists/Presentation with its folder, its songs pointing at the songs just
+# brought, a song it can't find and a placeholder kept as placeholders, and its headers and media cues left out and
+# counted. Each file gets a row saying what happened and what it left out. A damaged song, an oversized one and a
+# damaged playlist file get a refusal that quotes nothing, while hidden files, links and FIFOs are passed over. A
+# second run leaves every song and playlist as it is.
+# Paths: ^crates/cli/
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/propresenter-bring.sh [--bin <dir>]: launches the built engine on a scratch home and brings a made-up ProPresenter library folder over through the CLI"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "propresenter-bring: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "propresenter-bring: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/propresenter-bring/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/bring-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/bring-files.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$engine_pid"
+  rm -rf "${home:?}" "${files:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+# Every file below is made up for this loop, written field by field to ProPresenter 7's protobuf
+# layout; none holds a real song's words.
+setup python3 -I - "$files" <<'PY'
+import os, sys
+d = os.path.join(sys.argv[1], "ProPresenter")
+songs = os.path.join(d, "Libraries", "Default")
+lists = os.path.join(d, "Playlists")
+os.makedirs(songs)
+os.makedirs(lists)
+
+def varint(n):
+    out = b""
+    while True:
+        byte = n & 0x7F
+        n >>= 7
+        if n:
+            out += bytes([byte | 0x80])
+        else:
+            return out + bytes([byte])
+
+def b(x):
+    return x if isinstance(x, bytes) else x.encode()
+
+def ld(field, value):
+    value = b(value)
+    return varint(field << 3 | 2) + varint(len(value)) + value
+
+def vi(field, n):
+    return varint(field << 3) + varint(n)
+
+def uuid(field, u):
+    return ld(field, ld(1, u))
+
+def rtf(words):
+    return b"{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\pard\\f0 " + b(words) + b"}"
+
+def cue(cid, words):
+    slide = ld(1, ld(1, ld(1, ld(2, "Box") + ld(13, ld(5, rtf(words))))))
+    return ld(13, uuid(1, cid) + ld(10, uuid(1, cid + "-a") + ld(23, ld(2, slide))))
+
+def group(gid, name, *cues):
+    return ld(12, ld(1, uuid(1, gid) + ld(2, name)) + b"".join(uuid(2, c) for c in cues))
+
+def put(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+
+put(os.path.join(songs, "Lamplit Shore.pro"), ld(3, "Lamplit Shore") + group("G-1", "Verse 1", "C-1")
+    + group("G-2", "Tag", "C-2") + uuid(10, "A-1") + ld(11, uuid(1, "A-1") + ld(2, "Main") + uuid(3, "G-1"))
+    + cue("C-1", "Lanterns low along the quay") + cue("C-2", "An unused tag"))
+put(os.path.join(songs, "Plain Order.pro"), ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A made-up line"))
+put(os.path.join(songs, "broken.pro"), ld(3, "MARKER") + varint(13 << 3 | 2) + varint(1 << 40) + b"MARKER")
+put(os.path.join(songs, "huge.pro"), ld(3, "Huge") + ld(1, b"MARKER" * 700000))
+put(os.path.join(songs, ".hidden.pro"), ld(3, "Hidden Song") + group("G-1", "V", "C-1") + cue("C-1", "Hidden"))
+outside = os.path.join(sys.argv[1], "outside.pro")
+put(outside, ld(3, "Linked Song") + group("G-1", "V", "C-1") + cue("C-1", "Linked"))
+os.symlink(outside, os.path.join(songs, "linked.pro"))
+os.mkfifo(os.path.join(songs, "fifo.pro"))
+put(os.path.join(songs, "readme.txt"), b"not a song")
+
+def item(name, kind):
+    return ld(1, uuid(1, "I-" + name) + ld(2, name) + kind)
+
+def presentation_url(path):
+    return ld(4, ld(1, ld(1, path)))
+
+def presentation_local(path):
+    return ld(4, ld(1, ld(4, vi(1, 2) + ld(2, path))))
+
+def playlist(name, kind, *, items=None, children=None):
+    body = uuid(1, "L-" + name) + ld(2, name) + vi(3, kind)
+    if children is not None:
+        body += ld(12, b"".join(ld(1, c) for c in children))
+    if items is not None:
+        body += ld(13, b"".join(items))
+    return body
+
+easter = playlist("Easter Morning", 1, items=[
+    item("Welcome", ld(3, ld(1, ld(1, vi(1, 0))))),
+    item("Lamplit Shore", presentation_url("file:///Users/someone/Documents/ProPresenter/Libraries/Default/Lamplit%20Shore.pro")),
+    item("Gone Song", presentation_url("file:///Users/someone/Gone%20Song.pro")),
+    item("Sermon", ld(8, uuid(1, "P-1"))),
+    item("Walk-in video", ld(5, uuid(1, "Q-1"))),
+])
+midweek = playlist("Midweek", 1, items=[item("Plain", presentation_local("Libraries/Default/Plain Order.PRO"))])
+root = playlist("root", 4, children=[playlist("Sundays", 2, children=[easter]), midweek])
+put(os.path.join(lists, "Presentation"), ld(1, ld(1, "made-up app info")) + vi(2, 1) + ld(3, root))
+put(os.path.join(lists, "Stage"), ld(3, b"MARKER") + b"\xff" * 11 + b"\x01")
+PY
+
+"$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+
+folder="$files/ProPresenter"
+"$cli" propresenter bring "$folder" > "$evidence/bring.out" 2> "$evidence/bring.err"
+code=$?
+[ "$code" = 0 ] && ok "propresenter bring runs over the folder" || fail "propresenter bring: exit $code; $(head -c 300 "$evidence/bring.err")"
+python3 -I - "$evidence/bring.out" > "$evidence/bring-check.txt" <<'PY'
+import json, sys
+try:
+    rows = {r["file"]: (r["ok"], r["said"]) for r in json.load(open(sys.argv[1]))}
+except Exception as e:
+    print("unreadable:", e); sys.exit()
+want = {
+    "Libraries/Default/Lamplit Shore.pro": (True, "Added Lamplit Shore to Songs. Left out the slides' design: fonts, colours, backgrounds and layout; 1 group the arrangement doesn't use: Tag."),
+    "Libraries/Default/Plain Order.pro": (True, "Added Plain Order to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
+    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 3 items. Left out 1 header; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place."),
+    "Playlists/Presentation › Midweek": (True, "Added playlist Midweek with 1 item"),
+}
+bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]
+for name in ("Libraries/Default/broken.pro", "Libraries/Default/huge.pro", "Playlists/Stage"):
+    if name not in rows or rows[name][0]:
+        bad.append(f"{name} wasn't refused: {rows.get(name)}")
+if any("MARKER" in said for _, said in rows.values()):
+    bad.append("a row quoted a file")
+extra = set(rows) - set(want) - {"Libraries/Default/broken.pro", "Libraries/Default/huge.pro", "Playlists/Stage"}
+if extra:
+    bad.append(f"rows for files it should pass over: {sorted(extra)}")
+print("ok" if not bad else "; ".join(bad))
+PY
+[ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each song and playlist gets a row saying what was added and left out; damaged and oversized files are refused quoting nothing; hidden files, links, FIFOs and other files are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
+
+"$cli" song list > "$evidence/songs.out" 2>&1
+python3 -I -c 'import json,sys; ids=sorted(s["id"] for s in json.load(open(sys.argv[1]))["songs"]); sys.exit(0 if ids == ["lamplit-shore", "plain-order"] else 1)' "$evidence/songs.out" \
+  && ok "the two songs are in the library and nothing else" || fail "the library: $(head -c 300 "$evidence/songs.out")"
+"$cli" playlist show easter-morning > "$evidence/easter.out" 2>&1
+python3 -I -c '
+import json, sys
+p = json.load(open(sys.argv[1]))
+sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}] else 1)' "$evidence/easter.out" \
+  && ok "Easter Morning sits in the Sundays folder with the song, the missing song and the sermon as placeholders" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
+"$cli" playlist show midweek > "$evidence/midweek.out" 2>&1
+python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}] else 1)' "$evidence/midweek.out" \
+  && ok "Midweek finds its song from a local path whatever the extension's case" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"
+
+"$cli" propresenter bring "$folder" > "$evidence/again.out" 2> "$evidence/again.err"
+python3 -I -c '
+import json, sys
+rows = {r["file"]: r["said"] for r in json.load(open(sys.argv[1]))}
+sys.exit(0 if rows.get("Libraries/Default/Lamplit Shore.pro") == "Lamplit Shore is already in Songs, so it was left as it is"
+         and rows.get("Playlists/Presentation › Midweek") == "Midweek is already in Playlists, so it was left as it is" else 1)' "$evidence/again.out" \
+  && ok "a second run leaves the songs and playlists already brought as they are" || fail "the second run: $(head -c 400 "$evidence/again.out")"
+
+"$cli" propresenter bring "$files/absent" > "$evidence/absent.out" 2> "$evidence/absent.err"
+code=$?
+[ "$code" = 1 ] && grep -qF "there is no folder" "$evidence/absent.err" && ok "a missing folder is refused" || fail "a missing folder: exit $code; $(head -c 300 "$evidence/absent.err")"
+
+if [ "$failures" -eq 0 ]; then
+  note "propresenter-bring: passed; evidence in ${evidence#"$root"/}"
+else
+  note "propresenter-bring: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi
