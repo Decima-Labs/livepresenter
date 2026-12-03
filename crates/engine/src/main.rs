@@ -175,7 +175,6 @@ fn run() -> Result<()> {
     let run = event_loop.run_app(&mut app);
     server.stop();
     ndi.stop();
-    home.remove_engine_file();
-    run.context("running the window event loop")?;
-    app.into_result()
+    let ran = run.context("running the window event loop");
+    home.stopped(ran.and_then(|()| app.into_result()))
 }

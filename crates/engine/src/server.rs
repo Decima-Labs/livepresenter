@@ -155,6 +155,8 @@ struct Shared {
     staging: Arc<AtomicBool>,
     /// The shown message, while it has blanks that read a timer.
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
+    /// Where what was last put live is kept, for a crashed engine to put back.
+    live_file: Arc<std::path::Path>,
 }
 
 pub fn spawn(
@@ -207,6 +209,10 @@ pub fn spawn(
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
         staging: Arc::default(),
         ticking: Arc::default(),
+        live_file: config
+            .engine_file
+            .with_file_name(livepresenter_api::home::LIVE_FILE)
+            .into(),
     };
     let staging = Arc::clone(&shared.staging);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -269,6 +275,7 @@ async fn serve(
         return;
     }
     tracing::info!(port, "API listening on 127.0.0.1");
+    put_back_live(&shared).await;
 
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
@@ -1307,8 +1314,63 @@ fn unarmed_agent(shared: &Shared, caller: &Caller, scope: Scope) -> Option<Respo
     None
 }
 
+/// Puts back what was live when the engine last stopped without meaning to, as after a crash, so
+/// the audience sees the slide they saw rather than a blank screen. A video comes back on its first
+/// frame, waiting to be played.
+async fn put_back_live(shared: &Shared) {
+    let kept = match std::fs::read(&shared.live_file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            tracing::warn!(%error, "couldn't read what was live before the engine stopped");
+            return;
+        }
+    };
+    let Ok(command) = serde_json::from_slice::<Command>(&kept) else {
+        tracing::warn!("what was live before the engine stopped isn't a command; it stays clear");
+        return;
+    };
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    let response = perform(shared, command, Some(turn)).await;
+    if response.status().is_success() {
+        tracing::info!("put back what was live before the engine stopped");
+    } else {
+        tracing::warn!(status = %response.status(), "couldn't put back what was live before the engine stopped");
+    }
+}
+
+/// Keeps what a command put live, or forgets it once the screens are cleared.
+fn keep_live(shared: &Shared, command: &LiveCmd) {
+    let kept = match command {
+        LiveCmd::ShowText(_) | LiveCmd::ShowCue(_) => {
+            serde_json::to_vec(&Command::Live(command.clone()))
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| crate::home::write_private(&shared.live_file, &bytes))
+        }
+        LiveCmd::Clear(_) => crate::home::remove_if_present(&shared.live_file),
+        _ => Ok(()),
+    };
+    if let Err(error) = kept {
+        tracing::warn!(error = format!("{error:#}"), "couldn't keep what is live");
+    }
+}
+
 /// Carries out one command with the turn held: passed in, or held by the caller for a macro's steps.
 async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard<()>>) -> Response {
+    let Command::Live(given) = &command;
+    let given = given.clone();
+    let response = perform_now(shared, command, turn).await;
+    if response.status().is_success() {
+        keep_live(shared, &given);
+    }
+    response
+}
+
+async fn perform_now(
+    shared: &Shared,
+    command: Command,
+    turn: Option<OwnedMutexGuard<()>>,
+) -> Response {
     let shared = shared.clone();
     let shown = match command {
         Command::Live(LiveCmd::Play(_)) => return play_now(&shared).await,
