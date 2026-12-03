@@ -54,7 +54,6 @@ const app = {
   shelf: "playlists",
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
-  nextAtEnd: new Set(),
   // Seconds between slides for each item set to advance on its own, by cue key.
   advance: {},
   advanceTimer: null,
@@ -693,7 +692,8 @@ function renderPick() {
   $("#plUp").disabled = !up || !from || from.at === 0;
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
   $("#plRemove").disabled = !up || !from;
-  const shown = from ? named("playlists", from.playlist)?.items[from.at]?.transition : null;
+  const item = from ? named("playlists", from.playlist)?.items[from.at] : null;
+  const shown = item?.transition;
   $("#plTransition").value = shown ? (shown.kind === "cut" ? "cut" : `${shown.kind}:${shown.ms}`) : "";
   $("#plTransition").disabled = !up || !from;
   let next = 0;
@@ -991,14 +991,23 @@ function showProp(media) {
 }
 
 // A new place moves a prop that is up at once, so the operator sees where it lands.
-// The item goes back in its place with the transition picked, as the playlist has no edit in place.
 async function setItemTransition() {
+  const [kind, ms] = $("#plTransition").value.split(":");
+  await changeItem(({ transition: _, ...bare }) => (kind ? { ...bare, transition: { kind, ms: Number(ms ?? 500) } } : bare));
+}
+
+// Next as a video's end is kept on its playlist item, so the engine runs on at its end with the
+// app closed too; it plays as it goes up, as the item before it ends or a clicker reaches it.
+async function setItemEnd(next) {
+  await changeItem(({ play: _, then_next: __, ...bare }) => (next ? { ...bare, play: true, then_next: true } : bare));
+}
+
+// The item goes back in its place changed, as the playlist has no edit in place.
+async function changeItem(change) {
   const from = app.pick.from;
   const item = from && named("playlists", from.playlist)?.items[from.at];
   if (!item || app.link !== "up") return;
-  const [kind, ms] = $("#plTransition").value.split(":");
-  const { transition: _, ...bare } = item;
-  const cue = kind ? { ...bare, transition: { kind, ms: Number(ms ?? 500) } } : bare;
+  const cue = change(item);
   let stored;
   try {
     await invoke("playlist_add", { id: from.playlist, cue, at: from.at });
@@ -2853,10 +2862,12 @@ function renderPlayer() {
   $("#tcE").textContent = clockText(Math.floor(at / 1000));
   $("#tcR").textContent = length ? `-${clockText(Math.ceil((length - at) / 1000))}` : "";
   const looping = !!app.video?.looping;
-  const end = looping ? "1" : app.nextAtEnd.has(app.pick.cue?.media) ? "next" : "0";
+  const from = app.pick.from;
+  const next = !!from && !!named("playlists", from.playlist)?.items[from.at]?.then_next;
+  const end = looping ? "1" : next ? "next" : "0";
   $$("#player [data-loop]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.loop === end));
-    button.disabled = !up || app.sending;
+    button.disabled = !up || app.sending || (button.dataset.loop === "next" && !from);
   });
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
@@ -3165,14 +3176,6 @@ function followLive() {
 
 // Whether the video that was playing has just reached its end, still live, and is set to go on to
 // the playlist's next item then. Only a poll asks, so a pause sent from here never counts.
-function endedForNext(ran) {
-  const now = liveCue();
-  const media = now?.slide.kind === "video" ? now.slide.media : null;
-  const length = named("media", media)?.duration_ms;
-  return !!media && cueKey(now.cue) === cueKey(ran.cue) && app.nextAtEnd.has(media) && !!app.video
-    && !app.video.playing && !!length && app.video.position_ms >= length - 1000;
-}
-
 // Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
 // up, as a click on one does in ProPresenter.
 async function showSlide(cue, slide, from) {
@@ -3353,9 +3356,7 @@ async function poll() {
     const state = await invoke("live");
     if (epoch !== app.epoch) return;
     app.link = "up";
-    const ran = app.video?.playing ? liveCue() : null;
     took(state);
-    if (ran && endedForNext(ran)) step(1);
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
@@ -4711,10 +4712,9 @@ $("#scrub").addEventListener("pointerup", (event) => {
 $("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
 $$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
   if (button.disabled) return;
-  const media = app.pick.cue?.media;
-  if (button.dataset.loop === "next") app.nextAtEnd.add(media);
-  else app.nextAtEnd.delete(media);
-  localStorage.setItem("nextAtEnd", JSON.stringify([...app.nextAtEnd]));
+  const next = button.dataset.loop === "next";
+  const from = app.pick.from;
+  if (from && next !== !!named("playlists", from.playlist)?.items[from.at]?.then_next) setItemEnd(next);
   send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
 }));
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
@@ -4979,7 +4979,6 @@ setAppearance(localStorage.getItem("appearance"));
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 app.advance = storedAdvance(localStorage.getItem("advance"));
 $("#advSel").addEventListener("change", setAdvance);
-app.nextAtEnd = new Set(storedNames(localStorage.getItem("nextAtEnd")));
 app.propPick = localStorage.getItem("prop");
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();

@@ -1,5 +1,6 @@
 //! A video that runs on: when it plays to its end, the playlist's next item goes up, as a
-//! video before the first carol goes straight to its lyrics.
+//! video before the first carol goes straight to its lyrics. Whether it runs on is read from its
+//! playlist item as it ends, so setting it while the video plays counts.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -9,24 +10,25 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use livepresenter_api::Live;
 use livepresenter_api::command::{Command, LiveCmd, Next};
-use livepresenter_api::library::Cue;
+use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
 
-use super::{Shared, UserEvent, ask, perform};
+use super::{Shared, UserEvent, ask, item_at, perform, placed, play_now};
 
 /// How often a running video is checked for its end.
 const LOOK: Duration = Duration::from_millis(25);
 
-/// Hands each video that runs on, as it starts, to the task that watches for its end.
+/// Hands each video that went up from a playlist, as it starts, to the task that watches for its end.
 #[derive(Debug)]
 pub(super) struct RunOn {
     watches: UnboundedSender<Watch>,
 }
 
-/// A video's playing session and the item it went up as.
+/// A video's playing session, the item it went up as and its place in the playlist.
 #[derive(Debug)]
 pub(super) struct Watch {
     session: u64,
     cue: Cue,
+    from: PlaylistPlace,
 }
 
 impl RunOn {
@@ -36,19 +38,18 @@ impl RunOn {
     }
 }
 
-/// Watches the session that just started if its video went up from a playlist to run on.
+/// Watches the session that just started if its video went up from a playlist.
 pub(super) fn watch(shared: &Shared, live: &Live, session: u64) {
     if let Live::Cue {
-        cue: cue @ Cue::Media {
-            then_next: true, ..
-        },
-        from: Some(_),
+        cue: cue @ Cue::Media { .. },
+        from: Some(from),
         ..
     } = live
     {
         let _ = shared.run_on.watches.send(Watch {
             session,
             cue: cue.clone(),
+            from: (**from).clone(),
         });
     }
 }
@@ -81,8 +82,23 @@ pub(super) async fn run(shared: Shared, mut watches: UnboundedReceiver<Watch>) {
     }
 }
 
-/// Puts the playlist's next item up, unless something else went up as the video ended.
+/// Puts the playlist's next item up if the video's item is set to run on, unless something else
+/// went up as the video ended; a video there plays, as a click on it would.
 async fn run_on(shared: &Shared, watch: &Watch) {
+    let runs_on = placed(shared, watch.from.clone(), &watch.cue)
+        .and_then(|place| item_at(shared, &place))
+        .is_some_and(|item| {
+            matches!(
+                item,
+                Cue::Media {
+                    then_next: true,
+                    ..
+                }
+            )
+        });
+    if !runs_on {
+        return;
+    }
     let turn = Arc::clone(&shared.live).lock_owned().await;
     let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
         return;
@@ -95,5 +111,23 @@ async fn run_on(shared: &Shared, watch: &Watch) {
     let response = perform(shared, Command::Live(LiveCmd::Next(Next {})), Some(turn)).await;
     if !response.status().is_success() {
         tracing::warn!(status = %response.status(), "the playlist's next item didn't follow the video");
+        return;
+    }
+    let _turn = Arc::clone(&shared.live).lock_owned().await;
+    let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+        return;
+    };
+    let video = matches!(
+        state.live,
+        Live::Cue {
+            slide: Slide::Video { .. },
+            ..
+        }
+    );
+    if video && !state.video.is_some_and(|video| video.playing) {
+        let played = play_now(shared).await;
+        if !played.status().is_success() {
+            tracing::warn!(status = %played.status(), "the video after the video didn't play");
+        }
     }
 }
