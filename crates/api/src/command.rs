@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
-use crate::library::{Cue, LayoutId};
+use crate::library::{Cue, LayoutId, PlaylistPlace};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::props::{self, ClearProp, ShowProp};
@@ -103,6 +103,9 @@ pub struct ShowCue {
     /// Which of the cue's slides, counting from 0; see `POST /v1/library/slides`.
     #[serde(default)]
     pub slide: u32,
+    /// The playlist place it went up from, if any; Next and Back then run on through that playlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<PlaylistPlace>,
 }
 
 /// Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does.

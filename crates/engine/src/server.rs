@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::layouts::Layout;
 use livepresenter_api::library::{
-    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, Slide, SlideList,
+    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Slide, SlideList,
 };
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
 use livepresenter_api::props::{ShowProp, ShownProp};
@@ -1386,6 +1386,7 @@ enum Stepless {
     NothingLive,
     Gone,
     Edge(Step),
+    PlaylistEdge(Step),
 }
 
 impl Stepless {
@@ -1395,21 +1396,28 @@ impl Stepless {
             Self::Gone => "the live item is gone from the library; pick it again on the Mac",
             Self::Edge(Step::Next) => "this is the item's last slide",
             Self::Edge(Step::Back) => "this is the item's first slide",
+            Self::PlaylistEdge(Step::Next) => "this is the playlist's last slide",
+            Self::PlaylistEdge(Step::Back) => "this is the playlist's first slide",
         }
     }
 }
 
-/// The live item's slide one step from the one showing.
+/// The live item's slide one step from the one showing; past either end of an item that went up
+/// from a playlist, the playlist's next item's first slide or the one before's last.
 async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
     let state = ask(&shared.proxy, None, UserEvent::State)
         .await
         .map_err(Stepless::Unanswered)?;
-    let Live::Cue { cue, index, .. } = state.live else {
+    let Live::Cue {
+        cue, index, from, ..
+    } = state.live
+    else {
         return Err(Stepless::NothingLive);
     };
     let count = cue_slides(shared, &cue)
         .map(|slides| slides.len())
         .map_err(|_| Stepless::Gone)?;
+    let from = from.and_then(|place| placed(shared, *place, &cue));
     let last = u32::try_from(count).unwrap_or(u32::MAX).checked_sub(1);
     let to = match step {
         Step::Next => index.checked_add(1),
@@ -1417,8 +1425,39 @@ async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
         Step::Back => index.checked_sub(1),
     }
     .filter(|to| usize::try_from(*to).is_ok_and(|to| to < count));
-    to.map(|slide| ShowCue { cue, slide })
-        .ok_or(Stepless::Edge(step))
+    match (to, from) {
+        (Some(slide), from) => Ok(ShowCue { cue, slide, from }),
+        (None, Some(place)) => beyond(shared, place, step).ok_or(Stepless::PlaylistEdge(step)),
+        (None, None) => Err(Stepless::Edge(step)),
+    }
+}
+
+/// The live item's place in its playlist, found again when the playlist has been reordered since;
+/// none once the item is gone from it.
+fn placed(shared: &Shared, place: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+    let items = shared.songs.playlist(&place.playlist)?.items;
+    if usize::try_from(place.at).ok().and_then(|at| items.get(at)) == Some(cue) {
+        return Some(place);
+    }
+    let at = u32::try_from(items.iter().position(|item| item == cue)?).ok()?;
+    Some(PlaylistPlace { at, ..place })
+}
+
+/// The first slide of the playlist's item after the place, or the last slide of the one before.
+fn beyond(shared: &Shared, place: PlaylistPlace, step: Step) -> Option<ShowCue> {
+    let items = shared.songs.playlist(&place.playlist)?.items;
+    let at = match step {
+        Step::Next => place.at.checked_add(1),
+        Step::Back => place.at.checked_sub(1),
+    }?;
+    let cue = items.get(usize::try_from(at).ok()?)?.clone();
+    let last = cue_slides(shared, &cue).ok()?.len().checked_sub(1)?;
+    let slide = match step {
+        Step::Next => 0,
+        Step::Back => u32::try_from(last).ok()?,
+    };
+    let from = Some(PlaylistPlace { at, ..place });
+    Some(ShowCue { cue, slide, from })
 }
 
 /// Turns Next and Back into the slide they reach, so what is kept live is that slide.
@@ -1773,10 +1812,12 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
     {
         loop_videos(shared, &set);
     }
+    let from = show.from.and_then(|place| placed(shared, place, &show.cue));
     let live = Live::Cue {
         cue: show.cue,
         index: show.slide,
         slide: slide.clone(),
+        from: from.map(Box::new),
     };
     Ok((live, look, layout))
 }

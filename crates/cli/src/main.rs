@@ -672,7 +672,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
         LiveAction::Cue { cue, slide } => {
             let cue =
                 serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
-            let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide }));
+            let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide, from: None }));
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Look(args) => screens::look(&args, client)?,

@@ -330,6 +330,9 @@ pub enum Live {
         cue: library::Cue,
         index: u32,
         slide: library::Slide,
+        /// The playlist place it went up from; absent when it went up on its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Box<library::PlaylistPlace>>,
     },
 }
 
