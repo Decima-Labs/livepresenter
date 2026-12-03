@@ -3662,7 +3662,7 @@
         "description": "Turns the phone remote on, or changes its password; either way every phone signed in before\nmust sign in again.",
         "properties": {
           "password": {
-            "description": "What a phone signs in with, 8 to 128 characters. It is kept in the Keychain.",
+            "description": "What a phone signs in with, 8 to 128 characters and no control characters. It is kept in\nthe Keychain.",
             "type": "string"
           },
           "port": {
