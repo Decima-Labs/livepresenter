@@ -557,8 +557,12 @@ impl App {
             ScreenOp::Prop(shown) => {
                 let (prop, picture) = shown.unzip();
                 let place = prop.as_ref().and_then(|prop| prop.place);
+                let fading = !self.cut && (prop.is_some() || self.state.prop.is_some());
                 self.state.prop = prop;
                 if let Some(screen) = &mut self.screen {
+                    if fading {
+                        screen.renderer.overlays_changing(&self.state.screens);
+                    }
                     screen.renderer.set_prop(picture.as_ref(), place);
                 }
             }
@@ -613,13 +617,19 @@ impl App {
             .as_ref()
             .is_some_and(|now| now.message == shown.message && now.text == *was)
         {
-            self.set_message(Some(shown));
+            self.set_message(Some(shown), false);
         }
     }
 
-    fn set_message(&mut self, shown: Option<ShownMessage>) {
+    /// Puts up, changes or takes down the message; `put` says the operator did it, so it
+    /// dissolves, where a timer's words filled in again each second must not.
+    fn set_message(&mut self, shown: Option<ShownMessage>, put: bool) {
+        let fading = put && !self.cut && (shown.is_some() || self.state.message.is_some());
         self.state.message = shown;
         if let Some(screen) = &mut self.screen {
+            if fading {
+                screen.renderer.overlays_changing(&self.state.screens);
+            }
             let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
             screen.renderer.set_message(text);
             screen.redraw(
@@ -975,7 +985,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Message(shown, ticket, reply) => {
                 if ticket.take() {
-                    self.set_message(shown);
+                    self.set_message(shown, true);
                     let _ = reply.send(self.snapshot());
                 }
             }

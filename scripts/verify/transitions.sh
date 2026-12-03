@@ -5,7 +5,9 @@
 # new picture. It loops a clip that is red then blue: with `live loop on --soft` some frames read near the loop point
 # are blue and red mixed, even with FFmpeg slowed by 600 ms as on a busy Mac, and with a plain `live loop on` none
 # are. It checks a transition over 5000 ms, or one for
-# the stage, is refused. Every other loop sets
+# the stage, is refused. With the audience screen on a 3 s push, a blue prop going up over red, and coming down, dissolves
+# there, red and blue mixed part way, while the stream, on cut, shows it at once; a message band going up and coming
+# down dissolves the same way. Every other loop sets
 # `LIVEPRESENTER_CUT` through `setup_step.sh`, so the engine always cuts and a frame read just after a change shows
 # it; this loop unsets it
 # Paths: ^crates/engine/
@@ -144,6 +146,38 @@ hold 0.6
 pushing="$(shot pushing audience)"
 [ "$(cut -d' ' -f1,3 <<< "$pushing")" = "blue red" ] && ok "part way through a push, the blue picture is going off to the left as red comes in from the right" || fail "the audience screen part way through a push: $pushing"
 wait_for "the push to end" '[ "$(shot pushed audience)" = "red red red" ]' && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
+
+# Props and messages go up and come down in the screen's own time; a push dissolves, as the slide stays put.
+quiet media import "$files/blue.png" --id blue-prop
+quiet prop show blue-prop
+hold 0.6
+mid="$(shot prop-up audience)"
+stream="$(shot prop-up-stream stream)"
+[ "$mid" = "mixed mixed mixed" ] && ok "part way through, a prop going up dissolves in over the audience screen" || fail "the audience screen as a prop goes up: $mid"
+[ "$stream" = "blue blue blue" ] && ok "the stream screen, on cut, shows the prop at once" || fail "the stream screen as a prop goes up: $stream"
+wait_for "the prop to settle" '[ "$(shot prop-settled audience)" = "blue blue blue" ]' && ok "the prop settles over the slide" || fail "the settled prop: $(shot prop-settled audience)"
+quiet prop clear
+hold 0.6
+mid="$(shot prop-down audience)"
+[ "$mid" = "mixed mixed mixed" ] && ok "part way through, a prop coming down dissolves out" || fail "the audience screen as a prop comes down: $mid"
+wait_for "the prop to go" '[ "$(shot prop-gone audience)" = "red red red" ]' && ok "the slide shows again once the prop is gone" || fail "after the prop: $(shot prop-gone audience)"
+# band_red <name>: the red in the message band's left end on the audience screen, 0 to 255.
+band_red() {
+  "$cli" frame --screen audience --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$evidence/frame-$1.png" -vf "crop=2:2:100:1050,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 | xxd -p | cut -c1-2 | xargs -I{} printf '%d' 0x{}
+}
+quiet message add name "Name" "{Name}"
+quiet message show name --value "Name=Pastor Dave"
+hold 0.6
+rising="$(band_red band-rising)"
+wait_for "the message band to settle" '[ "$(band_red band-a)" = "$(band_red band-b)" ] && [ "$(band_red band-a)" -lt 200 ]'
+settled="$(band_red band-settled)"
+[ "$rising" -gt $((settled + 20)) ] && [ "$rising" -lt 245 ] && ok "part way through, the message band dissolves in (red $rising on its way from 255 to $settled)" || fail "the message band going up: red $rising, settled at $settled"
+quiet message clear
+hold 0.6
+falling="$(band_red band-falling)"
+[ "$falling" -gt $((settled + 20)) ] && [ "$falling" -lt 245 ] && ok "part way through, the message band dissolves out (red $falling)" || fail "the message band coming down: red $falling, settled at $settled"
+wait_for "the band to go" '[ "$(band_red band-gone)" -ge 245 ]' && ok "the slide shows under where the band was" || fail "after the band: red $(band_red band-gone)"
 
 # watch_loop <name> <colour>...: reads the audience screen's middle colour, at least 30 times, until
 # it has seen every colour named. A busy Mac can pace the reads with the 2 s clip so that they keep
