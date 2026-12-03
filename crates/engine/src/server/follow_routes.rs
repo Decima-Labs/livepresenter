@@ -13,14 +13,17 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::command::{Clear, Command, LiveCmd, Pause, Play, Seek, ShowCue, ShowText};
 use livepresenter_api::follow::{FollowSet, FollowStatus};
+use livepresenter_api::library::TimerId;
 use livepresenter_api::messages::{ClearMessage, ShowMessage};
 use livepresenter_api::props::{ClearProp, ShowProp};
 use livepresenter_api::screens::{ClearStageNote, Freeze, Look, SetLook, StageNote, Unfreeze};
+use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Live, ProblemCode, Scope, State as LiveState, routes};
 
 use super::{
     Access, Door, Shared, UserEvent, ask, guarded, keep_live, object_body, perform_now, problem,
 };
+use crate::app::{Ticket, TimerOp};
 use crate::follow::{Mode, Refusal};
 use crate::tokens::Caller;
 
@@ -216,6 +219,29 @@ async fn mirror(shared: &Shared, want: &LiveState) {
             missing = Some(format!("{what}: {}", detail(response).await));
         }
     }
+    for (timer, reads) in timer_steps(&have.timers, &want.timers) {
+        let op = match reads {
+            None => TimerOp::Reset(timer),
+            Some((seconds, running)) => {
+                let Some(stored) = shared.timers.find(&timer) else {
+                    missing.get_or_insert_with(|| {
+                        format!("timer: {timer} isn't in this Mac's library")
+                    });
+                    continue;
+                };
+                TimerOp::Set {
+                    timer: stored,
+                    seconds,
+                    running,
+                }
+            }
+        };
+        let ticket = Ticket::default();
+        let event = |reply| UserEvent::Timer(op, ticket.clone(), reply);
+        if ask(&shared.proxy, Some(&ticket), event).await.is_err() && missing.is_none() {
+            missing = Some("timer: see the engine log".into());
+        }
+    }
     drop(turn);
     if shared.follow.waiting(missing.clone()) {
         if let Some(what) = missing {
@@ -312,6 +338,31 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
     if here.frozen && !there.frozen {
         steps.push(("unfreeze", LiveCmd::Unfreeze(Unfreeze {})));
     }
+    steps
+}
+
+/// Each timer to set to the main's reading, or to take off (`None`); one a second off is left
+/// alone, as the two Macs' seconds don't turn over together.
+fn timer_steps(
+    have: &[TimerReading],
+    want: &[TimerReading],
+) -> Vec<(TimerId, Option<(i64, bool)>)> {
+    let mut steps: Vec<_> = want
+        .iter()
+        .filter(|there| {
+            !have.iter().any(|here| {
+                here.timer == there.timer
+                    && here.running == there.running
+                    && here.seconds.abs_diff(there.seconds) <= 1
+            })
+        })
+        .map(|there| (there.timer.clone(), Some((there.seconds, there.running))))
+        .collect();
+    steps.extend(
+        have.iter()
+            .filter(|here| !want.iter().any(|there| there.timer == here.timer))
+            .map(|here| (here.timer.clone(), None)),
+    );
     steps
 }
 

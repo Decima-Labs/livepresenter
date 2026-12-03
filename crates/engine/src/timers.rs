@@ -8,6 +8,7 @@ use livepresenter_api::timers::{
     ClockTime, TIMERS_MAX, Timer, TimerKind, TimerReading, clock_text,
 };
 
+use crate::app::TimerOp;
 use crate::shelf::{Shelf, Shelved};
 
 pub type Timers = Shelf<Timer>;
@@ -66,6 +67,42 @@ impl Clocks {
             clock.banked += now.saturating_duration_since(since);
         }
         Outcome::Done
+    }
+
+    pub fn run(&mut self, op: TimerOp, now: Instant) -> Outcome {
+        match op {
+            TimerOp::Start(timer) => {
+                self.start(timer, now);
+                Outcome::Done
+            }
+            TimerOp::Stop(id) => self.stop(&id, now),
+            TimerOp::Reset(id) => self.reset(&id),
+            TimerOp::Set {
+                timer,
+                seconds,
+                running,
+            } => {
+                self.set(timer, seconds, running, now);
+                Outcome::Done
+            }
+        }
+    }
+
+    /// Sets a timer's clock to read `seconds`, running or held, as the main Mac's reads.
+    pub fn set(&mut self, timer: Timer, seconds: i64, running: bool, now: Instant) {
+        let elapsed_ms = match timer.kind {
+            TimerKind::Countdown { seconds: length } => {
+                (i64::from(u32::from(length)) - seconds).saturating_mul(1000)
+            }
+            TimerKind::CountUp {} => seconds.saturating_mul(1000),
+            TimerKind::TimeOfDay { .. } => 0,
+        };
+        let clock = Clock {
+            timer,
+            since: running.then_some(now),
+            banked: Duration::from_millis(u64::try_from(elapsed_ms).unwrap_or(0)),
+        };
+        self.0.insert(clock.timer.id.clone(), clock);
     }
 
     /// Takes a timer off the stage; started again, it runs from its start.
