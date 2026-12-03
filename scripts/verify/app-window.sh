@@ -19,6 +19,7 @@ app="$(cd "$bin" 2>/dev/null && pwd)/livepresenter-app"
 [ -x "$app" ] || { echo "app-window: $app is missing; run cargo build -p livepresenter-app first" >&2; exit 2; }
 evidence="$root/evidence/app-window/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
+no_cameras "$evidence/no-cameras"
 log="$evidence/steps.log"
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 shasum -a 256 "$app" > "$evidence/revision.txt"

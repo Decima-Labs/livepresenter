@@ -243,6 +243,7 @@ pub fn parallel(
             background: None,
             chords: None,
             beside,
+            copyright: None,
         })
     };
     pages.iter().map(both).collect()
@@ -313,6 +314,7 @@ pub fn slides(
                 background: None,
                 chords: None,
                 beside: None,
+                copyright: None,
             })
         })
         .collect()

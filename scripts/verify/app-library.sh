@@ -1,30 +1,38 @@
 #!/bin/bash
-# Proves: Launches the engine on a scratch home with a made-up Bible, and the operator app headless against it,
-# through the same harness as `app-live.sh` (`app_drive.sh`). It checks each empty shelf says so; that a song,
-# service, picture and passage added through the CLI appear on their shelves; that the search box narrows a shelf by
-# title or CCLI number, finds a song by its words (with `song find`) and opens it marked at the matching slide, keeps a service's matching items under its name, says when nothing matches, and empties on
-# Escape without clearing the screens; that picking one opens its slides in order, a song with its arrangement as
-# coloured chips and each slide labelled with its group; that Edit slides opens the song in the editor, where typing
-# on the canvas, + Slide, moving a slide to a new group, picking a theme, a background picture or video from Media
-# (shown as its thumbnail) or none, typing the whole song as text with [Label] lines (keeping the chords of a
-# group whose words didn't change), and importing a song file into it each save the song to the engine, typing on the slide
-# that's live says so and reaches the screen, Words overlay shows the words in the stream's lower-third look, Stage
-# shows the engine's stage screen for the slide being edited and redraws for another, a
-# PowerPoint is turned away there, and Done reopens it with the edits; that clicking a slide sends live cue and the
-# engine shows it, marked LIVE in the app with the slide after it marked NEXT; that Space steps to the next slide even
-# with a slide focused; that stepping 4, 3, 4 while slide 4's pictures answer late still shows slide 4 on the program
-# monitor and the stream picture (a plant holds the pictures through the drive harness, and the monitor was seen blank
-# without the fix); that a Bible asks for a reference and says when one isn't a passage, words typed in its place list
-# the verses that have them, clicking one opens that passage and words no verse has say so, and Per slide 1 verse opens a
-# slide per verse and puts that live, Theme Bible Large puts the passage live in bible-large, Second translation
-# offers only the other Bible, sets it beside the first on each slide card and live, and Stacked puts it under the
-# first, Per slide is kept in the
-# engine's settings and comes back pressed after the app restarts, and As many as fit clears it; that a playlist item
-# whose picture was deleted is badged Missing on the shelf and on its playlist, opening it says the file is missing
-# and warns once about the playlist, and Relink… with a picked file brings it back under its own id; that Run sheet shows a playlist's
-# items' slides in one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up
-# runs back through the playlist on it, and an item's name opens that item; and that a token
-# without `library:read` still connects with the shelf saying why it's empty
+# Proves: Launches the engine on a scratch home with a made-up Bible, and the operator app headless against it, through
+# the same harness as `app-live.sh` (`app_drive.sh`). It checks each empty shelf says so; that a song, service, picture
+# and passage added through the CLI appear on their shelves; that the search box narrows a shelf by title or CCLI
+# number, finds a song by its words (with `song find`) and opens it marked at the matching slide, keeps a service's
+# matching items under its name, says when nothing matches, and empties on Escape without clearing the screens; that
+# picking one opens its slides in order, a song with its arrangement as coloured chips and each slide labelled with its
+# group; that a group's first letter puts its next start live (C for the next Chorus, wrapping round, V for the next
+# verse) and a number that verse, and clicking an arrangement chip puts that part live; that Edit slides opens the song
+# in the editor on the live slide, its words ready to type, where typing on the canvas, + Slide, moving a slide to a new
+# group, picking a theme, a background picture or video from Media (shown as its thumbnail) or none, typing the whole
+# song as text with [Label] lines (keeping the chords of a group whose words didn't change), and importing a song file
+# into it each save the song to the engine, typing on the slide that's live says so and reaches the screen, Words
+# overlay shows the words in the stream's lower-third look, Stage shows the engine's stage screen for the slide being
+# edited and redraws for another, a PowerPoint is turned away there, and Done reopens it with the edits; that clicking a
+# slide sends live cue and the engine shows it, marked LIVE in the app with the slide after it marked NEXT; that Space
+# steps to the next slide even with a slide focused; that stepping 4, 3, 4 while slide 4's pictures answer late still
+# shows slide 4 on the program monitor and the stream picture (a plant holds the pictures through the drive harness, and
+# the monitor was seen blank without the fix); that a Bible asks for a reference and says when one isn't a passage,
+# words typed in its place list the verses that have them, clicking one opens that passage and words no verse has say
+# so, and Per slide 1 verse opens a slide per verse and puts that live, Theme Bible Large puts the passage live in
+# bible-large, Second translation offers only the other Bible, sets it beside the first on each slide card and
+# live, and Stacked puts it under the first, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
+# fit clears it; that a playlist item whose picture was deleted is badged Missing on the shelf and on its playlist,
+# opening it says the file is missing and warns once about the playlist, and Relink… with a picked file brings it back
+# under its own id; that a Planning Center placeholder is badged Not in library and opening it says what it needs
+# with no Relink…; that New service from… names a copy for the coming Sunday and one click on last week's playlist
+# copies its items whole, a passage's Per slide and theme included; that Run sheet shows a playlist's items' slides in
+# one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up runs back
+# through the playlist on it, and an item's name opens that item; that adding to a playlist from the sheet puts the item
+# in after the playlist item last opened, and Replace puts it in that item's place, as a last-minute song swap does;
+# that dragging a playlist item onto another moves it there; that the Playlists shelf lists each folder by name above
+# the loose playlists, clicking a folder folds it away and stays folded, and dragging a playlist onto a folder or onto
+# the drop zone files it in or takes it out of its folder in the engine; and that a token without `library:read` still
+# connects with the shelf saying why it's empty
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -32,7 +40,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-library
 usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, the slide marked NEXT, searching a shelf, stepping with Back, Next and Space, a playlist's run sheet, and the engine's own picture of the screen"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,found:($("#cueSlides .card.is-found")||{dataset:{}}).dataset.index??"",ref:($("#ref")||{}).value??"",hits:$$("#refHits .item").map(e=>e.textContent),logoSet:shown("#logoSet")?text("#logoSet"):"",logoSetOff:off("#logoSet"),logoOff:off("#logoBtn"),logoOn:($("#logoBtn")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",per:($("#perSlide [aria-pressed=true]")||{dataset:{}}).dataset.per??null,edScreen:text("#edScreens [aria-pressed=true]"),edNote:text("#edScreenNote"),edLook:(()=>{const t=$("#canvas .txt"),b=$("#canvas .slide");return t&&b?t.style.justifyContent+" "+t.style.fontSize+" "+b.style.background.includes("conic"):""})(),liveNote:shown("#edLiveNote"),newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plErr:text("#plErr"),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),stageView:(i=>i&&i.complete&&i.naturalWidth?i.naturalWidth+"x"+i.naturalHeight+" "+i.src.slice(-48):"")($("#canvas img.stageview")),sheet:$$("#cueSlides .sheethead").map(h=>h.querySelector(".t").textContent+" / "+h.querySelector(".m").textContent),sheetLive:$$("#cueSlides .card.is-live").map(c=>c.dataset.at+","+c.dataset.index).join(" "),sheetBtn:shown("#sheetBtn"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),cueWhy:$("#cueEmpty").hidden?"":text("#cueEmptyWhy"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edBgs:$$("#edBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),edBgThumbs:$$("#edBgs img").map(i=>i.naturalWidth),edArr:$$("#edArr span").map(e=>e.textContent),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??""),segBadges:$$("#shelf .seg .warn-badge").map(e=>e.textContent),relink:shown("#relinkBtn"),toast:$("#toast").classList.contains("on")?text("#toastText"):"",edKey:shown("#edKeyBox")?text("#edKey"):"",edText:shown("#edText")?$("#edText").value:""}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,found:($("#cueSlides .card.is-found")||{dataset:{}}).dataset.index??"",ref:($("#ref")||{}).value??"",hits:$$("#refHits .item").map(e=>e.textContent),logoSet:shown("#logoSet")?text("#logoSet"):"",logoSetOff:off("#logoSet"),logoOff:off("#logoBtn"),logoOn:($("#logoBtn")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",per:($("#perSlide [aria-pressed=true]")||{dataset:{}}).dataset.per??null,edScreen:text("#edScreens [aria-pressed=true]"),edNote:text("#edScreenNote"),edLook:(()=>{const t=$("#canvas .txt"),b=$("#canvas .slide");return t&&b?t.style.justifyContent+" "+t.style.fontSize+" "+b.style.background.includes("conic"):""})(),liveNote:shown("#edLiveNote"),newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plSwap:$$("#plList [data-replace]").map(b=>b.closest("[data-playlist]").dataset.playlist+": "+b.textContent),plErr:text("#plErr"),svcBtn:shown("#newSvcBtn")&&!off("#newSvcBtn"),svcOpen:!!($("#sheetService")||{}).open,svcName:($("#svcName")||{}).value??"",svcRows:$$("#svcList > div").map(r=>r.dataset.playlist),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),folds:$$("#shelf .fold").map(e=>e.dataset.folder+":"+e.getAttribute("aria-expanded")),filed:$$("#shelf .fold-body").map(b=>b.dataset.folder+"="+[...b.querySelectorAll(".seg[data-playlist]")].map(e=>e.textContent).join("|")),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),stageView:(i=>i&&i.complete&&i.naturalWidth?i.naturalWidth+"x"+i.naturalHeight+" "+i.src.slice(-48):"")($("#canvas img.stageview")),sheet:$$("#cueSlides .sheethead").map(h=>h.querySelector(".t").textContent+" / "+h.querySelector(".m").textContent),sheetLive:$$("#cueSlides .card.is-live").map(c=>c.dataset.at+","+c.dataset.index).join(" "),sheetBtn:shown("#sheetBtn"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr button").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),cueWhy:$("#cueEmpty").hidden?"":text("#cueEmptyWhy"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edBgs:$$("#edBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),edBgThumbs:$$("#edBgs img").map(i=>i.naturalWidth),edArr:$$("#edArr span").map(e=>e.textContent),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??""),segBadges:$$("#shelf .seg .warn-badge").map(e=>e.textContent),relink:shown("#relinkBtn"),toast:$("#toast").classList.contains("on")?text("#toastText"):"",edKey:shown("#edKeyBox")?text("#edKey"):"",edText:shown("#edText")?$("#edText").value:"",edFocus:document.activeElement===$("#canvas .txt")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -118,6 +126,20 @@ ask back "$(key ArrowLeft)"'await d.until(s=>s.live===3);d.$("#backBtn").click()
 ask space 'const c=d.$$("#cueSlides .card")[2];c.focus();c.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true,cancelable:true}));await d.until(s=>s.live===3)'
 [ "$(live_index)" = 3 ] && [ "$(ui space next)" = 4 ] \
   && ok "Space on a focused slide steps to the next slide rather than sending that one again" || fail "Space: engine at $(live_index), app $(cat "$evidence/space.json")"
+ask group-c "$(key c)"'await d.until(s=>s.live===4)'
+at_c="$(live_index)"
+ask group-c-wrap "$(key C)"'await d.until(s=>s.live===2)'
+at_wrap="$(live_index)"
+ask group-1 "$(key 1)"'await d.until(s=>s.live===0)'
+at_one="$(live_index)"
+ask group-v "$(key v)"'await d.until(s=>s.live===3)'
+at_v="$(live_index)"
+[ "$at_c" = 4 ] && [ "$at_wrap" = 2 ] && [ "$at_one" = 0 ] && [ "$at_v" = 3 ] \
+  && ok "group keys jump as ProPresenter's do: C from Verse 2 to the next Chorus, C again round to the first, 1 to Verse 1, V on to Verse 2" \
+  || fail "group keys: engine at $at_c, $at_wrap, $at_one, $at_v; want 4, 2, 0, 3"
+ask group-chip 'd.$$("#cueArr button")[3].click();await d.until(s=>s.live===4);d.$$("#cueArr button")[2].click();await d.until(s=>s.live===3)'
+[ "$(live_index)" = 3 ] && [ "$(ui group-chip live)" = 3 ] \
+  && ok "clicking the last Chorus chip puts slide 5 live, and the Verse 2 chip slide 4" || fail "arrangement chips: engine at $(live_index), app $(cat "$evidence/group-chip.json")"
 
 ask frame-song 'await d.until(s=>s.frameW>0);const i=d.$("#program img.frame"),c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;d.report({tag:"frame-song-px",w:i.naturalWidth,h:i.naturalHeight,lit})'
 grep -m1 '"tag":"frame-song-px"' "$report" > "$evidence/frame-song-px.json"
@@ -130,8 +152,9 @@ grep -m1 '"tag":"frame-retry-failed"' "$report" > "$evidence/frame-retry-failed.
 [ "$(ui frame-retry live)" = 1 ] && [ "$(ui frame-retry frameW)" = 1920 ] && [ "$(ui frame-retry-failed failed)" -ge 3 ] \
   && ok "when the engine doesn't answer for the screen's picture, the app asks again and shows it" || fail "the picture after a failed fetch: $(cat "$evidence/frame-retry.json") $(cat "$evidence/frame-retry-failed.json")"
 # Pictures of slide 4 held until the operator has stepped back to 3 arrive too late to show; stepping
-# to 4 again before the next poll must still fetch them, not leave the monitor blank.
-ask frame-late 'const card=i=>d.$$("#cueSlides .card")[i],words=()=>d.$("#miniWords img.frame")?.src||"";card(2).click();await d.until(s=>s.live===2&&s.frameW>0);await d.until(()=>words()!=="");await d.hold(1500);const before=words(),T=window.__TAURI_INTERNALS__,held=[];let release;const gate=new Promise(z=>{release=z});d.invoke=(c,...a)=>{const p=T.invoke(c,...a);if(c!=="frame"&&c!=="stream_frame")return p;held.push(c);return p.then(async v=>{await gate;return v})};card(3).click();await d.until(s=>s.live===3);await d.until(()=>held.length>=2);delete d.invoke;card(2).click();await d.until(s=>s.live===2);release();for(let k=0;k<50;k++)await null;card(3).click();await d.until(s=>s.live===3&&s.frameW>0&&words()!==before);d.report({tag:"frame-late-seen",held:held.length,wordsMoved:words()!==before})'
+# to 4 again before the next poll must still fetch them, not leave the monitor blank. The poll can show a
+# slide live while its send is still out and the cards are disabled, so each click waits for its card.
+ask frame-late 'const card=i=>d.$$("#cueSlides .card")[i],tap=async i=>{await d.until(()=>card(i)&&!card(i).disabled);card(i).click()},words=()=>d.$("#miniWords img.frame")?.src||"";await tap(2);await d.until(s=>s.live===2&&s.frameW>0);await d.until(()=>words()!=="");await d.hold(1500);const before=words(),T=window.__TAURI_INTERNALS__,held=[];let release;const gate=new Promise(z=>{release=z});d.invoke=(c,...a)=>{const p=T.invoke(c,...a);if(c!=="frame"&&c!=="stream_frame")return p;held.push(c);return p.then(async v=>{await gate;return v})};await tap(3);await d.until(s=>s.live===3);await d.until(()=>held.length>=2);delete d.invoke;await tap(2);await d.until(s=>s.live===2);release();for(let k=0;k<50;k++)await null;await tap(3);await d.until(s=>s.live===3&&s.frameW>0&&words()!==before);d.report({tag:"frame-late-seen",held:held.length,wordsMoved:words()!==before})'
 grep -m1 '"tag":"frame-late-seen"' "$report" > "$evidence/frame-late-seen.json"
 [ "$(ui frame-late live)" = 3 ] && [ "$(ui frame-late frameW)" = 1920 ] && [ "$(ui frame-late-seen wordsMoved)" = True ] && [ "$(ui frame-late-seen held)" -ge 2 ] \
   && ok "stepping 4, 3, 4 while 4's pictures are slow still shows slide 4's pictures on the monitor and the stream" \
@@ -142,6 +165,34 @@ ask services "$(shelf playlists)await d.until(s=>s.rows.length>0);"
   && [ "$(ui services rows)" = '["Harbour Lights / Song", "John 3:16 LOOP / Scripture", "Red card / Media"]' ] \
   && ok "the Playlists shelf lists each playlist's running order by name, and says when one is empty" \
   || fail "Playlists shelf: $(ui services groups) $(ui services rows)"
+
+# Folders: the engine files playlists, the shelf shows each folder above the playlists in none, a
+# folder folds away, and dragging a playlist onto a folder files it there and onto the drop zone takes it out.
+"$cli" playlist folder sunday "Sunday AM" > /dev/null 2>> "$log"
+"$cli" playlist create youth "Youth Night" --folder Youth > /dev/null 2>> "$log"
+drag='const drag=(from,to)=>{const ev=t=>new DragEvent(t,{bubbles:true,cancelable:true});from.dispatchEvent(ev("dragstart"));to.dispatchEvent(ev("dragover"));to.dispatchEvent(ev("drop"));from.dispatchEvent(ev("dragend"))},fold=n=>d.$$("#shelf .fold").find(e=>e.dataset.folder===n),row=id=>d.$(`#shelf .seg[data-playlist="${id}"]`);'
+ask folders "$(shelf songs)$(shelf playlists)await d.until(s=>s.folds.length===2);"
+ask fold-shut "${drag}fold(\"Youth\").click();await d.until(s=>s.folds.includes(\"Youth:false\"));d.report({tag:\"fold-shut-kept\",kept:localStorage.getItem(\"folded\")})"
+ask fold-in "${drag}drag(row(\"empty-one\"),fold(\"Sunday AM\"));await d.until(s=>s.filed.includes(\"Sunday AM=Evening|Sunday Morning\"));"
+setup_to "$evidence/fold-in-engine.json" "$cli" playlist show empty-one
+ask fold-out "${drag}drag(row(\"empty-one\"),d.\$(\"#shelf .unfold\"));await d.until(s=>s.filed.includes(\"Sunday AM=Sunday Morning\")&&s.groups.includes(\"Evening\"));"
+setup_to "$evidence/fold-out-engine.json" "$cli" playlist show empty-one
+grep -m1 '"tag":"fold-shut-kept"' "$report" > "$evidence/fold-shut-kept.json" || :
+[ "$(ui folders folds)" = '["Sunday AM:true", "Youth:true"]' ] && [ "$(ui folders filed)" = '["Sunday AM=Sunday Morning", "Youth=Youth Night"]' ] \
+  && [ "$(ui folders groups)" = '["Sunday Morning", "Youth Night", "Nothing in it yet", "Evening", "Nothing in it yet"]' ] \
+  && ok "the Playlists shelf shows each folder, by name, above the playlists in none: $(ui folders filed)" \
+  || fail "folders on the shelf: $(ui folders folds) $(ui folders filed) $(ui folders groups)"
+[ "$(ui fold-shut filed)" = '["Sunday AM=Sunday Morning", "Youth="]' ] && [ "$(ui fold-shut-kept kept)" = '["Youth"]' ] \
+  && ok "clicking a folder folds its playlists away, and the app keeps it folded" \
+  || fail "folding Youth: $(ui fold-shut folds) $(ui fold-shut filed) $(cat "$evidence/fold-shut-kept.json")"
+[ "$(field "$evidence/fold-in-engine.json" folder 2>/dev/null)" = "Sunday AM" ] && [ "$(ui fold-in toast)" = "Moved Evening into Sunday AM" ] \
+  && ok "dragging a playlist onto a folder files it there in the engine" \
+  || fail "dragging Evening into Sunday AM: $(ui fold-in filed) $(ui fold-in toast) $(cat "$evidence/fold-in-engine.json")"
+! grep -qF '"folder"' "$evidence/fold-out-engine.json" && [ "$(ui fold-out toast)" = "Took Evening out of Sunday AM" ] \
+  && ok "dragging a playlist onto the drop zone takes it out of its folder" \
+  || fail "dragging Evening out: $(ui fold-out filed) $(ui fold-out toast) $(cat "$evidence/fold-out-engine.json")"
+"$cli" playlist delete youth > /dev/null 2>> "$log"
+"$cli" playlist folder sunday > /dev/null 2>> "$log"
 
 # A playlist runs on as in ProPresenter: past an item's last slide, Next (or a clicker's Page Down)
 # goes to the next item's first slide, and Page Up comes back to the last slide of the one before.
@@ -207,6 +258,29 @@ ask pl-remove 'd.$("#plRemove").click();await d.until(s=>!s.plCtl)'
 [ "$(ui pl-pick plDownOff)" = True ] && [ "$(ui pl-pick plUpOff)" = False ] && [ "$up_order" = '["John", "harbour-lights"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights"]' ] \
   && ok "on a playlist item, Move up moves it up a place and Remove takes it out, both kept by the engine" \
   || fail "Move up then Remove: after Move up $up_order, after Remove $(pl_items youth-night); app $(cat "$evidence/pl-pick.json")"
+"$cli" playlist add youth-night '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
+ask pl-held "$(shelf playlists)"'await d.until(s=>s.rows.length===5);d.$$("#shelf .item")[3].click();await d.until(s=>s.title==="Harbour Lights"&&s.plCtl)'
+ask pl-after "$(shelf bibles)$(pick "Loop Made-Up Translation")"'d.type("#ref","John 3:16");await d.until(s=>s.slides.length>0&&s.addTo);d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plSwap.length===1);d.report(d.snap("pl-swap-offer"));d.$("#plList [data-playlist=youth-night] button.primary").click();await d.until(s=>!s.plOpen)'
+grep -m1 '"tag":"pl-swap-offer"' "$report" > "$evidence/pl-swap-offer.json"
+after_order="$(pl_items youth-night)"
+ask pl-swap "$(shelf media)$(pick "Red card")"'d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plSwap.length===1);d.report(d.snap("pl-swap-sheet"));d.$("#plList [data-playlist=youth-night] [data-replace]").click();await d.until(s=>!s.plOpen&&s.toast.startsWith("Put"))'
+grep -m1 '"tag":"pl-swap-sheet"' "$report" > "$evidence/pl-swap-sheet.json"
+[ "$(ui pl-swap-offer plSwap)" = '["youth-night: Replace Harbour Lights"]' ] && [ "$after_order" = '["harbour-lights", "John", "red"]' ] \
+  && ok "with a playlist item open, Add puts the new item straight after it rather than at the end" \
+  || fail "adding after the open item: sheet $(ui pl-swap-offer plSwap), engine $after_order"
+[ "$(ui pl-swap-sheet plSwap)" = '["youth-night: Replace John 3:16 LOOP"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights", "red", "red"]' ] && [ "$(ui pl-swap toast)" = "Put Red card in place of John 3:16 LOOP in Youth Night" ] \
+  && ok "Replace swaps the item just added for another in one click, in the same place" \
+  || fail "Replace: sheet $(ui pl-swap-sheet plSwap), engine $(pl_items youth-night), toast $(ui pl-swap toast)"
+"$cli" playlist remove youth-night 2 > /dev/null 2>> "$log"
+"$cli" playlist remove youth-night 1 > /dev/null 2>> "$log"
+"$cli" playlist add youth-night '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
+yn='at=>d.$(`#shelf .item[data-playlist="youth-night"][data-at="${at}"]`)'
+ask pl-drag-pick "$(shelf playlists)"'const yn='"$yn"';await d.until(()=>yn(1));yn(0).click();await d.until(s=>s.title==="Harbour Lights"&&s.plCtl&&s.plUpOff)'
+ask pl-drag "${drag}"'const yn='"$yn"';drag(yn(1),yn(0));await d.until(s=>!s.plUpOff&&s.plDownOff)'
+[ "$(pl_items youth-night)" = '["red", "harbour-lights"]' ] && [ "$(ui pl-drag title)" = "Harbour Lights" ] \
+  && ok "dragging a playlist item onto another moves it to that place, and the open item keeps up with its new place" \
+  || fail "dragging Red card onto Harbour Lights: engine $(pl_items youth-night), app $(cat "$evidence/pl-drag.json")"
+"$cli" playlist remove youth-night 0 > /dev/null 2>> "$log"
 ask pl-back "$(shelf playlists)"
 
 search() { printf 'd.type("#find",%s);' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
@@ -319,8 +393,8 @@ setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi 
 "$cli" media import "$files/waves.mp4" --id waves --name "Waves" > /dev/null 2>> "$log"
 ask edit-open "$(shelf songs)$(pick "Harbour Lights")"'d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1);d.$("#editBtn").click();await d.until(s=>s.edit&&s.edRows.length>0)'
 [ "$(ui edit-open edRows)" = '["Verse 1|Lanterns on the harbour wall\nCalling every boat home", "Verse 1|Tide is turning, hear the call\nNo one sails alone", "Chorus|Bring us in, bring us in\nTo the light upon the shore", "Verse 2|Morning breaks on quiet sails\nRopes are coiled and stowed"]' ] \
-  && [ "$(ui edit-open edArr)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] && [ "$(ui edit-open canvas)" = $'Lanterns on the harbour wall\nCalling every boat home' ] \
-  && ok "Edit slides opens the song's slides once each by group, its arrangement, and the first slide on the canvas" \
+  && [ "$(ui edit-open edArr)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] && [ "$(ui edit-open canvas)" = $'Tide is turning, hear the call\nNo one sails alone' ] && [ "$(ui edit-open edFocus)" = True ] \
+  && ok "Edit slides opens the song's slides once each by group, its arrangement, and the live slide on the canvas ready to type" \
   || fail "the editor opened with $(cat "$evidence/edit-open.json")"
 ask edit-type 'd.$$("#elist .erow")[1].click();const t=d.$("#canvas .txt");t.focus();t.textContent="Tide is turning, hear us call\nNo one sails alone";t.dispatchEvent(new Event("input",{bubbles:true}));await d.until(s=>s.saved==="Saved")'
 [[ "$(song_parts)" == "verse-1='Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear us call\nNo one sails alone'; "* ]] \
@@ -331,7 +405,7 @@ song_chords() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys
 live_words() { "$cli" live status | python3 -I -c 'import json,sys; print(repr(json.load(sys.stdin)["live"].get("slide",{}).get("text")))'; }
 typed="'Tide is turning, hear us call\\nNo one sails alone'"
 wait_for "the typing to reach the screen" '[ "$(live_words)" = "$typed" ]' live_words
-[ "$(ui edit-open liveNote)" = False ] && [ "$(ui edit-type liveNote)" = True ] && [ "$(live_words)" = "'Tide is turning, hear us call\\nNo one sails alone'" ] \
+[ "$(ui edit-open liveNote)" = True ] && [ "$(ui edit-type liveNote)" = True ] && [ "$(live_words)" = "'Tide is turning, hear us call\\nNo one sails alone'" ] \
   && ok "editing the slide that's live says so, and the typing reaches the screen" || fail "editing the live slide: note $(ui edit-open liveNote) then $(ui edit-type liveNote), the engine shows $(live_words)"
 ask edit-words 'd.$("#edScreens [data-ls=words]").click();await d.until(s=>s.edScreen==="Words overlay")'
 [ "$(ui edit-type edScreen)" = Audience ] && [ "$(ui edit-words edLook)" = "flex-end 3.333333cqw true" ] && [ "$(ui edit-words canvas)" = $'Tide is turning, hear us call\nNo one sails alone' ] && [[ "$(ui edit-words edNote)" == "Words only"* ]] \
@@ -403,6 +477,40 @@ ask relinked 'const b=Uint8Array.from(atob("'"$red64"'"),c=>c.charCodeAt(0)),t=n
 [ "$(field "$evidence/relinked-missing.json" missing)" = "[]" ] && [ "$(ui relinked badges)" = '["", "", "", ""]' ] && [ "$(ui relinked title)" = red ] \
   && ok "Relink… with the picked file brings it back under its own id: nothing is missing and its slide shows" \
   || fail "relinking: engine $(cat "$evidence/relinked-missing.json"), app $(cat "$evidence/relinked.json")"
+
+# A Planning Center item the song library hasn't got is a placeholder: badged on the shelf, and opening it says
+# what it needs with no Relink….
+"$cli" playlist create plan "Easter Plan" > /dev/null 2>> "$log"
+"$cli" playlist add plan '{"kind":"placeholder","title":"Unknown Hymn"}' > /dev/null 2>> "$log"
+start_app placeholder
+ask placeholder "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan1 missing\"));$(pick "Unknown Hymn")"'await d.until(s=>s.toast!=="")'
+[ "$(ui placeholder cueEmpty)" = "Not in the library" ] && [ "$(ui placeholder relink)" = False ] \
+  && [[ "$(ui placeholder badges)" == *'"Not in library"'* ]] \
+  && [ "$(ui placeholder toast)" = "Easter Plan has 1 item that can't be shown yet. Open it to see what it needs." ] \
+  && ok "a Planning Center placeholder is badged Not in library, and opening it says so without offering Relink…" \
+  || fail "the placeholder: $(cat "$evidence/placeholder.json")"
+"$cli" playlist delete plan > /dev/null 2>> "$log"
+
+# A volunteer starts this Sunday's service from last week's: New service from… names it for the coming Sunday, and
+# one click on last week's playlist copies it whole, a passage's Per slide and theme included.
+"$cli" playlist create last-week "Last Week" > /dev/null 2>> "$log"
+for cue in '{"kind":"song","song":"harbour-lights"}' '{"kind":"scripture","bible":"loop","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":17}},"verses_per_slide":1,"theme":"bible-large"}' '{"kind":"media","media":"red"}'; do
+  "$cli" playlist add last-week "$cue" > /dev/null 2>> "$log"
+done
+sunday="$(python3 -I -c 'import datetime; d=datetime.date.today(); d+=datetime.timedelta((6-d.weekday())%7); print(f"Sunday {d.day} {d:%B %Y}")')"
+ask svc-open "$(shelf playlists)"'await d.until(s=>s.groups.includes("Last Week")&&s.svcBtn);d.$("#newSvcBtn").click();await d.until(s=>s.svcOpen&&s.svcRows.length>0)'
+ask svc-copy 'd.$("#svcList [data-playlist=last-week] button").click();await d.until(s=>!s.svcOpen&&s.groups.includes('"$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$sunday")"'))'
+"$cli" playlist list > "$evidence/svc-playlists.json" 2>> "$log"
+copied="$(python3 -I -c '
+import json, sys
+lists = json.load(open(sys.argv[1]))["playlists"]
+old = [p for p in lists if p["id"] == "last-week"]
+new = [p for p in lists if p["name"] == sys.argv[2]]
+print("same" if len(old) == 1 and len(new) == 1 and new[0]["id"] != "last-week" and new[0]["items"] == old[0]["items"] and len(old[0]["items"]) == 3 else json.dumps(new))
+' "$evidence/svc-playlists.json" "$sunday" 2>> "$log")"
+[ "$(ui svc-open svcName)" = "$sunday" ] && [[ "$(ui svc-open svcRows)" == *'"last-week"'* ]] && [ "$copied" = same ] \
+  && ok "New service from… names the copy $sunday, and Copy on Last Week makes it with the same items in order, Per slide and theme kept" \
+  || fail "New service from…: app $(cat "$evidence/svc-open.json") $(cat "$evidence/svc-copy.json"), engine $copied"
 
 "$cli" settings show > "$evidence/settings-one.json" 2>> "$log"
 start_app per-kept

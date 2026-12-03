@@ -8,11 +8,11 @@
 # starts a second home that already holds the theme and checks `playlist import` refuses a bundle with a damaged video
 # part, taking back the picture it added first, and one with a part its manifest doesn't list, both as
 # `bundle_invalid` naming the part; imports the bundle, reporting the song and media added and the theme kept, with
-# the playlist and song reading the same as at home, the media byte for byte and the sound kept as sound with its
+# the playlist and song reading the same as at home, the video and sound at the volumes they were set to, the video looping as it was set to, the media byte for byte and the sound kept as sound with its
 # length; and refuses a second import as `playlist_exists` changing nothing. Bundles a stranger could hand a volunteer
 # are each refused before the real import with nothing left behind and no engine path quoted: entry names with ../ or an absolute path, a
 # symlink entry, a deflated zip bomb, an oversized page, a song or media item listed twice, a picture posing as the
-# video, a video posing as the sound and a JPEG posing as a PNG page; and a bundle carrying changed copies of a song
+# video, a video posing as the sound, a picture carrying a volume and a JPEG posing as a PNG page; and a bundle carrying changed copies of a song
 # and media the library already holds keeps the library's copies byte for byte
 # Owns: ^crates/engine/src/(bundles\.rs|server/bundle_routes\.rs)$
 # Paths: ^crates/engine/
@@ -100,6 +100,11 @@ start_engine
 expect import-backdrop 0 "" "a picture is in the library" media import "$files/backdrop.png" --id backdrop
 expect import-clip 0 "" "a video is in the library" media import "$files/clip.mp4" --id clip
 expect import-tone 0 "" "a sound file is in the library" media import "$files/tone.m4a" --id tone
+expect clip-volume 0 "" "the video is turned down to 70" media volume clip 70
+expect tone-volume 0 "" "the sound is turned down to 40" media volume tone 40
+expect clip-live 0 "" "the video goes live" live cue '{"kind":"media","media":"clip"}'
+expect clip-loop 0 "" "the video is set to loop while live" live loop on
+expect clip-clear 0 "" "the screens clear" live clear
 expect theme 0 "" "a theme of the church's own is in the library" theme import "$files/theme.json"
 setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="spare-theme", name="Spare"); json.dump(v, open(sys.argv[2],"w"))' "$files/theme.json" "$files/spare.json"
 expect spare 0 "" "a theme nothing in the playlist uses is in the library" theme import "$files/spare.json"
@@ -149,10 +154,10 @@ import json, sys, zipfile
 m = json.loads(zipfile.ZipFile(sys.argv[1]).read("bundle.json"))
 print(m["format"], m["playlist"]["id"], len(m["playlist"]["items"]),
       [s["id"] for s in m["songs"]], [t["id"] for t in m["themes"]],
-      [(x["id"], x["kind"], x["pages"]) for x in m["media"]])
+      [(x["id"], x["kind"], x["pages"], x.get("volume"), x.get("looping")) for x in m["media"]])
 PY
-[ "$(cat "$evidence/manifest.txt")" = "1 sunday-0900 4 ['harbour-lights'] ['youth-night'] [('backdrop', 'image', 1), ('clip', 'video', 1), ('tone', 'audio', 0)]" ] \
-  && ok "the manifest holds the playlist, its song, the imported theme it uses but not the unused or starter ones, and the three media items" \
+[ "$(cat "$evidence/manifest.txt")" = "1 sunday-0900 4 ['harbour-lights'] ['youth-night'] [('backdrop', 'image', 1, None, None), ('clip', 'video', 1, 70, {'on': True}), ('tone', 'audio', 0, 40, None)]" ] \
+  && ok "the manifest holds the playlist, its song, the imported theme it uses but not the unused or starter ones, and the three media items with the video's and sound's volumes and the video's loop" \
   || fail "the manifest: $(head -c 400 "$evidence/manifest.txt")"
 
 expect unknown 3 "(playlist_not_found)" "exporting an unknown playlist exits 3" playlist export missing --out "$files/missing.lpbundle"
@@ -230,8 +235,9 @@ remake "$files/twice-song.lpbundle" 'm["songs"].append(m["songs"][0])'
 remake "$files/twice-media.lpbundle" 'm["media"].append(m["media"][0])'
 remake "$files/picture-as-video.lpbundle" 'parts["media/clip/source"] = parts["'$page'"]'
 remake "$files/video-as-sound.lpbundle" 'parts["media/tone/source"] = parts["media/clip/source"]'
+remake "$files/loud-picture.lpbundle" 'next(x for x in m["media"] if x["kind"] == "image")["volume"] = 50'
 remake "$files/jpeg-as-png.lpbundle" 'parts["'$page'"] = open(os.environ["LOOP_JPEG"], "rb").read()'
-for attack in dotdot absolute symlink bomb oversized twice-song twice-media picture-as-video video-as-sound jpeg-as-png; do
+for attack in dotdot absolute symlink bomb oversized twice-song twice-media picture-as-video video-as-sound loud-picture jpeg-as-png; do
   "$cli" playlist import "$files/$attack.lpbundle" > "$evidence/attack-$attack.out" 2> "$evidence/attack-$attack.err"
   code=$?
   escaped="$(find "$scratch" /tmp/livepresenter-bundle-escape.png -name '*escape*' 2>/dev/null | head -1)"
@@ -261,6 +267,14 @@ PY
 [ $? = 0 ] && [ "$(library)" = "1 1 3 3" ] && [ "$("$cli" media list < /dev/null | python3 -I -c 'import json,sys; print(sorted((i["id"], i["kind"], 1900 <= (i.get("duration_ms") or 0) <= 2100) for i in json.load(sys.stdin)["media"] if i["id"] != "backdrop"))')" = "[('clip', 'video', False), ('tone', 'audio', True)]" ] \
   && ok "the picture's and video's files are in the library byte for byte, and the sound is kept as sound with its length" \
   || fail "the media after import: $(head -c 300 "$evidence/media-here.txt") $(library)"
+[ "$("$cli" media list < /dev/null | python3 -I -c 'import json,sys; print(sorted((i["id"], i.get("volume")) for i in json.load(sys.stdin)["media"]))')" = "[('backdrop', None), ('clip', 70), ('tone', 40)]" ] \
+  && ok "the video and sound keep the volumes they were set to on the Mac they came from" \
+  || fail "the volumes after import: $("$cli" media list < /dev/null | head -c 400)"
+"$cli" live cue '{"kind":"media","media":"clip"}' > "$evidence/clip-there.json" 2>> "$log"
+[ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["video"].get("looping"))' "$evidence/clip-there.json" 2>/dev/null)" = True ] \
+  && ok "the video loops when it goes live, as it was set to on the Mac it came from" \
+  || fail "the video's loop after import: $(head -c 300 "$evidence/clip-there.json")"
+"$cli" live clear > /dev/null 2>> "$log"
 expect again 4 "(playlist_exists)" "importing the same bundle again is refused while the playlist is there" playlist import "$out"
 [ "$(library)" = "1 1 3 3" ] && ok "and changes nothing" || fail "a second import changed the library: $(library)"
 clip_before="$(shasum -a 256 < "$home/media/clip/source")"

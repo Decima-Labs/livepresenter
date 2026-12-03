@@ -26,11 +26,14 @@ const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuterono
   + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
   .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
 
-const ALL_LAYERS = { slide: true, media: true, message: true };
+const ALL_LAYERS = { slide: true, media: true, message: true, props: true };
 const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage: "slides" }, frozen: false };
 
 const app = {
   link: "looking",
+  volume: { busy: false },
+  audio: null,
+  level: null,
   themes: [],
   themeId: null,
   live: null,
@@ -47,6 +50,11 @@ const app = {
   warnedPlaylist: null,
   libraryLoading: false,
   shelf: "playlists",
+  // The playlist folders the operator has folded shut, kept between launches.
+  folded: new Set(),
+  nextAtEnd: new Set(),
+  // The playlist being dragged to a folder, or null.
+  dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
   // playlist's run sheet.
   pick: { kind: "words" },
@@ -99,6 +107,11 @@ const app = {
   // What a new timer counts, and whether the Messages sheet shows its New message form.
   timKind: "countdown",
   msgNew: false,
+  // The Macros sheet's draft: name, steps, and the id being edited (null when adding).
+  macDraft: { name: "", steps: [], edit: null },
+  // Timers and messages for the draft's step pickers, loaded with the macros list.
+  macTimers: [],
+  macMessages: [],
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -163,6 +176,8 @@ function effectStyle(effects, cqw) {
     paintOrder: outline ? "stroke fill" : "",
   };
 }
+
+const COPYRIGHT_SAMPLE = "Song title · Author · © Holder · CCLI Song # · CCLI Licence #";
 
 // Each effect's one size, and what turning it on starts with.
 const EFFECTS = {
@@ -254,7 +269,8 @@ function cueLabel(cue) {
     case "song": return named("songs", cue.song)?.title ?? cue.song;
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
-    case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Camera";
+    case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Live input";
+    case "placeholder": return cue.title;
     default: return "Cue";
   }
 }
@@ -262,7 +278,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
 }
 
 function liveCue() {
@@ -271,15 +287,18 @@ function liveCue() {
 
 function slideFace(s) {
   if (s.kind === "text") return { text: s.text, theme: s.theme, beside: s.beside };
-  if (s.kind === "input") return { text: "Camera · live", theme: null };
+  if (s.kind === "input") return { text: `${cueLabel(s)} · live`, theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }
 
-// What's wrong with a cue before it goes live, as { label, why }, or null when nothing is.
+// What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
   if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
-    return { label: "Missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again." };
+    return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again.", relink: true };
+  }
+  if (cue?.kind === "placeholder") {
+    return { label: "Not in library", head: "Not in the library", why: "Planning Center lists this item, but the song library hasn't got it. Add the song, then pull the plan again.", relink: false };
   }
   return null;
 }
@@ -438,6 +457,151 @@ function inputRows() {
   return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => cueRow({ kind: "input", input: input.input }, "Live input"));
 }
 
+function playlistRows(playlist, find, folderFound) {
+  const all = playlist.items.map((cue, at) => ({ cue, at }));
+  const items = folderFound || matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
+  if (!items.length && find) return [];
+  const warned = playlistWarnings(playlist);
+  const head = el("div", { className: "seg", draggable: true, title: "Drag onto a folder to file it there" }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
+  head.dataset.playlist = playlist.id;
+  head.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    app.dragging = playlist.id;
+    event.dataTransfer?.setData("text/plain", playlist.name);
+    $("#shelf").classList.add("dragging");
+  });
+  head.addEventListener("dragend", endPlaylistDrag);
+  return [
+    head,
+    ...(items.length
+      ? items.map(({ cue, at }) => itemRow(playlist, cue, at))
+      : [el("div", { className: "small seg" }, "Nothing in it yet")]),
+  ];
+}
+
+function itemRow(playlist, cue, at) {
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : "Media", { playlist: playlist.id, at });
+  Object.assign(item, { draggable: true, title: "Drag to move it in the playlist" });
+  item.dataset.playlist = playlist.id;
+  item.dataset.at = String(at);
+  item.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    app.draggingItem = { playlist: playlist.id, at };
+    event.dataTransfer?.setData("text/plain", cueLabel(cue));
+  });
+  item.addEventListener("dragend", endPlaylistDrag);
+  return item;
+}
+
+function itemTarget(event) {
+  const over = event.target.closest?.("#shelf .item[data-at]");
+  return over?.dataset.playlist === app.draggingItem?.playlist ? over : null;
+}
+
+// The open, live and last-opened places follow their items to where the move leaves them.
+async function itemDropped(event) {
+  const { playlist, at: from } = app.draggingItem;
+  const over = itemTarget(event);
+  event.preventDefault();
+  endPlaylistDrag();
+  const to = over ? Number(over.dataset.at) : from;
+  if (to === from) return;
+  let stored;
+  try {
+    stored = await invoke("playlist_move", { id: playlist, from, to });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  const moved = (place) => {
+    if (place?.playlist !== playlist) return place;
+    const at = place.at === from ? to : from < place.at && place.at <= to ? place.at - 1 : to <= place.at && place.at < from ? place.at + 1 : place.at;
+    return { ...place, at };
+  };
+  app.pick = { ...app.pick, from: moved(app.pick.from) };
+  app.liveFrom = moved(app.liveFrom);
+  app.held = moved(app.held);
+  storePlaylist(stored);
+}
+
+// Folders come first, by name, each a heading that folds its playlists away; the playlists in
+// none follow. A search opens every folder, so nothing it finds stays hidden.
+function playlistShelf(list, find) {
+  const folders = new Map();
+  for (const playlist of list) if (playlist.folder) folders.set(playlist.folder, [...(folders.get(playlist.folder) ?? []), playlist]);
+  const filed = [...folders.keys()].sort((a, b) => a.localeCompare(b)).flatMap((name) => {
+    const inside = folders.get(name).flatMap((playlist) => playlistRows(playlist, find, !!find && matches(name)));
+    if (!inside.length && find) return [];
+    const open = !!find || !app.folded.has(name);
+    const count = folders.get(name).length;
+    const head = el("button", { className: "fold", type: "button", "aria-expanded": String(open) },
+      el("span", { className: "chev", "aria-hidden": "true" }),
+      el("span", { className: "grow" }, name),
+      el("span", { className: "n" }, `${count} playlist${count === 1 ? "" : "s"}`));
+    head.dataset.folder = name;
+    head.addEventListener("click", () => foldFolder(name));
+    const body = el("div", { className: "fold-body" }, ...(open ? inside : []));
+    body.dataset.folder = name;
+    return [head, body];
+  });
+  const loose = list.filter((playlist) => !playlist.folder).flatMap((playlist) => playlistRows(playlist, find, false));
+  return [...filed, ...loose, ...(folders.size ? [el("div", { className: "unfold" }, "Drop here to take it out of its folder")] : [])];
+}
+
+function storedNames(saved) {
+  try {
+    const names = JSON.parse(saved ?? "[]");
+    return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function foldFolder(name) {
+  if (app.folded.has(name)) app.folded.delete(name);
+  else app.folded.add(name);
+  localStorage.setItem("folded", JSON.stringify([...app.folded]));
+  app.drawn.shelf = null;
+  renderShelf();
+}
+
+function endPlaylistDrag() {
+  app.dragging = null;
+  app.draggingItem = null;
+  $("#shelf").classList.remove("dragging");
+  for (const over of document.querySelectorAll("#shelf .is-over")) over.classList.remove("is-over");
+}
+
+// A playlist dropped on a folder, or among a folder's playlists, goes in that folder; dropped
+// among the playlists in none, it comes out of the one it was in.
+function dropTarget(event) {
+  const into = event.target.closest?.("[data-folder]");
+  if (into) return { folder: into.dataset.folder, over: into.classList.contains("fold") ? into : into.previousElementSibling };
+  return { folder: null, over: event.target.closest?.(".unfold") ?? null };
+}
+
+async function fileDropped(event) {
+  const id = app.dragging;
+  if (!id || app.shelf !== "playlists") return;
+  event.preventDefault();
+  endPlaylistDrag();
+  const playlist = named("playlists", id);
+  const folder = dropTarget(event).folder;
+  if (!playlist || (playlist.folder ?? null) === folder) return;
+  let stored;
+  try {
+    stored = await invoke("playlist_folder", { id, folder });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  if (folder) app.folded.delete(folder);
+  storePlaylist(stored);
+  toast(folder ? `Moved ${stored.name} into ${folder}` : `Took ${stored.name} out of ${playlist.folder}`);
+}
+
 function renderShelf() {
   const find = $("#find").value.trim();
   findSongs(find);
@@ -445,27 +609,14 @@ function renderShelf() {
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
   $("#newPlBtn").hidden = app.shelf !== "playlists";
+  $("#newSvcBtn").hidden = app.shelf !== "playlists" || !shelfList("playlists").length;
   const shelf = app.library[app.shelf];
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
   else if (!shelf.list.length) rows = [...(app.shelf === "media" ? inputRows() : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
-  else if (app.shelf === "playlists") {
-    rows = shelf.list.flatMap((playlist) => {
-      const all = playlist.items.map((cue, at) => ({ cue, at }));
-      const items = matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
-      if (!items.length && find) return [];
-      const warned = playlistWarnings(playlist);
-      const head = el("div", { className: "seg" }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
-      head.dataset.playlist = playlist.id;
-      return [
-        head,
-        ...(items.length
-          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
-          : [el("div", { className: "small seg" }, "Nothing in it yet")]),
-      ];
-    });
-  } else if (app.shelf === "songs") {
+  else if (app.shelf === "playlists") rows = playlistShelf(shelf.list, find);
+  else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
     rows = found ? found.map(foundRow) : shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
@@ -485,7 +636,8 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  renderSoundCue();
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.propPick, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -497,7 +649,7 @@ function renderPick() {
   $("#refField").hidden = $("#perField").hidden = !bible;
   $("#cueTitle").textContent = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
-  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
+  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
   const live = liveCue();
   const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
@@ -509,13 +661,26 @@ function renderPick() {
   $("#logoSet").hidden = !picture;
   $("#logoSet").disabled = picture && cue.media === app.logo;
   $("#logoSet").textContent = picture && cue.media === app.logo ? "This is the logo" : "Use as logo";
+  $("#propSet").hidden = !picture;
+  $("#propSet").disabled = picture && cue.media === app.propPick;
+  $("#propSet").textContent = picture && cue.media === app.propPick ? "This is the prop" : "Use as prop";
   const from = app.pick.from;
   const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
   $("#plItemCtl").hidden = !from;
   $("#plUp").disabled = !up || !from || from.at === 0;
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
   $("#plRemove").disabled = !up || !from;
-  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => groupChip(id)));
+  let next = 0;
+  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => {
+    const at = next;
+    const count = sectionSlides(app.slides.song, id);
+    next += count;
+    const chip = groupChip(id, "", "button");
+    chip.type = "button";
+    chip.disabled = !up || app.sending || !count;
+    chip.addEventListener("click", () => showSlide(cue, at, app.pick.from));
+    return chip;
+  }));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
     const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
@@ -529,12 +694,12 @@ function renderPick() {
   $("#cueSlides .card.is-found")?.scrollIntoView({ block: "nearest" });
   let empty = null;
   if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
-  else if (cueWarning(cue)) empty = ["File missing", cueWarning(cue).why];
+  else if (cueWarning(cue)) empty = [cueWarning(cue).head, cueWarning(cue).why];
   else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
-  else if (list && !list.length) empty = ["No slides", "There's nothing in it to show."];
+  else if (list && !list.length && !pickedSound()) empty = ["No slides", "There's nothing in it to show."];
   else if (!list) empty = ["Opening", ""];
   $("#cueEmpty").hidden = !empty;
-  $("#relinkBtn").hidden = !cueWarning(cue);
+  $("#relinkBtn").hidden = !cueWarning(cue)?.relink;
   $("#relinkBtn").disabled = !up;
   if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
 }
@@ -547,7 +712,9 @@ async function loadSlides(cue) {
   renderPick();
   if (!cue) return;
   let slides;
-  try {
+  // A sound has no picture, so the engine has no slides to give for it.
+  if (pickedSound()) slides = { list: [] };
+  else try {
     // The song only labels the slides by group, so a song that can't be read still opens.
     const [list, song] = await Promise.all([
       invoke("slides", { cue }),
@@ -565,6 +732,8 @@ async function loadSlides(cue) {
 
 function pickCue(cue, from = null, at = null) {
   app.pick = { kind: "cue", cue, from, at };
+  if (from) app.held = from;
+  if (pickedSound()) soundCommand("audio_status");
   warnPlaylist(from?.playlist ?? null);
   renderShelf();
   loadSlides(cue);
@@ -580,7 +749,10 @@ function warnPlaylist(id) {
   }
   if (app.warnedPlaylist === id) return;
   app.warnedPlaylist = id;
-  toast(`${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`);
+  const relinks = playlist.items.every((cue) => !cueWarning(cue) || cueWarning(cue).relink);
+  toast(relinks
+    ? `${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`
+    : `${playlist.name} has ${count} item${count === 1 ? "" : "s"} that can't be shown yet. Open ${count === 1 ? "it" : "each"} to see what it needs.`);
 }
 
 // The run sheet: every item's slides in a playlist in one scroll, each under its item's name, so the
@@ -613,7 +785,7 @@ function renderSheet() {
     app.sheet = null;
     loadSheet(items);
   }
-  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
+  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = playlist?.name ?? "Playlist";
@@ -767,6 +939,26 @@ function renderScreenControls() {
   $("#freezeTog").disabled = !ready;
   $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
   $("#allTog").disabled = !ready;
+  const prop = named("media", app.prop?.media ?? app.propPick);
+  $("#propTog").setAttribute("aria-pressed", String(!!app.prop));
+  $("#propTog").disabled = !ready || !prop;
+  $("#propWhat").textContent = prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop";
+}
+
+// Props puts the chosen picture above the slides on each screen whose look shows props, or takes it down.
+function toggleProp() {
+  if ($("#propTog").disabled) return;
+  if (app.prop) send({ area: "live", type: "clear_prop" });
+  else send({ area: "live", type: "show_prop", media: app.propPick });
+}
+
+function useAsProp() {
+  const cue = app.pick.cue;
+  if (cue?.kind !== "media") return;
+  app.propPick = cue.media;
+  localStorage.setItem("prop", cue.media);
+  renderPick();
+  renderButtons();
 }
 
 function toggleWords() {
@@ -785,6 +977,7 @@ function renderMessage() {
   $("#macrosBtn").disabled = app.link !== "up";
   $("#importBtn").disabled = app.link !== "up";
   $("#newPlBtn").disabled = app.link !== "up";
+  $("#newSvcBtn").disabled = app.link !== "up";
   renderImport();
 }
 
@@ -801,7 +994,55 @@ function storePlaylist(playlist) {
   renderShelf();
   renderPick();
   renderPlaylistSheet();
+  renderServiceSheet();
   loadLibrary();
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+// Today when it's Sunday, else the Sunday after.
+function nextSundayName(now = new Date()) {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((7 - now.getDay()) % 7));
+  return `Sunday ${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`;
+}
+
+function openServiceSheet() {
+  if (locked() || app.link !== "up") return;
+  $("#svcName").value = nextSundayName();
+  sheetError($("#svcErr"), null);
+  $("#sheetService").showModal();
+  renderServiceSheet();
+}
+
+function renderServiceSheet() {
+  if (!$("#sheetService").open) return;
+  const up = app.link === "up";
+  const hasName = $("#svcName").value.trim() !== "";
+  $("#svcList").replaceChildren(...shelfList("playlists").map((playlist) => {
+    const copy = el("button", { className: "btn sm primary", type: "button", disabled: !up || !hasName }, "Copy");
+    copy.addEventListener("click", () => copyPlaylist(playlist));
+    const n = playlist.items.length;
+    const line = el("div", {},
+      el("div", { className: "grow" }, el("div", { className: "k" }, playlist.name), el("div", { className: "v" }, `${n} item${n === 1 ? "" : "s"}`)),
+      copy);
+    line.dataset.playlist = playlist.id;
+    return line;
+  }));
+}
+
+async function copyPlaylist(playlist) {
+  const name = $("#svcName").value.trim();
+  if (!name) return;
+  let made;
+  try {
+    made = await invoke("playlist_create", { name, items: playlist.items, folder: playlist.folder ?? null });
+  } catch (fault) {
+    sheetError($("#svcErr"), fault);
+    return;
+  }
+  $("#sheetService").close();
+  storePlaylist(made);
+  toast(`Made ${made.name} from ${playlist.name}`);
 }
 
 // Add to playlist offers every playlist and a new one; New playlist only makes one.
@@ -812,6 +1053,8 @@ function openPlaylistSheet(cue) {
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
   $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
   $("#plName").value = "";
+  $("#plFolder").value = "";
+  $("#plFolders").replaceChildren(...[...new Set(shelfList("playlists").map((p) => p.folder).filter(Boolean))].sort().map((name) => el("option", { value: name })));
   sheetError($("#plErr"), null);
   $("#sheetPlaylist").showModal();
   renderPlaylistSheet();
@@ -827,11 +1070,14 @@ function renderPlaylistSheet() {
   $("#plList").replaceChildren(...lists.map((playlist) => {
     const has = playlist.items.some((item) => cueKey(item) === cueKey(cue));
     const add = el("button", { className: "btn sm primary", type: "button", disabled: !up }, has ? "Add again" : "Add");
-    add.addEventListener("click", () => addToPlaylist(playlist));
+    add.addEventListener("click", () => addToPlaylist(playlist, false));
+    const held = heldAt(playlist);
+    const swap = held < 0 ? [] : [el("button", { className: "btn sm", type: "button", disabled: !up, "data-replace": "" }, `Replace ${cueLabel(playlist.items[held])}`)];
+    swap[0]?.addEventListener("click", () => addToPlaylist(playlist, true));
     const n = playlist.items.length;
     const line = el("div", {},
       el("div", { className: "grow" }, el("div", { className: "k" }, playlist.name), el("div", { className: "v" }, `${n} item${n === 1 ? "" : "s"}${has ? ", already has it" : ""}`)),
-      add);
+      ...swap, add);
     line.dataset.playlist = playlist.id;
     return line;
   }));
@@ -839,17 +1085,30 @@ function renderPlaylistSheet() {
   $("#plCreate").disabled = !up || !$("#plName").value.trim();
 }
 
-async function addToPlaylist(playlist) {
+// The playlist item last opened from this playlist, if it's still there: a song added to the
+// playlist goes in after it, or replaces it, as a last-minute swap does.
+function heldAt(playlist) {
+  const held = app.held;
+  return held?.playlist === playlist.id && playlist.items[held.at] ? held.at : -1;
+}
+
+async function addToPlaylist(playlist, replace) {
+  const held = heldAt(playlist);
+  const old = held < 0 ? null : cueLabel(playlist.items[held]);
+  const at = held < 0 ? null : replace ? held : held + 1;
   let stored;
   try {
-    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor });
+    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor, at });
+    if (replace) stored = await invoke("playlist_remove", { id: playlist.id, at: held + 1 });
   } catch (fault) {
     sheetError($("#plErr"), fault);
+    loadLibrary();
     return;
   }
+  if (at !== null) app.held = { playlist: playlist.id, at };
   $("#sheetPlaylist").close();
   storePlaylist(stored);
-  toast(`Added to ${stored.name}`);
+  toast(replace ? `Put ${cueLabel(app.plFor)} in place of ${old} in ${stored.name}` : `Added to ${stored.name}`);
 }
 
 async function createPlaylist() {
@@ -858,7 +1117,7 @@ async function createPlaylist() {
   const cue = app.plFor;
   let made;
   try {
-    made = await invoke("playlist_create", { name, items: cue ? [cue] : [] });
+    made = await invoke("playlist_create", { name, items: cue ? [cue] : [], folder: $("#plFolder").value.trim() || null });
   } catch (fault) {
     sheetError($("#plErr"), fault);
     return;
@@ -883,6 +1142,7 @@ async function playlistEdit(command, args, to) {
   const was = app.liveFrom;
   if (was?.playlist === from.playlist && was.at === from.at) app.liveFrom = to === null ? null : { ...was, at: to };
   app.pick = { ...app.pick, from: to === null ? null : { ...from, at: to } };
+  app.held = app.pick.from;
   storePlaylist(stored);
 }
 
@@ -1005,28 +1265,200 @@ const PINNED_MACROS = [
   { id: "all-screens", name: "All screens", what: "Slides go to Stage as well", on: () => app.screens.look.stage === "audience", tog: "#allTog" },
 ];
 
+// Steps a volunteer can stack when making a macro in the sheet.
+const MACRO_STEP_KINDS = [
+  { type: "clear", label: "Clear all" },
+  { type: "clear_message", label: "Clear message" },
+  { type: "clear_prop", label: "Clear prop" },
+  { type: "freeze", label: "Freeze" },
+  { type: "unfreeze", label: "Unfreeze" },
+  { type: "start_timer", label: "Start timer", needs: "timer" },
+  { type: "stop_timer", label: "Stop timer", needs: "timer" },
+  { type: "show_message", label: "Show message", needs: "message" },
+  { type: "show_text", label: "Show words", needs: "text" },
+];
+
+function macroStepKind(type) {
+  return MACRO_STEP_KINDS.find((kind) => kind.type === type) ?? { type, label: type.replaceAll("_", " ") };
+}
+
+function stepCommand(step) {
+  const command = { area: "live", type: step.type };
+  if (step.timer) command.timer = step.timer;
+  if (step.message) command.message = step.message;
+  if (step.text != null) command.text = step.text;
+  return command;
+}
+
+function resetMacDraft() {
+  app.macDraft = { name: "", steps: [], edit: null };
+  $("#macNewName").value = "";
+  sheetError($("#macNewErr"), null);
+}
+
+function macroDraftReady() {
+  const draft = app.macDraft;
+  return !!draft.name.trim() && draft.steps.length > 0
+    && draft.steps.every((step) => {
+      const needs = macroStepKind(step.type).needs;
+      if (needs === "timer") return !!step.timer;
+      if (needs === "message") return !!step.message;
+      if (needs === "text") return !!(step.text && step.text.trim());
+      return true;
+    });
+}
+
+function renderMacroDraft() {
+  const draft = app.macDraft;
+  const editing = !!draft.edit;
+  $("#macNewLab").textContent = editing ? "Edit macro" : "New macro";
+  $("#macCancel").hidden = !editing;
+  $("#macSave").textContent = editing ? "Save changes" : "Save macro";
+  const kind = $("#macStepKind");
+  if (kind.options.length !== MACRO_STEP_KINDS.length) {
+    kind.replaceChildren(...MACRO_STEP_KINDS.map((k) => el("option", { value: k.type }, k.label)));
+  }
+  const busy = app.link !== "up";
+  $("#macSave").disabled = busy || !macroDraftReady();
+  $("#macStepAdd").disabled = busy;
+  $("#macSteps").replaceChildren(...draft.steps.map((step, index) => {
+    const kindInfo = macroStepKind(step.type);
+    const remove = el("button", { className: "btn sm", type: "button", disabled: busy }, "Remove");
+    remove.addEventListener("click", () => {
+      app.macDraft.steps = draft.steps.filter((_, i) => i !== index);
+      app.drawn.macros = "";
+      renderMacros();
+    });
+    const row = el("div", {},
+      el("div", { className: "grow" }, el("div", { className: "k" }, `${index + 1}. ${kindInfo.label}`)),
+      remove);
+    row.dataset.step = String(index);
+    if (kindInfo.needs === "timer" || kindInfo.needs === "message" || kindInfo.needs === "text") {
+      const field = kindInfo.needs === "text"
+        ? el("input", { className: "input", type: "text", value: step.text ?? "", placeholder: "The words to show", autocomplete: "off", spellcheck: "false" })
+        : el("select", { className: "input" },
+          el("option", { value: "" }, kindInfo.needs === "timer" ? "Pick a timer" : "Pick a message"),
+          ...(kindInfo.needs === "timer" ? app.macTimers : app.macMessages).map((item) => {
+            const option = el("option", { value: item.id }, item.name);
+            if (item.id === (step.timer ?? step.message)) option.selected = true;
+            return option;
+          }));
+      field.addEventListener("input", () => {
+        if (kindInfo.needs === "text") step.text = field.value;
+        else if (kindInfo.needs === "timer") step.timer = field.value || undefined;
+        else step.message = field.value || undefined;
+        $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
+      });
+      field.addEventListener("change", () => field.dispatchEvent(new Event("input")));
+      row.append(field);
+    }
+    return row;
+  }));
+}
+
 function renderMacros() {
   if (!$("#sheetMacros").open) return;
   const list = app.macroList;
   const macros = list?.list ?? [];
   emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
-    : !macros.length ? ["No macros of your own yet", "Add one with livepresenter macro add, its commands as JSON on standard input."] : null);
+    : !macros.length ? ["No macros of your own yet", "Make one below, like Clear all then start the sermon timer."] : null);
   const busy = app.link !== "up" || app.sending || app.live === null;
-  const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy]);
+  const draftKey = JSON.stringify([app.macDraft, app.macTimers.map((t) => t.id), app.macMessages.map((m) => m.id)]);
+  const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
   if (app.drawn.macros === key) return;
   app.drawn.macros = key;
-  const line = (id, name, what, run, note) => {
-    const button = el("button", { className: "btn sm", type: "button", disabled: busy }, "Run");
-    button.addEventListener("click", run);
-    const row = el("div", {},
+  const line = (id, name, what, run, note, stored) => {
+    const runBtn = el("button", { className: "btn sm", type: "button", disabled: busy }, "Run");
+    runBtn.dataset.act = "run";
+    runBtn.addEventListener("click", run);
+    const kids = [
       el("div", { className: "grow" }, el("div", { className: "k" }, name, ...(note ? [el("span", { className: "small" }, ` · ${note}`)] : [])), el("div", { className: "v" }, what)),
-      button);
+      runBtn,
+    ];
+    if (stored) {
+      const edit = el("button", { className: "btn sm", type: "button", disabled: app.link !== "up" }, "Edit");
+      edit.dataset.act = "edit";
+      edit.addEventListener("click", () => editMacro(stored));
+      const del = el("button", { className: "btn sm", type: "button", disabled: app.link !== "up" }, "Delete");
+      del.dataset.act = "delete";
+      del.addEventListener("click", () => deleteMacro(stored.id));
+      kids.push(edit, del);
+    }
+    const row = el("div", {}, ...kids);
     row.dataset.macro = id;
     return row;
   };
   $("#macroList").replaceChildren(
     ...PINNED_MACROS.map((m) => line(m.id, m.name, m.what, () => { $(m.tog).click(); $("#sheetMacros").close(); }, m.on() ? "pinned · on" : "pinned")),
-    ...macros.map((m) => line(m.id, m.name, m.commands.map(stepWords).join(", "), () => runMacro(m.id))));
+    ...macros.map((m) => line(m.id, m.name, m.commands.map(stepWords).join(", "), () => runMacro(m.id), null, m)));
+  if ($("#macNewName").value !== app.macDraft.name) $("#macNewName").value = app.macDraft.name;
+  renderMacroDraft();
+}
+
+function editMacro(stored) {
+  app.macDraft = {
+    name: stored.name,
+    edit: stored.id,
+    steps: stored.commands.map((command) => {
+      const step = { type: command.type };
+      if (command.timer) step.timer = command.timer;
+      if (command.message) step.message = command.message;
+      if (command.text != null) step.text = command.text;
+      return step;
+    }),
+  };
+  $("#macNewName").value = stored.name;
+  sheetError($("#macNewErr"), null);
+  app.drawn.macros = "";
+  renderMacros();
+  $("#macNewName").focus();
+}
+
+async function addMacroStep() {
+  const type = $("#macStepKind").value;
+  const kind = macroStepKind(type);
+  const step = { type };
+  if (kind.needs === "timer") step.timer = app.macTimers[0]?.id;
+  if (kind.needs === "message") step.message = app.macMessages[0]?.id;
+  if (kind.needs === "text") step.text = "";
+  app.macDraft.steps = [...app.macDraft.steps, step];
+  app.drawn.macros = "";
+  renderMacros();
+}
+
+async function saveMacro() {
+  if ($("#macSave").disabled) return;
+  const name = $("#macNewName").value.trim();
+  const commands = app.macDraft.steps.map(stepCommand);
+  let made;
+  try {
+    made = app.macDraft.edit
+      ? await invoke("macro_update", { id: app.macDraft.edit, name, commands })
+      : await invoke("macro_add", { name, commands });
+  } catch (fault) {
+    sheetError($("#macNewErr"), fault);
+    return;
+  }
+  sheetError($("#macNewErr"), null);
+  const rest = (app.macroList?.list ?? []).filter((m) => m.id !== made.id);
+  app.macroList = { list: [...rest, made].sort((a, b) => a.id.localeCompare(b.id)) };
+  resetMacDraft();
+  app.drawn.macros = "";
+  renderMacros();
+}
+
+async function deleteMacro(id) {
+  sheetError($("#macroErr"), null);
+  try {
+    await invoke("macro_delete", { id });
+  } catch (fault) {
+    sheetError($("#macroErr"), fault);
+    return;
+  }
+  app.macroList = { list: (app.macroList?.list ?? []).filter((m) => m.id !== id) };
+  if (app.macDraft.edit === id) resetMacDraft();
+  app.drawn.macros = "";
+  renderMacros();
 }
 
 async function runMacro(id) {
@@ -1038,7 +1470,10 @@ async function runMacro(id) {
 async function openMacros() {
   if (app.link !== "up") return;
   app.macroList = null;
+  app.macTimers = [];
+  app.macMessages = [];
   app.drawn.macros = "";
+  resetMacDraft();
   sheetError($("#macroErr"), null);
   $("#sheetMacros").showModal();
   renderMacros();
@@ -1046,6 +1481,16 @@ async function openMacros() {
     app.macroList = { list: (await invoke("macros")).macros };
   } catch (fault) {
     app.macroList = { fault };
+  }
+  try {
+    app.macTimers = (await invoke("timers")).timers ?? [];
+  } catch {
+    app.macTimers = [];
+  }
+  try {
+    app.macMessages = (await invoke("messages")).messages ?? [];
+  } catch {
+    app.macMessages = [];
   }
   renderMacros();
 }
@@ -1092,17 +1537,42 @@ function arrangement(song) {
 // blank lines. Null when that doesn't account for every slide, so no slide is mislabelled.
 function slideGroups(song, list) {
   if (!song || !list) return null;
-  const groups = arrangement(song).flatMap((id) => {
-    const text = song.sections.find((s) => s.id === id)?.text ?? "";
-    return text.split("\n\n").filter((chunk) => chunk.trim()).map(() => id);
-  });
+  const groups = arrangement(song).flatMap((id) => Array(sectionSlides(song, id)).fill(id));
   return groups.length === list.length ? groups : null;
 }
 
-function groupChip(id, className = "") {
+function sectionSlides(song, id) {
+  const text = song.sections.find((s) => s.id === id)?.text ?? "";
+  return text.split("\n\n").filter((chunk) => chunk.trim()).length;
+}
+
+// The keys that go to a group: its first letter, and a verse's number too, so V steps through the
+// verses and 2 goes straight to Verse 2.
+function groupKeys(id) {
+  const label = sectionLabel(id).toLowerCase();
+  return [label.charAt(0), /^verse ([1-9])$/.exec(label)?.[1]].filter(Boolean);
+}
+
+// The slide a group key goes to in the song on show: where the next group with that key starts
+// after the live slide, else the first one; -1 when no group has the key.
+function groupSlide(key) {
+  const groups = app.mode === "run" && app.pick.kind === "cue" ? slideGroups(app.slides?.song, app.slides?.list) : null;
+  if (!groups) return -1;
+  const live = liveCue();
+  const at = live && cueKey(live.cue) === cueKey(app.pick.cue) ? live.index : -1;
+  const starts = groups.flatMap((id, i) => (i === 0 || groups[i - 1] !== id) && groupKeys(id).includes(key) ? [i] : []);
+  return starts.find((i) => i > at) ?? starts[0] ?? -1;
+}
+
+function showGroup(event) {
+  const at = groupSlide(event.key.toLowerCase());
+  if (at >= 0 && app.link === "up" && !app.sending) showSlide(app.pick.cue, at, app.pick.from);
+}
+
+function groupChip(id, className = "", tag = "span") {
   const label = sectionLabel(id);
   const kind = /^verse/i.test(label) ? "verse" : /^(chorus|bridge|tag)/i.exec(label)?.[1].toLowerCase() ?? "other";
-  const chip = el("span", { className }, label);
+  const chip = el(tag, { className }, label);
   chip.style.setProperty("--gc", `var(--g-${kind})`);
   return chip;
 }
@@ -1140,9 +1610,12 @@ function openEditor() {
     screen: "audience",
   };
   app.edit.sung = editSung();
+  const live = editLiveAt();
+  if (live) app.edit.at = live.split(",").map(Number);
   editAsText(false);
   setMode("edit");
   renderEditor();
+  $("#canvas .txt")?.focus();
 }
 
 function editRows() {
@@ -1485,7 +1958,7 @@ async function importDeck(imp) {
 // Imports the picked file under the missing item's own id, so every playlist, layout and macro
 // naming it finds it again.
 async function relinkPicked(cue, file) {
-  if (!file || !cueWarning(cue)) return;
+  if (!file || !cueWarning(cue)?.relink) return;
   const name = labelFor(file.name.replace(/\.[^.]*$/, ""));
   $("#relinkBtn").disabled = true;
   let item;
@@ -1764,8 +2237,10 @@ function renderThemeSheet() {
   emptyInto("theme", e.fault ? ["Can't import it", faultText(e.fault)] : !theme ? ["Reading the file", ""] : null);
   $("#themeForm").hidden = !theme || Boolean(e.fault);
   if (theme) {
-    $("#themePrev").replaceChildren(slide(THEME_SAMPLE, theme));
-    for (const [group, value] of [["#thAlign", theme.text.align], ["#thPosition", theme.text.position]]) {
+    const preview = slide(THEME_SAMPLE, theme);
+    if (theme.copyright) preview.append(el("div", { className: "credit", style: { color: theme.text.color, fontFamily: FONTS[theme.text.font] ?? FONTS.sans } }, COPYRIGHT_SAMPLE));
+    $("#themePrev").replaceChildren(preview);
+    for (const [group, value] of [["#thAlign", theme.text.align], ["#thPosition", theme.text.position], ["#thCopyright", theme.copyright ?? ""]]) {
       for (const button of $$(`${group} [data-v]`)) button.setAttribute("aria-pressed", String(button.dataset.v === value));
     }
   }
@@ -2073,12 +2548,95 @@ function renderPlayer() {
   $("#tcE").textContent = clockText(Math.floor(at / 1000));
   $("#tcR").textContent = length ? `-${clockText(Math.ceil((length - at) / 1000))}` : "";
   const looping = !!app.video?.looping;
+  const end = looping ? "1" : app.nextAtEnd.has(app.pick.cue?.media) ? "next" : "0";
   $$("#player [data-loop]").forEach((button) => {
-    button.setAttribute("aria-pressed", String((button.dataset.loop === "1") === looping));
+    button.setAttribute("aria-pressed", String(button.dataset.loop === end));
     button.disabled = !up || app.sending;
   });
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
+}
+
+function pickedSound() {
+  const cue = app.pick.kind === "cue" ? app.pick.cue : null;
+  return cue?.kind === "media" && named("media", cue.media)?.kind === "audio";
+}
+
+// Volume belongs to the media item, so a video and a sound share one control and every cue of
+// the item follows it.
+function renderSoundCue() {
+  const sound = pickedSound();
+  const video = pickedVideo();
+  $("#soundCue").hidden = !sound;
+  $("#volRow").hidden = !sound && !video;
+  if (!sound && !video) return;
+  const id = app.pick.cue.media;
+  const up = app.link === "up";
+  const volume = $("#volume");
+  if (!app.volume.busy && document.activeElement !== volume) volume.value = String(named("media", id)?.volume ?? 100);
+  volume.disabled = !up;
+  $("#volOut").textContent = `${volume.value}%`;
+  if (!sound) return;
+  const playing = app.audio?.playing;
+  $("#soundPlay").disabled = !up || app.audio === undefined;
+  $("#soundFade").disabled = !up || !playing || app.audio.fading_out;
+  $("#soundNow").textContent = !playing ? "Not playing"
+    : playing.media !== id ? `${named("media", playing.media)?.name ?? "Other music"} is playing`
+    : app.audio.fading_out ? "Fading out" : "Playing on the speakers; it starts again at its end";
+}
+
+async function soundCommand(command, args) {
+  $("#cueErr").hidden = true;
+  app.audio = undefined;
+  renderSoundCue();
+  try {
+    app.audio = await invoke(command, args);
+  } catch (fault) {
+    app.audio = null;
+    $("#cueErr").textContent = faultText(fault);
+    $("#cueErr").hidden = false;
+  }
+  renderSoundCue();
+}
+
+// A drag sends each new value as the last one lands, so the sound follows the slider without
+// queueing a request per pixel.
+async function sendVolume() {
+  const id = app.pick.cue?.media;
+  if (app.volume.busy || !id) return;
+  app.volume.busy = true;
+  $("#volErr").hidden = true;
+  try {
+    let sent = null;
+    while (Number($("#volume").value) !== sent) {
+      sent = Number($("#volume").value);
+      storeMedia(await invoke("media_volume", { id, volume: { volume: sent } }));
+    }
+  } catch (fault) {
+    $("#volErr").textContent = faultText(fault);
+    $("#volErr").hidden = false;
+  } finally {
+    app.volume.busy = false;
+  }
+  renderSoundCue();
+}
+
+function storeMedia(item) {
+  const list = app.library.media?.list;
+  if (!list) return;
+  const at = list.findIndex((m) => m.id === item.id);
+  if (at >= 0) list[at] = item;
+}
+
+function renderMeter() {
+  const db = app.link === "up" ? app.level?.peak_db ?? null : null;
+  const share = db === null ? 0 : Math.max(0, Math.min(1, (db + 60) / 60));
+  const fill = $("#meterFill");
+  fill.style.width = `${share * 100}%`;
+  fill.classList.toggle("hot", db !== null && db > -12);
+  fill.classList.toggle("clip", db !== null && db > -1);
+  $("#meterBar").setAttribute("aria-valuenow", String(db ?? -60));
+  $("#meterDb").textContent = app.link !== "up" ? "Unknown" : db === null ? "Silent" : `${db} dB`;
 }
 
 let scrubbing = null;
@@ -2248,10 +2806,23 @@ function followLive() {
   }
 }
 
-// Puts a slide live, remembering the playlist place it came from, if any.
-function showSlide(cue, slide, from) {
+// Whether the video that was playing has just reached its end, still live, and is set to go on to
+// the playlist's next item then. Only a poll asks, so a pause sent from here never counts.
+function endedForNext(ran) {
+  const now = liveCue();
+  const media = now?.slide.kind === "video" ? now.slide.media : null;
+  const length = named("media", media)?.duration_ms;
+  return !!media && cueKey(now.cue) === cueKey(ran.cue) && app.nextAtEnd.has(media) && !!app.video
+    && !app.video.playing && !!length && app.video.position_ms >= length - 1000;
+}
+
+// Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
+// up, as a click on one does in ProPresenter.
+async function showSlide(cue, slide, from) {
   app.liveFrom = from ? { ...from, key: cueKey(cue) } : null;
-  return send({ area: "live", type: "show_cue", cue, slide });
+  const refused = await send({ area: "live", type: "show_cue", cue, slide });
+  if (refused || liveCue()?.slide.kind !== "video" || app.video?.playing) return refused;
+  return send({ area: "live", type: "play" });
 }
 
 // The playlist item before or after the live one, when the live cue went up from a playlist and
@@ -2373,8 +2944,10 @@ function libraryStale(was) {
 function took(state) {
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
+  app.prop = state?.prop ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
+  app.level = state?.sound ?? null;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
   if (app.cleared && app.live?.type !== "nothing") {
@@ -2393,7 +2966,9 @@ async function poll() {
     const state = await invoke("live");
     if (epoch !== app.epoch) return;
     app.link = "up";
+    const ran = app.video?.playing ? liveCue() : null;
     took(state);
+    if (ran && endedForNext(ran)) step(1);
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
@@ -2405,6 +2980,7 @@ async function poll() {
   renderLink();
   renderLive();
   followLive();
+  renderMeter();
   if (app.link === "up" && libraryStale(was)) {
     app.pollsSinceLibrary = 0;
     loadThemes();
@@ -2958,7 +3534,10 @@ function showPane(pane) {
   app.pane = pane;
   for (const section of document.querySelectorAll(".spane")) section.hidden = section.id !== `pane-${pane}`;
   for (const button of document.querySelectorAll(".snav [data-pane]")) button.setAttribute("aria-current", String(button.dataset.pane === pane));
-  if (pane === "ccli") loadUsage();
+  if (pane === "ccli") {
+    loadUsage();
+    renderLicence();
+  }
   if (pane === "screens") loadNeeds();
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
@@ -2970,6 +3549,7 @@ function showPane(pane) {
   if (pane === "remote") loadRemotes();
   else hideKey();
   if (pane === "backups") loadBackups();
+  if (pane === "pco") loadPco();
 }
 
 const BACKUP_REASONS = { start: "When LivePresenter started", daily: "Daily", asked: "Asked for", before_restore: "Just before a restore" };
@@ -3030,10 +3610,116 @@ function renderBackups() {
   }));
 }
 
+async function loadPco() {
+  try {
+    const status = await invoke("planning_center");
+    app.pco = { ...app.pco, status, fault: null, plans: status.state === "on" ? app.pco?.plans : null };
+    renderPco();
+    if (status.state === "on") app.pco.plans = (await invoke("planning_center_plans")).plans;
+  } catch (fault) {
+    app.pco = { ...app.pco, fault };
+  }
+  renderPco();
+}
+
+async function pcoDo(work) {
+  if (app.pco?.busy) return;
+  app.pco = { ...app.pco, busy: true, error: null, done: null };
+  renderPco();
+  try {
+    Object.assign(app.pco, await work());
+  } catch (fault) {
+    app.pco.error = fault;
+  }
+  app.pco.busy = false;
+  renderPco();
+}
+
+async function pcoConnect(event) {
+  event.preventDefault();
+  const appId = $("#pcoAppId").value;
+  const secret = $("#pcoSecret").value;
+  await pcoDo(async () => {
+    const status = await invoke("planning_center_connect", { appId, secret });
+    $("#pcoAppId").value = "";
+    $("#pcoSecret").value = "";
+    return { status, plans: null };
+  });
+  if (app.pco.status?.state === "on") loadPco();
+}
+
+function pcoDisconnect() {
+  pcoDo(async () => ({ status: await invoke("planning_center_disconnect"), plans: null, asking: false }));
+}
+
+function pcoImport(plan) {
+  pcoDo(async () => {
+    const imported = await invoke("planning_center_import", { import: { service_type: plan.service_type, plan: plan.plan } });
+    storePlaylist(imported.playlist);
+    const missing = imported.placeholders.length;
+    const songs = imported.matched.length;
+    const text = `${imported.replaced ? "Updated" : "Made"} the playlist ${imported.playlist.name} with ${songs} song${songs === 1 ? "" : "s"} from the library`
+      + (missing ? `; ${missing} item${missing === 1 ? " isn't" : "s aren't"} in the library yet.` : ".");
+    return { done: text };
+  });
+}
+
+function renderPco() {
+  const pco = app.pco;
+  const status = pco?.status;
+  const on = status?.state === "on";
+  emptyInto("pco", pco?.fault ? ["Can't reach Planning Center", faultText(pco.fault)] : !status ? ["Reading Planning Center", ""]
+    : on && pco.plans?.length === 0 ? ["No plans coming up", "Planning Center has no future plans in any service type."] : null);
+  $("#pcoOn").hidden = !on;
+  $("#pcoOrg").textContent = on ? status.organization : "";
+  $("#pcoAsk").hidden = !pco?.asking;
+  $("#pcoDisconnect").hidden = !!pco?.asking;
+  $("#pcoAskYes").disabled = !!pco?.busy;
+  $("#pcoForm").hidden = !status || on;
+  $("#pcoConnect").disabled = !!pco?.busy;
+  const error = pco?.error;
+  $("#pcoErr").hidden = !error;
+  $("#pcoErr").textContent = error ? faultText(error) : "";
+  $("#pcoDone").hidden = !pco?.done;
+  $("#pcoDone").textContent = pco?.done ?? "";
+  const plans = on ? pco.plans : null;
+  $("#pcoPlans").hidden = !plans?.length;
+  $("#pcoPlans").replaceChildren(...(plans ?? []).map((plan) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, plan.name), el("span", { className: "v" }, plan.service_type_name),
+      el("button", { className: "btn sm", type: "button", disabled: !!pco.busy, textContent: "Pull into a playlist", onclick: () => pcoImport(plan) }));
+    row.dataset.plan = plan.plan;
+    return row;
+  }));
+}
+
 // The first day of this quarter on this Mac's clock, as the engine writes days.
 function quarterStart(now = new Date()) {
   const month = Math.floor(now.getMonth() / 3) * 3 + 1;
   return `${now.getFullYear()}-${String(month).padStart(2, "0")}-01`;
+}
+
+function renderLicence() {
+  if (document.activeElement !== $("#ccliLicence")) $("#ccliLicence").value = app.settings?.ccli_licence ?? "";
+}
+
+// Keeps the rest of the settings as they are, and an empty box takes the licence number away.
+async function saveLicence() {
+  const typed = $("#ccliLicence").value.trim();
+  const number = Number(typed);
+  sheetError($("#licenceErr"), null);
+  $("#licenceNote").textContent = "";
+  if (typed && !(/^[0-9]{1,8}$/.test(typed) && number >= 1)) {
+    sheetError($("#licenceErr"), { detail: "A CCLI licence number is 1 to 99999999" });
+    return;
+  }
+  const { ccli_licence: _, ...rest } = app.settings ?? {};
+  try {
+    app.settings = await invoke("settings_set", { settings: { ...rest, ...(typed ? { ccli_licence: number } : {}) } });
+    $("#licenceNote").textContent = "Saved";
+  } catch (fault) {
+    sheetError($("#licenceErr"), fault);
+  }
+  renderLicence();
 }
 
 async function loadUsage() {
@@ -3272,7 +3958,7 @@ function renderSync() {
   ]));
 }
 
-const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
+const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props" };
 const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
 const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
 
@@ -3445,6 +4131,8 @@ for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} bu
 $("#clearAll").addEventListener("click", clearAll);
 $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
+$("#propSet").addEventListener("click", useAsProp);
+$("#propTog").addEventListener("click", toggleProp);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
@@ -3452,7 +4140,11 @@ $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#remoteKeyDone").addEventListener("click", hideKey);
-$("#backupUndo").addEventListener("click", () => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
+$("#pcoForm").addEventListener("submit", pcoConnect);
+$("#pcoDisconnect").addEventListener("click", () => { app.pco.asking = true; renderPco(); });
+$("#pcoAskNo").addEventListener("click", () => { app.pco.asking = false; renderPco(); });
+$("#pcoAskYes").addEventListener("click", pcoDisconnect);
+$("#backupUndo").addEventListener("click",() => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
 $$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
@@ -3466,6 +4158,15 @@ $("#allTog").addEventListener("click", () => {
   if (!$("#allTog").disabled) send({ area: "live", type: "set_look", stage: app.screens.look.stage === "audience" ? "slides" : "audience" });
 });
 $("#ppBtn").addEventListener("click", playPause);
+$("#soundPlay").addEventListener("click", () => soundCommand("audio_play", { play: { media: [app.pick.cue.media], repeat: true, crossfade_ms: 0 } }));
+$("#soundFade").addEventListener("click", async () => {
+  await soundCommand("audio_stop", { stop: { fade_ms: 2000 } });
+  setTimeout(() => soundCommand("audio_status"), 2300);
+});
+$("#volume").addEventListener("input", () => {
+  $("#volOut").textContent = `${$("#volume").value}%`;
+  sendVolume();
+});
 $("#rewindBtn").addEventListener("click", () => {
   if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, Math.round(videoNow() - 10000)) });
 });
@@ -3487,7 +4188,12 @@ $("#scrub").addEventListener("pointerup", (event) => {
 });
 $("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
 $$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
-  if (!button.disabled) send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
+  if (button.disabled) return;
+  const media = app.pick.cue?.media;
+  if (button.dataset.loop === "next") app.nextAtEnd.add(media);
+  else app.nextAtEnd.delete(media);
+  localStorage.setItem("nextAtEnd", JSON.stringify([...app.nextAtEnd]));
+  send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
 }));
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key works while typing in a box; a
@@ -3504,6 +4210,9 @@ const KEYS = [
   // presentation clicker sends Page Down and Page Up.
   { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide", run: () => step(1) },
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1) },
+  // ProPresenter's group hot keys. Z stays Undo, as it comes first.
+  { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
+  { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
   { group: "Help", keys: ["Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: true },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
@@ -3525,7 +4234,9 @@ function keyMatches(event, spec) {
 }
 
 function keyFor(event, field, typing) {
-  return KEYS.find((k) => (k.field ?? null) === field && k.keys.some((spec) => keyMatches(event, spec)) && (field || k.anywhere || !typing) && (!k.when || k.when()));
+  const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+  const hit = (k) => (k.match ? plain && k.match(event) : k.keys.some((spec) => keyMatches(event, spec)));
+  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && (field || k.anywhere || !typing) && (!k.when || k.when()));
 }
 
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "Return" };
@@ -3540,7 +4251,7 @@ function openShortcuts() {
   let group = null;
   for (const k of KEYS) {
     if (k.group !== group) rows.push(el("div", {}, el("span", { className: "k" }, (group = k.group))));
-    const caps = k.keys.flatMap((spec, n) => [...(n ? [" or "] : []), el("kbd", {}, keyCap(spec))]);
+    const caps = (k.caps ?? k.keys.map(keyCap)).flatMap((cap, n) => [...(n ? [" or "] : []), el("kbd", {}, cap)]);
     rows.push(el("div", {}, el("span", { className: "grow" }, k.label), el("span", { className: "v" }, ...caps)));
   }
   $("#keysList").replaceChildren(...rows);
@@ -3553,7 +4264,7 @@ for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
     if (!k) return;
     event.preventDefault();
     if (k.own) event.stopPropagation();
-    k.run();
+    k.run(event);
   });
 }
 document.addEventListener("keydown", (event) => {
@@ -3564,7 +4275,7 @@ document.addEventListener("keydown", (event) => {
   const k = keyFor(event, null, typing);
   if (!k) return;
   event.preventDefault();
-  k.run();
+  k.run(event);
 });
 $("#toastUndo").addEventListener("click", undoClear);
 $("#editBtn").addEventListener("click", openEditor);
@@ -3605,11 +4316,36 @@ document.addEventListener("click", (event) => {
   if (!$("#syncPop").hidden && !event.target.closest("#syncPop, #syncChip")) closeSyncPop();
 });
 $("#macrosBtn").addEventListener("click", openMacros);
+$("#macNewName").addEventListener("input", () => {
+  app.macDraft.name = $("#macNewName").value;
+  $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
+});
+$("#macNewName").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); saveMacro(); }
+});
+$("#macStepAdd").addEventListener("click", addMacroStep);
+$("#macSave").addEventListener("click", saveMacro);
+$("#macCancel").addEventListener("click", () => {
+  resetMacDraft();
+  app.drawn.macros = "";
+  renderMacros();
+});
 $("#newPlBtn").addEventListener("click", () => openPlaylistSheet(null));
+$("#newSvcBtn").addEventListener("click", openServiceSheet);
+$("#svcName").addEventListener("input", renderServiceSheet);
 $("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); });
 $("#plName").addEventListener("input", renderPlaylistSheet);
 $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#plCreate").addEventListener("click", createPlaylist);
+$("#plFolder").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
+$("#shelf").addEventListener("dragover", (event) => {
+  if (!app.dragging && !app.draggingItem) return;
+  event.preventDefault();
+  const over = app.draggingItem ? itemTarget(event) : dropTarget(event).over;
+  for (const was of document.querySelectorAll("#shelf .is-over")) if (was !== over) was.classList.remove("is-over");
+  over?.classList.add("is-over");
+});
+$("#shelf").addEventListener("drop", (event) => (app.draggingItem ? itemDropped(event) : fileDropped(event)));
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
@@ -3652,6 +4388,11 @@ $("#thSize").addEventListener("input", () => themeInput((t) => { t.text.size = $
 $("#thMargin").addEventListener("input", () => themeInput((t) => { t.text.margin = $("#thMargin").valueAsNumber; }));
 $$("#thAlign [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.align = button.dataset.v; })));
 $$("#thPosition [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.position = button.dataset.v; })));
+$$("#thCopyright [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => {
+  if (button.dataset.v) t.copyright = button.dataset.v;
+  else delete t.copyright;
+})));
+$("#ccliLicence").addEventListener("change", saveLicence);
 for (const name of Object.keys(EFFECTS)) {
   const effect = () => themeInput((t) => { setEffect(t, name, $(`#th${name}On`).checked, $(`#th${name}`).valueAsNumber); });
   $(`#th${name}On`).addEventListener("change", () => { $(`#th${name}`).disabled = !$(`#th${name}On`).checked; effect(); });
@@ -3689,6 +4430,9 @@ $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 app.logo = localStorage.getItem("logo");
+app.folded = new Set(storedNames(localStorage.getItem("folded")));
+app.nextAtEnd = new Set(storedNames(localStorage.getItem("nextAtEnd")));
+app.propPick = localStorage.getItem("prop");
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
 $("#lockForm").addEventListener("submit", lockNow);

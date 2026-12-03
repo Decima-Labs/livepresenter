@@ -1,0 +1,645 @@
+//! The phone remote: its switch on this Mac's API, and the page phones on the church's network
+//! sign in to. That page has its own small listener, so no token-bearing route is ever on the
+//! network: a phone can step the live cue on and back and clear the screens, and nothing else.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::serve::ListenerExt;
+use axum::{Json, Router};
+use livepresenter_api::library::Slide;
+use livepresenter_api::remote::{
+    DEFAULT_PORT, PASSWORD_MAX_CHARS, PASSWORD_MIN_CHARS, RemoteOn, RemoteStatus,
+};
+use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, ShowCue, routes};
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::time::{Instant, Sleep};
+
+use super::{Access, Shared, ask, cue_slides, guarded, object_body, perform, problem};
+use crate::app::UserEvent;
+use crate::remote::Login;
+use crate::tokens::Caller;
+
+const COOKIE: &str = "lp_remote";
+/// Every open connection holds a file the engine shares with its own API, so a flood of idle
+/// connections from the network could otherwise leave this Mac's apps unable to reach it.
+const CONNECTIONS_MAX: usize = 32;
+/// A phone polls every 1.5 s, so a connection quiet for this long has been left behind.
+const IDLE_FOR: Duration = Duration::from_secs(20);
+const BODY_MAX_BYTES: usize = 1024;
+const PAGE: &str = include_str!("remote/index.html");
+const SCRIPT: &str = include_str!("remote/remote.js");
+const STYLE: &str = include_str!("remote/remote.css");
+const LOCKED_DOWN: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+#[derive(Debug)]
+pub(super) struct Lan {
+    port: u16,
+    stop: oneshot::Sender<()>,
+}
+
+type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
+
+pub(super) fn routes() -> Router<Shared> {
+    Router::new().route(
+        routes::REMOTE,
+        guarded(Access::Scope(Scope::Admin), get(status)).merge(guarded(
+            Access::Person(Scope::Admin),
+            post(turn_on).delete(turn_off),
+        )),
+    )
+}
+
+/// Opens the page to phones again after a restart, when the remote was left on.
+pub(super) async fn open_kept(shared: &Shared) {
+    let Some(port) = shared.remote.port() else {
+        return;
+    };
+    if let Ok(listener) = bind(port).await {
+        *shared.lan.lock().await = Some(start(shared, listener, port));
+    } else {
+        tracing::error!(
+            port,
+            "another program holds the phone remote's port; phones can't reach the screens until it is turned on again"
+        );
+    }
+}
+
+async fn status(State(shared): State<Shared>) -> Json<RemoteStatus> {
+    Json(described(&shared).await)
+}
+
+async fn described(shared: &Shared) -> RemoteStatus {
+    let Some(port) = shared.lan.lock().await.as_ref().map(|lan| lan.port) else {
+        return RemoteStatus::Off;
+    };
+    RemoteStatus::On {
+        port,
+        address: format!("http://{}:{port}", mac_name().await),
+        signed_in: shared.remote.phones(),
+    }
+}
+
+async fn turn_on(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let on = match object_body::<RemoteOn>(body) {
+        Ok(on) => on,
+        Err(response) => return *response,
+    };
+    if !(PASSWORD_MIN_CHARS..=PASSWORD_MAX_CHARS).contains(&on.password.chars().count()) {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!(
+                "the password must be {PASSWORD_MIN_CHARS} to {PASSWORD_MAX_CHARS} characters"
+            ),
+        );
+    }
+    if on.password.chars().any(char::is_control) {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the password can't hold a line break, tab or other control character, which a phone can't type",
+        );
+    }
+    let port = on.port.unwrap_or(DEFAULT_PORT);
+    if port == 0 {
+        return problem(ProblemCode::InvalidRequest, "the port must be 1 to 65535");
+    }
+    let mut lan = shared.lan.lock().await;
+    let fresh = if lan.as_ref().is_some_and(|lan| lan.port == port) {
+        None
+    } else {
+        match bind(port).await {
+            Ok(listener) => Some(listener),
+            Err(response) => return response,
+        }
+    };
+    let remote = Arc::clone(&shared.remote);
+    let password = on.password;
+    match tokio::task::spawn_blocking(move || remote.turn_on(&password, port)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return store_failed(&error),
+        Err(error) => return store_failed(&error.into()),
+    }
+    if let Some(listener) = fresh {
+        if let Some(old) = lan.take() {
+            let _ = old.stop.send(());
+        }
+        *lan = Some(start(&shared, listener, port));
+    }
+    drop(lan);
+    tracing::info!(by = caller.id, port, "turned the phone remote on");
+    Json(described(&shared).await).into_response()
+}
+
+async fn turn_off(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
+    let mut lan = shared.lan.lock().await;
+    if let Some(old) = lan.take() {
+        let _ = old.stop.send(());
+    }
+    let remote = Arc::clone(&shared.remote);
+    let forgot = tokio::task::spawn_blocking(move || remote.turn_off()).await;
+    drop(lan);
+    match forgot {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return store_failed(&error),
+        Err(error) => return store_failed(&error.into()),
+    }
+    tracing::info!(by = caller.id, "turned the phone remote off");
+    Json(RemoteStatus::Off).into_response()
+}
+
+fn store_failed(error: &anyhow::Error) -> Response {
+    tracing::error!(
+        error = format!("{error:#}"),
+        "couldn't keep the phone remote's password"
+    );
+    problem(ProblemCode::RemoteStoreFailed, "see the engine log")
+}
+
+async fn bind(port: u16) -> Result<TcpListener, Response> {
+    TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))
+        .await
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AddrInUse {
+                problem(
+                    ProblemCode::RemotePortTaken,
+                    &format!("port {port} is in use"),
+                )
+            } else {
+                problem(
+                    ProblemCode::InvalidRequest,
+                    &format!("the remote can't listen on port {port}: {error}"),
+                )
+            }
+        })
+}
+
+fn start(shared: &Shared, listener: TcpListener, port: u16) -> Lan {
+    let (stop, stopped) = oneshot::channel::<()>();
+    let app = lan_router(shared.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let listener = Capped {
+        listener,
+        open: Arc::new(Semaphore::new(CONNECTIONS_MAX)),
+    }
+    // axum gives peer addresses only to its own listeners and to tapped ones.
+    .tap_io(|_| {});
+    tokio::spawn(async move {
+        let served = axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = stopped.await;
+            })
+            .await;
+        if let Err(error) = served {
+            tracing::error!(%error, "the phone remote stopped");
+        }
+    });
+    tracing::info!(port, "the phone remote is listening on this Mac's network");
+    Lan { port, stop }
+}
+
+/// This Mac's Bonjour name, which phones on the same network resolve.
+async fn mac_name() -> String {
+    static NAME: OnceLock<String> = OnceLock::new();
+    if let Some(name) = NAME.get() {
+        return name.clone();
+    }
+    let found = tokio::task::spawn_blocking(|| {
+        let out = std::process::Command::new("/usr/sbin/scutil")
+            .args(["--get", "LocalHostName"])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())?;
+        let name = String::from_utf8(out.stdout).ok()?.trim().to_owned();
+        (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            .then_some(name)
+    })
+    .await
+    .ok()
+    .flatten();
+    let name = found.map_or_else(
+        || "this-mac.local".to_owned(),
+        |name| format!("{name}.local"),
+    );
+    NAME.get_or_init(|| name).clone()
+}
+
+fn lan_router(shared: Shared) -> Router {
+    type Phone = ConnectInfo<SocketAddr>;
+    Router::new()
+        .route(
+            "/",
+            get(|| async { file(PAGE, "text/html; charset=utf-8") }),
+        )
+        .route(
+            "/remote.js",
+            get(|| async { file(SCRIPT, "text/javascript; charset=utf-8") }),
+        )
+        .route(
+            "/remote.css",
+            get(|| async { file(STYLE, "text/css; charset=utf-8") }),
+        )
+        .route("/login", post(login))
+        .route("/logout", post(logout))
+        .route("/state", get(now))
+        .route(
+            "/next",
+            post(|State(shared): State<Shared>, ConnectInfo(peer): Phone| {
+                step(shared, peer, Step::Next)
+            }),
+        )
+        .route(
+            "/back",
+            post(|State(shared): State<Shared>, ConnectInfo(peer): Phone| {
+                step(shared, peer, Step::Back)
+            }),
+        )
+        .route("/clear", post(clear))
+        .layer(DefaultBodyLimit::max(BODY_MAX_BYTES))
+        .layer(axum::middleware::from_fn_with_state(
+            shared.clone(),
+            lan_guard,
+        ))
+        .with_state(shared)
+}
+
+fn file(body: &'static str, kind: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, kind)], body).into_response()
+}
+
+fn refused(status: StatusCode, why: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": why }))).into_response()
+}
+
+async fn lan_guard(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let refusal = lan_refusal(
+        &shared,
+        peer.ip(),
+        request.method(),
+        request.uri().path(),
+        request.headers(),
+    );
+    let mut response = match refusal {
+        Some(response) => response,
+        None => next.run(request).await,
+    };
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::CACHE_CONTROL, "no-store"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::X_FRAME_OPTIONS, "DENY"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::CONTENT_SECURITY_POLICY, LOCKED_DOWN),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+fn lan_refusal(
+    shared: &Shared,
+    peer: IpAddr,
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    if !nearby(peer) {
+        tracing::warn!(%peer, "refused the phone remote to a device outside this network");
+        return Some(refused(
+            StatusCode::FORBIDDEN,
+            "only devices on this network may use the remote",
+        ));
+    }
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+        .filter(|host| own_name(host))
+    else {
+        return Some(refused(
+            StatusCode::MISDIRECTED_REQUEST,
+            "open the remote by this Mac's .local name or its address",
+        ));
+    };
+    if headers
+        .get(header::ORIGIN)
+        .is_some_and(|origin| origin.as_bytes() != format!("http://{host}").as_bytes())
+    {
+        return Some(refused(
+            StatusCode::FORBIDDEN,
+            "another site can't use the remote",
+        ));
+    }
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|kind| kind.to_str().ok())
+        .and_then(|kind| kind.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
+    if method == Method::POST && !json {
+        return Some(refused(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send the body as JSON",
+        ));
+    }
+    let open = matches!(path, "/" | "/remote.js" | "/remote.css" | "/login");
+    if !open && !cookie(headers).is_some_and(|cookie| shared.remote.signed_in(cookie)) {
+        return Some(refused(StatusCode::UNAUTHORIZED, "sign in first"));
+    }
+    None
+}
+
+/// A device on this Mac's own network: a private or link-local address, or this Mac itself.
+fn nearby(peer: IpAddr) -> bool {
+    match peer {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+        IpAddr::V6(v6) => v6.is_loopback(),
+    }
+}
+
+/// A Host a phone sends when it opened this Mac by address or .local name. Any other name is a
+/// web page that pointed its own domain at this Mac, so it is refused.
+fn own_name(host: &str) -> bool {
+    let name = host
+        .rsplit_once(':')
+        .filter(|(_, port)| port.parse::<u16>().is_ok())
+        .map_or(host, |(name, _)| name);
+    name.parse::<Ipv4Addr>().is_ok()
+        || name.eq_ignore_ascii_case("localhost")
+        || name.len() <= 253
+            && name.strip_suffix(".local").is_some_and(|label| {
+                !label.is_empty()
+                    && label
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+            })
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Password {
+    password: String,
+}
+
+async fn login(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Result<Json<Password>, JsonRejection>,
+) -> Response {
+    let password = match body {
+        Ok(Json(Password { password })) => password,
+        Err(rejection) => return refused(rejection.status(), "send the password as JSON"),
+    };
+    match shared.remote.login(peer.ip(), &password) {
+        Ok(Login::In(session)) => {
+            tracing::info!(peer = %peer.ip(), "a phone signed in to the remote");
+            let set =
+                format!("{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200");
+            (StatusCode::NO_CONTENT, [(header::SET_COOKIE, set)]).into_response()
+        }
+        Ok(Login::Wrong) => {
+            tracing::warn!(peer = %peer.ip(), "a wrong password for the phone remote");
+            refused(StatusCode::UNAUTHORIZED, "that isn't the password")
+        }
+        Ok(Login::Locked(wait)) => {
+            let seconds = wait.as_secs().max(1);
+            tracing::warn!(peer = %peer.ip(), seconds, "refused a phone that guessed wrong too often");
+            let mut response = refused(
+                StatusCode::TOO_MANY_REQUESTS,
+                &format!("too many wrong passwords; try again in {seconds} seconds"),
+            );
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+            response
+        }
+        Err(error) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't sign a phone in");
+            refused(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the remote couldn't sign you in",
+            )
+        }
+    }
+}
+
+async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
+    if let Some(session) = cookie(&headers) {
+        shared.remote.sign_out(session);
+    }
+    let gone = format!("{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, gone)]).into_response()
+}
+
+/// What the phone shows: the live slide's words, the next slide's, and where in the item it is.
+#[derive(Debug, Default, Serialize)]
+struct Showing {
+    live: Option<String>,
+    next: Option<String>,
+    slide: Option<u32>,
+    slides: Option<u32>,
+}
+
+async fn now(State(shared): State<Shared>) -> Response {
+    match showing(&shared).await {
+        Ok(showing) => Json(showing).into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn showing(shared: &Shared) -> Result<Showing, Response> {
+    let state = ask(&shared.proxy, None, UserEvent::State).await?;
+    Ok(match state.live {
+        Live::Nothing => Showing::default(),
+        Live::Text { text, .. } => Showing {
+            live: Some(text.as_str().to_owned()),
+            ..Showing::default()
+        },
+        Live::Cue { cue, index, slide } => {
+            let slides = cue_slides(shared, &cue).ok();
+            let count = slides.as_ref().map(Vec::len);
+            let within =
+                count.is_some_and(|count| usize::try_from(index).is_ok_and(|at| at < count));
+            let next = slides
+                .as_ref()
+                .filter(|_| within)
+                .and_then(|slides| slides.get(usize::try_from(index).ok()?.checked_add(1)?))
+                .map(words);
+            Showing {
+                live: Some(words(&slide)),
+                next,
+                slide: within.then_some(index),
+                slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
+            }
+        }
+    })
+}
+
+fn words(slide: &Slide) -> String {
+    match slide {
+        Slide::Text { text, .. } => text.as_str().to_owned(),
+        Slide::Page { page, .. } => format!("Page {}", page.saturating_add(1)),
+        Slide::Video { .. } => "A video".to_owned(),
+        Slide::Input { .. } => "A camera or capture input".to_owned(),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Next,
+    Back,
+}
+
+async fn step(shared: Shared, peer: SocketAddr, step: Step) -> Response {
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    let state = match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => state,
+        Err(response) => return response,
+    };
+    let Live::Cue { cue, index, .. } = state.live else {
+        return refused(StatusCode::CONFLICT, "nothing with slides is live");
+    };
+    let Ok(count) = cue_slides(&shared, &cue).map(|slides| slides.len()) else {
+        return refused(
+            StatusCode::CONFLICT,
+            "the live item is gone from the library; pick it again on the Mac",
+        );
+    };
+    let last = u32::try_from(count).unwrap_or(u32::MAX).checked_sub(1);
+    let to = match step {
+        Step::Next => index.checked_add(1),
+        Step::Back if last.is_some_and(|last| index > last) => last,
+        Step::Back => index.checked_sub(1),
+    }
+    .filter(|to| usize::try_from(*to).is_ok_and(|to| to < count));
+    let Some(slide) = to else {
+        let edge = match step {
+            Step::Next => "this is the item's last slide",
+            Step::Back => "this is the item's first slide",
+        };
+        return refused(StatusCode::CONFLICT, edge);
+    };
+    tracing::info!(peer = %peer.ip(), slide, "the phone remote stepped the live cue");
+    let show = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide }));
+    let shown = perform(&shared, show, Some(turn)).await;
+    answered(&shared, shown).await
+}
+
+async fn clear(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+) -> Response {
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    tracing::info!(peer = %peer.ip(), "the phone remote cleared the screens");
+    let shown = perform(&shared, Command::Live(LiveCmd::Clear(Clear {})), Some(turn)).await;
+    answered(&shared, shown).await
+}
+
+async fn answered(shared: &Shared, shown: Response) -> Response {
+    if !shown.status().is_success() {
+        return shown;
+    }
+    now(State(shared.clone())).await
+}
+
+/// The LAN listener, holding at most [`CONNECTIONS_MAX`] connections open at once and closing any more.
+struct Capped {
+    listener: TcpListener,
+    open: Arc<Semaphore>,
+}
+
+impl axum::serve::Listener for Capped {
+    type Io = Quiet;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Quiet, SocketAddr) {
+        loop {
+            let (stream, peer) = axum::serve::Listener::accept(&mut self.listener).await;
+            // Closed at once rather than queued, so a phone gets in as soon as idle ones are dropped.
+            let Ok(held) = Arc::clone(&self.open).try_acquire_owned() else {
+                continue;
+            };
+            let quiet = Quiet {
+                stream,
+                deadline: Box::pin(tokio::time::sleep(IDLE_FOR)),
+                _held: held,
+            };
+            return (quiet, peer);
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+/// A connection that ends once its peer has sent nothing for [`IDLE_FOR`].
+struct Quiet {
+    stream: TcpStream,
+    deadline: Pin<Box<Sleep>>,
+    _held: OwnedSemaphorePermit,
+}
+
+impl AsyncRead for Quiet {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let filled = buf.filled().len();
+        match Pin::new(&mut self.stream).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) if buf.filled().len() > filled => {
+                self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
+                Poll::Ready(Ok(()))
+            }
+            Poll::Pending if self.deadline.as_mut().poll(cx).is_ready() => {
+                Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::TimedOut)))
+            }
+            read => read,
+        }
+    }
+}
+
+impl AsyncWrite for Quiet {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}

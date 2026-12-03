@@ -8,16 +8,17 @@ use serde_json::{Map, Value, json};
 
 use crate::routes;
 
-pub const INPUT_MAX: usize = 255;
+/// `ndi:` and the longest name NDI allows, 253 bytes.
+pub const INPUT_MAX: usize = 257;
 
 /// macOS's id for a camera or capture card, which stays the same while it's plugged into the
-/// same port.
+/// same port, or `ndi:` and the name of an NDI source on the network.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct InputId(String);
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("an input id is 1 to 255 bytes with no control characters")]
+#[error("an input id is 1 to 257 bytes with no control characters")]
 pub struct InputIdError;
 
 impl TryFrom<String> for InputId {

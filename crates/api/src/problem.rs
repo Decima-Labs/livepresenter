@@ -97,6 +97,13 @@ pub enum ProblemCode {
     BundleIncomplete,
     BundleTooLarge,
     BundleInvalid,
+    PlaceholderCue,
+    PlanningCenterOff,
+    PlanningCenterRefused,
+    PlanningCenterUnreachable,
+    PlanningCenterStoreFailed,
+    RemotePortTaken,
+    RemoteStoreFailed,
 }
 
 impl ProblemCode {
@@ -150,7 +157,10 @@ impl ProblemCode {
             | Self::SyncOff
             | Self::MediaNotMissing
             | Self::InputNotConnected
-            | Self::BundleIncomplete => 409,
+            | Self::BundleIncomplete
+            | Self::PlaceholderCue
+            | Self::PlanningCenterOff
+            | Self::RemotePortTaken => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -162,7 +172,8 @@ impl ProblemCode {
             | Self::NdiChoiceRefused
             | Self::BundleTooLarge
             | Self::BackupInvalid
-            | Self::BundleInvalid => 422,
+            | Self::BundleInvalid
+            | Self::PlanningCenterRefused => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -179,7 +190,9 @@ impl ProblemCode {
             | Self::BackupFailed
             | Self::DecklinkStoreFailed
             | Self::SyncStoreFailed
-            | Self::NdiStoreFailed => 500,
+            | Self::NdiStoreFailed
+            | Self::PlanningCenterStoreFailed
+            | Self::RemoteStoreFailed => 500,
             Self::ShuttingDown
             | Self::MediaToolsMissing
             | Self::MediaBusy
@@ -191,8 +204,18 @@ impl ProblemCode {
             | Self::AudioFailed
             | Self::AudioListFailed
             | Self::InputFailed
-            | Self::InputListFailed => 503,
+            | Self::InputListFailed
+            | Self::PlanningCenterUnreachable => 503,
             Self::RendererTimeout => 504,
+        }
+    }
+
+    const fn remote_title(self) -> &'static str {
+        match self {
+            Self::RemotePortTaken => {
+                "Another program holds that port; pick another for the phone remote"
+            }
+            _ => "The phone remote's password couldn't be kept; phones can't reach the screens",
         }
     }
 
@@ -237,15 +260,9 @@ impl ProblemCode {
             Self::MediaNotFound => "No video, image or presentation has that id",
             Self::SlideNotFound => "The cue has no slide with that number",
             Self::SongExists => "A song already has that id; nothing was changed",
-            Self::SongLibraryFull => {
-                "The song library is as large as it can be; delete a song first"
-            }
             Self::SongStoreFailed => "The song library couldn't be saved; nothing was changed",
             Self::PlaylistNotFound => "No playlist has that id",
             Self::PlaylistExists => "A playlist already has that id; nothing was changed",
-            Self::PlaylistLibraryFull => {
-                "There are as many playlists as there can be; delete one first"
-            }
             Self::PlaylistStoreFailed => "The playlists couldn't be saved; nothing was changed",
             Self::MediaExists => "A media item already has that id; nothing was changed",
             Self::MediaFull => "The media library holds as many items as it can; delete one first",
@@ -259,6 +276,7 @@ impl ProblemCode {
             }
             Self::BibleStoreFailed => "The translation couldn't be saved; nothing was changed",
             Self::MediaBusy | Self::BibleBusy | Self::PreviewBusy => self.busy_title(),
+            Self::RemotePortTaken | Self::RemoteStoreFailed => self.remote_title(),
             Self::NoVideoLive => "No video is live; cue one first",
             Self::MessageNotFound => "No message has that id",
             Self::MessageExists => "A message already has that id; nothing was changed",
@@ -296,9 +314,14 @@ impl ProblemCode {
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
             | Self::SyncStoreFailed => self.sync_title(),
-            Self::MediaNotMissing => {
-                "That media item is in the library; only a missing one is relinked"
-            }
+            Self::SongLibraryFull
+            | Self::PlaylistLibraryFull
+            | Self::MediaNotMissing
+            | Self::PlaceholderCue
+            | Self::PlanningCenterOff
+            | Self::PlanningCenterRefused
+            | Self::PlanningCenterUnreachable
+            | Self::PlanningCenterStoreFailed => self.library_title(),
             Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
                 self.output_title()
             }
@@ -306,6 +329,33 @@ impl ProblemCode {
             Self::InputNotConnected | Self::InputFailed | Self::InputListFailed => {
                 self.input_title()
             }
+        }
+    }
+
+    const fn library_title(self) -> &'static str {
+        match self {
+            Self::SongLibraryFull => {
+                "The song library is as large as it can be; delete a song first"
+            }
+            Self::PlaylistLibraryFull => {
+                "There are as many playlists as there can be; delete one first"
+            }
+            Self::MediaNotMissing => {
+                "That media item is in the library; only a missing one is relinked"
+            }
+            Self::PlaceholderCue => {
+                "That item came from Planning Center without a song in the library; add the song, then pull the plan again"
+            }
+            Self::PlanningCenterOff => {
+                "This engine isn't connected to Planning Center; connect it in Setup first"
+            }
+            Self::PlanningCenterRefused => {
+                "Planning Center didn't accept that token; check its application id and secret"
+            }
+            Self::PlanningCenterUnreachable => {
+                "Planning Center couldn't be reached or gave an answer the engine can't read; try again shortly"
+            }
+            _ => "The Planning Center token couldn't be saved; nothing was changed",
         }
     }
 

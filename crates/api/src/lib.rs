@@ -24,9 +24,12 @@ pub mod messages;
 pub mod openapi;
 #[cfg(feature = "client")]
 pub mod picture_folder;
+pub mod planning_center;
 pub mod playlists;
 pub mod problem;
 pub mod propresenter;
+pub mod props;
+pub mod remote;
 pub mod screens;
 pub mod settings;
 pub mod song_find;
@@ -102,6 +105,7 @@ pub mod routes {
     pub const PLAYLIST_ITEMS: &str = "/v1/library/playlists/{id}/items";
     pub const PLAYLIST_ITEM: &str = "/v1/library/playlists/{id}/items/{at}";
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
+    pub const PLAYLIST_FOLDER: &str = "/v1/library/playlists/{id}/folder";
     pub const PLAYLIST_BUNDLE: &str = "/v1/library/playlists/{id}/bundle";
     pub const BUNDLES: &str = "/v1/library/bundles";
     pub const USAGE: &str = "/v1/library/usage";
@@ -111,6 +115,7 @@ pub mod routes {
     pub const BIBLE_SEARCH: &str = "/v1/library/bibles/{id}/search";
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
+    pub const MEDIA_VOLUME: &str = "/v1/library/media/{id}/volume";
     pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
     pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
     pub const MEDIA_RELINK: &str = "/v1/library/media-relink";
@@ -125,6 +130,7 @@ pub mod routes {
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
     pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
     pub const SETTINGS: &str = "/v1/settings";
+    pub const REMOTE: &str = "/v1/remote";
     pub const BACKUPS: &str = "/v1/backups";
     pub const BACKUP_RESTORE: &str = "/v1/backups/restore";
     pub const SYNC: &str = "/v1/sync";
@@ -132,6 +138,10 @@ pub mod routes {
     pub const SYNC_JOIN: &str = "/v1/sync/join";
     pub const SYNC_NOW: &str = "/v1/sync/now";
     pub const SYNC_CODE: &str = "/v1/sync/code";
+    pub const PLANNING_CENTER: &str = "/v1/planning-center";
+    pub const PLANNING_CENTER_CONNECT: &str = "/v1/planning-center/connect";
+    pub const PLANNING_CENTER_PLANS: &str = "/v1/planning-center/plans";
+    pub const PLANNING_CENTER_IMPORT: &str = "/v1/planning-center/import";
 }
 
 pub mod home {
@@ -152,10 +162,12 @@ pub mod home {
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const NDI_FILE: &str = "ndi.json";
     pub const SETTINGS_FILE: &str = "settings.json";
+    pub const REMOTE_FILE: &str = "remote.json";
     pub const SOUND_FILE: &str = "sound.json";
     pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";
+    pub const PLANNING_CENTER_FILE: &str = "planning-center.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 
@@ -324,6 +336,9 @@ pub struct State {
     /// The message shown over what is live; present only while one is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<messages::ShownMessage>,
+    /// The prop above the slides; present only while one is up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prop: Option<props::ShownProp>,
     /// The timers that have been started, as the stage shows them; present only while one is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timers: Vec<timers::TimerReading>,
@@ -331,6 +346,18 @@ pub struct State {
     /// every screen shows everything, unfrozen, with no note.
     #[serde(default, skip_serializing_if = "screens::Screens::is_default")]
     pub screens: screens::Screens,
+    /// How loud the sound going out is, walk-in music and video sound together; absent while
+    /// nothing louder than -60 dBFS has gone out in the last quarter second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<SoundLevel>,
+}
+
+/// The sound going out, for a level meter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SoundLevel {
+    /// Its loudest sample in the last tenth of a second or so, in dBFS: -60 to 0.
+    pub peak_db: i8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

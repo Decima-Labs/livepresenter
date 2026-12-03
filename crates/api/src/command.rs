@@ -6,6 +6,7 @@ use crate::SlideText;
 use crate::library::{Cue, LayoutId};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
+use crate::props::{self, ClearProp, ShowProp};
 use crate::screens::{self, ClearStageNote, Freeze, SetLook, SetTransition, StageNote, Unfreeze};
 use crate::theme::ThemeId;
 use crate::timers::TimerRef;
@@ -65,6 +66,8 @@ pub enum LiveCmd {
     SetLoop(SetLoop),
     ShowMessage(ShowMessage),
     ClearMessage(ClearMessage),
+    ShowProp(ShowProp),
+    ClearProp(ClearProp),
     StartTimer(TimerRef),
     StopTimer(TimerRef),
     ResetTimer(TimerRef),
@@ -128,7 +131,8 @@ pub struct Seek {
 }
 
 /// Whether videos start again from their first frame when they end, rather than stopping. It
-/// holds for every video until set again.
+/// holds for every video until set again, and a video live as it's set keeps it for itself: it
+/// loops or stops as set each time it goes live after.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetLoop {
@@ -196,6 +200,8 @@ impl Kind {
     pub fn operation(self) -> Operation {
         match self {
             Self::Live(LiveKind::Freeze) => screens::FREEZE,
+            Self::Live(LiveKind::ShowProp) => props::SHOW_PROP,
+            Self::Live(LiveKind::ClearProp) => props::CLEAR_PROP,
             Self::Live(LiveKind::Unfreeze) => screens::UNFREEZE,
             Self::Live(LiveKind::SetLook) => screens::SET_LOOK,
             Self::Live(LiveKind::SetTransition) => screens::SET_TRANSITION,
@@ -308,6 +314,8 @@ impl Kind {
                 LiveKind::SetLoop => LiveCmd::SetLoop(serde_json::from_str(body)?),
                 LiveKind::ShowMessage => LiveCmd::ShowMessage(serde_json::from_str(body)?),
                 LiveKind::ClearMessage => LiveCmd::ClearMessage(serde_json::from_str(body)?),
+                LiveKind::ShowProp => LiveCmd::ShowProp(serde_json::from_str(body)?),
+                LiveKind::ClearProp => LiveCmd::ClearProp(serde_json::from_str(body)?),
                 LiveKind::StartTimer => LiveCmd::StartTimer(serde_json::from_str(body)?),
                 LiveKind::StopTimer => LiveCmd::StopTimer(serde_json::from_str(body)?),
                 LiveKind::ResetTimer => LiveCmd::ResetTimer(serde_json::from_str(body)?),
@@ -335,6 +343,8 @@ impl Kind {
             Self::Live(LiveKind::SetLoop) => generator.subschema_for::<SetLoop>(),
             Self::Live(LiveKind::ShowMessage) => generator.subschema_for::<ShowMessage>(),
             Self::Live(LiveKind::ClearMessage) => generator.subschema_for::<ClearMessage>(),
+            Self::Live(LiveKind::ShowProp) => generator.subschema_for::<ShowProp>(),
+            Self::Live(LiveKind::ClearProp) => generator.subschema_for::<ClearProp>(),
             Self::Live(LiveKind::StartTimer | LiveKind::StopTimer | LiveKind::ResetTimer) => {
                 generator.subschema_for::<TimerRef>()
             }

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>LivePresenter remote</title>
+<link rel="stylesheet" href="/remote.css">
+<script src="/remote.js" defer></script>
+</head>
+<body>
+<form id="signin" hidden>
+  <h1>LivePresenter</h1>
+  <label for="password">Password</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <button type="submit">Sign in</button>
+  <p id="signinErr" role="alert"></p>
+</form>
+<main id="remote" hidden>
+  <section aria-live="polite">
+    <p class="label">Live <span id="where"></span></p>
+    <p id="live" class="words"></p>
+    <p class="label">Next</p>
+    <p id="next" class="words dim"></p>
+  </section>
+  <p id="err" role="alert"></p>
+  <nav>
+    <button id="back" type="button">Back</button>
+    <button id="clear" type="button">Clear</button>
+    <button id="forward" type="button" class="primary">Next</button>
+  </nav>
+</main>
+</body>
+</html>

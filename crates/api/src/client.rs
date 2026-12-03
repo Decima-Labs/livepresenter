@@ -16,7 +16,7 @@ use crate::library::{
 use crate::library::{LayoutId, MacroId, MessageId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
-use crate::playlists::{PlaylistAdd, PlaylistMove};
+use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 use crate::propresenter::ProImport;
 use crate::songs::Song;
 use crate::songselect::SongImport;
@@ -329,6 +329,21 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn remote(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.get_json(routes::REMOTE)
+    }
+
+    pub fn remote_on(
+        &self,
+        on: &crate::remote::RemoteOn,
+    ) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.post_json(routes::REMOTE, on)
+    }
+
+    pub fn remote_off(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.delete_json(routes::REMOTE)
+    }
+
     pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
         self.get_json(routes::BACKUPS)
     }
@@ -431,6 +446,36 @@ impl Client {
 
     pub fn sync_leave(&self) -> Result<crate::sync::SyncStatus, ClientError> {
         self.delete_json(routes::SYNC)
+    }
+
+    pub fn planning_center_status(
+        &self,
+    ) -> Result<crate::planning_center::PlanningCenterStatus, ClientError> {
+        self.get_json(routes::PLANNING_CENTER)
+    }
+
+    pub fn planning_center_connect(
+        &self,
+        connect: &crate::planning_center::PlanningCenterConnect,
+    ) -> Result<crate::planning_center::PlanningCenterStatus, ClientError> {
+        self.post_json(routes::PLANNING_CENTER_CONNECT, connect)
+    }
+
+    pub fn planning_center_disconnect(
+        &self,
+    ) -> Result<crate::planning_center::PlanningCenterStatus, ClientError> {
+        self.delete_json(routes::PLANNING_CENTER)
+    }
+    pub fn planning_center_plans(
+        &self,
+    ) -> Result<crate::planning_center::PlanningCenterPlans, ClientError> {
+        self.get_json(routes::PLANNING_CENTER_PLANS)
+    }
+    pub fn planning_center_import(
+        &self,
+        import: &crate::planning_center::PlanningCenterImport,
+    ) -> Result<crate::planning_center::PlanningCenterImported, ClientError> {
+        self.post_json(routes::PLANNING_CENTER_IMPORT, import)
     }
 
     pub fn themes(&self) -> Result<crate::ThemeList, ClientError> {
@@ -676,6 +721,17 @@ impl Client {
         )
     }
 
+    pub fn playlist_folder(
+        &self,
+        id: &PlaylistId,
+        folder: &PlaylistFolder,
+    ) -> Result<Playlist, ClientError> {
+        self.post_json(
+            &routes::PLAYLIST_FOLDER.replace("{id}", &id.to_string()),
+            folder,
+        )
+    }
+
     pub fn bibles(&self) -> Result<BibleList, ClientError> {
         self.get_json(routes::BIBLES)
     }
@@ -781,6 +837,17 @@ impl Client {
 
     pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {
         self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
+    }
+
+    pub fn media_volume(
+        &self,
+        id: &MediaId,
+        volume: &crate::library::MediaVolume,
+    ) -> Result<MediaSummary, ClientError> {
+        self.post_json(
+            &routes::MEDIA_VOLUME.replace("{id}", &id.to_string()),
+            volume,
+        )
     }
 
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {

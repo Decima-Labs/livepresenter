@@ -22,13 +22,17 @@ use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
-    MEDIA_PDF_MAX_BYTES, MediaId, MediaList, MediaSummary, MessageId, Playlist, PlaylistId,
-    PlaylistList, SlideList, SongId, SongList, TimerId,
+    MEDIA_PDF_MAX_BYTES, MacroId, MediaId, MediaList, MediaSummary, MessageId, Playlist,
+    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId,
 };
 use livepresenter_api::looks::looks;
-use livepresenter_api::macros::MacroList;
+use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
 use livepresenter_api::messages::{Message, MessageList, MessageText};
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
+use livepresenter_api::planning_center::{
+    PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterPlans,
+    PlanningCenterStatus,
+};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::settings::Settings;
 use livepresenter_api::song_find::{SongFind, SongHits};
@@ -460,6 +464,55 @@ pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
     Ok(engine.client()?.macros()?)
 }
 
+/// Stores a macro the operator built, under an id made from its name.
+#[tauri::command(async)]
+pub fn macro_add(
+    engine: tauri::State<'_, Engine>,
+    name: String,
+    commands: Vec<Command>,
+) -> Result<Macro, Fault> {
+    let name = label(name, "a macro's name")?;
+    let commands = MacroSteps::try_from(commands).map_err(|error| Fault::BadName {
+        detail: error.to_string(),
+    })?;
+    let client = engine.client()?;
+    let taken = client
+        .macros()?
+        .macros
+        .into_iter()
+        .map(|stored| stored.id.into())
+        .collect();
+    let id = MacroId::try_from(fresh_id(name.as_str(), &taken, "macro")).map_err(|error| {
+        Fault::BadName {
+            detail: error.to_string(),
+        }
+    })?;
+    Ok(client.macro_add(&Macro { id, name, commands })?)
+}
+
+/// Replaces a stored macro's name and commands.
+#[tauri::command(async)]
+pub fn macro_update(
+    engine: tauri::State<'_, Engine>,
+    id: MacroId,
+    name: String,
+    commands: Vec<Command>,
+) -> Result<Macro, Fault> {
+    let name = label(name, "a macro's name")?;
+    let commands = MacroSteps::try_from(commands).map_err(|error| Fault::BadName {
+        detail: error.to_string(),
+    })?;
+    Ok(engine
+        .client()?
+        .macro_update(&Macro { id, name, commands })?)
+}
+
+/// Deletes a stored macro.
+#[tauri::command(async)]
+pub fn macro_delete(engine: tauri::State<'_, Engine>, id: MacroId) -> Result<Macro, Fault> {
+    Ok(engine.client()?.macro_delete(&id)?)
+}
+
 #[tauri::command(async)]
 pub fn settings(engine: tauri::State<'_, Engine>) -> Result<Settings, Fault> {
     Ok(engine.client()?.settings()?)
@@ -486,6 +539,49 @@ pub fn backup_restore(
     restore: livepresenter_api::backups::BackupRestore,
 ) -> Result<livepresenter_api::backups::BackupRestored, Fault> {
     Ok(engine.client()?.backup_restore(&restore)?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center(engine: tauri::State<'_, Engine>) -> Result<PlanningCenterStatus, Fault> {
+    Ok(engine.client()?.planning_center_status()?)
+}
+
+/// Hands a personal access token to the engine, which checks it with Planning Center and keeps
+/// its secret in the Keychain; the app never stores it.
+#[tauri::command(async)]
+pub fn planning_center_connect(
+    engine: tauri::State<'_, Engine>,
+    app_id: String,
+    secret: String,
+) -> Result<PlanningCenterStatus, Fault> {
+    Ok(engine
+        .client()?
+        .planning_center_connect(&PlanningCenterConnect {
+            app_id: app_id.trim().to_owned(),
+            secret: secret.trim().to_owned(),
+        })?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center_disconnect(
+    engine: tauri::State<'_, Engine>,
+) -> Result<PlanningCenterStatus, Fault> {
+    Ok(engine.client()?.planning_center_disconnect()?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center_plans(
+    engine: tauri::State<'_, Engine>,
+) -> Result<PlanningCenterPlans, Fault> {
+    Ok(engine.client()?.planning_center_plans()?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center_import(
+    engine: tauri::State<'_, Engine>,
+    import: PlanningCenterImport,
+) -> Result<PlanningCenterImported, Fault> {
+    Ok(engine.client()?.planning_center_import(&import)?)
 }
 
 #[tauri::command(async)]
@@ -698,14 +794,19 @@ fn id_stem(name: &str, fallback: &str) -> String {
     }
 }
 
-/// Makes a playlist from the name the operator typed, holding `items`, with an id made from the
-/// name that no playlist has yet, so the operator never sees or picks an id.
+/// Makes a playlist from the name the operator typed, holding `items`, in `folder` when given,
+/// with an id made from the name that no playlist has yet, so the operator never sees or picks an
+/// id.
 #[tauri::command(async)]
 pub fn playlist_create(
     engine: tauri::State<'_, Engine>,
     name: String,
     items: Vec<Cue>,
+    folder: Option<String>,
 ) -> Result<Playlist, Fault> {
+    let folder = folder
+        .map(|folder| label(folder, "a folder's name"))
+        .transpose()?;
     let name = label(name, "a playlist's name")?;
     let client = engine.client()?;
     let taken = client
@@ -720,7 +821,12 @@ pub fn playlist_create(
                 detail: error.to_string(),
             }
         })?;
-    Ok(client.playlist_create(&Playlist { id, name, items })?)
+    Ok(client.playlist_create(&Playlist {
+        id,
+        name,
+        items,
+        folder,
+    })?)
 }
 
 /// Stores a message the operator wrote, such as "Parent of {Child}, please come to the nursery",
@@ -793,6 +899,21 @@ pub fn playlist_remove(
     at: u32,
 ) -> Result<Playlist, Fault> {
     Ok(engine.client()?.playlist_remove(&id, at)?)
+}
+
+/// Puts a playlist in the folder the operator named, or takes it out of one when `folder` is null.
+#[tauri::command(async)]
+pub fn playlist_folder(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    folder: Option<String>,
+) -> Result<Playlist, Fault> {
+    let folder = folder
+        .map(|folder| label(folder, "a folder's name"))
+        .transpose()?;
+    Ok(engine
+        .client()?
+        .playlist_folder(&id, &PlaylistFolder { folder })?)
 }
 
 #[tauri::command(async)]
@@ -1194,4 +1315,36 @@ pub fn bible_file_import(
         license: Label::try_from(header(&request, "x-license")?).map_err(unreadable)?,
     };
     Ok(engine.client()?.bible_import(&about, body(&request)?)?)
+}
+
+#[tauri::command(async)]
+pub fn media_volume(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+    volume: livepresenter_api::library::MediaVolume,
+) -> Result<MediaSummary, Fault> {
+    Ok(engine.client()?.media_volume(&id, &volume)?)
+}
+
+#[tauri::command(async)]
+pub fn audio_play(
+    engine: tauri::State<'_, Engine>,
+    play: livepresenter_api::audio::AudioPlay,
+) -> Result<livepresenter_api::audio::AudioStatus, Fault> {
+    Ok(engine.client()?.audio_play(&play)?)
+}
+
+#[tauri::command(async)]
+pub fn audio_stop(
+    engine: tauri::State<'_, Engine>,
+    stop: livepresenter_api::audio::AudioStop,
+) -> Result<livepresenter_api::audio::AudioStatus, Fault> {
+    Ok(engine.client()?.audio_stop(&stop)?)
+}
+
+#[tauri::command(async)]
+pub fn audio_status(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::audio::AudioStatus, Fault> {
+    Ok(engine.client()?.audio_status()?)
 }

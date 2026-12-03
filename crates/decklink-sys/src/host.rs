@@ -296,6 +296,7 @@ pub fn serve(shim: &OsStr) -> Result<(), String> {
     let parent = std::os::unix::process::parent_id();
     let mut socket = parents_socket(parent)?;
     let frames = Shared::inherited()?;
+    exit_on_fault();
     std::thread::Builder::new()
         .name("orphan-watch".into())
         .spawn(move || {
@@ -362,6 +363,59 @@ fn parents_socket(parent: u32) -> Result<UnixStream, String> {
     }
     // SAFETY: fd 0 is an open socket this process owns from here on; nothing else uses fd 0.
     Ok(unsafe { UnixStream::from_raw_fd(0) })
+}
+
+/// A driver's fault ends the host at once. Left to macOS, the faulting host stays suspended
+/// while the crash reporter writes its report, which can take longer than the engine waits,
+/// so the engine would call the crash a shim that isn't answering. A Mach exception handler
+/// inherited from whatever started the engine holds the faulting thread the same way before
+/// any signal is raised, so the host drops those handlers first.
+#[allow(unsafe_code)]
+fn exit_on_fault() {
+    extern "C" fn on_fault(signal: libc::c_int) {
+        // SAFETY: _exit is async-signal-safe and ends the process without running anything else.
+        unsafe { libc::_exit(128 + signal) }
+    }
+    drop_inherited_exception_handlers();
+    let handler: extern "C" fn(libc::c_int) = on_fault;
+    for signal in [
+        libc::SIGSEGV,
+        libc::SIGBUS,
+        libc::SIGILL,
+        libc::SIGFPE,
+        libc::SIGTRAP,
+        libc::SIGABRT,
+        libc::SIGSYS,
+    ] {
+        // SAFETY: the handler only calls _exit, so it is safe to run on any thread at any time.
+        unsafe { libc::signal(signal, handler as libc::sighandler_t) };
+    }
+}
+
+#[allow(unsafe_code)]
+fn drop_inherited_exception_handlers() {
+    unsafe extern "C" {
+        static mach_task_self_: libc::mach_port_t;
+        fn task_set_exception_ports(
+            task: libc::mach_port_t,
+            mask: u32,
+            port: libc::mach_port_t,
+            behavior: libc::c_int,
+            flavor: libc::c_int,
+        ) -> libc::c_int;
+    }
+    const EXCEPTION_DEFAULT: libc::c_int = 1;
+    #[cfg(target_arch = "aarch64")]
+    const THREAD_STATE_NONE: libc::c_int = 5;
+    #[cfg(target_arch = "x86_64")]
+    const THREAD_STATE_NONE: libc::c_int = 13;
+    const FAULTS: u32 = 1 << 1 | 1 << 2 | 1 << 3 | 1 << 5 | 1 << 6 | 1 << 10;
+    // SAFETY: the kernel sets this port before main runs and never changes it.
+    let task = unsafe { mach_task_self_ };
+    // SAFETY: this only changes where this process's own fault exceptions go. If it fails, the
+    // inherited handler stays and a fault is only slower to end the host, so the result is unused.
+    let _ =
+        unsafe { task_set_exception_ports(task, FAULTS, 0, EXCEPTION_DEFAULT, THREAD_STATE_NONE) };
 }
 
 #[allow(unsafe_code)]

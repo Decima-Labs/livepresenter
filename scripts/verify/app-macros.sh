@@ -2,15 +2,16 @@
 # Proves: Launches the engine on a scratch home with a timer and two stored macros, and the operator app headless
 # against it, through `app_drive.sh`. It checks that the Macros sheet lists Freeze and All screens pinned above the
 # stored macros with their steps; that Run on a stored macro runs its steps in the engine and closes the sheet; that
-# the pinned Freeze freezes and unfreezes the screens and shows it on; and that a refused macro leaves the sheet open
-# and says why
+# the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
+# says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
+# no CLI.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-macros
-usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, and a refused macro leaves the sheet open saying why"
-snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:""}'
+usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, and Save macro / Delete make and remove a macro with no CLI"
+snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -22,11 +23,11 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 # status <expr>: evaluates a Python expression over the engine's live state, as `s`.
 status() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1]), ensure_ascii=False))' "$1"; }
 open_sheet='await d.until(s=>s.link==="up"&&s.onair!=="");d.$("#macrosBtn").click();await d.until(s=>s.open&&s.ids.split(",").length===4)'
-run() { printf 'd.$("#macroList > [data-macro=\\"%s\\"] button").click();' "$1"; }
+run() { printf 'd.$("#macroList > [data-macro=\\"%s\\"] [data-act=\\"run\\"]").click();' "$1"; }
 
 ask listed "$open_sheet"
 [ "$(ui listed ids)" = "freeze,all-screens,broken,speaking" ] && [[ "$(ui listed rows)" == *"Freeze · pinned"* ]] && [[ "$(ui listed rows)" == *"show text The Good Shepherd, start timer speaking"* ]] \
-  && ok "the Macros sheet lists Freeze and All screens pinned above the stored macros, each with its steps" || fail "the Macros sheet: $(cat "$evidence/listed.json")"
+  && ok "the Macros sheet lists Freeze and All screens pinned above the stored macros, each with their steps" || fail "the Macros sheet: $(cat "$evidence/listed.json")"
 
 ask ran "$(run speaking)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
 [ "$(status '[s["live"].get("text"), [t["timer"] for t in s.get("timers", [])]]')" = '["The Good Shepherd", ["speaking"]]' ] \
@@ -42,5 +43,33 @@ ask thawed "$(run freeze)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
 ask refused "$open_sheet;$(run broken)"'await d.until(s=>s.err!=="")'
 [ "$(ui refused open)" = True ] && [ "$(status '[t["timer"] for t in s.get("timers", [])]')" = '["speaking"]' ] \
   && ok "a refused macro leaves the sheet open and says why: $(ui refused err)" || fail "the refused macro: $(cat "$evidence/refused.json")"
+
+ask made 'd.type("#macNewName","Clear freeze");d.$("#macStepKind").value="clear";d.$("#macStepAdd").click();d.$("#macStepKind").value="freeze";d.$("#macStepAdd").click();await d.until(s=>!s.saveDisabled&&s.steps.length===2);d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("clear-freeze")&&s.name==="")'
+[ "$(ui made ids)" = "freeze,all-screens,broken,clear-freeze,speaking" ] && [ "$(ui made steps)" = "[]" ] \
+  && ok "Save macro stores Clear freeze from the sheet with no CLI" || fail "making a macro: $(cat "$evidence/made.json")"
+
+"$cli" macro list > "$evidence/after-add.json" 2>> "$log"
+python3 -I - "$evidence/after-add.json" <<'PY' && ok "the engine keeps Clear freeze as clear then freeze" || fail "engine macros after add: $(cat "$evidence/after-add.json")"
+import json, sys
+macros = json.load(open(sys.argv[1]))["macros"]
+[made] = [m for m in macros if m["id"] == "clear-freeze"]
+assert made["name"] == "Clear freeze", made
+assert [c["type"] for c in made["commands"]] == ["clear", "freeze"], made
+PY
+
+ask homemade "$(run clear-freeze)"'await d.until(s=>!s.open&&s.onair==="FROZEN")'
+[ "$(status 's["live"]["type"]')" = '"nothing"' ] && [ "$(status 's["screens"]["frozen"]')" = true ] \
+  && ok "Run on the sheet-made macro clears then freezes" || fail "running Clear freeze: engine $(status 's.get("live"), s.get("screens")'), app $(cat "$evidence/homemade.json")"
+
+ask deleted 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.ids.split(",").includes("clear-freeze"));d.$("#macroList > [data-macro=\"clear-freeze\"] [data-act=\"delete\"]").click();await d.until(s=>!s.ids.split(",").includes("clear-freeze"))'
+[ "$(ui deleted ids)" = "freeze,all-screens,broken,speaking" ] \
+  && ok "Delete removes the sheet-made macro from the list" || fail "deleting Clear freeze: $(cat "$evidence/deleted.json")"
+
+"$cli" macro list > "$evidence/after-del.json" 2>> "$log"
+python3 -I - "$evidence/after-del.json" <<'PY' && ok "the engine no longer has Clear freeze" || fail "engine macros after delete: $(cat "$evidence/after-del.json")"
+import json, sys
+ids = [m["id"] for m in json.load(open(sys.argv[1]))["macros"]]
+assert "clear-freeze" not in ids, ids
+PY
 
 finish

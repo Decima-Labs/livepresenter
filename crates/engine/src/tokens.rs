@@ -298,7 +298,7 @@ pub(crate) fn digest_bytes(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn random_hex(bytes: usize) -> Result<String> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String> {
     let mut buffer = vec![0_u8; bytes];
     if let Err(error) = getrandom::fill(&mut buffer) {
         bail!("no system randomness: {error}");

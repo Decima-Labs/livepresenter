@@ -17,7 +17,7 @@ use livepresenter_api::library::MediaId;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
-use crate::audio::{Audio, Track};
+use crate::audio::{Audio, Levels, Track};
 use crate::ffmpeg::Tools;
 use crate::media::ImportError;
 use crate::render::Picture;
@@ -59,6 +59,7 @@ pub struct Soundtrack {
     pub source: PathBuf,
     /// The output's place in FFmpeg's list, or None for the Mac's default.
     pub device: Option<u32>,
+    pub levels: Arc<Levels>,
 }
 
 impl Soundtrack {
@@ -73,7 +74,14 @@ impl Soundtrack {
             from,
             video: true,
         };
-        match audio.play(&self.tools, vec![track], Duration::ZERO, false, self.device) {
+        match audio.play(
+            &self.tools,
+            vec![track],
+            Duration::ZERO,
+            false,
+            self.device,
+            &self.levels,
+        ) {
             Ok(_) => Some(audio),
             Err(error) => {
                 tracing::warn!(media = %self.media, "the video plays without its sound: {error:#}");
@@ -247,6 +255,7 @@ impl Player {
             hold,
             sound: stream.sound.take(),
             live: stream.live,
+            looped: false,
         };
         let behind = Arc::ptr_eq(&looping, &self.backdrop);
         let restart = Restart { start, looping };
@@ -328,9 +337,6 @@ impl Player {
                     match restart.again(&decoder, &mut shown) {
                         Ok(next) => {
                             frames = next;
-                            if restart.looping.soft.load(Ordering::Acquire) {
-                                let _ = proxy.send_event(UserEvent::VideoLooped(shown.session));
-                            }
                         }
                         Err(error) => {
                             tracing::warn!("couldn't start the video again: {error:#}");
@@ -367,6 +373,7 @@ impl Restart {
         }
         shown.offset = Duration::ZERO;
         shown.hold = false;
+        shown.looped = self.looping.soft.load(Ordering::Acquire);
         shown.sound = stream.sound.take();
         read(stdout, stream.first.take(), shown)
     }
@@ -411,6 +418,9 @@ struct Shown {
     sound: Option<Soundtrack>,
     /// Shows each frame as it comes rather than at its time.
     live: bool,
+    /// Dissolves into its first frame as a soft loop goes round. The dissolve waits for that frame
+    /// because a busy Mac can take longer to start the decoder again than the dissolve lasts.
+    looped: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -470,6 +480,14 @@ impl Shown {
                             rgba,
                         };
                         let at = u64::try_from(position.as_millis()).unwrap_or(u64::MAX);
+                        if shown == 0
+                            && self.looped
+                            && proxy
+                                .send_event(UserEvent::VideoLooped(self.session))
+                                .is_err()
+                        {
+                            return Ended::Otherwise;
+                        }
                         if proxy
                             .send_event(UserEvent::VideoFrame(self.session, picture, at))
                             .is_err()

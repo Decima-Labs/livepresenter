@@ -2,7 +2,7 @@
 
 use livepresenter_api::client::Client;
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId};
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::Deserialize;
@@ -19,6 +19,7 @@ pub(crate) enum PlaylistTool {
     Add,
     Remove,
     Move,
+    Folder,
     Delete,
 }
 
@@ -60,14 +61,23 @@ struct Move {
     to: u32,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Folder {
+    id: PlaylistId,
+    /// The folder to put it in; left out, it comes out of the one it's in
+    folder: Option<Label>,
+}
+
 impl PlaylistTool {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::List,
         Self::Show,
         Self::Create,
         Self::Add,
         Self::Remove,
         Self::Move,
+        Self::Folder,
         Self::Delete,
     ];
 
@@ -79,6 +89,7 @@ impl PlaylistTool {
             Self::Add => "playlist_add",
             Self::Remove => "playlist_remove",
             Self::Move => "playlist_move",
+            Self::Folder => "playlist_folder",
             Self::Delete => "playlist_delete",
         }
     }
@@ -115,6 +126,10 @@ impl PlaylistTool {
                 "Move the cue at one place in a playlist to another",
                 generator.root_schema_for::<Move>().to_value(),
             ),
+            Self::Folder => (
+                "Put a playlist in a folder on the Playlists shelf, or take it out of one",
+                generator.root_schema_for::<Folder>().to_value(),
+            ),
             Self::Delete => (
                 "Delete a playlist; the songs and media it names stay in the library",
                 generator.root_schema_for::<ById>().to_value(),
@@ -149,6 +164,7 @@ impl PlaylistTool {
                     id,
                     name,
                     items: Vec::new(),
+                    folder: None,
                 }))
             }),
             Self::Add => self.with(arguments, |Add { id, cue, at }| {
@@ -159,6 +175,9 @@ impl PlaylistTool {
             }),
             Self::Move => self.with(arguments, |Move { id, from, to }| {
                 as_text(client.playlist_move(&id, PlaylistMove { from, to }))
+            }),
+            Self::Folder => self.with(arguments, |Folder { id, folder }| {
+                as_text(client.playlist_folder(&id, &PlaylistFolder { folder }))
             }),
         }
     }

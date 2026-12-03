@@ -9,6 +9,7 @@ mod decklink;
 mod ffmpeg;
 mod home;
 mod inputs;
+mod keychain;
 mod layouts;
 mod macros;
 mod media;
@@ -17,7 +18,9 @@ mod ndi;
 mod openlyrics;
 mod pdf;
 mod pictures;
+mod planning_center;
 mod pptx;
+mod remote;
 mod render;
 mod server;
 mod settings;
@@ -114,6 +117,8 @@ fn run() -> Result<()> {
     let decklink_feed = decklink.feed();
     let ndi = ndi::Ndi::start(home.dir().join(livepresenter_api::home::NDI_FILE))?;
     let looping = player.looping();
+    let media = media::Media::open(home.dir())?;
+    let levels = media.levels();
     let server = server::spawn(
         server::Config {
             port: args.port,
@@ -127,7 +132,7 @@ fn run() -> Result<()> {
                 &home.dir().join(bibles::DIR),
                 bibles::bundled_dir().as_deref(),
             )?,
-            media: media::Media::open(home.dir())?,
+            media,
             messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
@@ -137,10 +142,15 @@ fn run() -> Result<()> {
                 home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
             )?,
             backups: backups::Backups::open(home.dir().join(livepresenter_api::home::BACKUPS_DIR))?,
+            planning_center: planning_center::PlanningCenter::open(
+                home.dir()
+                    .join(livepresenter_api::home::PLANNING_CENTER_FILE),
+            )?,
             settings: settings::Store::open(
                 home.dir().join(livepresenter_api::home::SETTINGS_FILE),
             )?,
             sound: settings::Store::open(home.dir().join(livepresenter_api::home::SOUND_FILE))?,
+            remote: remote::Remote::open(home.dir().join(livepresenter_api::home::REMOTE_FILE))?,
             engine_file: home.engine_file(),
             decklink,
             ndi: ndi.clone(),
@@ -157,7 +167,8 @@ fn run() -> Result<()> {
         ndi.clone(),
         looping,
         args.cut,
-    );
+    )
+    .metering(levels);
     let run = event_loop.run_app(&mut app);
     server.stop();
     ndi.stop();

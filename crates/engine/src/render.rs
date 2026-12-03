@@ -22,7 +22,9 @@ use livepresenter_api::screens::{
 /// How long a soft loop dissolves into the video's first frame.
 const SOFT_LOOP_MS: u16 = 400;
 use livepresenter_api::stage::StageView;
-use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Rgb, TextStyle, Theme};
+use livepresenter_api::theme::{
+    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontSize, LINE_SPACING, Position, Rgb, TextStyle, Theme,
+};
 use winit::window::Window;
 
 use fade::{FULL, Fade};
@@ -44,6 +46,9 @@ const MESSAGE_PAD: f32 = 28.0;
 const MESSAGE_MIN_SIZE: f32 = 28.0;
 /// Identify puts an output's name in a band across the middle, over whatever it shows.
 const NAME_SIZE: f32 = 80.0;
+/// A song's copyright line: small, centred, this far above the bottom edge of the canvas.
+const COPYRIGHT_SIZE: u16 = 30;
+const COPYRIGHT_GAP: f32 = 28.0;
 const NAME_BAND: [f32; 4] = [-1.0, 0.2, 1.0, -0.2];
 const STAGE_MARGIN: f32 = 60.0;
 const STAGE_CORNER: f32 = 72.0;
@@ -91,6 +96,8 @@ pub struct Renderer {
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
+    /// The prop, fitted to the screen above the slides.
+    prop: Option<Page>,
     naming: TextRenderer,
     name: Buffer,
     name_band: Page,
@@ -242,6 +249,7 @@ impl Renderer {
             overlay,
             message,
             band: None,
+            prop: None,
             naming,
             name,
             name_band,
@@ -289,6 +297,11 @@ impl Renderer {
             );
     }
 
+    /// Puts a picture above the slides, fitted to the screen; None takes it down.
+    pub fn set_prop(&mut self, picture: Option<&Picture>) {
+        self.prop = picture.map(|picture| self.pages.upload(&self.device, &self.queue, picture));
+    }
+
     /// Lays out what is live in its theme and layout, or the scene's picture fitted to the screen
     /// on black. With nothing live, or no theme, the screen is black. Given the screens, each
     /// moving screen that doesn't cut keeps what it showed to move from.
@@ -320,6 +333,31 @@ impl Renderer {
         self.background = look.background;
         let fs = &mut self.font_system;
         self.keyed.fill(fs, text.as_str(), &self.keyed_style);
+        if let Live::Cue {
+            slide:
+                Slide::Text {
+                    copyright: Some(line),
+                    ..
+                },
+            ..
+        } = live
+        {
+            let small = BoxStyle {
+                size: FontSize::try_from(COPYRIGHT_SIZE).ok(),
+                align: Some(Align::Center),
+                position: Some(Position::Bottom),
+                ..BoxStyle::default()
+            };
+            let rect = [
+                COPYRIGHT_GAP,
+                0.0,
+                canvas_width() - 2.0 * COPYRIGHT_GAP,
+                canvas_height() - COPYRIGHT_GAP,
+            ];
+            let mut credit = TextBox::new(fs);
+            credit.lay_out(fs, line.as_str(), style, &small, rect);
+            self.boxes.push(credit);
+        }
         let Some(placed) = &scene.placed else {
             let Some(beside) = beside else {
                 self.words.fill(fs, text.as_str(), style);
@@ -400,6 +438,7 @@ impl Renderer {
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let without_message = Layers {
                 message: false,
+                props: false,
                 ..layers
             };
             match self.draw(
@@ -681,6 +720,7 @@ impl Renderer {
             height,
             Layers {
                 message: false,
+                props: false,
                 ..layers
             },
             false,
@@ -722,7 +762,8 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pages.pipeline);
-            for page in [&next, &fade.from] {
+            let prop = self.prop.as_ref().filter(|_| layers.props);
+            for page in [Some(&next), Some(&fade.from), prop].into_iter().flatten() {
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
@@ -813,6 +854,11 @@ impl Renderer {
                 self.glyphs
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the slide text")?;
+            }
+            if let Some(prop) = self.prop.as_ref().filter(|_| layers.props && !keyed) {
+                pass.set_pipeline(&self.pages.pipeline);
+                pass.set_bind_group(0, &prop.bind, &[]);
+                pass.draw(0..4, 0..1);
             }
             if let Some(band) = self.band.as_ref().filter(|_| message) {
                 pass.set_pipeline(&self.pages.pipeline);

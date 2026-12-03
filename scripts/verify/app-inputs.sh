@@ -1,17 +1,18 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a stand-in camera and capture card and a made-up list of sound
 # devices, and the operator app headless against it, through `app_drive.sh`. It checks that the Media shelf lists the
-# camera and capture card by name beside the media, that picking the camera and clicking its card puts it live on the
-# screens, that Setup › Sound offers the Mac's default and each output and starts on the default, that choosing the
+# camera, capture card and an NDI source by name beside the media, that picking the camera and clicking its card puts
+# it live on the screens, that an NDI source's card is named for it and puts it live, that Setup › Sound offers the Mac's default and each output and starts on the default, that choosing the
 # desk reaches the engine and Default goes back, and that a chosen desk that is unplugged stays chosen, named as not
 # connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
+# Paths: ^crates/decklink-sys/shim/fake_ndi\.c$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-inputs
-usage="usage: scripts/verify/app-inputs.sh [--bin <dir>]: starts the engine with a stand-in camera, capture card and sound devices and the operator app headless against it, then puts the camera live from the Media shelf and chooses, clears and unplugs a sound output in Setup › Sound"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),cards:$$("#cueSlides .card").length,meta:$("#cueMeta").textContent,pane:v("#pane-sound"),options:[...($("#soundOutput")||{options:[]}).options].map(o=>o.value+"="+o.textContent),chosen:($("#soundOutput")||{}).value,state:($("#soundState")||{}).textContent,err:v("#soundErr")?$("#soundErr").textContent:""}'
+usage="usage: scripts/verify/app-inputs.sh [--bin <dir>]: starts the engine with a stand-in camera, capture card and sound devices and the operator app headless against it, then puts the camera and an NDI source live from the Media shelf and chooses, clears and unplugs a sound output in Setup › Sound"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),cards:$$("#cueSlides .card").length,card:($("#cueSlides .card")||{}).textContent||"",meta:$("#cueMeta").textContent,pane:v("#pane-sound"),options:[...($("#soundOutput")||{options:[]}).options].map(o=>o.value+"="+o.textContent),chosen:($("#soundOutput")||{}).value,state:($("#soundState")||{}).textContent,err:v("#soundErr")?$("#soundErr").textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -38,15 +39,23 @@ sound_devices() {
   printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "Studio Display Speakers", "coreaudio_default_audio_output_device": "spaudio_yes", "coreaudio_device_output": 8 }'"$more"' ] } ] }' > "$devices/profiler.json"
 }
 sound_devices yes
-start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_VIDEO_INPUTS=$inputs" "LIVEPRESENTER_AUDIO_DEVICES=$devices" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
+command -v cc > /dev/null || { note "no C compiler for the fake NDI runtime; run xcode-select --install"; exit 2; }
+setup cc -dynamiclib -Wall -Werror -o "$scratch/libndi.dylib" "$root/crates/decklink-sys/shim/fake_ndi.c"
+start_engine "LIVEPRESENTER_NDI_LIBRARY=$scratch/libndi.dylib" "LP_FAKE_NDI_SOURCES=STUDIO (Program)=00ff00" \
+  "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_VIDEO_INPUTS=$inputs" "LIVEPRESENTER_AUDIO_DEVICES=$devices" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 status() { "$cli" live status | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["live"].get("slide"), sort_keys=True))'; }
 chosen() { "$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["chosen"]; print(c and c["device"])'; }
 
-ask shelf 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.length>=2)'
-[[ "$(ui shelf rows)" == '["Pulpit Camera|Live input", "Capture Card|Live input"'* ]] \
-  && ok "the Media shelf lists the camera and the capture card by name: $(ui shelf rows)" || fail "the Media shelf: $(cat "$evidence/shelf.json")"
+ask shelf 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.length>=3)'
+[[ "$(ui shelf rows)" == '["Pulpit Camera|Live input", "Capture Card|Live input", "STUDIO (Program)|Live input"'* ]] \
+  && ok "the Media shelf lists the camera, the capture card and the NDI source by name: $(ui shelf rows)" || fail "the Media shelf: $(cat "$evidence/shelf.json")"
+
+ask ndi 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="STUDIO (Program)").click();await d.until(s=>s.cards===1);d.$("#cueSlides .card").click();await d.hold(500)'
+wait_for "the NDI source to go live" '[ "$(status)" = "{\"input\": \"ndi:STUDIO (Program)\", \"kind\": \"input\"}" ]' status
+[ "$(status)" = '{"input": "ndi:STUDIO (Program)", "kind": "input"}' ] && [[ "$(ui ndi card)" == *"STUDIO (Program) · live"* ]] \
+  && ok "the NDI source's card is named for it and clicking it puts the source live" || fail "putting the NDI source live: engine $(status), app $(cat "$evidence/ndi.json")"
 
 ask live 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Pulpit Camera").click();await d.until(s=>s.cards===1);d.$("#cueSlides .card").click();await d.hold(500)'
 wait_for "the camera to go live" '[ "$(status)" = "{\"input\": \"CAM-1\", \"kind\": \"input\"}" ]' status

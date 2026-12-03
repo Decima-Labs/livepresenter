@@ -162,6 +162,16 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .seg-ctl button[aria-pressed=true] { background: var(--raised); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
 .shelf { padding: 0 8px 12px; }
 .seg { font: 500 10.5px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--text-3); padding: 14px 10px 6px; }
+.seg[draggable=true] { cursor: grab; }
+.fold { width: 100%; display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-weight: 600; text-align: left; color: var(--text); }
+.fold:hover { background: var(--hover); }
+.fold .chev { width: 6px; height: 6px; margin: 0 4px 0 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+.fold[aria-expanded=true] .chev { transform: rotate(45deg); }
+.fold .n { font-size: 11px; font-weight: 500; color: var(--text-3); }
+.fold-body { padding-left: 14px; }
+.fold.is-over, .unfold.is-over, #shelf .item.is-over { box-shadow: inset 0 0 0 2px var(--accent); }
+.unfold { display: none; margin: 10px 0; padding: 14px 10px; border: 1px dashed var(--line-2); border-radius: 10px; color: var(--text-3); font-size: 12px; text-align: center; }
+#shelf.dragging .unfold { display: block; }
 .item { width: 100%; display: flex; flex-direction: column; justify-content: center; padding: 8px 10px; min-height: 48px; border-radius: 10px; text-align: left; position: relative; transition: background .15s; }
 .item:hover { background: var(--hover); }
 .hits { display: flex; flex-direction: column; gap: 2px; padding: 0 16px 16px; }
@@ -189,9 +199,11 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .card .cap { display: flex; gap: 8px; font-size: 12px; color: var(--text-2); }
 .card .cap .n { font: 600 11px var(--mono); color: var(--text-3); }
 .card .cap .grp { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text); flex: none; }
-.card .cap .grp::before, .arr span::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--gc, var(--g-other)); }
+.card .cap .grp::before, .arr :is(span, button)::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--gc, var(--g-other)); }
+.arr button:not(:disabled) { cursor: pointer; }
+.arr button:not(:disabled):hover { color: var(--text); }
 .arr { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px 10px; }
-.arr span { display: inline-flex; align-items: center; gap: 5px; font: 600 11px var(--font); padding: 3px 7px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
+.arr :is(span, button) { display: inline-flex; align-items: center; gap: 5px; font: 600 11px var(--font); padding: 3px 7px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
 .card.is-live .slide { box-shadow: 0 0 0 3px var(--live); }
 .card.is-next .slide { box-shadow: 0 0 0 2px var(--next); }
 .card.is-found:not(.is-live):not(.is-next) .slide { box-shadow: 0 0 0 2px var(--accent); }
@@ -202,6 +214,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
    canvas, so 1 cqw is 19.2 engine pixels. */
 .slide { container-type: inline-size; aspect-ratio: 16/9; position: relative; overflow: hidden; background: #000; color: #fff; }
 .slide .txt { position: absolute; inset: 0; display: flex; flex-direction: column; white-space: pre-line; line-height: 1.25; overflow: hidden; }
+.slide .credit { position: absolute; left: 1.46cqw; right: 1.46cqw; bottom: 1.46cqw; font-size: 1.5625cqw; line-height: 1.25; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slide .empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3cqw; color: rgba(255,255,255,.35); font-weight: 500; }
 
 .toast { position: fixed; left: 50%; bottom: 52px; transform: translate(-50%, 20px); opacity: 0; z-index: 70; background: var(--accent); color: var(--accent-ink); padding: 10px 12px 10px 16px; border-radius: 12px; display: flex; gap: 12px; align-items: center; font-weight: 560; box-shadow: 0 12px 32px rgba(0,0,0,.35); transition: transform .35s var(--spring), opacity .2s; pointer-events: none; }
@@ -228,6 +241,15 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .ploptions .seg-ctl { flex: none; }
 #perField .lab { font-size: 12px; color: var(--text-3); }
 .ploptions .seg-ctl button { flex: none; padding: 4px 12px; }
+.volrow { display: flex; gap: 10px; align-items: center; margin-top: 14px; font-size: 13px; }
+.volrow input { flex: 1; accent-color: var(--text); }
+.volrow output { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.meter { display: flex; gap: 10px; align-items: center; }
+.meter .rail { flex: 1; height: 6px; border-radius: 9px; background: var(--line-2); overflow: hidden; }
+.meter .fill { height: 100%; width: 0%; background: var(--next); transition: width .12s linear; }
+.meter .fill.hot { background: var(--warn); }
+.meter .fill.clip { background: var(--live); }
+.meter .db { width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
 .ploptions .seg-ctl button:disabled { opacity: .45; }
 .tc { font: 600 13px var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); min-width: 54px; text-align: center; }
 svg[hidden] { display: none; }
@@ -338,4 +360,4 @@ svg[hidden] { display: none; }
 #timNew .row { align-items: center; flex-wrap: nowrap; }
 
 /* A locked app keeps the live controls and hides what changes the library or the setup. */
-:root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #logoSet, #newPlBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }
+:root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #logoSet, #propSet, #newPlBtn, #newSvcBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }

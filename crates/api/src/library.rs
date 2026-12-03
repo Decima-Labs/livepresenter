@@ -289,6 +289,11 @@ pub enum Cue {
     Input {
         input: crate::inputs::InputId,
     },
+    /// An item pulled from a Planning Center plan with nothing in the library to show; it keeps
+    /// its place in the playlist and opens no slides until its song is added and the plan pulled again.
+    Placeholder {
+        title: Label,
+    },
 }
 
 /// A second translation shown with the first, and how the two share a slide.
@@ -327,6 +332,9 @@ pub enum Slide {
         /// Words set in a column to the right of `text`'s, such as a second translation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         beside: Option<SlideText>,
+        /// The song's copyright line, along the bottom of the slide, when its theme shows one here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copyright: Option<SlideText>,
     },
     /// A still page of media, such as one slide of an imported presentation.
     Page {
@@ -423,6 +431,9 @@ pub struct Playlist {
     pub id: PlaylistId,
     pub name: Label,
     pub items: Vec<Cue>,
+    /// The folder the Playlists shelf groups it under; left out, it stands on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Label>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -465,6 +476,76 @@ pub struct MediaSummary {
     /// How long a video or sound item runs, in milliseconds, when its file said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
+    /// How loud a video or sound item plays; absent for pictures and presentations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<Volume>,
+}
+
+/// How loud a video or sound item plays, from 0 for silent to 100 for as it was recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct Volume(u8);
+
+pub const VOLUME_FULL: u8 = 100;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("a volume is 0 to 100")]
+pub struct VolumeError;
+
+impl Volume {
+    pub const FULL: Self = Self(VOLUME_FULL);
+
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        *self == Self::FULL
+    }
+
+    /// What the sound is multiplied by. Squared, so each step sounds about as big as the last.
+    #[must_use]
+    pub fn gain(self) -> f32 {
+        let share = f32::from(self.0) / f32::from(VOLUME_FULL);
+        share * share
+    }
+}
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
+impl TryFrom<u8> for Volume {
+    type Error = VolumeError;
+
+    fn try_from(volume: u8) -> Result<Self, VolumeError> {
+        if volume > VOLUME_FULL {
+            return Err(VolumeError);
+        }
+        Ok(Self(volume))
+    }
+}
+
+impl From<Volume> for u8 {
+    fn from(volume: Volume) -> Self {
+        volume.0
+    }
+}
+
+impl JsonSchema for Volume {
+    fn schema_name() -> Cow<'static, str> {
+        "Volume".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "integer", "minimum": 0, "maximum": VOLUME_FULL })
+    }
+}
+
+/// A video or sound item's new volume, which anything playing it takes at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaVolume {
+    pub volume: Volume,
 }
 
 /// The largest file the media library takes.
