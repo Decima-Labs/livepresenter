@@ -20,6 +20,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$results/$short"
 git -C "$root" worktree add -q --detach "$tree" "$sha"
+mkdir -p "$root/target"
 ln -s "$root/target" "$tree/target"
 
 record() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$1" >> "$results/history.log"; }
