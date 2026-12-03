@@ -1495,6 +1495,24 @@
               "input"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An item pulled from a Planning Center plan with nothing in the library to show; it keeps\nits place in the playlist and opens no slides until its song is added and the plan pulled again.",
+            "properties": {
+              "kind": {
+                "const": "placeholder",
+                "type": "string"
+              },
+              "title": {
+                "$ref": "#/components/schemas/Label"
+              }
+            },
+            "required": [
+              "kind",
+              "title"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -3142,6 +3160,143 @@
         ],
         "type": "object"
       },
+      "PlanningCenterImport": {
+        "additionalProperties": false,
+        "description": "Which plan to pull into a playlist.",
+        "properties": {
+          "plan": {
+            "type": "string"
+          },
+          "service_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_type",
+          "plan"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterImported": {
+        "additionalProperties": false,
+        "description": "The playlist a plan became.",
+        "properties": {
+          "matched": {
+            "description": "The items that found their song in the library.",
+            "items": {
+              "$ref": "#/components/schemas/PlanningCenterMatched"
+            },
+            "type": "array"
+          },
+          "placeholders": {
+            "description": "The items that are placeholders in the playlist: songs not in the library, and\neverything else in the plan apart from headers.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/Playlist"
+          },
+          "replaced": {
+            "description": "True when the plan had been pulled before and its playlist was replaced.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "playlist",
+          "replaced",
+          "matched",
+          "placeholders"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterMatch": {
+        "description": "How a plan item found its song in the library.",
+        "oneOf": [
+          {
+            "const": "ccli",
+            "description": "The song's CCLI number.",
+            "type": "string"
+          },
+          {
+            "const": "title",
+            "description": "The song's title, ignoring case and punctuation.",
+            "type": "string"
+          }
+        ]
+      },
+      "PlanningCenterMatched": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/PlanningCenterMatch"
+          },
+          "item": {
+            "$ref": "#/components/schemas/Label",
+            "description": "The item's title in the plan."
+          },
+          "song": {
+            "$ref": "#/components/schemas/SongId"
+          }
+        },
+        "required": [
+          "item",
+          "song",
+          "by"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterPlan": {
+        "additionalProperties": false,
+        "description": "A service plan that hasn't happened yet.",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label",
+            "description": "Its dates as Planning Center writes them, with its title when it has one."
+          },
+          "plan": {
+            "description": "The plan's id in Planning Center.",
+            "type": "string"
+          },
+          "service_type": {
+            "description": "The service type's id in Planning Center, such as 123456.",
+            "type": "string"
+          },
+          "service_type_name": {
+            "$ref": "#/components/schemas/Label",
+            "description": "The service type's name, such as \"Sunday Morning\"."
+          },
+          "sort_date": {
+            "description": "When it starts, as an RFC 3339 time, for sorting.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_type",
+          "service_type_name",
+          "plan",
+          "name",
+          "sort_date"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterPlans": {
+        "additionalProperties": false,
+        "properties": {
+          "plans": {
+            "description": "Soonest first: the next few plans of each service type.",
+            "items": {
+              "$ref": "#/components/schemas/PlanningCenterPlan"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plans"
+        ],
+        "type": "object"
+      },
       "PlanningCenterStatus": {
         "description": "Whether this engine can reach a church's Planning Center account.",
         "oneOf": [
@@ -3507,7 +3662,7 @@
         "description": "Turns the phone remote on, or changes its password; either way every phone signed in before\nmust sign in again.",
         "properties": {
           "password": {
-            "description": "What a phone signs in with, 8 to 128 characters. It is kept in the Keychain.",
+            "description": "What a phone signs in with, 8 to 128 characters and no control characters. It is kept in\nthe Keychain.",
             "type": "string"
           },
           "port": {
@@ -9589,6 +9744,76 @@
         "x-cli": "planning-center connect",
         "x-people-only": true,
         "x-scope": "admin"
+      }
+    },
+    "/v1/planning-center/import": {
+      "post": {
+        "operationId": "planning_center_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanningCenterImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterImported"
+                }
+              }
+            },
+            "description": "The playlist, and how each item matched"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Pull a plan into a playlist: songs match the library by CCLI number, then by title, and every other item but headers becomes a placeholder; pulling it again replaces that playlist",
+        "x-cli": "planning-center import",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/planning-center/plans": {
+      "get": {
+        "operationId": "planning_center_plans",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterPlans"
+                }
+              }
+            },
+            "description": "The plans, soonest first"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the next plans of each service type in Planning Center",
+        "x-cli": "planning-center plans",
+        "x-scope": "library:read"
       }
     },
     "/v1/remote": {

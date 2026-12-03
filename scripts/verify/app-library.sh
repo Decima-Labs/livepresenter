@@ -22,7 +22,8 @@
 # bible-large, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
 # fit clears it; that a playlist item whose picture was deleted is badged Missing on the shelf and on its playlist,
 # opening it says the file is missing and warns once about the playlist, and Relink… with a picked file brings it back
-# under its own id; that New service from… names a copy for the coming Sunday and one click on last week's playlist
+# under its own id; that a Planning Center placeholder is badged Not in library and opening it says what it needs
+# with no Relink…; that New service from… names a copy for the coming Sunday and one click on last week's playlist
 # copies its items whole, a passage's Per slide and theme included; that Run sheet shows a playlist's items' slides in
 # one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up runs back
 # through the playlist on it, and an item's name opens that item; that adding to a playlist from the sheet puts the item
@@ -453,6 +454,19 @@ ask relinked 'const b=Uint8Array.from(atob("'"$red64"'"),c=>c.charCodeAt(0)),t=n
 [ "$(field "$evidence/relinked-missing.json" missing)" = "[]" ] && [ "$(ui relinked badges)" = '["", "", "", ""]' ] && [ "$(ui relinked title)" = red ] \
   && ok "Relink… with the picked file brings it back under its own id: nothing is missing and its slide shows" \
   || fail "relinking: engine $(cat "$evidence/relinked-missing.json"), app $(cat "$evidence/relinked.json")"
+
+# A Planning Center item the song library hasn't got is a placeholder: badged on the shelf, and opening it says
+# what it needs with no Relink….
+"$cli" playlist create plan "Easter Plan" > /dev/null 2>> "$log"
+"$cli" playlist add plan '{"kind":"placeholder","title":"Unknown Hymn"}' > /dev/null 2>> "$log"
+start_app placeholder
+ask placeholder "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan1 missing\"));$(pick "Unknown Hymn")"'await d.until(s=>s.toast!=="")'
+[ "$(ui placeholder cueEmpty)" = "Not in the library" ] && [ "$(ui placeholder relink)" = False ] \
+  && [[ "$(ui placeholder badges)" == *'"Not in library"'* ]] \
+  && [ "$(ui placeholder toast)" = "Easter Plan has 1 item that can't be shown yet. Open it to see what it needs." ] \
+  && ok "a Planning Center placeholder is badged Not in library, and opening it says so without offering Relink…" \
+  || fail "the placeholder: $(cat "$evidence/placeholder.json")"
+"$cli" playlist delete plan > /dev/null 2>> "$log"
 
 # A volunteer starts this Sunday's service from last week's: New service from… names it for the coming Sunday, and
 # one click on last week's playlist copies it whole, a passage's Per slide and theme included.

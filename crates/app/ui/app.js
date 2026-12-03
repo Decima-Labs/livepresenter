@@ -262,6 +262,7 @@ function cueLabel(cue) {
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
     case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Live input";
+    case "placeholder": return cue.title;
     default: return "Cue";
   }
 }
@@ -269,7 +270,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
 }
 
 function liveCue() {
@@ -283,10 +284,13 @@ function slideFace(s) {
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }
 
-// What's wrong with a cue before it goes live, as { label, why }, or null when nothing is.
+// What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
   if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
-    return { label: "Missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again." };
+    return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again.", relink: true };
+  }
+  if (cue?.kind === "placeholder") {
+    return { label: "Not in library", head: "Not in the library", why: "Planning Center lists this item, but the song library hasn't got it. Add the song, then pull the plan again.", relink: false };
   }
   return null;
 }
@@ -462,7 +466,7 @@ function playlistRows(playlist, find, folderFound) {
   return [
     head,
     ...(items.length
-      ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
+      ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : "Media", { playlist: playlist.id, at }))
       : [el("div", { className: "small seg" }, "Nothing in it yet")]),
   ];
 }
@@ -635,12 +639,12 @@ function renderPick() {
   $("#cueSlides .card.is-found")?.scrollIntoView({ block: "nearest" });
   let empty = null;
   if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
-  else if (cueWarning(cue)) empty = ["File missing", cueWarning(cue).why];
+  else if (cueWarning(cue)) empty = [cueWarning(cue).head, cueWarning(cue).why];
   else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
   else if (list && !list.length && !pickedSound()) empty = ["No slides", "There's nothing in it to show."];
   else if (!list) empty = ["Opening", ""];
   $("#cueEmpty").hidden = !empty;
-  $("#relinkBtn").hidden = !cueWarning(cue);
+  $("#relinkBtn").hidden = !cueWarning(cue)?.relink;
   $("#relinkBtn").disabled = !up;
   if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
 }
@@ -690,7 +694,10 @@ function warnPlaylist(id) {
   }
   if (app.warnedPlaylist === id) return;
   app.warnedPlaylist = id;
-  toast(`${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`);
+  const relinks = playlist.items.every((cue) => !cueWarning(cue) || cueWarning(cue).relink);
+  toast(relinks
+    ? `${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`
+    : `${playlist.name} has ${count} item${count === 1 ? "" : "s"} that can't be shown yet. Open ${count === 1 ? "it" : "each"} to see what it needs.`);
 }
 
 // The run sheet: every item's slides in a playlist in one scroll, each under its item's name, so the
@@ -1895,7 +1902,7 @@ async function importDeck(imp) {
 // Imports the picked file under the missing item's own id, so every playlist, layout and macro
 // naming it finds it again.
 async function relinkPicked(cue, file) {
-  if (!file || !cueWarning(cue)) return;
+  if (!file || !cueWarning(cue)?.relink) return;
   const name = labelFor(file.name.replace(/\.[^.]*$/, ""));
   $("#relinkBtn").disabled = true;
   let item;

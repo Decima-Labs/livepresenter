@@ -286,6 +286,11 @@ pub enum Cue {
     Input {
         input: crate::inputs::InputId,
     },
+    /// An item pulled from a Planning Center plan with nothing in the library to show; it keeps
+    /// its place in the playlist and opens no slides until its song is added and the plan pulled again.
+    Placeholder {
+        title: Label,
+    },
 }
 
 /// One slide of a cue, as the audience screens show it.
