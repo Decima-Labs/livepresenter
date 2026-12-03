@@ -4,7 +4,8 @@
 # seconds per slide, that picking a number keeps it on that item in the engine and Advance by hand takes it off; that
 # the Timers sheet's At zero offers each playlist, and a countdown added to start the service is kept with the
 # service's first item and a music fade; and that the countdown started from the sheet over the running announcements
-# puts the service's first item up at zero, as the slides before a service give way to it
+# puts the service's first item up at zero, as the slides before a service give way to it; and that F7, ProPresenter's
+# Clear announcements, leaves the service up but takes a running announcement loop down and stops it
 # Paths: ^crates/app/
 loop=app-announce
 usage="usage: scripts/verify/app-announce.sh [--bin <dir>]: starts the engine with an announcement playlist and a service playlist and the operator app headless against it, then sets seconds per slide on a playlist item, adds a countdown that starts the service at zero from the Timers sheet, and proves the engine keeps both and runs them"
@@ -27,6 +28,9 @@ setup_to /dev/null "$cli" playlist add before '{"kind":"media","media":"welcome"
 setup_to /dev/null "$cli" playlist add before '{"kind":"media","media":"coffee"}'
 setup_to /dev/null "$cli" playlist create service "Service"
 setup_to /dev/null "$cli" playlist add service '{"kind":"song","song":"first-carol"}'
+setup_to /dev/null "$cli" playlist create loop "Loop"
+setup_to /dev/null "$cli" playlist add loop '{"kind":"media","media":"welcome","advance_s":1}'
+setup_to /dev/null "$cli" playlist add loop '{"kind":"media","media":"coffee","advance_s":1}'
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # advance: the announcement playlist's first item's seconds per slide as the engine keeps it, or "none".
@@ -46,8 +50,8 @@ ask by-hand '{const a=d.$("#advSel");a.value="";a.dispatchEvent(new Event("chang
 wait_for --within 10 "the seconds to come off" '[ "$(advance)" = none ]' advance
 [ "$(advance)" = none ] && ok "Advance by hand takes the seconds off the item" || fail "advancing by hand: engine $(advance), app $(cat "$evidence/by-hand.json")"
 
-ask sheet 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&Array.isArray(s.then)&&s.then.length===3)'
-[ "$(ui sheet then)" = '["At zero, keeps counting", "At zero, fades the music and starts Before", "At zero, fades the music and starts Service"]' ] \
+ask sheet 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&Array.isArray(s.then)&&s.then.length===4)'
+[ "$(ui sheet then)" = '["At zero, keeps counting", "At zero, fades the music and starts Before", "At zero, fades the music and starts Loop", "At zero, fades the music and starts Service"]' ] \
   && ok "the Timers sheet's At zero offers each playlist" || fail "the At zero choices: $(cat "$evidence/sheet.json")"
 ask added 'd.type("#timNewName","Service starts");d.type("#timNewValue","0:03");{const t=d.$("#timNewThen");t.value="service";t.dispatchEvent(new Event("change",{bubbles:true}));}d.$("#timAdd").click();await d.until(s=>s.timerRows.length===1)'
 [ "$(timer)" = '{"go":{"playlist":"service","at":0},"fade_music_ms":3000}' ] && [ "$(ui added timerRows)" = '["Service starts / Counts down from 0:03, then starts Service"]' ] \
@@ -57,5 +61,16 @@ setup_to /dev/null "$cli" playlist go before 0
 ask started 'd.$("#timerList button[data-act=start_timer]").click();await d.hold(500)'
 wait_for --within 10 "the service at zero" '[ "$(now)" = "first-carol service:0" ]' now
 [ "$(now)" = "first-carol service:0" ] && ok "the countdown started from the sheet puts the service's first item up at zero" || fail "at zero: $(now), app $(cat "$evidence/started.json")"
+
+f7='document.dispatchEvent(new KeyboardEvent("keydown",{key:"F7",bubbles:true,cancelable:true}));await d.hold(1500)'
+ask f7-service "$f7"
+service_after="$(now)"
+setup_to /dev/null "$cli" playlist go loop 0
+wait_for --within 10 "the loop to step to its second slide" '[ "$(now)" = "coffee loop:1" ]' now
+ask f7-loop "$f7"
+loop_after="$(now)"
+hold 1.5
+[ "$service_after" = "first-carol service:0" ] && [ "$loop_after" = none ] && [ "$(now)" = none ] \
+  && ok "F7 leaves the service up, and takes the running announcement loop down and stops it" || fail "F7: service then $service_after, loop then $loop_after and $(now)"
 
 finish
