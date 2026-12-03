@@ -49,6 +49,7 @@ mod audio_routes;
 mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
+mod display_routes;
 mod identify_routes;
 mod input_routes;
 mod layout_routes;
@@ -365,6 +366,7 @@ fn router(shared: Shared) -> Router {
         .merge(bundle_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
+    router = router.merge(display_routes::routes());
     router = router.merge(audio_routes::routes());
     router = router.merge(input_routes::routes());
     for kind in Kind::all() {

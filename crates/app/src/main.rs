@@ -25,6 +25,8 @@ macro_rules! handler {
             engine::inputs,
             engine::audio_outputs,
             engine::audio_output_choose,
+            engine::screen_displays,
+            engine::screen_display_choose,
             engine::audio_play,
             engine::audio_status,
             engine::audio_stop,

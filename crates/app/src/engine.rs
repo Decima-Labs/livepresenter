@@ -333,6 +333,21 @@ pub fn audio_output_choose(
     Ok(engine.client()?.audio_output_choose(&choice)?)
 }
 
+#[tauri::command(async)]
+pub fn screen_displays(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::displays::Displays, Fault> {
+    Ok(engine.client()?.screen_displays()?)
+}
+
+#[tauri::command(async)]
+pub fn screen_display_choose(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::displays::DisplayChoice,
+) -> Result<livepresenter_api::displays::Displays, Fault> {
+    Ok(engine.client()?.screen_display_choose(&choice)?)
+}
+
 #[derive(serde::Serialize)]
 pub struct Outputs {
     decklink: livepresenter_api::DeckLinkStatus,

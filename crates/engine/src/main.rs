@@ -6,6 +6,7 @@ mod backups;
 mod bibles;
 mod bundles;
 mod decklink;
+mod displays;
 mod ffmpeg;
 mod home;
 mod inputs;
@@ -163,6 +164,9 @@ fn run() -> Result<()> {
         looping,
         args.cut,
     )
+    .placing(settings::Store::open(
+        home.dir().join(livepresenter_api::home::DISPLAYS_FILE),
+    )?)
     .metering(levels);
     let run = event_loop.run_app(&mut app);
     server.stop();

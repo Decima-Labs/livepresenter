@@ -15,6 +15,7 @@ mod chordpro;
 pub mod client;
 pub mod command;
 pub mod devices;
+pub mod displays;
 pub mod inputs;
 pub mod layouts;
 pub mod library;
@@ -77,6 +78,7 @@ pub mod routes {
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
     pub const SCREEN_PATTERN: &str = "/v1/screens/{screen}/pattern";
     pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
+    pub const SCREEN_DISPLAYS: &str = "/v1/screens/displays";
     pub const AUDIO: &str = "/v1/audio";
     pub const AUDIO_PLAY: &str = "/v1/audio/play";
     pub const AUDIO_STOP: &str = "/v1/audio/stop";
@@ -159,6 +161,7 @@ pub mod home {
     pub const SETTINGS_FILE: &str = "settings.json";
     pub const REMOTE_FILE: &str = "remote.json";
     pub const SOUND_FILE: &str = "sound.json";
+    pub const DISPLAYS_FILE: &str = "displays.json";
     pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";
