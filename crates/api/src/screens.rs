@@ -41,6 +41,9 @@ pub enum StageShows {
     /// The live words, the next slide's, a timer and the clock.
     #[default]
     Slides,
+    /// The live words with each chord above the syllable it falls on, the next slide's words, a
+    /// timer and the clock. A slide with no chords shows its words alone.
+    Chords,
     /// The note for the stage, a timer and the clock.
     Notes,
     /// The same picture as the audience screen.

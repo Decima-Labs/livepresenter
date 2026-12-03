@@ -7,6 +7,9 @@
 # `library:read` lists but can't add, `live:cue` can't run, an unarmed assistant runs no step, and an armed one lists
 # and runs macros over MCP. Macros survive a restart, a hand edit to the file makes a change fail rather than lose it,
 # and a hand-written macro that runs a macro keeps the engine from starting
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/macros.sh [--bin <dir>]: launches the built engine on a scratch home, stores macros through the CLI that show words, start and reset a timer and put up and clear a message, runs them and reads the live state, and proves a refused step stops the rest, bad macros, unscoped tokens, an unarmed and an armed assistant over MCP, a deleted macro, a hand-written macros file and a restart are handled"

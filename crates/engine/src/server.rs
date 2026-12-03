@@ -44,6 +44,7 @@ use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
+mod audio_routes;
 mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
@@ -79,6 +80,7 @@ pub struct Config {
     pub layouts: Layouts,
     pub sync: Sharing,
     pub settings: crate::settings::Store,
+    pub sound: crate::settings::Store<crate::sound_outputs::Kept>,
     pub backups: crate::backups::Backups,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
@@ -124,8 +126,10 @@ struct Shared {
     layouts: Arc<Layouts>,
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
+    sound: Arc<crate::settings::Store<crate::sound_outputs::Kept>>,
     backups: Arc<crate::backups::Backups>,
     player: Arc<Player>,
+    audio: Arc<crate::audio::Audio>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
     importing: Arc<tokio::sync::Mutex<()>>,
@@ -170,8 +174,10 @@ pub fn spawn(
         layouts: Arc::new(config.layouts),
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
+        sound: Arc::new(config.sound),
         backups: Arc::new(config.backups),
         player: config.player,
+        audio: Arc::default(),
         live: Arc::default(),
         importing: Arc::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
@@ -346,6 +352,7 @@ fn router(shared: Shared) -> Router {
         .merge(bundle_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
+    router = router.merge(audio_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -847,7 +854,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
         Cue::Media { media } => match shared.media.slides(media) {
             Some(slides) if slides.is_empty() => (
                 ProblemCode::InvalidRequest,
-                format!("{media} is sound, with no picture to cue"),
+                format!("{media} is sound; play it with livepresenter audio play"),
             ),
             Some(slides) => return Ok(slides),
             None => (
@@ -1358,11 +1365,11 @@ fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
     video.then(|| media.clone())
 }
 
-/// Starts a song's video background looping behind its words. One that won't start leaves its
-/// first frame there, as a picture background would be.
+/// Starts a song's video background looping, silent, behind its words. One that won't start
+/// leaves its first frame there, as a picture background would be.
 async fn play_backdrop(shared: &Shared, media: MediaId) {
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, false);
     let started = tokio::task::spawn_blocking(move || player.play_backdrop(&media, start)).await;
     match started {
         Ok(Ok(_)) => {}
@@ -1490,7 +1497,7 @@ async fn play_now(shared: &Shared) -> Response {
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, true);
     let started = tokio::task::spawn_blocking(move || player.play(&media, start))
         .await
         .unwrap_or_else(|error| {
@@ -1522,7 +1529,7 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, true);
     let at = Duration::from_millis(at_ms);
     let started = tokio::task::spawn_blocking(move || player.seek(&media, at, start))
         .await
@@ -1537,10 +1544,29 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
     }
 }
 
-fn starter(shared: &Shared, media: &MediaId) -> crate::video::Starter {
+/// Starts the video `media` from a point in it, with its sound through the chosen output when
+/// `with_sound`. A chosen output that isn't connected leaves the picture playing without it.
+fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::Starter {
     let library = Arc::clone(&shared.media);
+    let kept = Arc::clone(&shared.sound);
     let media = media.clone();
-    Arc::new(move |from| library.playback(&media, from))
+    Arc::new(move |from| {
+        let mut stream = library.playback(&media, from)?;
+        let sound = stream.sound.take().filter(|_| with_sound);
+        stream.sound = sound.and_then(|mut sound| {
+            match crate::sound_outputs::index(&sound.tools, &kept.get()) {
+                Ok(device) => {
+                    sound.device = device;
+                    Some(sound)
+                }
+                Err(error) => {
+                    tracing::warn!(%media, "the video plays without its sound: {error:#}");
+                    None
+                }
+            }
+        });
+        Ok(stream)
+    })
 }
 
 async fn pause(shared: &Shared) -> Response {

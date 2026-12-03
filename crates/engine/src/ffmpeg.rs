@@ -11,10 +11,20 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
+macro_rules! sound_codecs {
+    () => {
+        "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le"
+    };
+}
+
 pub const DIR_ENV: &str = "LIVEPRESENTER_FFMPEG_DIR";
 const FORMATS: &str =
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,tiff_pipe";
-const CODECS: &str = "h264,hevc,prores,vp8,vp9,av1,mpeg4,mpeg2video,png,mjpeg,webp,bmp,tiff";
+/// A video's soundtrack is among them: FFmpeg won't open a file holding a stream it may not decode.
+const CODECS: &str = concat!(
+    "h264,hevc,prores,vp8,vp9,av1,mpeg4,mpeg2video,png,mjpeg,webp,bmp,tiff,",
+    sound_codecs!()
+);
 pub const IMAGE_CODECS: [&str; 5] = ["png", "mjpeg", "webp", "bmp", "tiff"];
 pub const VIDEO_CODECS: [&str; 8] = [
     "h264",
@@ -26,10 +36,11 @@ pub const VIDEO_CODECS: [&str; 8] = [
     "mpeg4",
     "mpeg2video",
 ];
-/// Sound is read through its own lists, so a video or image import never opens an audio decoder.
+/// Sound is read through its own lists, so a sound file can't pass for a picture.
 const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,aac,ogg";
-const SOUND_CODECS: &str =
-    "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le";
+const SOUND_CODECS: &str = sound_codecs!();
+/// The mix's samples per second; every decoder and the output run at it, in stereo `f32`.
+pub const SOUND_RATE: u32 = 48_000;
 /// Wider or taller than 8K is refused before any frame is decoded.
 pub const MAX_SIDE: u32 = 8192;
 const MAX_PIXELS: &str = "67108864";
@@ -53,6 +64,8 @@ pub struct Probe {
     pub frame_rate: Option<(u32, u32)>,
     pub frames: Option<u64>,
     pub seconds: Option<f64>,
+    /// Whether it has a soundtrack in a codec LivePresenter plays.
+    pub sound: bool,
 }
 
 impl Tools {
@@ -140,8 +153,6 @@ impl Tools {
         command.args([
             "-show_entries",
             "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames",
-            "-select_streams",
-            "v:0",
             "-of",
             "json",
         ]);
@@ -149,6 +160,13 @@ impl Tools {
         let json = run(command, PROBE_WITHIN, PROBE_MAX_BYTES)?;
         let report: Report =
             serde_json::from_slice(&json).context("ffprobe's report wasn't readable")?;
+        let sound = report.streams.iter().any(|stream| {
+            stream.codec_type.as_deref() == Some("audio")
+                && stream
+                    .codec_name
+                    .as_deref()
+                    .is_some_and(|codec| SOUND_CODECS.split(',').any(|known| known == codec))
+        });
         let stream = report
             .streams
             .into_iter()
@@ -168,6 +186,7 @@ impl Tools {
             frame_rate: stream.avg_frame_rate.as_deref().and_then(ratio),
             frames: stream.nb_frames.and_then(|n| n.parse().ok()),
             seconds: report.format.duration.and_then(|s| s.parse().ok()),
+            sound,
         })
     }
 
@@ -272,6 +291,78 @@ impl Tools {
                 .and_then(|s| s.parse::<f64>().ok())
                 .and_then(|s| Duration::try_from_secs_f64(s).ok()),
         }))
+    }
+
+    /// Starts decoding `file`'s first audio stream from a point in it, as stereo `f32` samples
+    /// at [`SOUND_RATE`] on the child's standard output.
+    pub fn sound(&self, file: &Path, from: Duration) -> Result<Child> {
+        self.decode_sound(file, from, &sound_options())
+    }
+
+    /// Starts decoding a video's soundtrack from a point in it, as [`Self::sound`] does a sound
+    /// file's.
+    pub fn soundtrack(&self, file: &Path, from: Duration) -> Result<Child> {
+        self.decode_sound(file, from, &input_options())
+    }
+
+    fn decode_sound(&self, file: &Path, from: Duration, options: &[&str]) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-nostdin", "-loglevel", "error"])
+            .args(options)
+            .arg("-ss")
+            .arg(format!("{:.3}", from.as_secs_f64()))
+            .arg("-i")
+            .arg(file_url(file)?)
+            .args(["-map", "0:a:0", "-ac", "2", "-ar"])
+            .arg(SOUND_RATE.to_string())
+            .args(["-f", "f32le", "pipe:1"])
+            .stderr(Stdio::null());
+        command.spawn().context("starting FFmpeg")
+    }
+
+    /// Starts FFmpeg sending stereo `f32` samples at [`SOUND_RATE`], written to its standard
+    /// input, to the sound output at `device` in [`Self::sound_devices`]' list, or the Mac's
+    /// default for none.
+    pub fn speaker(&self, device: Option<u32>) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-loglevel", "error", "-f", "f32le", "-ac", "2", "-ar"])
+            .arg(SOUND_RATE.to_string())
+            .args(["-i", "pipe:0", "-f", "audiotoolbox"]);
+        if let Some(device) = device {
+            command.arg("-audio_device_index").arg(device.to_string());
+        }
+        command
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command.spawn().context("starting FFmpeg's sound output")
+    }
+
+    /// FFmpeg's list of the Mac's sound devices, inputs among them, one `[index] name, id` a line.
+    /// Nothing is played: the input is empty.
+    pub fn sound_devices(&self) -> Result<String> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args([
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "info",
+                "-f",
+                "f32le",
+                "-ac",
+                "2",
+            ])
+            .args(["-ar", "48000", "-i", "/dev/null", "-f", "audiotoolbox"])
+            .args(["-list_devices", "true", "-"]);
+        let (status, _, log) = finish(command, PROBE_WITHIN, 0)?;
+        if !status.success() {
+            bail!("FFmpeg couldn't list the sound devices");
+        }
+        Ok(String::from_utf8_lossy(&log).into_owned())
     }
 }
 
@@ -419,7 +510,26 @@ fn quiet(program: &Path) -> Command {
 
 /// Runs `command` to the end and returns its standard output, killing it once it overruns
 /// `within` or writes more than `max_bytes`.
-fn run(mut command: Command, within: Duration, max_bytes: u64) -> Result<Vec<u8>> {
+fn run(command: Command, within: Duration, max_bytes: u64) -> Result<Vec<u8>> {
+    let (status, stdout, stderr) = finish(command, within, max_bytes)?;
+    if stdout.len() as u64 > max_bytes {
+        bail!("FFmpeg wrote more than expected");
+    }
+    if !status.success() {
+        let log = String::from_utf8_lossy(&stderr);
+        tracing::warn!(log = %log.trim(), "FFmpeg refused a file");
+        bail!("FFmpeg couldn't read it");
+    }
+    Ok(stdout)
+}
+
+/// Runs `command` to the end, killing it once it overruns `within`, and returns how it ended with
+/// up to `max_bytes` and one more of its standard output and the start of its log.
+pub(crate) fn finish(
+    mut command: Command,
+    within: Duration,
+    max_bytes: u64,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
     let mut child = command.spawn().context("starting FFmpeg")?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -442,16 +552,7 @@ fn run(mut command: Command, within: Duration, max_bytes: u64) -> Result<Vec<u8>
         .join()
         .map_err(|_| anyhow!("FFmpeg's output reader panicked"))?;
     let stderr = err.join().unwrap_or_default();
-    let status = status?;
-    if stdout.len() as u64 > max_bytes {
-        bail!("FFmpeg wrote more than expected");
-    }
-    if !status.success() {
-        let log = String::from_utf8_lossy(&stderr);
-        tracing::warn!(log = %log.trim(), "FFmpeg refused a file");
-        bail!("FFmpeg couldn't read it");
-    }
-    Ok(stdout)
+    Ok((status?, stdout, stderr))
 }
 
 fn wait(child: &mut Child, within: Duration) -> Result<std::process::ExitStatus> {

@@ -2,9 +2,13 @@
 # Proves: Imports made-up ChordPro songs through the CLI: one marked with start_of_verse and start_of_chorus, one named
 # by comment directives as SongSelect's ChordPro download is, and one of bare blocks. It checks each one's title,
 # authors, copyright, CCLI number, sections, the slide break inside a verse, the chorus that {chorus} repeats, that
-# no chord, tab or comment line reaches the words and that the chords are kept beside them, then cues one live. A song
+# no chord, tab or comment line reaches the words and that the chords are kept beside them, then cues one live. Moving
+# a song's chords by semitones keeps them as written and moves the live slide's chords, spelling sharps, flats, minor
+# keys and slash chords as charts do, and a move past 11 is refused. A song
 # whose chords don't hold its words is refused. It refuses a ChordPro file with no title, one
 # with no words, words hiding a bidi override and a file over 32 KiB, each without quoting the file
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/chordpro.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up ChordPro songs through the CLI, cues one, and proves chords are kept out of the words but kept in the song, and malformed or hostile files are refused without their words echoed back"
@@ -176,8 +180,40 @@ song_is import-bare "each bare block is a verse" \
   '[x["id"] for x in s["sections"]] == ["verse-1", "verse-2"]' 's["sections"][0]["text"] == "First block here\nSecond line"'
 
 expect cue 0 "Up on the hill the lanterns burn" "an imported ChordPro song goes live without its chords" live cue '{"kind":"song","song":"lantern-hill"}'
-grep -qF "[G]" "$evidence/cue.out" && fail "the live slide shows a chord" || ok "the live slide shows no chord"
+python3 -I -c 'import json,sys; sys.exit("[" in json.load(open(sys.argv[1]))["live"]["slide"]["text"])' "$evidence/cue.out" 2>> "$log" \
+  && ok "the live slide's words show no chord" || fail "the live slide's words show a chord: $(head -c 300 "$evidence/cue.out")"
 
+# live_chords <step>: the chords of the slide a live step's output shows.
+live_chords() { python3 -I -c 'import json,sys; print(repr(json.load(open(sys.argv[1]))["live"]["slide"].get("chords")))' "$evidence/$1.out" 2>&1; }
+expect transpose-up 0 '"transpose":2' "a song's chords move up two semitones" song transpose lantern-hill 2
+song_is transpose-up "moving them keeps the chords as written" \
+  's["sections"][0]["chords"].startswith("[G]Up on the [C]hill the [G]lanterns burn\n[Em]Every")'
+expect cue-up 0 "Up on the hill" "the moved song goes live" live cue '{"kind":"song","song":"lantern-hill"}'
+[ "$(live_chords cue-up)" = "'[A]Up on the [D]hill the [A]lanterns burn\\n[F#m]Every [E]road will [A]turn'" ] \
+  && ok "the live slide's chords are two semitones up" || fail "two up, the live chords are $(live_chords cue-up)"
+expect transpose-down 0 '"transpose":-3' "a song's chords move down three semitones" song transpose lantern-hill -3
+expect cue-down 0 "Up on the hill" "the song goes live again" live cue '{"kind":"song","song":"lantern-hill"}'
+[ "$(live_chords cue-down)" = "'[E]Up on the [A]hill the [E]lanterns burn\\n[C#m]Every [B]road will [E]turn'" ] \
+  && ok "three down, a minor chord is spelled with a sharp as charts write it" || fail "three down, the live chords are $(live_chords cue-down)"
+expect transpose-flats 0 '"transpose":1' "another song's chords move up one" song transpose morning-tide 1
+expect cue-flats 0 "Morning tide" "it goes live" live cue '{"kind":"song","song":"morning-tide"}'
+[ "$(live_chords cue-flats)" = "'[Eb]Morning [Bb]tide is [Cm]rolling [Ab]in\\n[Eb]Wash the [Bb]shore a[Eb]gain'" ] \
+  && ok "one up from D, the keys between are spelled with flats" || fail "one up, the live chords are $(live_chords cue-flats)"
+setup python3 -I - "$evidence" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+s = json.load(open(os.path.join(d, "import-env.out")))
+s.update(id="slash-hill", transpose=2, sections=[dict(s["sections"][1], chords="[C]Shine, [G/B]shine\n[N.C.]Lantern on the [Eb/B]hill")])
+s.pop("arrangement", None)
+json.dump(s, open(os.path.join(d, "slash-hill.json"), "w"))
+PY
+expect add-slash 0 '"id":"slash-hill"' "a song with slash chords and a no-chord mark adds" song add "$evidence/slash-hill.json"
+expect cue-slash 0 "Shine, shine" "it goes live" live cue '{"kind":"song","song":"slash-hill"}'
+[ "$(live_chords cue-slash)" = "'[D]Shine, [A/C#]shine\\n[N.C.]Lantern on the [F/Db]hill'" ] \
+  && ok "a slash chord's bass moves with it, spelled in its root's key, and N.C. stays" || fail "the slash song's live chords are $(live_chords cue-slash)"
+expect transpose-far 1 "move by -11 to 11 semitones" "moving chords twelve semitones is refused" song transpose lantern-hill 12
+expect after-far 0 '"id":"lantern-hill"' "the song reads after the refusal" song show lantern-hill
+song_is after-far "the refused move leaves the song as it was" 's.get("transpose") == -3'
 for case in "no-title:has no {title} directive:a ChordPro file with no title" \
   "no-words:has no {title} directive, or no words:a ChordPro file whose lines are only chords" \
   "bidi:control or invisible character:words holding a bidi override" \
@@ -201,7 +237,7 @@ for case in "wrong-chords:chords whose words differ from the section's" "long-ch
   marker_free "refuse-$name" "refusing $what"
 done
 expect stored 0 "" "the song list reads" song list
-[ "$(python3 -I -c 'import json,sys; print(" ".join(sorted(x["id"] for x in json.load(open(sys.argv[1]))["songs"])))' "$evidence/stored.out" 2>&1)" = "bare-blocks lantern-hill morning-tide" ] \
+[ "$(python3 -I -c 'import json,sys; print(" ".join(sorted(x["id"] for x in json.load(open(sys.argv[1]))["songs"])))' "$evidence/stored.out" 2>&1)" = "bare-blocks lantern-hill morning-tide slash-hill" ] \
   && ok "nothing refused is stored" || fail "the library holds: $(head -c 300 "$evidence/stored.out")"
 
 if [ "$failures" -gt 0 ]; then

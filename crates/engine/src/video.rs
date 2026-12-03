@@ -4,6 +4,7 @@
 //! can't overwrite what came after it.
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Child, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -16,6 +17,8 @@ use livepresenter_api::library::MediaId;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
+use crate::audio::{Audio, Track};
+use crate::ffmpeg::Tools;
 use crate::media::ImportError;
 use crate::render::Picture;
 
@@ -40,6 +43,40 @@ pub struct Stream {
     pub width: u32,
     pub height: u32,
     pub period: Duration,
+    /// Its soundtrack, for a video that has one and plays with sound.
+    pub sound: Option<Soundtrack>,
+}
+
+/// A video's soundtrack and the sound output it plays through.
+#[derive(Debug, Clone)]
+pub struct Soundtrack {
+    pub tools: Tools,
+    pub media: MediaId,
+    pub source: PathBuf,
+    /// The output's place in FFmpeg's list, or None for the Mac's default.
+    pub device: Option<u32>,
+}
+
+impl Soundtrack {
+    /// Plays the soundtrack `from` a point in it; None, logged, if it won't start, as the picture
+    /// plays on without it.
+    fn play(&self, from: Duration) -> Option<Audio> {
+        let audio = Audio::default();
+        let track = Track {
+            media: self.media.clone(),
+            source: self.source.clone(),
+            length: None,
+            from,
+            video: true,
+        };
+        match audio.play(&self.tools, vec![track], Duration::ZERO, false, self.device) {
+            Ok(_) => Some(audio),
+            Err(error) => {
+                tracing::warn!(media = %self.media, "the video plays without its sound: {error:#}");
+                None
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -186,6 +223,7 @@ impl Player {
             period: stream.period,
             offset: at,
             hold,
+            sound: stream.sound.take(),
         };
         let behind = Arc::ptr_eq(&looping, &self.backdrop);
         let restart = Restart { start, looping };
@@ -304,6 +342,7 @@ impl Restart {
         }
         shown.offset = Duration::ZERO;
         shown.hold = false;
+        shown.sound = stream.sound.take();
         read(stdout, shown)
     }
 }
@@ -336,6 +375,7 @@ struct Shown {
     offset: Duration,
     /// Holds the first frame rather than playing on.
     hold: bool,
+    sound: Option<Soundtrack>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -345,6 +385,11 @@ enum Ended {
 }
 
 impl Shown {
+    /// The soundtrack playing from the `frame`th frame shown, if there is one.
+    fn sound_at(&self, frame: u32) -> Option<Audio> {
+        self.sound.as_ref()?.play(self.offset + self.period * frame)
+    }
+
     /// Hands each frame to the screen when it's due, until the video ends, its decoder stalls,
     /// or the player lets go of it.
     fn play_out(
@@ -357,6 +402,7 @@ impl Shown {
         let mut playing = true;
         let mut hold = self.hold;
         let (mut since, mut from) = (Instant::now(), 0);
+        let mut voice = if hold { None } else { self.sound_at(0) };
         loop {
             let control = if playing {
                 let due = since + self.period * (shown - from);
@@ -365,10 +411,14 @@ impl Shown {
                 controls.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
             match control {
-                Ok(Control::Pause) => playing = false,
+                Ok(Control::Pause) => {
+                    playing = false;
+                    drop(voice.take());
+                }
                 Ok(Control::Play) if !playing => {
                     playing = true;
                     (since, from) = (Instant::now(), shown);
+                    drop(std::mem::replace(&mut voice, self.sound_at(shown)));
                 }
                 Ok(Control::Play) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ended::Otherwise,

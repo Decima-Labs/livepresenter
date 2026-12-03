@@ -19,6 +19,8 @@ use crate::{SlideText, routes};
 /// A `SongSelect` file is a few kilobytes; anything past this isn't one.
 pub const SONGSELECT_MAX_BYTES: usize = 32 * 1024;
 const LINES_MAX: usize = 2000;
+/// The XML nodes an `OpenLyrics` song may hold, which a long song with chords stays well under.
+pub const OPENLYRICS_NODES_MAX: u32 = 20_000;
 
 /// A `SongSelect` file to add to the library as a song.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -29,6 +31,9 @@ pub struct SongImport {
     /// The id to keep it under; made from its title when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<SongId>,
+    /// Read the file and give back the song it would add, storing nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -53,6 +58,10 @@ pub enum ImportError {
     Mismatch,
     #[error("it reads as ChordPro but has no {{title}} directive, or no words")]
     NotChordPro,
+    #[error(
+        "it reads as OpenLyrics but isn't well-formed XML of at most {OPENLYRICS_NODES_MAX} nodes with a title and a verse"
+    )]
+    NotOpenLyrics,
     #[error("{0}")]
     Song(#[from] SongError),
 }
@@ -71,6 +80,7 @@ impl ImportError {
             Self::Heading,
             Self::Mismatch,
             Self::NotChordPro,
+            Self::NotOpenLyrics,
         ]
         .iter()
         .map(ToString::to_string)
@@ -127,6 +137,17 @@ pub(crate) fn windows_1252(byte: u8) -> char {
     }
 }
 
+pub use crate::chordpro::without_chords;
+
+/// True when the text is XML, which only an `OpenLyrics` song among the files this reads is; the
+/// engine reads those, since only it builds XML trees.
+#[must_use]
+pub fn is_openlyrics(text: &str) -> bool {
+    text.trim_start_matches('\u{FEFF}')
+        .trim_start()
+        .starts_with('<')
+}
+
 /// Reads a `SongSelect` `.usr` or lyrics `.txt` file, or a `ChordPro` song, telling them apart by
 /// what they hold.
 ///
@@ -152,20 +173,24 @@ pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
 }
 
 /// A song as an import file holds it, before it is checked against the rules every song keeps.
-#[derive(Default)]
-pub(crate) struct Draft {
-    pub(crate) title: String,
-    pub(crate) ccli: Option<String>,
-    pub(crate) author: Option<String>,
-    pub(crate) copyright: Option<String>,
+#[derive(Debug, Default)]
+pub struct Draft {
+    pub title: String,
+    pub ccli: Option<String>,
+    pub author: Option<String>,
+    pub copyright: Option<String>,
     /// Each section's heading and lines, in the order they are sung.
-    pub(crate) sections: Vec<(String, Vec<String>)>,
+    pub sections: Vec<(String, Vec<String>)>,
     /// The lines hold `[chord]`s, which the words leave out and the section's chords keep.
-    pub(crate) chorded: bool,
+    pub chorded: bool,
 }
 
 impl Draft {
-    pub(crate) fn into_song(self, id: Option<SongId>) -> Result<Song, ImportError> {
+    /// The song the draft makes, under `id` or one made from its title.
+    ///
+    /// # Errors
+    /// What it holds breaks a rule every song keeps.
+    pub fn into_song(self, id: Option<SongId>) -> Result<Song, ImportError> {
         let title = label(&self.title)?.ok_or(ImportError::NotSongSelect)?;
         let id = match id {
             Some(id) => id,
@@ -193,7 +218,7 @@ impl Draft {
             let words = if self.chorded {
                 lines
                     .iter()
-                    .map(|line| chordpro::without_chords(line))
+                    .map(|line| without_chords(line))
                     .collect::<Vec<_>>()
                     .join("\n")
             } else {
@@ -241,6 +266,7 @@ impl Draft {
             background: None,
             sections,
             arrangement: if in_order { Vec::new() } else { arrangement },
+            transpose: 0,
         })?)
     }
 }
@@ -475,7 +501,7 @@ pub(crate) fn add_paths(
         routes::SONGSELECT_IMPORT.into(),
         json!({ "post": {
             "operationId": "song_import",
-            "summary": "Add a song from a SongSelect .txt or .usr file or a ChordPro song; one with the id of a song already there is refused",
+            "summary": "Add a song from a SongSelect .txt or .usr file, a ChordPro song or an OpenLyrics song, or with preview read it and store nothing; one with the id of a song already there is refused",
             "x-scope": "library:write",
             "x-cli": "song import",
             "requestBody": { "required": true, "content": { "application/json": {

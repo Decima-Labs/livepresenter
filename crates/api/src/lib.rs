@@ -5,6 +5,7 @@
 /// The largest request body the engine takes.
 pub const BODY_MAX_BYTES: usize = 64 * 1024;
 
+pub mod audio;
 pub mod auth;
 pub mod backups;
 pub mod bible;
@@ -70,6 +71,10 @@ pub mod routes {
     pub const STREAM_FRAME: &str = "/v1/screens/stream/frame.png";
     pub const SCREEN_PATTERN: &str = "/v1/screens/{screen}/pattern";
     pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
+    pub const AUDIO: &str = "/v1/audio";
+    pub const AUDIO_PLAY: &str = "/v1/audio/play";
+    pub const AUDIO_STOP: &str = "/v1/audio/stop";
+    pub const AUDIO_OUTPUT: &str = "/v1/audio/output";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";
@@ -140,6 +145,7 @@ pub mod home {
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const NDI_FILE: &str = "ndi.json";
     pub const SETTINGS_FILE: &str = "settings.json";
+    pub const SOUND_FILE: &str = "sound.json";
     pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";

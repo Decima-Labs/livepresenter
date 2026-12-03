@@ -10,6 +10,8 @@
 # person's admin token and to no device, assistant or live:view token (exit 5). It holds the same key under its own
 # device id, keeps it over a restart, can't join twice, and `sync leave` forgets it without touching the folder. A
 # `sync.json` the engine can't read stops it
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/sync.sh [--bin <dir>]: launches two built engines on two scratch homes, starts a shared library in a scratch folder from the first with sync create and joins it from the second with sync join, and proves the code is shown once and never written to the folder or a log, the key file is private, a wrong or malformed code, a second library, a linked library folder, an agent and a device token are refused with nothing changed, sync code shows the code only to a person's admin token, and joining survives a restart and leave forgets it"

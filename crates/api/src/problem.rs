@@ -88,6 +88,9 @@ pub enum ProblemCode {
     NdiUnavailable,
     NdiStoreFailed,
     MediaNotMissing,
+    AudioFailed,
+    AudioNoOutput,
+    AudioListFailed,
     BundleIncomplete,
     BundleTooLarge,
 }
@@ -114,7 +117,8 @@ impl ProblemCode {
             | Self::TimerNotFound
             | Self::MacroNotFound
             | Self::LayoutNotFound
-            | Self::BackupNotFound => 404,
+            | Self::BackupNotFound
+            | Self::AudioNoOutput => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -177,7 +181,9 @@ impl ProblemCode {
             | Self::PreviewBusy
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
-            | Self::NdiUnavailable => 503,
+            | Self::NdiUnavailable
+            | Self::AudioFailed
+            | Self::AudioListFailed => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -292,6 +298,17 @@ impl ProblemCode {
             Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
                 self.output_title()
             }
+            Self::AudioFailed | Self::AudioNoOutput | Self::AudioListFailed => self.audio_title(),
+        }
+    }
+
+    const fn audio_title(self) -> &'static str {
+        match self {
+            Self::AudioNoOutput => {
+                "This Mac has no sound output with that device id; nothing was changed"
+            }
+            Self::AudioListFailed => "The Mac's sound outputs couldn't be read",
+            _ => "The music couldn't start; anything already playing plays on",
         }
     }
 

@@ -13,6 +13,11 @@
 # each leaves on the screens, and refuses a macro whose note holds a bidi override. Puts a grid, bars and white on
 # one screen each with `screens pattern` and reads the frames while the others carry on, takes each off back to the live
 # words, refuses an unknown screen or pattern, and keeps `live:view` tokens and an unarmed assistant from putting one up
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/screens.sh [--bin <dir>]: launches the built engine on a scratch home, freezes the audience and stream screens while the stage follows, sets what the audience, stream and stage screens each show and reads their frames, puts a note on the stage, builds and runs the Freeze, All Screens and Stage Notes macros, and puts a test pattern on each screen alone and takes it off, and proves bad notes, looks and patterns, unscoped tokens and an assistant over MCP are handled"
