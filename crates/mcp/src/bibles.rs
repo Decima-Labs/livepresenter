@@ -159,6 +159,7 @@ impl BibleTool {
                                 theme,
                                 parallel,
                                 transition: None,
+                                advance_s: None,
                             };
                             client.send(&Command::Live(LiveCmd::ShowCue(ShowCue {
                                 cue,

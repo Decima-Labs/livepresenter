@@ -1,5 +1,6 @@
 //! A video that runs on: when it plays to its end, the playlist's next item goes up, as a
-//! video before the first carol goes straight to its lyrics. Whether it runs on is read from its
+//! video before the first carol goes straight to its lyrics; in an announcement loop the
+//! playlist's first item follows its last. Whether it runs on is read from its
 //! playlist item as it ends, so setting it while the video plays counts.
 
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use livepresenter_api::Live;
 use livepresenter_api::command::{Command, LiveCmd, Next};
 use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
 
+use super::announce::onward;
 use super::{Shared, UserEvent, ask, item_at, perform, placed, play_now};
 
 /// How often a running video is checked for its end.
@@ -85,18 +87,19 @@ pub(super) async fn run(shared: Shared, mut watches: UnboundedReceiver<Watch>) {
 /// Puts the playlist's next item up if the video's item is set to run on, unless something else
 /// went up as the video ended; a video there plays, as a click on it would.
 async fn run_on(shared: &Shared, watch: &Watch) {
-    let runs_on = placed(shared, watch.from.clone(), &watch.cue)
-        .and_then(|place| item_at(shared, &place))
-        .is_some_and(|item| {
-            matches!(
-                item,
-                Cue::Media {
-                    then_next: true,
-                    ..
-                }
-            )
-        });
-    if !runs_on {
+    let Some((place, item)) = placed(shared, watch.from.clone(), &watch.cue)
+        .and_then(|place| item_at(shared, &place).map(|item| (place, item)))
+    else {
+        return;
+    };
+    let runs_on = matches!(
+        item,
+        Cue::Media {
+            then_next: true,
+            ..
+        }
+    );
+    if !runs_on && item.advance().is_none() {
         return;
     }
     let turn = Arc::clone(&shared.live).lock_owned().await;
@@ -108,7 +111,19 @@ async fn run_on(shared: &Shared, watch: &Watch) {
     if !still {
         return;
     }
-    let response = perform(shared, Command::Live(LiveCmd::Next(Next {})), Some(turn)).await;
+    let command = if item.advance().is_some() {
+        let index = match &state.live {
+            Live::Cue { index, .. } => *index,
+            _ => 0,
+        };
+        let Some(show) = onward(shared, &place, &item, index) else {
+            return;
+        };
+        LiveCmd::ShowCue(show)
+    } else {
+        LiveCmd::Next(Next {})
+    };
+    let response = perform(shared, Command::Live(command), Some(turn)).await;
     if !response.status().is_success() {
         tracing::warn!(status = %response.status(), "the playlist's next item didn't follow the video");
         return;
