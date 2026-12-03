@@ -224,6 +224,10 @@ enum SettingsAction {
         /// lower-third; left out, the stream shows the room's words
         #[arg(long)]
         stream_theme: Option<String>,
+        /// The theme every song is shown in unless it has its own, such as a church's own theme;
+        /// left out, the starter lyrics theme
+        #[arg(long)]
+        song_theme: Option<String>,
     },
 }
 
@@ -699,11 +703,13 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
             verses_per_slide,
             ccli_licence,
             stream_theme,
+            song_theme,
         } => serde_json::to_string(&client.settings_set(
             &livepresenter_api::settings::Settings {
                 verses_per_slide: *verses_per_slide,
                 ccli_licence: *ccli_licence,
                 stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
+                song_theme: song_theme.clone().map(ThemeId::try_from).transpose()?,
             },
         )?)?,
     })

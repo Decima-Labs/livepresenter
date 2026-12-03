@@ -37,8 +37,10 @@ async fn set(
         Ok(settings) => settings,
         Err(response) => return *response,
     };
-    if let Some(theme) = &settings.stream_theme
-        && shared.themes.find(theme).is_none()
+    if let Some(theme) = [&settings.stream_theme, &settings.song_theme]
+        .into_iter()
+        .flatten()
+        .find(|theme| shared.themes.find(theme).is_none())
     {
         return problem(
             ProblemCode::ThemeNotFound,

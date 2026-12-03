@@ -151,12 +151,13 @@ impl Songs {
     }
 
     /// The song's slides in the order it is sung, or None when the library has no such song.
-    /// `copyright` says which slides its theme puts the copyright line on, which names the
+    /// A song with no theme of its own takes `fallback`, else the starter lyrics theme. `copyright` says which slides its theme puts the copyright line on, which names the
     /// church's `licence` when it has one.
     pub fn slides(
         &self,
         id: &SongId,
         (theme, background): (Option<&ThemeId>, Option<&MediaId>),
+        fallback: Option<ThemeId>,
         copyright: impl FnOnce(&ThemeId) -> Option<CopyrightOn>,
         licence: Option<LicenceNumber>,
     ) -> Option<Vec<Slide>> {
@@ -164,6 +165,7 @@ impl Songs {
         let theme = theme
             .or(song.theme.as_ref())
             .cloned()
+            .or(fallback)
             .unwrap_or_else(|| self.lyrics.clone());
         let background = background.or(song.background.as_ref()).cloned();
         let on = copyright(&theme);

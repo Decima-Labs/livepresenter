@@ -24,6 +24,10 @@ pub struct Settings {
     /// words and the overlay the starter lower third.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_theme: Option<crate::theme::ThemeId>,
+    /// The theme every song is shown in unless the song or its playlist item has its own; without
+    /// it the starter lyrics theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song_theme: Option<crate::theme::ThemeId>,
 }
 
 pub const LICENCE_NUMBER_MAX: u32 = 99_999_999;
