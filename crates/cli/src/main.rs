@@ -653,6 +653,21 @@ fn backup(action: BackupAction, client: &Client) -> Result<String> {
     })
 }
 
+fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
+    Ok(match action {
+        SettingsAction::Show => serde_json::to_string(&client.settings()?)?,
+        &SettingsAction::Set {
+            verses_per_slide,
+            ccli_licence,
+        } => serde_json::to_string(&client.settings_set(
+            &livepresenter_api::settings::Settings {
+                verses_per_slide,
+                ccli_licence,
+            },
+        )?)?,
+    })
+}
+
 fn run(action: Action, client: &Client) -> Result<String> {
     Ok(match action {
         Action::Live(action) => live(action, client)?,
@@ -675,16 +690,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Tokens(TokensAction::Revoke { id }) => serde_json::to_string(&client.revoke(&id)?)?,
         Action::Health => serde_json::to_string(&client.health()?)?,
         Action::Backup(action) => backup(action, client)?,
-        Action::Settings(SettingsAction::Show) => serde_json::to_string(&client.settings()?)?,
-        Action::Settings(SettingsAction::Set {
-            verses_per_slide,
-            ccli_licence,
-        }) => serde_json::to_string(&client.settings_set(
-            &livepresenter_api::settings::Settings {
-                verses_per_slide,
-                ccli_licence,
-            },
-        )?)?,
+        Action::Settings(action) => settings(&action, client)?,
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,
