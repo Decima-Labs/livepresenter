@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a timer and two stored macros, and the operator app headless
 # against it, through `app_drive.sh`. It checks that the Macros sheet lists Freeze and All screens pinned above the
-# stored macros with their steps; that Run on a stored macro runs its steps in the engine and closes the sheet; that
+# stored macros with their steps and ids; that Run on a stored macro runs its steps in the engine and closes the sheet; that
 # the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
 # says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
 # no CLI; and that saving an edited macro keeps a step's theme, which the sheet doesn't show.
@@ -11,7 +11,7 @@
 # Paths: ^crates/app/
 loop=app-macros
 usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, and Save macro / Delete make and remove a macro with no CLI"
-snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
+snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -26,8 +26,8 @@ open_sheet='await d.until(s=>s.link==="up"&&s.onair!=="");d.$("#macrosBtn").clic
 run() { printf 'd.$("#macroList > [data-macro=\\"%s\\"] [data-act=\\"run\\"]").click();' "$1"; }
 
 ask listed "$open_sheet"
-[ "$(ui listed ids)" = "freeze,all-screens,broken,speaking" ] && [[ "$(ui listed rows)" == *"Freeze · pinned"* ]] && [[ "$(ui listed rows)" == *"show text The Good Shepherd, start timer speaking"* ]] \
-  && ok "the Macros sheet lists Freeze and All screens pinned above the stored macros, each with their steps" || fail "the Macros sheet: $(cat "$evidence/listed.json")"
+[ "$(ui listed ids)" = "freeze,all-screens,broken,speaking" ] && [[ "$(ui listed rows)" == *"Freeze · pinned"* ]] && [[ "$(ui listed rows)" == *"show text The Good Shepherd, start timer speaking"* ]] && [ "$(ui listed tags)" = "broken,speaking" ] \
+  && ok "the Macros sheet lists Freeze and All screens pinned above the stored macros, each with their steps, and each stored macro's id for Companion" || fail "the Macros sheet: $(cat "$evidence/listed.json")"
 
 ask ran "$(run speaking)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
 [ "$(status '[s["live"].get("text"), [t["timer"] for t in s.get("timers", [])]]')" = '["The Good Shepherd", ["speaking"]]' ] \

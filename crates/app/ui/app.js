@@ -1018,6 +1018,16 @@ function renderMessage() {
   renderImport();
 }
 
+// Companion and a Stream Deck name a message, timer or macro by its id, so each sheet shows it where a volunteer can copy it.
+function idTag(id) {
+  const tag = el("button", { type: "button", className: "idtag", title: "Copy this id for a Companion or Stream Deck button", "aria-label": `Copy the id ${id}` }, id);
+  tag.addEventListener("click", () => navigator.clipboard.writeText(id).then(() => {
+    tag.textContent = "Copied";
+    setTimeout(() => { tag.textContent = id; }, 1200);
+  }, () => {}));
+  return tag;
+}
+
 function emptyInto(prefix, empty) {
   $(`#${prefix}Empty`).hidden = !empty;
   if (empty) { $(`#${prefix}EmptyHead`).textContent = empty[0]; $(`#${prefix}EmptyWhy`).textContent = empty[1]; }
@@ -1248,6 +1258,7 @@ function renderTimers() {
       };
       const line = el("div", {},
         el("div", { className: "grow" }, el("div", { className: "k" }, timer.name), el("div", { className: "v" }, timerKind(timer.kind))),
+        idTag(timer.id),
         el("span", { className: "clock" }),
         r?.running ? act("Stop", "stop_timer") : act(r ? "Carry on" : "Start", "start_timer", true),
         ...(r ? [act("Reset", "reset_timer")] : []));
@@ -1465,6 +1476,7 @@ function renderMacros() {
     runBtn.addEventListener("click", run);
     const kids = [
       el("div", { className: "grow" }, el("div", { className: "k" }, name, ...(note ? [el("span", { className: "small" }, ` · ${note}`)] : [])), el("div", { className: "v" }, what)),
+      ...(stored ? [idTag(id)] : []),
       runBtn,
     ];
     if (stored) {
@@ -2656,6 +2668,8 @@ function renderPage() {
       });
       return button;
     }));
+    $("#msgIdLine").hidden = !msg;
+    $("#msgIdLine").replaceChildren(...(msg ? ["Id for Companion or a Stream Deck ", idTag(msg.id)] : []));
     const counted = msg ? blanksOf(msg.text).filter(blankTimer) : [];
     $("#msgCounts").hidden = !counted.length;
     $("#msgCounts").textContent = counted.length ? `${counted.map((name) => `{${name}}`).join(", ")} counts with ${counted.map((name) => blankTimer(name).name).join(", ")}; showing it starts the timer if it isn't running.` : "";

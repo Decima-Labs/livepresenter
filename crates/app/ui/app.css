@@ -132,6 +132,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .grow { flex: 1; min-width: 0; }
 .banner { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--live-soft); border: 1px solid color-mix(in srgb, var(--live) 35%, var(--line)); font-size: 13px; }
 .dot.live { background: var(--live); }
+.idtag { font: 500 12px var(--mono); color: var(--text-2); background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; padding: 2px 6px; cursor: copy; }
 .clock { font: 500 13px var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
 .sheet { width: min(620px, calc(100vw - 40px)); padding: 0; border: 1px solid var(--line-2); border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 24px 60px rgba(0,0,0,.45); }
 .sheet::backdrop { background: rgba(8,6,6,.55); }
