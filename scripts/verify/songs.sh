@@ -1,22 +1,24 @@
 #!/bin/bash
 # Proves: Adds a made-up song through `song add`, lists and shows it, checks `library slides` opens it as one slide
-# per blank-line-split chunk of each section in its arrangement and the lyrics theme, cues it live and reads the
-# frame, gives it a background picture and sees it behind the words, deletes the picture and sees the song still go
-# live on the theme's colour, gives it a background video and sees it play and loop behind the words, carry on to the
-# next slide and stop when other words go live, updates its theme and arrangement, then checks that an unknown arrangement section,
-# repeated or badly formed section ids, an empty section, CCLI 0, too many sections, bidi characters in a title or
-# words, unknown or repeated keys, an id differing from the path and a body over 64 KiB are refused without quoting
-# the input, that `library:read` alone can't add or delete, that an assistant reads, adds and deletes songs over MCP
-# and a bad song is an error, that songs survive a restart, that a hand-edited songs file is never overwritten, that a
-# broken or symlinked songs file stops the engine with a fix that quotes nothing from it, and that delete returns the
-# song and a second delete exits 3
+# per blank-line-split chunk of each section in its arrangement and the lyrics theme, that a cue naming its Short
+# arrangement opens in that order and one naming an arrangement it lacks in its own, that a playlist item keeps the
+# arrangement it picks and goes live in it, cues it live and reads the frame, gives it a background picture and sees
+# it behind the words, deletes the picture and sees the song still go live on the theme's colour, gives it a
+# background video and sees it play and loop behind the words, carry on to the next slide and stop when other words go
+# live, updates its theme and arrangement, then checks that an unknown arrangement section, two named arrangements
+# with one name, an empty one or one naming a missing section, repeated or badly formed section ids, an empty section,
+# CCLI 0, too many sections, bidi characters in a title or words, unknown or repeated keys, an id differing from the
+# path and a body over 64 KiB are refused without quoting the input, that `library:read` alone can't add or delete,
+# that an assistant reads, adds and deletes songs over MCP and a bad song is an error, that songs survive a restart,
+# that a hand-edited songs file is never overwritten, that a broken or symlinked songs file stops the engine with a
+# fix that quotes nothing from it, and that delete returns the song and a second delete exits 3
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, with and without a background picture and over a looping background video, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"
+usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, opens it in its arrangement, in a named one and as a playlist item picking one, cues it and reads the audience frame, with and without a background picture and over a looping background video, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -97,6 +99,7 @@ song = {
         {"id": "verse-2", "text": "Morning breaks on quiet sails\nRopes are coiled and stowed"},
     ],
     "arrangement": ["verse-1", "chorus", "verse-2", "chorus"],
+    "arrangements": [{"name": "Short", "order": ["chorus", "verse-2", "chorus"]}],
 }
 json.dump(song, open(f"{sys.argv[1]}/song.json", "w"))
 song["theme"] = "announcements"
@@ -117,6 +120,19 @@ expect show 0 '"arrangement":["verse-1","chorus","verse-2","chorus"]' "song show
 slides="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print("|".join(x["text"].split("\n")[0] + "@" + x["theme"] for x in s))' "$evidence/slides.json" 2>> "$log")"
 want="Lanterns on the harbour wall@lyrics|Tide is turning, hear the call@lyrics|Bring us in, bring us in@lyrics|Morning breaks on quiet sails@lyrics|Bring us in, bring us in@lyrics"
 [ "$slides" = "$want" ] && ok "the song opens as five slides in its arrangement, a blank line splitting a verse, in the lyrics theme" || fail "slides: $slides"
+# firsts <cue>: the first line of each of the cue's slides, joined by |.
+firsts() { "$cli" library slides "$1" 2>> "$log" | python3 -I -c 'import json,sys; print("|".join(x["text"].split("\n")[0] for x in json.load(sys.stdin)["slides"]))'; }
+short="$(firsts '{"kind":"song","song":"harbour-lights","arrangement":"Short"}')"
+gone="$(firsts '{"kind":"song","song":"harbour-lights","arrangement":"Gone"}')"
+[ "$short" = "Bring us in, bring us in|Morning breaks on quiet sails|Bring us in, bring us in" ] && [ "$gone" = "$(firsts '{"kind":"song","song":"harbour-lights"}')" ] \
+  && ok "a cue naming the song's Short arrangement opens in that order, and one naming an arrangement it lacks in the song's own" || fail "named arrangements: Short $short, Gone $gone"
+expect arr-playlist 0 "" "a playlist is made for the named arrangement" playlist create arr-set "Arrangement set"
+expect arr-item 0 '"arrangement":"Short"' "a playlist item keeps the arrangement it picks" playlist add arr-set '{"kind":"song","song":"harbour-lights","arrangement":"Short"}'
+"$cli" playlist go arr-set 0 > "$evidence/arr-go.json" 2>> "$log"
+"$cli" live next > /dev/null 2>> "$log"
+"$cli" live status > "$evidence/arr-next.json" 2>> "$log"
+[ "$(field "$evidence/arr-next.json" live slide text 2>/dev/null | head -1)" = "Morning breaks on quiet sails" ] \
+  && ok "that playlist item goes live in its arrangement: its second slide is Verse 2" || fail "the playlist item's arrangement: $(head -c 300 "$evidence/arr-next.json")"
 
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2 > "$evidence/cue.json" 2> "$evidence/cue.err"
 [ "$(field "$evidence/cue.json" live slide text 2>/dev/null)" = "$(printf 'Bring us in, bring us in\nTo the light upon the shore')" ] && ok "live cue puts the song's third slide live" || fail "live cue: $(head -c 300 "$evidence/cue.json") $(head -c 300 "$evidence/cue.err")"
@@ -234,6 +250,9 @@ refused "$(song '"sections":[{"id":"c","text":"a"}],"extra":1')" "unknown field"
 refused "$(song '"sections":[{"id":"c","text":"a"}],"ccli":1,"ccli":2')" "duplicate field" "a repeated key is refused" 10
 many="$(python3 -I -c 'import json; print(json.dumps([{"id": f"s{i}", "text": "a"} for i in range(41)]))')"
 refused "$(song "\"sections\":$many")" "1 to 40 sections" "a song with 41 sections is refused" 11
+refused "$(song '"sections":[{"id":"c","text":"a"}],"arrangements":[{"name":"Sunday","order":["c"]},{"name":"sunday","order":["c"]}]')" "each named once" "two arrangements with one name are refused" 12
+refused "$(song '"sections":[{"id":"c","text":"a"}],"arrangements":[{"name":"Sunday","order":["chorus"]}]')" "names a section the song doesn't have" "a named arrangement naming a missing section is refused" 13
+refused "$(song '"sections":[{"id":"c","text":"a"}],"arrangements":[{"name":"Sunday","order":[]}]')" "naming 1 to 100 sections" "an empty named arrangement is refused" 14
 code="$(api PUT /v1/library/songs/harbour-lights "$(cat "$files/other.json")" 12)"
 [ "$code" = 422 ] && grep -qF "must be the one in the path" "$evidence/api-12.json" && ok "an update whose body names another song is refused: 422" || fail "update with another id: $code $(head -c 300 "$evidence/api-12.json")"
 code="$(api GET "/v1/library/songs/..%2Fthemes" "" 13)"

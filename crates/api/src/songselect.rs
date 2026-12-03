@@ -270,6 +270,7 @@ impl Draft {
             background: None,
             sections,
             arrangement: if in_order { Vec::new() } else { arrangement },
+            arrangements: Vec::new(),
             transpose: 0,
         })?)
     }

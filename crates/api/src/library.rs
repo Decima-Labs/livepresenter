@@ -274,6 +274,10 @@ pub enum Cue {
         /// The background for this playlist item only, in place of the song's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<MediaId>,
+        /// The song's named arrangement this item is sung in; the song's own order when left out
+        /// or when the song has no arrangement of that name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arrangement: Option<Label>,
         /// How the screens go to this item's slides and between them, in place of each screen's
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]

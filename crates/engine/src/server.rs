@@ -952,6 +952,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             song,
             theme,
             background,
+            arrangement,
             track,
             ..
         } => match shared.songs.slides(
@@ -962,6 +963,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                     .map(|theme| find_theme(shared, theme).map(|_| theme))
                     .transpose()?,
                 background.as_ref(),
+                arrangement.as_ref(),
             ),
             shared
                 .settings

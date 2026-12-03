@@ -674,7 +674,7 @@ function renderPick() {
   const live = liveCue();
   const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
-  const groups = slideGroups(app.slides?.song, list);
+  const groups = slideGroups(app.slides?.song, list, cue);
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
   $("#addToBtn").hidden = !cue;
@@ -699,7 +699,12 @@ function renderPick() {
   $("#plTransition").value = shown ? (shown.kind === "cut" ? "cut" : `${shown.kind}:${shown.ms}`) : "";
   $("#plTransition").disabled = !up || !from;
   let next = 0;
-  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => {
+  const arrs = item?.kind === "song" ? app.slides?.song?.arrangements ?? [] : [];
+  $("#plArr").hidden = !arrs.length;
+  $("#plArr").replaceChildren(el("option", { value: "" }, "Song's order"), ...arrs.map((named) => el("option", { value: named.name }, named.name)));
+  $("#plArr").value = arrs.some((named) => named.name === item.arrangement) ? item.arrangement : "";
+  $("#plArr").disabled = !up || !from;
+  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song, cue) : []).map((id) => {
     const at = next;
     const count = sectionSlides(app.slides.song, id);
     next += count;
@@ -1004,6 +1009,13 @@ function showProp(media) {
 async function setItemTransition() {
   const [kind, ms] = $("#plTransition").value.split(":");
   await changeItem(({ transition: _, ...bare }) => (kind ? { ...bare, transition: { kind, ms: Number(ms ?? 500) } } : bare));
+}
+
+// The item's slides are laid out in the arrangement it picks, so they open again in the new order.
+async function setItemArrangement() {
+  const name = $("#plArr").value;
+  await changeItem(({ arrangement: _, ...bare }) => (name ? { ...bare, arrangement: name } : bare));
+  if (app.pick.kind === "cue") loadSlides(app.pick.cue);
 }
 
 // Next as a video's end is kept on its playlist item, so the engine runs on at its end with the
@@ -1772,15 +1784,17 @@ function importLimit(kind) {
 }
 
 // "verse-1" reads as "Verse 1".
-function arrangement(song) {
-  return song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id);
+// A cue naming an arrangement the song lacks gets the song's own order, as the engine gives it.
+function arrangement(song, cue) {
+  const order = song.arrangements?.find((named) => named.name === cue?.arrangement)?.order ?? song.arrangement;
+  return order?.length ? order : song.sections.map((s) => s.id);
 }
 
 // Each slide's group, the way the engine lays a song out: its arrangement, each section split at
 // blank lines. Null when that doesn't account for every slide, so no slide is mislabelled.
-function slideGroups(song, list) {
+function slideGroups(song, list, cue) {
   if (!song || !list) return null;
-  const groups = arrangement(song).flatMap((id) => Array(sectionSlides(song, id)).fill(id));
+  const groups = arrangement(song, cue).flatMap((id) => Array(sectionSlides(song, id)).fill(id));
   return groups.length === list.length ? groups : null;
 }
 
@@ -1799,7 +1813,7 @@ function groupKeys(id) {
 // The slide a group key goes to in the song on show: where the next group with that key starts
 // after the live slide, else the first one; -1 when no group has the key.
 function groupSlide(key) {
-  const groups = app.mode === "run" && app.pick.kind === "cue" ? slideGroups(app.slides?.song, app.slides?.list) : null;
+  const groups = app.mode === "run" && app.pick.kind === "cue" ? slideGroups(app.slides?.song, app.slides?.list, app.pick.cue) : null;
   if (!groups) return -1;
   const live = liveCue();
   const at = live && cueKey(live.cue) === cueKey(app.pick.cue) ? live.index : -1;
@@ -4990,6 +5004,7 @@ $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (a
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
 $("#plTransition").addEventListener("change", setItemTransition);
+$("#plArr").addEventListener("change", setItemArrangement);
 $("#plTrack").addEventListener("change", setItemTrack);
 $("#plRecord").addEventListener("click", recordTimes);
 $("#importBtn").addEventListener("click", () => $("#sheetImportPick").showModal());

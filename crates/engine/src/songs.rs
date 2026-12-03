@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use livepresenter_api::library::{
-    MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
+    Label, MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
 };
 use livepresenter_api::playlists::{
     PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove,
@@ -24,8 +24,11 @@ const LYRICS_THEME: &str = "lyrics";
 
 /// Each slide's words and chords in the order the song is sung, leaving out any a slide can't
 /// hold, so a found slide's number is the one the song opens at.
-fn shown(song: &Song) -> impl Iterator<Item = (SlideText, Option<&str>)> {
-    song.sung()
+fn shown<'a>(
+    song: &'a Song,
+    arrangement: Option<&Label>,
+) -> impl Iterator<Item = (SlideText, Option<&'a str>)> {
+    song.sung_in(arrangement)
         .flat_map(Section::chorded_slides)
         .filter_map(|(words, chords)| Some((SlideText::try_from(words.to_owned()).ok()?, chords)))
 }
@@ -156,7 +159,7 @@ impl Songs {
     pub fn slides(
         &self,
         id: &SongId,
-        (theme, background): (Option<&ThemeId>, Option<&MediaId>),
+        (theme, background, arrangement): (Option<&ThemeId>, Option<&MediaId>, Option<&Label>),
         fallback: Option<ThemeId>,
         copyright: impl FnOnce(&ThemeId) -> Option<CopyrightOn>,
         licence: Option<LicenceNumber>,
@@ -170,9 +173,9 @@ impl Songs {
         let background = background.or(song.background.as_ref()).cloned();
         let on = copyright(&theme);
         let line = on.and_then(|_| copyright_line(&song, licence));
-        let count = shown(&song).count();
+        let count = shown(&song, arrangement).count();
         Some(
-            shown(&song)
+            shown(&song, arrangement)
                 .enumerate()
                 .map(|(at, (text, chords))| Slide::Text {
                     text,
@@ -207,7 +210,7 @@ impl Songs {
                     song.ccli.map(|ccli| ccli.to_string()).unwrap_or_default(),
                     song.author.as_ref().map_or("", |author| author.as_str()),
                 ));
-                let slide = shown(&song)
+                let slide = shown(&song, None)
                     .zip(0u32..)
                     .find(|((text, _), _)| wanted.in_text(text.as_str()))
                     .map(|((text, _), at)| (at, text.as_str().to_owned()));
