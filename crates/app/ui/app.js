@@ -999,6 +999,7 @@ function openEditor() {
     screen: "audience",
   };
   app.edit.sung = editSung();
+  editAsText(false);
   setMode("edit");
   renderEditor();
 }
@@ -1146,6 +1147,7 @@ function renderEditor() {
   $("#edKeyDown").disabled = e.transpose <= -11;
   $("#edKeyUp").disabled = e.transpose >= 11;
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
+  if (e.asText && document.activeElement !== $("#edText")) $("#edText").value = songText(e);
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
   renderEditLive();
@@ -1213,6 +1215,60 @@ function moveSlide(id) {
   e.at = [to, e.sections[to].slides.length - 1];
   renderEditor();
   saveEdit();
+}
+
+// The song as one text: each group under its [Label] line, a blank line between slides.
+function songText(e) {
+  return e.sections.map((s) => `[${sectionLabel(s.id)}]\n${s.slides.map((t) => t.trim()).filter(Boolean).join("\n\n")}`).join("\n\n");
+}
+
+// Reads the text back into groups. A line that is only [Label] starts a group, a repeated label
+// adds to its group, and words before any label join the first group.
+function textSections(text, first) {
+  const sections = [];
+  let current = null;
+  let slide = [];
+  const end = () => {
+    if (slide.length) {
+      current ??= sections.find((s) => s.id === first) ?? (sections.push({ id: first, slides: [] }), sections.at(-1));
+      current.slides.push(slide.join("\n"));
+    }
+    slide = [];
+  };
+  for (const line of text.split("\n")) {
+    const head = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    const id = head?.[1].trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+    if (id) {
+      end();
+      current = sections.find((s) => s.id === id) ?? (sections.push({ id, slides: [] }), sections.at(-1));
+    } else if (line.trim()) {
+      slide.push(line.trimEnd());
+    } else {
+      end();
+    }
+  }
+  end();
+  return sections.filter((s) => s.slides.length);
+}
+
+function editAsText(on) {
+  const e = app.edit;
+  e.asText = on;
+  $("#edAsText").setAttribute("aria-pressed", String(on));
+  $("#canvas").hidden = on;
+  $("#edText").hidden = !on;
+  if (on) $("#edText").value = songText(e);
+}
+
+function textTyped() {
+  const e = app.edit;
+  const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
+  const ids = sections.map((s) => s.id);
+  if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
+  e.sections = sections;
+  e.at = [0, 0];
+  renderEditor();
+  saveEdit(400);
 }
 
 function closeEditor() {
@@ -3198,6 +3254,8 @@ $("#edScreens").addEventListener("click", (event) => {
   app.edit.screen = button.dataset.ls;
   renderEditor();
 });
+$("#edAsText").addEventListener("click", () => editAsText(!app.edit.asText));
+$("#edText").addEventListener("input", textTyped);
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
