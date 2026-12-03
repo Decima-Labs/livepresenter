@@ -6,8 +6,9 @@ usage="usage: scripts/main-run.sh: checks origin/main on this Mac in a throwaway
 root="$(git rev-parse --path-format=absolute --git-common-dir)/.."
 root="$(cd "$root" && pwd)"
 
-git -C "$root" fetch -q origin main
-sha="$(git -C "$root" rev-parse origin/main)"
+git -C "$root" fetch -q origin +refs/heads/main:refs/remotes/origin/main
+# The full name, as a tag or branch called origin/main would win over the bare one
+sha="$(git -C "$root" rev-parse refs/remotes/origin/main)"
 short="${sha:0:9}"
 results="$root/evidence/main-run"
 mkdir -p "$results"
