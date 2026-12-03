@@ -1291,7 +1291,10 @@ function macroStepKind(type) {
 }
 
 function stepCommand(step) {
-  const command = { area: "live", type: step.type };
+  // The sheet edits a few fields; the rest of a stored step is saved back as it was.
+  const command = { ...step.stored, area: step.stored?.area ?? "live", type: step.type };
+  // A message's filled-in words belong to that message.
+  if (step.message !== step.stored?.message) delete command.values;
   if (step.timer) command.timer = step.timer;
   if (step.message) command.message = step.message;
   if (step.text != null) command.text = step.text;
@@ -1408,7 +1411,7 @@ function editMacro(stored) {
     name: stored.name,
     edit: stored.id,
     steps: stored.commands.map((command) => {
-      const step = { type: command.type };
+      const step = { type: command.type, stored: command };
       if (command.timer) step.timer = command.timer;
       if (command.message) step.message = command.message;
       if (command.text != null) step.text = command.text;
