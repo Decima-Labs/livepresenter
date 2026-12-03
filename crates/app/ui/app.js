@@ -673,6 +673,7 @@ async function loadSlides(cue) {
 
 function pickCue(cue, from = null, at = null) {
   app.pick = { kind: "cue", cue, from, at };
+  if (from) app.held = from;
   if (pickedSound()) soundCommand("audio_status");
   warnPlaylist(from?.playlist ?? null);
   renderShelf();
@@ -1006,11 +1007,14 @@ function renderPlaylistSheet() {
   $("#plList").replaceChildren(...lists.map((playlist) => {
     const has = playlist.items.some((item) => cueKey(item) === cueKey(cue));
     const add = el("button", { className: "btn sm primary", type: "button", disabled: !up }, has ? "Add again" : "Add");
-    add.addEventListener("click", () => addToPlaylist(playlist));
+    add.addEventListener("click", () => addToPlaylist(playlist, false));
+    const held = heldAt(playlist);
+    const swap = held < 0 ? [] : [el("button", { className: "btn sm", type: "button", disabled: !up, "data-replace": "" }, `Replace ${cueLabel(playlist.items[held])}`)];
+    swap[0]?.addEventListener("click", () => addToPlaylist(playlist, true));
     const n = playlist.items.length;
     const line = el("div", {},
       el("div", { className: "grow" }, el("div", { className: "k" }, playlist.name), el("div", { className: "v" }, `${n} item${n === 1 ? "" : "s"}${has ? ", already has it" : ""}`)),
-      add);
+      ...swap, add);
     line.dataset.playlist = playlist.id;
     return line;
   }));
@@ -1018,17 +1022,30 @@ function renderPlaylistSheet() {
   $("#plCreate").disabled = !up || !$("#plName").value.trim();
 }
 
-async function addToPlaylist(playlist) {
+// The playlist item last opened from this playlist, if it's still there: a song added to the
+// playlist goes in after it, or replaces it, as a last-minute swap does.
+function heldAt(playlist) {
+  const held = app.held;
+  return held?.playlist === playlist.id && playlist.items[held.at] ? held.at : -1;
+}
+
+async function addToPlaylist(playlist, replace) {
+  const held = heldAt(playlist);
+  const old = held < 0 ? null : cueLabel(playlist.items[held]);
+  const at = held < 0 ? null : replace ? held : held + 1;
   let stored;
   try {
-    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor });
+    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor, at });
+    if (replace) stored = await invoke("playlist_remove", { id: playlist.id, at: held + 1 });
   } catch (fault) {
     sheetError($("#plErr"), fault);
+    loadLibrary();
     return;
   }
+  if (at !== null) app.held = { playlist: playlist.id, at };
   $("#sheetPlaylist").close();
   storePlaylist(stored);
-  toast(`Added to ${stored.name}`);
+  toast(replace ? `Put ${cueLabel(app.plFor)} in place of ${old} in ${stored.name}` : `Added to ${stored.name}`);
 }
 
 async function createPlaylist() {
@@ -1062,6 +1079,7 @@ async function playlistEdit(command, args, to) {
   const was = app.liveFrom;
   if (was?.playlist === from.playlist && was.at === from.at) app.liveFrom = to === null ? null : { ...was, at: to };
   app.pick = { ...app.pick, from: to === null ? null : { ...from, at: to } };
+  app.held = app.pick.from;
   storePlaylist(stored);
 }
 
