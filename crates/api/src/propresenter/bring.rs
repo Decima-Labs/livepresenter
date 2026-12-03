@@ -284,6 +284,7 @@ fn playlist(
                     song: song.clone(),
                     theme: None,
                     background: None,
+                    arrangement: None,
                     transition: None,
                     advance_s: None,
                     track: None,

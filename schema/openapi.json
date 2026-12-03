@@ -1670,6 +1670,17 @@
                 ],
                 "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
               },
+              "arrangement": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Label"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The song's named arrangement this item is sung in; the song's own order when left out\nor when the song has no arrangement of that name."
+              },
               "background": {
                 "anyOf": [
                   {
@@ -3439,6 +3450,27 @@
         ],
         "type": "string"
       },
+      "NamedArrangement": {
+        "additionalProperties": false,
+        "description": "Another order the song can be sung in, such as V1 C V2 C B C, which a playlist item picks by name.",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "order": {
+            "description": "The section ids in the order they are sung, repeats and all.",
+            "items": {
+              "$ref": "#/components/schemas/SectionId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "order"
+        ],
+        "type": "object"
+      },
       "NdiChoice": {
         "additionalProperties": false,
         "description": "Which screens go out over NDI and the source name each has on the network; a screen left out\nisn't sent.",
@@ -5165,6 +5197,13 @@
             "default": [],
             "items": {
               "$ref": "#/components/schemas/SectionId"
+            },
+            "type": "array"
+          },
+          "arrangements": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NamedArrangement"
             },
             "type": "array"
           },

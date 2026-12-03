@@ -14,6 +14,7 @@ use crate::theme::ThemeId;
 pub const SONGS_MAX: usize = 10_000;
 pub const SECTIONS_MAX: usize = 40;
 pub const ARRANGEMENT_MAX: usize = 100;
+pub const ARRANGEMENTS_MAX: usize = 20;
 pub const SECTION_ID_MAX_CHARS: usize = 24;
 pub const CCLI_MAX: u32 = 99_999_999;
 pub const CHORD_MAX_CHARS: usize = 16;
@@ -35,6 +36,10 @@ pub enum SongError {
     Arrangement,
     #[error("the arrangement names a section the song doesn't have")]
     UnknownSection,
+    #[error(
+        "a song has at most {ARRANGEMENTS_MAX} named arrangements, each named once and naming 1 to {ARRANGEMENT_MAX} sections"
+    )]
+    Arrangements,
     #[error("a CCLI song number is 1 to {CCLI_MAX}")]
     Ccli,
     #[error(
@@ -55,6 +60,7 @@ impl SongError {
             Self::EmptySection,
             Self::Arrangement,
             Self::UnknownSection,
+            Self::Arrangements,
             Self::Ccli,
             Self::Chords,
             Self::Transpose,
@@ -275,6 +281,15 @@ fn spaced(words: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Another order the song can be sung in, such as V1 C V2 C B C, which a playlist item picks by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NamedArrangement {
+    pub name: Label,
+    /// The section ids in the order they are sung, repeats and all.
+    pub order: Vec<SectionId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, try_from = "SongFields")]
 pub struct Song {
@@ -301,6 +316,9 @@ pub struct Song {
     /// order when left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arrangement: Vec<SectionId>,
+    /// Other orders it can be sung in, each picked by its name on a playlist item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrangements: Vec<NamedArrangement>,
     /// Semitones every chord moves by on the stage screen, keeping the chords as written; 0 when
     /// left out.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -334,6 +352,8 @@ pub(crate) struct SongFields {
     pub(crate) sections: Vec<Section>,
     #[serde(default)]
     pub(crate) arrangement: Vec<SectionId>,
+    #[serde(default)]
+    pub(crate) arrangements: Vec<NamedArrangement>,
     #[serde(default)]
     #[schemars(range(min = -11, max = 11))]
     pub(crate) transpose: i8,
@@ -370,6 +390,23 @@ impl TryFrom<SongFields> for Song {
         if fields.arrangement.iter().any(|id| !ids.contains(id)) {
             return Err(SongError::UnknownSection);
         }
+        let mut names = BTreeSet::new();
+        if fields.arrangements.len() > ARRANGEMENTS_MAX
+            || fields.arrangements.iter().any(|named| {
+                !names.insert(named.name.as_str().to_lowercase())
+                    || !(1..=ARRANGEMENT_MAX).contains(&named.order.len())
+            })
+        {
+            return Err(SongError::Arrangements);
+        }
+        if fields
+            .arrangements
+            .iter()
+            .flat_map(|named| &named.order)
+            .any(|id| !ids.contains(id))
+        {
+            return Err(SongError::UnknownSection);
+        }
         Ok(Self {
             id: fields.id,
             title: fields.title,
@@ -381,6 +418,7 @@ impl TryFrom<SongFields> for Song {
             background: fields.background,
             sections: fields.sections,
             arrangement: fields.arrangement,
+            arrangements: fields.arrangements,
             transpose: fields.transpose,
         })
     }
@@ -398,10 +436,19 @@ impl Song {
 
     /// The sections in the order they are sung.
     pub fn sung(&self) -> impl Iterator<Item = &Section> {
-        let order: Vec<&Section> = if self.arrangement.is_empty() {
+        self.sung_in(None)
+    }
+
+    /// The sections in the order of the named arrangement, or the song's own order when it has
+    /// none of that name, so an item naming one since deleted still shows the song.
+    pub fn sung_in(&self, name: Option<&Label>) -> impl Iterator<Item = &Section> {
+        let order = name
+            .and_then(|name| self.arrangements.iter().find(|named| &named.name == name))
+            .map_or(&self.arrangement, |named| &named.order);
+        let order: Vec<&Section> = if order.is_empty() {
             self.sections.iter().collect()
         } else {
-            self.arrangement
+            order
                 .iter()
                 .filter_map(|id| self.sections.iter().find(|section| &section.id == id))
                 .collect()
