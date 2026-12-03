@@ -98,7 +98,12 @@ pub(crate) fn centred(rgba: &[u8], w: u32, h: u32, width: u32, height: u32) -> V
         let Some(target) = out.get_mut(at..at + row) else {
             continue;
         };
-        for (to, from) in target.as_chunks_mut::<4>().0.iter_mut().zip(line.as_chunks::<4>().0) {
+        for (to, from) in target
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(line.as_chunks::<4>().0)
+        {
             let &[red, green, blue, alpha] = from;
             let over = |c: u8| u8::try_from(u16::from(c) * u16::from(alpha) / 255).unwrap_or(c);
             *to = [over(red), over(green), over(blue), 255];
