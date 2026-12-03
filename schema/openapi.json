@@ -1511,12 +1511,34 @@
           {
             "additionalProperties": false,
             "properties": {
+              "background": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The background for this playlist item only, in place of the song's own."
+              },
               "kind": {
                 "const": "song",
                 "type": "string"
               },
               "song": {
                 "$ref": "#/components/schemas/SongId"
+              },
+              "theme": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ThemeId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The theme for this playlist item only, in place of the song's own."
               }
             },
             "required": [

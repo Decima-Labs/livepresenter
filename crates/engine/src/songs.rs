@@ -4,7 +4,9 @@ use std::fmt;
 use std::path::Path;
 
 use anyhow::Result;
-use livepresenter_api::library::{Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList};
+use livepresenter_api::library::{
+    MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
+};
 use livepresenter_api::playlists::{
     PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove,
 };
@@ -154,11 +156,16 @@ impl Songs {
     pub fn slides(
         &self,
         id: &SongId,
+        (theme, background): (Option<&ThemeId>, Option<&MediaId>),
         copyright: impl FnOnce(&ThemeId) -> Option<CopyrightOn>,
         licence: Option<LicenceNumber>,
     ) -> Option<Vec<Slide>> {
         let song = self.find(id)?;
-        let theme = song.theme.clone().unwrap_or_else(|| self.lyrics.clone());
+        let theme = theme
+            .or(song.theme.as_ref())
+            .cloned()
+            .unwrap_or_else(|| self.lyrics.clone());
+        let background = background.or(song.background.as_ref()).cloned();
         let on = copyright(&theme);
         let line = on.and_then(|_| copyright_line(&song, licence));
         let count = shown(&song).count();
@@ -168,7 +175,7 @@ impl Songs {
                 .map(|(at, (text, chords))| Slide::Text {
                     text,
                     theme: theme.clone(),
-                    background: song.background.clone(),
+                    background: background.clone(),
                     chords: chords.and_then(|chords| {
                         SlideText::try_from(transposed(chords, song.transpose)).ok()
                     }),

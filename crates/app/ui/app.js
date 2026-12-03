@@ -1600,7 +1600,7 @@ $("#edBgFile").addEventListener("change", async () => {
     if (app.edit !== e) return;
     e.background = item.id;
     renderEditor();
-    saveEdit();
+    lookPicked(e);
   } catch (fault) {
     showError(faultText(fault));
   }
@@ -1704,6 +1704,14 @@ function openEditor() {
     saving: null,
     screen: "audience",
   };
+  const cue = app.pick.cue;
+  const from = app.pick.from;
+  if (from && cue?.kind === "song" && cue.song === song.id) {
+    const e = app.edit;
+    e.own = { theme: song.theme ?? (cue.theme ? null : e.theme), background: e.background };
+    e.svc = { playlist: from.playlist, at: from.at, on: Boolean(cue.theme || cue.background) };
+    if (e.svc.on) Object.assign(e, { theme: cue.theme ?? e.theme, background: cue.background ?? e.background });
+  }
   app.edit.sung = editSung();
   const live = editLiveAt();
   if (live) app.edit.at = live.split(",").map(Number);
@@ -1729,10 +1737,53 @@ function editedSong() {
       return was?.chords && was.text === s.text ? { ...s, chords: was.chords } : s;
     });
   const kept = new Set(sections.map((s) => s.id));
-  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined, transpose: e.transpose || undefined };
+  const look = e.svc?.on ? e.own : e;
+  const song = { ...e.song, sections, theme: look.theme ?? undefined, background: look.background ?? undefined, transpose: e.transpose || undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
   return song;
 }
+
+// A theme or background picked while "only in this playlist" is on goes on the playlist item,
+// leaving the song as every other service has it.
+function lookPicked(e) {
+  if (e.svc?.on) saveServiceLook(e);
+  else saveEdit();
+}
+
+async function saveServiceLook(e) {
+  const s = e.svc;
+  const cue = { kind: "song", song: e.song.id, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}) };
+  const item = named("playlists", s.playlist)?.items[s.at];
+  e.saved = "Saving";
+  $("#edSaved").textContent = e.saved;
+  try {
+    if (item?.kind !== "song" || item.song !== e.song.id) throw { detail: "The playlist changed since this song was opened from it; open the song from the playlist again." };
+    await invoke("playlist_add", { id: s.playlist, cue, at: s.at });
+    const stored = await invoke("playlist_remove", { id: s.playlist, at: s.at + 1 });
+    storePlaylist(stored);
+    if (app.pick.kind === "cue" && app.pick.from?.playlist === s.playlist && app.pick.from.at === s.at) {
+      app.pick = { ...app.pick, cue };
+      loadSlides(cue);
+    }
+    e.saved = s.on ? `Saved for ${stored.name} only` : "Saved";
+  } catch (fault) {
+    e.saved = faultText(fault);
+    loadLibrary();
+  }
+  if (app.edit === e) $("#edSaved").textContent = e.saved;
+}
+
+$("#edSvc").addEventListener("change", () => {
+  const e = app.edit;
+  if (!e?.svc) return;
+  e.svc.on = $("#edSvc").checked;
+  if (e.svc.on) e.own = { theme: e.theme, background: e.background };
+  else {
+    Object.assign(e, e.own);
+    saveServiceLook(e);
+  }
+  renderEditor();
+});
 
 // Saves run one at a time, and typing during a save queues one more with the latest words.
 function saveEdit(delay = 0) {
@@ -1855,11 +1906,17 @@ function renderEditor() {
   $("#edThemes").replaceChildren(...app.themes.map((t) => {
     const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === e.theme) }, slide(here?.text || t.name, t), t.name);
     button.dataset.theme = t.id;
-    button.addEventListener("click", () => { e.theme = t.id; renderEditor(); saveEdit(); });
+    button.addEventListener("click", () => { e.theme = t.id; renderEditor(); lookPicked(e); });
     return button;
   }));
   const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
-  $("#edBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
+  $("#edSvcBox").hidden = !e.svc;
+  if (e.svc) {
+    $("#edSvc").checked = e.svc.on;
+    $("#edSvcName").textContent = named("playlists", e.svc.playlist)?.name ?? e.svc.playlist;
+  }
+  // A playlist item can only add a background, so None is the song's own choice.
+  $("#edBgs").replaceChildren(...[...(e.svc?.on ? [] : [{ id: null, name: "None" }]), ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
     if (item.id) {
       button.dataset.media = item.id;
@@ -1868,7 +1925,7 @@ function renderEditor() {
       mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
       button.prepend(picture);
     }
-    button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
+    button.addEventListener("click", () => { e.background = item.id; renderEditor(); lookPicked(e); });
     return button;
   }), el("button", { className: "btn sm", type: "button", id: "edBgPick" }, "From a file…"));
   $("#edKeyBox").hidden = !e.song.sections.some((s) => s.chords);
