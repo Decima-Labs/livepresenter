@@ -1681,7 +1681,7 @@ const CHECKERBOARD = "repeating-conic-gradient(#3a3d45 0 25%, #24262d 0 50%) 0 0
 
 // The engine always sets the words overlay in the stream lower-third theme's text, over nothing.
 function editLook(e) {
-  if (e.screen !== "words") return themeById(e.theme);
+  if (e.screen !== "words") return themeById(shownTheme(e));
   const lower = themeById("lower-third");
   return lower ? { ...lower, background: CHECKERBOARD } : { background: CHECKERBOARD };
 }
@@ -1694,7 +1694,7 @@ function openEditor() {
   const song = app.slides.song;
   app.edit = {
     song,
-    theme: song.theme ?? app.slides.list[0]?.theme ?? null,
+    theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
     sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
@@ -1708,7 +1708,7 @@ function openEditor() {
   const from = app.pick.from;
   if (from && cue?.kind === "song" && cue.song === song.id) {
     const e = app.edit;
-    e.own = { theme: song.theme ?? (cue.theme ? null : e.theme), background: e.background };
+    e.own = { theme: e.theme, background: e.background };
     e.svc = { playlist: from.playlist, at: from.at, on: Boolean(cue.theme || cue.background) };
     if (e.svc.on) Object.assign(e, { theme: cue.theme ?? e.theme, background: cue.background ?? e.background });
   }
@@ -1719,6 +1719,12 @@ function openEditor() {
   setMode("edit");
   renderEditor();
   $("#canvas .txt")?.focus();
+}
+
+// A song left without a theme of its own follows the church's song theme, so a typo fix doesn't pin
+// today's theme onto it; "lyrics" is the engine's starter.
+function shownTheme(e) {
+  return e.theme ?? app.settings?.song_theme ?? "lyrics";
 }
 
 function editRows() {
@@ -1870,7 +1876,7 @@ function renderEditLive() {
 function renderEditor() {
   const e = app.edit;
   const rows = editRows();
-  const theme = themeById(e.theme);
+  const theme = themeById(shownTheme(e));
   const cur = rows.findIndex((r) => r.at[0] === e.at[0] && r.at[1] === e.at[1]);
   $("#edTitle").textContent = e.song.title;
   $("#edSub").textContent = `Song · ${rows.length} slide${rows.length === 1 ? "" : "s"}`;
@@ -1904,7 +1910,7 @@ function renderEditor() {
     return button;
   }));
   $("#edThemes").replaceChildren(...app.themes.map((t) => {
-    const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === e.theme) }, slide(here?.text || t.name, t), t.name);
+    const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === shownTheme(e)) }, slide(here?.text || t.name, t), t.name);
     button.dataset.theme = t.id;
     button.addEventListener("click", () => { e.theme = t.id; renderEditor(); lookPicked(e); });
     return button;
@@ -2369,6 +2375,10 @@ function freeId(name, taken, max, fallback) {
 
 function renderThemePane() {
   emptyInto("themePane", app.themes.length ? null : app.themesFault ? ["Can't read the themes", faultText(app.themesFault)] : ["Reading the themes", ""]);
+  const songTheme = app.settings?.song_theme ?? "";
+  $("#songTheme").replaceChildren(el("option", { value: "" }, "Lyrics (the starter)"),
+    ...app.themes.filter((t) => t.id !== "lyrics").map((t) => el("option", { value: t.id }, t.name)));
+  $("#songTheme").value = songTheme;
   $("#themeGrid").replaceChildren(...app.themes.map((theme) => {
     const starter = app.starters?.includes(theme.id);
     const button = el("button", { className: "theme", type: "button" }, slide(THEME_SAMPLE, theme), starter ? `${theme.name} · starter` : theme.name);
@@ -2377,6 +2387,19 @@ function renderThemePane() {
     return button;
   }));
 }
+
+async function setSongTheme(theme) {
+  const { song_theme: _, ...rest } = app.settings ?? {};
+  try {
+    app.settings = await invoke("settings_set", { settings: { ...rest, ...(theme ? { song_theme: theme } : {}) } });
+    if (app.pick.kind === "cue" && app.pick.cue?.kind === "song") loadSlides(app.pick.cue);
+  } catch (fault) {
+    toast(`The songs' theme wasn't changed: ${faultText(fault)}`);
+  }
+  renderThemePane();
+}
+
+$("#songTheme").addEventListener("change", () => setSongTheme($("#songTheme").value));
 
 async function loadStarters() {
   app.starters ??= await invoke("theme_starters");

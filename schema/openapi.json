@@ -4371,6 +4371,17 @@
             ],
             "description": "The church's CCLI copyright licence number, shown on song slides whose theme carries the\ncopyright line."
           },
+          "song_theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme every song is shown in unless the song or its playlist item has its own; without\nit the starter lyrics theme."
+          },
           "stream_theme": {
             "anyOf": [
               {

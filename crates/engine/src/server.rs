@@ -886,6 +886,11 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                     .transpose()?,
                 background.as_ref(),
             ),
+            shared
+                .settings
+                .get()
+                .song_theme
+                .filter(|theme| shared.themes.find(theme).is_some()),
             |theme| shared.themes.find(theme).and_then(|theme| theme.copyright),
             shared.settings.get().ccli_licence,
         ) {
