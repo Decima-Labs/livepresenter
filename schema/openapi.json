@@ -4623,6 +4623,17 @@
           "id": {
             "$ref": "#/components/schemas/SongId"
           },
+          "notes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "sections": {
             "items": {
               "$ref": "#/components/schemas/Section"
