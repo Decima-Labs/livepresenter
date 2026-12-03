@@ -339,7 +339,10 @@ impl Renderer {
         };
         self.words.clear();
         // A layout has one box for the slide's words, so a second column joins them there.
-        let words = beside.map_or_else(|| text.as_str().to_owned(), |beside| format!("{}\n\n{}", text.as_str(), beside.as_str()));
+        let words = beside.map_or_else(
+            || text.as_str().to_owned(),
+            |beside| format!("{}\n\n{}", text.as_str(), beside.as_str()),
+        );
         for item in placed.layout.items.items() {
             let rect = placed::rect(item.frame);
             match &item.content {
