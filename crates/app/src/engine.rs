@@ -23,6 +23,7 @@ use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::duplicates::{
     MergeUndo, MergeUndone, SongDuplicates, SongMerge, SongMerged,
 };
+use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
     MEDIA_PDF_MAX_BYTES, MacroId, MediaId, MediaList, MediaSummary, MessageId, Playlist,
@@ -336,6 +337,34 @@ pub fn midi_set(
     triggers: MidiTriggers,
 ) -> Result<MidiStatus, Fault> {
     Ok(engine.client()?.midi_set(&triggers)?)
+}
+
+#[tauri::command(async)]
+pub fn follow(engine: tauri::State<'_, Engine>) -> Result<FollowStatus, Fault> {
+    Ok(engine.client()?.follow()?)
+}
+
+#[tauri::command(async)]
+pub fn follow_set(
+    engine: tauri::State<'_, Engine>,
+    main: FollowSet,
+) -> Result<FollowStatus, Fault> {
+    Ok(engine.client()?.follow_set(&main)?)
+}
+
+#[tauri::command(async)]
+pub fn follow_stop(engine: tauri::State<'_, Engine>) -> Result<FollowStatus, Fault> {
+    Ok(engine.client()?.follow_stop()?)
+}
+
+#[tauri::command(async)]
+pub fn follow_take_over(engine: tauri::State<'_, Engine>) -> Result<FollowStatus, Fault> {
+    Ok(engine.client()?.follow_take_over()?)
+}
+
+#[tauri::command(async)]
+pub fn follow_resume(engine: tauri::State<'_, Engine>) -> Result<FollowStatus, Fault> {
+    Ok(engine.client()?.follow_resume()?)
 }
 
 #[tauri::command(async)]

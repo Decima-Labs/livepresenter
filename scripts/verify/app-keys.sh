@@ -33,6 +33,7 @@ want = [
     "Slides", "Next slide = → or Space or Page Down", "Previous slide = ← or Page Up",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Library", "Search the library = ⌘F",
+    "Backup Mac", "Take over from the main Mac = ⇧⌘T",
     "Help", "Keyboard shortcuts = ? or ⌘/",
     "Search box", "Empty the search box = Esc",
     "Words box", "Show the words = ⌘Return",

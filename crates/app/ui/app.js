@@ -3716,9 +3716,10 @@ async function poll() {
   const epoch = app.epoch;
   const was = app.link;
   try {
-    const state = await invoke("live");
+    const [state, follow] = await Promise.all([invoke("live"), invoke("follow").catch(() => null)]);
     if (epoch !== app.epoch) return;
     app.link = "up";
+    if (!app.followBusy) app.follow = follow;
     took(state);
   } catch (fault) {
     if (epoch !== app.epoch) return;
@@ -3731,6 +3732,7 @@ async function poll() {
   if (app.link === "up" && app.mode === "setup" && app.pane === "screens") loadDisplays();
   renderLink();
   renderLive();
+  renderFollow();
   followLive();
   renderMeter();
   if (app.link === "up" && libraryStale(was)) {
@@ -4372,6 +4374,7 @@ function showPane(pane) {
   if (pane === "remote") { loadRemotes(); loadMidi(); }
   else hideKey();
   if (pane === "backups") loadBackups();
+  if (pane === "follow") loadFollow();
   if (pane === "pco") loadPco();
 }
 
@@ -4938,6 +4941,78 @@ function renderMidi() {
   $("#midiAdd").disabled = !!midi.busy || !midi.macros.length;
 }
 
+async function loadFollow() {
+  try {
+    app.follow = await invoke("follow");
+    app.followFault = null;
+  } catch (fault) {
+    app.followFault = fault;
+  }
+  renderFollow();
+}
+
+async function followDo(command, args) {
+  if (app.followBusy) return false;
+  Object.assign(app, { followBusy: true, followError: null });
+  renderFollow();
+  let done = true;
+  try {
+    app.follow = await invoke(command, args);
+    app.followFault = null;
+  } catch (fault) {
+    app.followError = fault;
+    done = false;
+  }
+  app.followBusy = false;
+  renderFollow();
+  return done;
+}
+
+async function followSet(event) {
+  event.preventDefault();
+  if (await followDo("follow_set", { main: { address: $("#followAddr").value.trim(), key: $("#followKey").value.trim() } })) $("#followKey").value = "";
+}
+
+function takeOver() {
+  if (app.follow?.state === "following") followDo("follow_take_over");
+}
+
+function followAgo(ms) {
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 1 ? "just now" : seconds < 120 ? `${seconds} s ago` : `${Math.floor(seconds / 60)} min ago`;
+}
+
+// While this Mac follows its main, the slide, words and live columns are inert: the engine
+// refuses what they send, and a click that does nothing would read as a fault mid-service.
+function renderFollow() {
+  const status = app.follow;
+  const state = status?.state ?? "off";
+  const following = state === "following";
+  const quiet = following && status.quiet;
+  for (const node of [$("#cuePane"), $("#wordsPane"), ...$$(".livecol > :not(.livehead):not(#followBanner)")]) node.inert = following;
+  const banner = $("#followBanner");
+  banner.hidden = state === "off";
+  banner.dataset.state = quiet ? "quiet" : state;
+  $("#followDot").className = `dot${quiet ? " warn" : state === "took_over" ? " off" : ""}`;
+  const heard = status?.heard_ago_ms;
+  $("#followText").textContent = state === "took_over" ? `Running on its own after taking over from ${status.main}`
+    : !quiet ? `Following ${status?.main ?? ""}, heard ${followAgo(heard ?? 0)}`
+    : heard === undefined ? `${status.main} hasn't answered yet` : `${status.main} stopped answering ${followAgo(heard)}`;
+  const more = app.followError ? faultText(app.followError) : quiet ? (status.problem ?? "Take over to run the screens from this Mac.") : following && status.waiting ? `Can't show ${status.waiting}` : "";
+  $("#followMore").textContent = more;
+  const act = $("#followAct");
+  act.replaceChildren(...(following ? ["Take over ", el("kbd", {}, "⇧⌘T")] : ["Follow again"]));
+  act.className = `btn sm${quiet ? " primary" : ""}`;
+  act.disabled = !!app.followBusy;
+  emptyInto("follow", app.followFault ? ["Can't read whether this Mac is a backup", faultText(app.followFault)] : null);
+  $("#followFacts").hidden = !status || state === "off";
+  $("#followForm").hidden = !status || state !== "off";
+  $("#followState").textContent = state === "took_over" ? `Took over from ${status.main}. Follow again from the banner in Run.` : following ? $("#followText").textContent : "";
+  $("#followAddress").textContent = status?.address ?? "";
+  $("#followGo").disabled = $("#followStop").disabled = !!app.followBusy;
+  sheetError($("#followErr"), app.mode === "setup" ? app.followError ?? null : null);
+}
+
 // Only when the macros are read, so the second-by-second refresh never closes an open picker.
 function renderMidiMacros() {
   const macros = app.midi?.macros ?? [];
@@ -5269,6 +5344,7 @@ const KEYS = [
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
+  { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
   { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
   { group: "Words box", field: "#words", keys: ["Mod+Enter"], label: "Show the words", run: showWords },
@@ -5280,6 +5356,9 @@ const KEYS = [
   { group: "Video", field: "#scrub", keys: ["ArrowRight"], label: "Forward 5 seconds", run: () => seekTo(videoNow() + 5000), own: true },
   { group: "Video", field: "#scrub", keys: ["ArrowLeft"], label: "Back 5 seconds", run: () => seekTo(videoNow() - 5000), own: true },
 ];
+
+// While following, a key that would change the screens does nothing; these still work.
+const KEYS_WHILE_FOLLOWING = new Set(["Backup Mac", "Library", "Help", "Search box"]);
 
 function keyMatches(event, spec) {
   if (spec.startsWith("Shift+")) return event.shiftKey && keyMatches(event, spec.slice(6));
@@ -5297,7 +5376,8 @@ function keyFor(event, field, typing, sheet = false) {
   const live = (k) => !!k.live?.some((spec) => keyMatches(event, spec));
   const anywhere = (k) => k.anywhere === true || !!k.anywhere?.some((spec) => keyMatches(event, spec));
   const reach = (k) => field || (sheet ? live(k) : !typing || anywhere(k) || (typing === "line" && live(k)));
-  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && (!k.when || k.when()));
+  const allowed = (k) => app.follow?.state !== "following" || KEYS_WHILE_FOLLOWING.has(k.group);
+  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when()));
 }
 
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "Return" };
@@ -5541,6 +5621,9 @@ $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle
 for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
 for (const button of document.querySelectorAll(".snav [data-pane]")) button.addEventListener("click", () => showPane(button.dataset.pane));
+$("#followForm").addEventListener("submit", followSet);
+$("#followStop").addEventListener("click", () => followDo("follow_stop"));
+$("#followAct").addEventListener("click", () => (app.follow?.state === "following" ? takeOver() : followDo("follow_resume")));
 document.addEventListener("click", (event) => {
   const link = event.target.closest?.("[data-link]");
   if (link) openLink(link.dataset.link);
