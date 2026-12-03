@@ -207,7 +207,7 @@ pub fn parallel(
         })?;
         let (last, rest) = cut.split_last()?;
         pages.extend(rest.iter().cloned());
-        page = last.clone();
+        page.clone_from(last);
     }
     pages.push(page);
     let both = |pages: &[Page; 2]| -> Option<Slide> {
@@ -252,7 +252,7 @@ pub fn parallel(
 fn even(words: &[String], at: usize, count: usize) -> Vec<String> {
     let start = words.len() * at / count;
     let end = words.len() * (at + 1) / count;
-    words[start..end].to_vec()
+    words.get(start..end).unwrap_or_default().to_vec()
 }
 
 /// The slides a passage opens as, or None when the chapter lacks the verses it names.
