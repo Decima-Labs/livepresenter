@@ -3079,6 +3079,17 @@
         "additionalProperties": false,
         "description": "A service's running order.",
         "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The folder the Playlists shelf groups it under; left out, it stands on its own."
+          },
           "id": {
             "$ref": "#/components/schemas/PlaylistId"
           },
@@ -3119,6 +3130,23 @@
         "required": [
           "cue"
         ],
+        "type": "object"
+      },
+      "PlaylistFolder": {
+        "additionalProperties": false,
+        "description": "Puts a playlist in a folder, or takes it out of the one it's in when `folder` is left out.",
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "PlaylistId": {
@@ -7227,6 +7255,56 @@
         "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another Mac; refused while it names a song or media item the library doesn't hold",
         "x-cli": "playlist export",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/library/playlists/{id}/folder": {
+      "post": {
+        "operationId": "playlist_folder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "The playlist as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a playlist in a folder on the Playlists shelf, or take it out of one",
+        "x-cli": "playlist folder",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/playlists/{id}/items": {

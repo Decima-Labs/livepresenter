@@ -47,6 +47,10 @@ const app = {
   warnedPlaylist: null,
   libraryLoading: false,
   shelf: "playlists",
+  // The playlist folders the operator has folded shut, kept between launches.
+  folded: new Set(),
+  // The playlist being dragged to a folder, or null.
+  dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
   // playlist's run sheet.
   pick: { kind: "words" },
@@ -438,6 +442,104 @@ function inputRows() {
   return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => cueRow({ kind: "input", input: input.input }, "Live input"));
 }
 
+function playlistRows(playlist, find, folderFound) {
+  const all = playlist.items.map((cue, at) => ({ cue, at }));
+  const items = folderFound || matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
+  if (!items.length && find) return [];
+  const warned = playlistWarnings(playlist);
+  const head = el("div", { className: "seg", draggable: true, title: "Drag onto a folder to file it there" }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
+  head.dataset.playlist = playlist.id;
+  head.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    app.dragging = playlist.id;
+    event.dataTransfer?.setData("text/plain", playlist.name);
+    $("#shelf").classList.add("dragging");
+  });
+  head.addEventListener("dragend", endPlaylistDrag);
+  return [
+    head,
+    ...(items.length
+      ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
+      : [el("div", { className: "small seg" }, "Nothing in it yet")]),
+  ];
+}
+
+// Folders come first, by name, each a heading that folds its playlists away; the playlists in
+// none follow. A search opens every folder, so nothing it finds stays hidden.
+function playlistShelf(list, find) {
+  const folders = new Map();
+  for (const playlist of list) if (playlist.folder) folders.set(playlist.folder, [...(folders.get(playlist.folder) ?? []), playlist]);
+  const filed = [...folders.keys()].sort((a, b) => a.localeCompare(b)).flatMap((name) => {
+    const inside = folders.get(name).flatMap((playlist) => playlistRows(playlist, find, !!find && matches(name)));
+    if (!inside.length && find) return [];
+    const open = !!find || !app.folded.has(name);
+    const count = folders.get(name).length;
+    const head = el("button", { className: "fold", type: "button", "aria-expanded": String(open) },
+      el("span", { className: "chev", "aria-hidden": "true" }),
+      el("span", { className: "grow" }, name),
+      el("span", { className: "n" }, `${count} playlist${count === 1 ? "" : "s"}`));
+    head.dataset.folder = name;
+    head.addEventListener("click", () => foldFolder(name));
+    const body = el("div", { className: "fold-body" }, ...(open ? inside : []));
+    body.dataset.folder = name;
+    return [head, body];
+  });
+  const loose = list.filter((playlist) => !playlist.folder).flatMap((playlist) => playlistRows(playlist, find, false));
+  return [...filed, ...loose, ...(folders.size ? [el("div", { className: "unfold" }, "Drop here to take it out of its folder")] : [])];
+}
+
+function foldedNames(saved) {
+  try {
+    const names = JSON.parse(saved ?? "[]");
+    return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function foldFolder(name) {
+  if (app.folded.has(name)) app.folded.delete(name);
+  else app.folded.add(name);
+  localStorage.setItem("folded", JSON.stringify([...app.folded]));
+  app.drawn.shelf = null;
+  renderShelf();
+}
+
+function endPlaylistDrag() {
+  app.dragging = null;
+  $("#shelf").classList.remove("dragging");
+  for (const over of document.querySelectorAll("#shelf .is-over")) over.classList.remove("is-over");
+}
+
+// A playlist dropped on a folder, or among a folder's playlists, goes in that folder; dropped
+// among the playlists in none, it comes out of the one it was in.
+function dropTarget(event) {
+  const into = event.target.closest?.("[data-folder]");
+  if (into) return { folder: into.dataset.folder, over: into.classList.contains("fold") ? into : into.previousElementSibling };
+  return { folder: null, over: event.target.closest?.(".unfold") ?? null };
+}
+
+async function fileDropped(event) {
+  const id = app.dragging;
+  if (!id || app.shelf !== "playlists") return;
+  event.preventDefault();
+  endPlaylistDrag();
+  const playlist = named("playlists", id);
+  const folder = dropTarget(event).folder;
+  if (!playlist || (playlist.folder ?? null) === folder) return;
+  let stored;
+  try {
+    stored = await invoke("playlist_folder", { id, folder });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  if (folder) app.folded.delete(folder);
+  storePlaylist(stored);
+  toast(folder ? `Moved ${stored.name} into ${folder}` : `Took ${stored.name} out of ${playlist.folder}`);
+}
+
 function renderShelf() {
   const find = $("#find").value.trim();
   findSongs(find);
@@ -451,22 +553,8 @@ function renderShelf() {
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
   else if (!shelf.list.length) rows = [...(app.shelf === "media" ? inputRows() : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
-  else if (app.shelf === "playlists") {
-    rows = shelf.list.flatMap((playlist) => {
-      const all = playlist.items.map((cue, at) => ({ cue, at }));
-      const items = matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
-      if (!items.length && find) return [];
-      const warned = playlistWarnings(playlist);
-      const head = el("div", { className: "seg" }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
-      head.dataset.playlist = playlist.id;
-      return [
-        head,
-        ...(items.length
-          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
-          : [el("div", { className: "small seg" }, "Nothing in it yet")]),
-      ];
-    });
-  } else if (app.shelf === "songs") {
+  else if (app.shelf === "playlists") rows = playlistShelf(shelf.list, find);
+  else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
     rows = found ? found.map(foundRow) : shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
@@ -843,7 +931,7 @@ async function copyPlaylist(playlist) {
   if (!name) return;
   let made;
   try {
-    made = await invoke("playlist_create", { name, items: playlist.items });
+    made = await invoke("playlist_create", { name, items: playlist.items, folder: playlist.folder ?? null });
   } catch (fault) {
     sheetError($("#svcErr"), fault);
     return;
@@ -861,6 +949,8 @@ function openPlaylistSheet(cue) {
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
   $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
   $("#plName").value = "";
+  $("#plFolder").value = "";
+  $("#plFolders").replaceChildren(...[...new Set(shelfList("playlists").map((p) => p.folder).filter(Boolean))].sort().map((name) => el("option", { value: name })));
   sheetError($("#plErr"), null);
   $("#sheetPlaylist").showModal();
   renderPlaylistSheet();
@@ -907,7 +997,7 @@ async function createPlaylist() {
   const cue = app.plFor;
   let made;
   try {
-    made = await invoke("playlist_create", { name, items: cue ? [cue] : [] });
+    made = await invoke("playlist_create", { name, items: cue ? [cue] : [], folder: $("#plFolder").value.trim() || null });
   } catch (fault) {
     sheetError($("#plErr"), fault);
     return;
@@ -3876,6 +3966,15 @@ $("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistS
 $("#plName").addEventListener("input", renderPlaylistSheet);
 $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#plCreate").addEventListener("click", createPlaylist);
+$("#plFolder").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
+$("#shelf").addEventListener("dragover", (event) => {
+  if (!app.dragging) return;
+  event.preventDefault();
+  const over = dropTarget(event).over;
+  for (const was of document.querySelectorAll("#shelf .is-over")) if (was !== over) was.classList.remove("is-over");
+  over?.classList.add("is-over");
+});
+$("#shelf").addEventListener("drop", fileDropped);
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
@@ -3960,6 +4059,7 @@ $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 app.logo = localStorage.getItem("logo");
+app.folded = new Set(foldedNames(localStorage.getItem("folded")));
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
 $("#lockForm").addEventListener("submit", lockNow);
