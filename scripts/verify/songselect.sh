@@ -9,14 +9,16 @@
 # imports a Post-Chorus, a "Chorus (x2)", bare CR line ends and a Windows-1252 file that grows past 32 KiB as UTF-8.
 # It shows a file's name with escape codes escaped, and 150 imports of a file swapped for a FIFO never block. Last, it
 # shows that a `library:read` token can't import and that an assistant can import through MCP. A Korean title imports
-# under its CCLI number's id, or with none under the same id each time, and a Spanish title's accents fold into its id
+# under its CCLI number's id, or with none under the same id each time, and a Spanish title's accents fold into its
+# id. Spanish, Portuguese, German and Korean headings (Verso 1, Coro, Puente, Refrão, Strophe 2, 1절, 후렴, 브릿지) are
+# sections under the English ids, with a repeated chorus played again
 # Paths: ^crates/api/src/songselect\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/songselect.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up SongSelect .txt and .usr files through the CLI, HTTP and MCP, cues one, and proves oversized, malformed and hostile files are refused without their words echoed back"
+usage="usage: scripts/verify/songselect.sh [--bin <dir>]: launches the built engine on a scratch home, imports made-up SongSelect .txt and .usr files through the CLI, HTTP and MCP, cues one, and proves oversized, malformed and hostile files are refused without their words echoed back, and that Spanish, Portuguese, German and Korean headings are sections"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -137,6 +139,9 @@ put("bad-title.txt", "Bad ​ Title MARKER\n\nVerse 1\nA line\n")
 put("ko.txt", "주 하나님 지으신 모든 세계\n\nVerse 1\n내 마음 속에 그리어 볼 때\n\nCCLI Song # 7000021\n")
 put("ko-plain.txt", "나 같은 죄인 살리신\n\nVerse 1\n그 은혜 놀라워\n")
 put("es.txt", "Canción del Alba\n\nVerse 1\nLa luz del día\n")
+put("es-headings.txt", "Cantad al Señor\n\nVerso 1\nLa luz del día\n\nCoro\nÉl es fiel\n\nPuente\nSanto, santo\n\nCoro\nÉl es fiel\n\nCCLI Song # 7000031\n")
+put("ko-headings.txt", "새벽의 노래\n\n1절\n아침 햇살 비추네\n\n후렴\n주는 신실하시네\n\n2절\n함께 노래하리라\n\n후렴\n주는 신실하시네\n\n브릿지\n거룩 거룩\n\nCCLI Song # 7000032\n")
+put("mixed-headings.txt", "Mixed Tongues\n\nStrophe 2\nEins\n\nRefrão\nDois\n\nCCLI Song # 7000033\n")
 put("oversized.txt", "Huge\n\nVerse 1\n" + "MARKER line\n" * 4000)
 put("lines.txt", "Lines\n\nVerse 1\n" + "\n" * 2100)
 os.mkdir(os.path.join(d, "folder.txt"))
@@ -174,6 +179,16 @@ expect import-ko 0 '"id":"song-7000021"' "a Korean title imports under its CCLI 
 expect import-ko-plain 0 '"id":"song-' "a Korean title with no CCLI number imports under an id of its own" song import "$files/ko-plain.txt"
 expect import-ko-again 4 "(song_exists)" "importing that Korean song again finds the same id" song import "$files/ko-plain.txt"
 expect import-es 0 '"id":"cancion-del-alba"' "a Spanish title's accents fold into its id" song import "$files/es.txt"
+headings() {
+  local name="$1" sections="$2" arrangement="$3" what="$4"
+  "$cli" song import "$files/$name.txt" > "$evidence/import-$name.out" 2> "$evidence/import-$name.err"
+  local got
+  got="$(python3 -I -c 'import json,sys; s = json.load(open(sys.argv[1])); print(" ".join(x["id"] for x in s["sections"]), "/", " ".join(s.get("arrangement") or []))' "$evidence/import-$name.out" 2>/dev/null)"
+  [ "$got" = "$sections / $arrangement" ] && ok "$what" || fail "$what: got '$got'; $(head -c 300 "$evidence/import-$name.err")"
+}
+headings es-headings "verse-1 chorus bridge" "verse-1 chorus bridge chorus" "Spanish headings (Verso 1, Coro, Puente) are sections under the English ids, the repeated Coro played again"
+headings ko-headings "verse-1 chorus verse-2 bridge" "verse-1 chorus verse-2 chorus bridge" "Korean headings (1절, 후렴, 2절, 브릿지) are sections under the English ids, the repeated 후렴 played again"
+headings mixed-headings "verse-2 chorus" "" "German and Portuguese headings (Strophe 2, Refrão) are sections too"
 python3 -I - "$evidence/import-usr.out" > "$evidence/usr-check.txt" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -260,7 +275,7 @@ for case in "rlm:control or invisible character:a title hiding a left-to-right m
   if [ "$code" = 422 ] && grep -qF "$want" "$evidence/api-$name.json"; then ok "$what is refused over HTTP: 422"; else fail "$what over HTTP: $code $(head -c 300 "$evidence/api-$name.json")"; fi
   grep -q MARKER "$evidence/api-$name.json" && fail "refusing $what over HTTP quoted the file" || ok "refusing $what over HTTP quotes nothing from the file"
 done
-[ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 8 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
+[ "$("$cli" song list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["songs"]))')" = 11 ] && ok "no refused file reached the library" || fail "the library changed after refusals"
 
 setup python3 -I - "$files" <<'PY'
 import json, os, sys
