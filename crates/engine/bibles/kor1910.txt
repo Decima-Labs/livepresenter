@@ -1,0 +1,21 @@
+한국어 성경 1910, the Korean Bible of 1910 (kor1910.lpb)
+
+Licence: public domain. eBible.org's page for it, https://ebible.org/Scriptures/details.php?id=kor,
+read on 3 Dec 2026, says "Public Domain" and sets no conditions.
+
+Source: https://ebible.org/Scriptures/kor_usfm.zip
+sha256 287f2192323d34d65e2713a3adb24c4ab0f86e9e85430156cf630c5f1a55602e,
+source files dated 1 Oct 2026.
+
+The licence, as copr.htm in that zip states it:
+
+  한국어 성경
+  The Holy Bible in Korean, 1910 translation
+  Public Domain
+  Language: 한국인 (Korean)
+  Contributor: 레널즈, 이승두, 김정삼
+
+Built by scripts/bundled-bibles.sh, which imports every .usfm file in the zip with
+livepresenter bible import. It keeps the verse words of the 66 books of the Protestant canon,
+30,991 verses, unchanged, and the Korean book names, such as 요한복음. Any other books,
+footnotes and headings are left out.

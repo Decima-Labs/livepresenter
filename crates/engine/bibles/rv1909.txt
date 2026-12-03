@@ -1,0 +1,24 @@
+Reina-Valera 1909 (rv1909.lpb)
+
+Licence: public domain. The Spanish translation of Casiodoro de Reina and Cipriano de Valera,
+in its 1909 revision. eBible.org's page for it, https://ebible.org/Scriptures/details.php?id=spaRV1909,
+read on 3 Dec 2026, says "Public Domain" and "Dominio Público" and sets no conditions.
+
+Source: https://ebible.org/Scriptures/spaRV1909_usfm.zip
+sha256 56937c2be9ad278aed91370d6a15a98fe976f275d0cbaa6e26910291d949c7a5,
+source files dated 10 Aug 2015.
+
+The licence, as copr.htm in that zip states it:
+
+  Santa Biblia — Reina Valera 1909
+  The Holy Bible in Spanish, Reina Valera translation of 1909
+  Public Domain
+  Language: Español (Spanish)
+  Dialect: Castellano 1909
+  Translation by: Reina y Valera
+  Dominio Público
+
+Built by scripts/bundled-bibles.sh, which imports every .usfm file in the zip with
+livepresenter bible import. It keeps the verse words of the 66 books of the Protestant canon,
+31,084 verses, unchanged, and the Spanish book names, such as Juan. Any other books, footnotes
+and headings are left out.

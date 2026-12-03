@@ -126,7 +126,7 @@ scripts/verify/bundle.sh --dmg "$dmg" || fail "the shipped disk image failed scr
 cat > "$out/notes.md" <<NOTES
 LivePresenter $version for Macs with Apple Silicon, macOS $minimum_macos or newer.
 
-Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg, the fonts, and seven Bible translations: KJV, WEB, WEB British Edition, ASV, YLT, BSB and LSV. Each one's source and licence is beside it in \`LivePresenter.app/Contents/Resources/bibles\`.
+Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg, the fonts, and nine Bible translations: KJV, WEB, WEB British Edition, ASV, YLT, BSB, LSV, the Spanish Reina-Valera 1909 and the Korean Bible of 1910. Each one's source and licence is beside it in \`LivePresenter.app/Contents/Resources/bibles\`.
 
 ### Not included: install these yourself if you need them
 

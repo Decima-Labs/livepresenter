@@ -1,26 +1,26 @@
 #!/bin/bash
-# Proves: Puts a made-up translation (written by `make_bible.py`) in a scratch home beside the seven bundled ones
+# Proves: Puts a made-up translation (written by `make_bible.py`) in a scratch home beside the nine bundled ones
 # (built by `scripts/bundled-bibles.sh`, which refuses a cached source zip changed to say something else in John 3:16,
 # and a cached folder holding a link or an extra file, and an engine that dies at start fails with status 1 and leaves
 # no work folder; the release notes count the bundled translations; with `--out`, as `release.sh` runs it, it builds
 # byte for byte the same files into a new folder of its own, refusing one that exists and never answering with a
 # cached one) and opens it: `bible list` names each with its licence, each bundled one reads John 3:16 as published
-# and can't be deleted or replaced (exit 4, `bible_bundled`), each has its source and licence beside it, an engine
-# inside the app finds them in its Resources, a single verse opens as one unnumbered `bible-verse` slide labelled like
-# `John 3:16 LOOP`, a whole chapter opens as numbered slides whose words are the chapter's in order with each label
-# naming its verses and a long verse split across slides, Psalms label as `Psalm`, `verses_per_slide` puts at most
-# that many verses on each slide (one verse alone, unnumbered), `settings set --verses-per-slide` keeps a default that
-# survives an engine restart and refuses 0, verses or chapters or books the translation lacks exit 3 with
-# `passage_not_found`, the fullest slide's frame stays inside the theme's margins, `theme: bible-large` sets the same
-# words over more slides inside its own margins, the `scripture-lower` look keeps them in the bottom third and
-# `scripture-full` centres them, and a missing theme exits 3 with `theme_not_found`, a `parallel`
-# second translation sets its words beside the first's (`beside`, each column labelled) or stacked under them (one
-# label naming both), John 3 with KJV keeps both translations' words whole and in order either way, the fullest
-# side-by-side frame draws two columns inside the margins with a clear gap, a missing second translation exits 3 with
-# `bible_not_found` and a passage it lacks with `passage_not_found`, `bible show --with kjv --stacked` puts both
-# live and `--stacked` alone is refused, a garbage,
-# misnamed, inflating or control-character Bible file, or one with a bundled translation's id, stops the engine with a
-# move-it-aside message that quotes none of it, and a broken bundled file stops it with one to reinstall
+# (the Spanish and Korean ones found and written back as Juan 3:16 and 요한복음 3:16) and can't be deleted or replaced
+# (exit 4, `bible_bundled`), each has its source and licence beside it, an engine inside the app finds them in its
+# Resources, a single verse opens as one unnumbered `bible-verse` slide labelled like `John 3:16 LOOP`, a whole
+# chapter opens as numbered slides whose words are the chapter's in order with each label naming its verses and a long
+# verse split across slides, Psalms label as `Psalm`, `verses_per_slide` puts at most that many verses on each slide
+# (one verse alone, unnumbered), `settings set --verses-per-slide` keeps a default that survives an engine restart and
+# refuses 0, verses or chapters or books the translation lacks exit 3 with `passage_not_found`, the fullest slide's
+# frame stays inside the theme's margins, `theme: bible-large` sets the same words over more slides inside its own
+# margins, the `scripture-lower` look keeps them in the bottom third and `scripture-full` centres them, and a missing
+# theme exits 3 with `theme_not_found`, a `parallel` second translation sets its words beside the first's (`beside`,
+# each column labelled) or stacked under them (one label naming both), John 3 with KJV keeps both translations' words
+# whole and in order either way, the fullest side-by-side frame draws two columns inside the margins with a clear gap,
+# a missing second translation exits 3 with `bible_not_found` and a passage it lacks with `passage_not_found`, `bible
+# show --with kjv --stacked` puts both live and `--stacked` alone is refused, a garbage, misnamed, inflating or
+# control-character Bible file, or one with a bundled translation's id, stops the engine with a move-it-aside message
+# that quotes none of it, and a broken bundled file stops it with one to reinstall
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/api/src/theme\.rs$
@@ -138,7 +138,7 @@ code=$?
 same=yes
 for file in "$bundled_dir"/*; do cmp -s "$file" "$home/out/$(basename "$file")" || same=no; done
 [ "$code" = 0 ] && [ "$(cat "$evidence/out.out")" = "$home/out" ] && [ "$same" = yes ] && [ "$(ls "$home/out")" = "$(ls "$bundled_dir")" ] \
-  && ok "--out builds the seven translations and their notes from the checked zips, byte for byte what the loops use" \
+  && ok "--out builds the nine translations and their notes from the checked zips, byte for byte what the loops use" \
   || fail "--out: exit $code same=$same $(head -c 200 "$evidence/out.out") $(tail -c 300 "$evidence/out.err")"
 crashing="$home/crashing-bin"
 setup mkdir -p "$crashing" "$home/crash-tmp"
@@ -167,12 +167,12 @@ wait_engine "$engine_pid" "$home" && ready=1
 [ -n "$ready" ] && ok "engine ready with a made-up translation in its home (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" bible list > "$evidence/bible-list.json" 2>> "$log"
-[ "$(python3 -I -c 'import json,sys; print("; ".join(f"{b['"'"'id'"'"']} {b['"'"'name'"'"']} / {b['"'"'license'"'"']}" for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json")" = "asv American Standard Version / Public domain; bsb Berean Standard Bible / Public domain; kjv King James Version / Public domain outside the UK; loop Loop Made-Up Translation / Made up for this loop; lsv Literal Standard Version / © 2020 Covenant Press, CC BY-SA 4.0; web World English Bible / Public domain; webbe World English Bible British Edition / Public domain; ylt Young's Literal Translation / Public domain" ] && ok "bible list names the bundled translations and the imported one, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
+[ "$(python3 -I -c 'import json,sys; print("; ".join(f"{b['"'"'id'"'"']} {b['"'"'name'"'"']} / {b['"'"'license'"'"']}" for b in json.load(open(sys.argv[1]))["bibles"]))' "$evidence/bible-list.json")" = "asv American Standard Version / Public domain; bsb Berean Standard Bible / Public domain; kjv King James Version / Public domain outside the UK; kor1910 한국어 성경 1910 / Public domain; loop Loop Made-Up Translation / Made up for this loop; lsv Literal Standard Version / © 2020 Covenant Press, CC BY-SA 4.0; rv1909 Reina-Valera 1909 / Dominio público; web World English Bible / Public domain; webbe World English Bible British Edition / Public domain; ylt Young's Literal Translation / Public domain" ] && ok "bible list names the bundled translations and the imported one, each with its licence" || fail "bible list: $(head -c 300 "$evidence/bible-list.json")"
 
 bundled() {
-  local id="$1" words="$2"
-  "$cli" bible lookup "$id" John 3:16 > "$evidence/bundled-$id.json" 2> "$evidence/bundled-$id.err"
-  [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["verses"][0]["text"])' "$evidence/bundled-$id.json" 2>/dev/null)" = "$words" ] && ok "the bundled $id reads John 3:16 as published" || fail "bundled $id John 3:16: $(head -c 300 "$evidence/bundled-$id.json") $(head -c 300 "$evidence/bundled-$id.err")"
+  local id="$1" words="$2" reference="${3:-John 3:16}"
+  "$cli" bible lookup "$id" "$reference" > "$evidence/bundled-$id.json" 2> "$evidence/bundled-$id.err"
+  [ "$(python3 -I -c 'import json,sys; got = json.load(open(sys.argv[1])); print(got["reference"], got["verses"][0]["text"])' "$evidence/bundled-$id.json" 2>/dev/null)" = "$reference $words" ] && ok "the bundled $id reads $reference as published" || fail "bundled $id John 3:16: $(head -c 300 "$evidence/bundled-$id.json") $(head -c 300 "$evidence/bundled-$id.err")"
   refuse() {
     "$cli" "$@" > /dev/null 2> "$evidence/bundled-$id-$1.err"
     local code=$?
@@ -185,12 +185,14 @@ bundled() {
 }
 bundled asv "For God so loved the world, that he gave his only begotten Son, that whosoever believeth on him should not perish, but have eternal life."
 bundled bsb "For God so loved the world that He gave His one and only Son, that everyone who believes in Him shall not perish but have eternal life."
+bundled kor1910 "하나님이 세상을 이처럼 사랑하사 독생자를 주셨으니 이는 저를 믿는 자마다 멸망치 않고 영생을 얻게 하려 하심이니라" "요한복음 3:16"
 bundled kjv "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life."
 bundled lsv "for God so loved the world that He gave the only begotten Son, that everyone who is believing in Him may not perish, but may have continuous life."
+bundled rv1909 "Porque de tal manera amó Dios al mundo, que ha dado á su Hijo unigénito, para que todo aquel que en él cree, no se pierda, mas tenga vida eterna." "Juan 3:16"
 bundled web "For God so loved the world, that he gave his only born Son, that whoever believes in him should not perish, but have eternal life."
 bundled webbe "For God so loved the world, that he gave his only born Son, that whoever believes in him should not perish, but have eternal life."
 bundled ylt "for God did so love the world, that His Son — the only begotten — He gave, that every one who is believing in him may not perish, but may have life age-during."
-[ "$(ls "$bundled_dir" | tr '\n' ' ')" = "asv.lpb asv.txt bsb.lpb bsb.txt kjv.lpb kjv.txt lsv.lpb lsv.txt web.lpb web.txt webbe.lpb webbe.txt ylt.lpb ylt.txt " ] && grep -qF "CC BY-SA 4.0" "$bundled_dir/lsv.txt" \
+[ "$(ls "$bundled_dir" | tr '\n' ' ')" = "asv.lpb asv.txt bsb.lpb bsb.txt kjv.lpb kjv.txt kor1910.lpb kor1910.txt lsv.lpb lsv.txt rv1909.lpb rv1909.txt web.lpb web.txt webbe.lpb webbe.txt ylt.lpb ylt.txt " ] && grep -qF "CC BY-SA 4.0" "$bundled_dir/lsv.txt" \
   && ok "each bundled translation has its source and licence beside it" || fail "the bundled folder: $(ls "$bundled_dir")"
 
 passage() {
@@ -456,7 +458,7 @@ cp -R "$bundled_dir" "$app/Resources/bibles"
 env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/in-app.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home"
-[ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv lsv web webbe ylt" ] \
+[ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv kor1910 lsv rv1909 web webbe ylt" ] \
   && ok "an engine inside the app finds the bundled translations in its Resources" || fail "the engine inside the app: $(tail -c 300 "$evidence/in-app.log")"
 [ "$("$cli" settings show 2>> "$log")" = '{"verses_per_slide":2}' ] && ok "a restarted engine still has 2 verses per slide in its settings" || fail "after a restart the settings are $("$cli" settings show 2>&1)"
 stop_engine

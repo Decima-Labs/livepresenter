@@ -24,7 +24,9 @@ webbe|World English Bible British Edition|Public domain|engwebpb|cdc786407d28e54
 asv|American Standard Version|Public domain|eng-asv|00b7b6c76cb1eb67b22ca51bd5ac13c2df526c13e1c38e78b862a7a2367f7071|31086
 ylt|Young's Literal Translation|Public domain|engylt|c526b4e362fef13916a14765a7e331267f6a1227db58549fc61d3288a930a12b|31102
 bsb|Berean Standard Bible|Public domain|engbsb|75ca91d5a5c69ca4cbdeabdb03ea1a458db20cf3966abe15d86df086acf7fbc4|31086
-lsv|Literal Standard Version|© 2020 Covenant Press, CC BY-SA 4.0|englsv|b5fd551d49086785430ca4d670e2914b53c63fd65cb84717b7b200466305861f|31104"
+lsv|Literal Standard Version|© 2020 Covenant Press, CC BY-SA 4.0|englsv|b5fd551d49086785430ca4d670e2914b53c63fd65cb84717b7b200466305861f|31104
+rv1909|Reina-Valera 1909|Dominio público|spaRV1909|56937c2be9ad278aed91370d6a15a98fe976f275d0cbaa6e26910291d949c7a5|31084
+kor1910|한국어 성경 1910|Public domain|kor|287f2192323d34d65e2713a3adb24c4ab0f86e9e85430156cf630c5f1a55602e|30991"
 
 root="$(git rev-parse --show-toplevel)"
 bin="$(cd "$bin" && pwd)" || fail "no build at $bin"
