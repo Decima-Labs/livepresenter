@@ -44,6 +44,12 @@
         ],
         "type": "string"
       },
+      "AllLayers": {
+        "enum": [
+          "all"
+        ],
+        "type": "string"
+      },
       "ArmRequest": {
         "additionalProperties": false,
         "properties": {
@@ -952,7 +958,44 @@
       },
       "Clear": {
         "additionalProperties": false,
+        "description": "Takes things off the screens. Left without `layers`, the live slide or media goes and a message\nor prop stays up.",
+        "properties": {
+          "layers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClearLayers"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to take off: `\"all\"`, as ProPresenter's Clear All, or a list of layers."
+          }
+        },
         "type": "object"
+      },
+      "ClearLayer": {
+        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video.",
+        "enum": [
+          "slide",
+          "media",
+          "message",
+          "props"
+        ],
+        "type": "string"
+      },
+      "ClearLayers": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/AllLayers"
+          },
+          {
+            "items": {
+              "$ref": "#/components/schemas/ClearLayer"
+            },
+            "type": "array"
+          }
+        ]
       },
       "ClearMessage": {
         "additionalProperties": false,
@@ -1077,7 +1120,19 @@
                 "type": "object"
               },
               {
+                "description": "Takes things off the screens. Left without `layers`, the live slide or media goes and a message\nor prop stays up.",
                 "properties": {
+                  "layers": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ClearLayers"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "What to take off: `\"all\"`, as ProPresenter's Clear All, or a list of layers."
+                  },
                   "type": {
                     "const": "clear",
                     "type": "string"

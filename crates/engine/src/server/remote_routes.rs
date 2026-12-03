@@ -534,7 +534,12 @@ async fn clear(
 ) -> Response {
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), "the phone remote cleared the screens");
-    let shown = perform(&shared, Command::Live(LiveCmd::Clear(Clear {})), Some(turn)).await;
+    let shown = perform(
+        &shared,
+        Command::Live(LiveCmd::Clear(Clear::default())),
+        Some(turn),
+    )
+    .await;
     answered(&shared, shown).await
 }
 

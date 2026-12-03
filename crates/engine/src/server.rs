@@ -21,11 +21,14 @@ use livepresenter_api::library::{
 };
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
 use livepresenter_api::props::{ShowProp, ShownProp};
+use livepresenter_api::screens::SetLook;
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
-use livepresenter_api::{Live, LiveCmd, SetLoop, ShowCue, ShowText};
+use livepresenter_api::{
+    Clear, ClearLayer, ClearLayers, Live, LiveCmd, SetLoop, ShowCue, ShowText,
+};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 use winit::event_loop::EventLoopProxy;
 
@@ -1481,11 +1484,15 @@ fn beyond(shared: &Shared, place: PlaylistPlace, step: Step) -> Option<ShowCue> 
     Some(ShowCue { cue, slide, from })
 }
 
-/// Turns Next and Back into the slide they reach, so what is kept live is that slide.
+/// Turns Next and Back into the slide they reach, so what is kept live is that slide, and a clear
+/// of chosen layers into the plain clear of the live slide it comes to, if any.
 async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response> {
     let step = match command {
         Command::Live(LiveCmd::Next(_)) => Step::Next,
         Command::Live(LiveCmd::Back(_)) => Step::Back,
+        Command::Live(LiveCmd::Clear(Clear {
+            layers: Some(layers),
+        })) => return cleared(shared, &layers).await,
         command @ Command::Live(_) => return Ok(command),
     };
     match stepped(shared, step).await {
@@ -1493,6 +1500,40 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
         Err(Stepless::Unanswered(response)) => Err(response),
         Err(stepless) => Err(problem(ProblemCode::SlideNotFound, stepless.why())),
     }
+}
+
+/// Takes the message and prop off when asked, and says whether the live slide goes too: words for
+/// `slide`, a picture or video for `media`. When it stays, a look left as it is answers with the state.
+async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Response> {
+    let state = ask(&shared.proxy, None, UserEvent::State).await?;
+    if layers.has(ClearLayer::Message) && state.message.is_some() {
+        let gone = message(shared, None).await;
+        if !gone.status().is_success() {
+            return Err(gone);
+        }
+    }
+    if layers.has(ClearLayer::Props) && state.prop.is_some() {
+        let gone = screens(shared, ScreenOp::Prop(None)).await;
+        if !gone.status().is_success() {
+            return Err(gone);
+        }
+    }
+    let words = matches!(
+        state.live,
+        Live::Text { .. }
+            | Live::Cue {
+                slide: Slide::Text { .. } | Slide::Layout { .. },
+                ..
+            }
+    );
+    let pictured = matches!(state.live, Live::Cue { .. }) && !words;
+    Ok(Command::Live(
+        if (words && layers.has(ClearLayer::Slide)) || (pictured && layers.has(ClearLayer::Media)) {
+            LiveCmd::Clear(Clear::default())
+        } else {
+            LiveCmd::SetLook(SetLook::default())
+        },
+    ))
 }
 
 /// Carries out one command with the turn held: passed in, or held by the caller for a macro's steps.
