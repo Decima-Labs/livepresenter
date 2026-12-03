@@ -49,6 +49,7 @@ use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
 mod announce;
+mod at_zero;
 mod audio_routes;
 mod backing;
 mod backup_routes;
@@ -307,6 +308,7 @@ async fn serve(
     let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
     let stage = tokio::spawn(stage_routes::every_view(shared.clone()));
     let ticks = tokio::spawn(message_routes::every_tick(shared.clone()));
+    let zeros = tokio::spawn(at_zero::every_tick(shared.clone()));
     let announcing = tokio::spawn(announce::every_slide(shared.clone()));
     remote_routes::open_kept(&shared).await;
     network_routes::open_kept(&shared).await;
@@ -322,6 +324,7 @@ async fn serve(
     backups.abort();
     stage.abort();
     ticks.abort();
+    zeros.abort();
     announcing.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");

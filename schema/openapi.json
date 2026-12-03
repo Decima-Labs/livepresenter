@@ -71,6 +71,35 @@
         ],
         "type": "object"
       },
+      "AtZero": {
+        "additionalProperties": false,
+        "description": "What happens as a countdown or time of day reaches zero, as the slides before a service give\nway to its first item: a message counting it down comes off the screens, then these.",
+        "properties": {
+          "fade_music_ms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FadeMs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the walk-in music takes to fade out; left out, it plays on."
+          },
+          "go": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaylistPlace"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The playlist item that goes up, such as the service's first."
+          }
+        },
+        "type": "object"
+      },
       "AudioOutput": {
         "additionalProperties": false,
         "description": "A sound output on this Mac that walk-in music can play through.",
@@ -6152,6 +6181,17 @@
         "additionalProperties": false,
         "description": "A stored timer, such as a five-minute countdown before the service.",
         "properties": {
+          "at_zero": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AtZero"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What happens as a countdown reaches zero; left out, it runs on past zero."
+          },
           "id": {
             "$ref": "#/components/schemas/TimerId"
           },
