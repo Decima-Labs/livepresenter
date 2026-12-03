@@ -76,6 +76,10 @@
           </div>
         </div>
         <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><input type="file" id="relinkFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
+        <div class="player" id="soundCue" hidden>
+          <div class="ploptions"><button class="btn primary" type="button" id="soundPlay">Play</button><button class="btn" type="button" id="soundFade">Fade out</button><span class="grow small" id="soundNow"></span></div>
+        </div>
+        <div class="volrow" id="volRow" hidden><label for="volume">Volume</label><input type="range" id="volume" min="0" max="100" step="1" value="100"><output for="volume" id="volOut">100%</output><span class="err" id="volErr" role="alert" hidden></span></div>
         <div class="hits" id="refHits" hidden></div>
       </div>
       <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="spacer"></span><span class="small">Click a slide to put it on every screen</span></div>
@@ -122,6 +126,7 @@
         <button class="mini" type="button" data-goto-screens title="What the stream screen shows: the words overlay. Opens Setup › Screens"><div id="miniWords"></div><span class="lbl"><span class="dot"></span>Words overlay · stream</span></button>
         <button class="mini" type="button" data-goto-screens title="What the stage screen shows. Opens Setup › Screens"><div id="miniStage"></div><span class="lbl"><span class="dot"></span>Stage</span></button>
       </div>
+      <div class="meter" id="meter" title="How loud the sound the engine plays is now: walk-in music and video sound together"><span class="small">Sound</span><div class="rail" role="meter" id="meterBar" aria-label="Sound level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="meterFill"></div></div><span class="small db" id="meterDb">Silent</span></div>
       <div class="nav">
         <button class="btn" type="button" id="backBtn" disabled aria-label="Back one slide">Back <kbd>←</kbd></button>
         <button class="btn primary" type="button" id="nextBtn" disabled aria-label="Next slide">Next <kbd>→</kbd> <kbd>Space</kbd></button>

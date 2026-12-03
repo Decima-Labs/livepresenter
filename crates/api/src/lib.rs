@@ -112,6 +112,7 @@ pub mod routes {
     pub const BIBLE_SEARCH: &str = "/v1/library/bibles/{id}/search";
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
+    pub const MEDIA_VOLUME: &str = "/v1/library/media/{id}/volume";
     pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
     pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
     pub const MEDIA_RELINK: &str = "/v1/library/media-relink";
@@ -334,6 +335,18 @@ pub struct State {
     /// every screen shows everything, unfrozen, with no note.
     #[serde(default, skip_serializing_if = "screens::Screens::is_default")]
     pub screens: screens::Screens,
+    /// How loud the sound going out is, walk-in music and video sound together; absent while
+    /// nothing louder than -60 dBFS has gone out in the last quarter second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<SoundLevel>,
+}
+
+/// The sound going out, for a level meter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SoundLevel {
+    /// Its loudest sample in the last tenth of a second or so, in dBFS: -60 to 0.
+    pub peak_db: i8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

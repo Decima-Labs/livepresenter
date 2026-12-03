@@ -8,19 +8,20 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
     Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_THUMBNAIL_HEIGHT, MEDIA_THUMBNAIL_WIDTH,
-    MediaId, MediaKind, MediaList, MediaSummary, Slide,
+    MediaId, MediaKind, MediaList, MediaSummary, Slide, Volume,
 };
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 
+use crate::audio::Levels;
 use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
 use crate::render::Picture;
@@ -44,6 +45,8 @@ pub struct Media {
     tools: OnceLock<Result<Tools, String>>,
     /// Set as the engine stops, so a presentation being drawn gives up rather than holding it.
     stopping: AtomicBool,
+    /// Each item's volume as every mixer reads it.
+    levels: Arc<Levels>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +66,8 @@ struct Item {
     height: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Volume::is_full")]
+    volume: Volume,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -81,6 +86,18 @@ pub enum ImportError {
     Unreadable(String),
     #[error("{0}")]
     NoTools(String),
+    #[error(transparent)]
+    Save(anyhow::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VolumeError {
+    #[error("nothing in the media library is called {0}; see livepresenter media list")]
+    Unknown(String),
+    #[error(
+        "{0} is a picture or presentation, which makes no sound; only a video or sound item has a volume"
+    )]
+    Silent(String),
     #[error(transparent)]
     Save(anyhow::Error),
 }
@@ -143,7 +160,12 @@ impl Media {
                 remove_dir(&entry.path());
             }
         }
+        let levels = Arc::new(Levels::default());
+        for item in items.values() {
+            levels.set(&item.id, item.volume);
+        }
         Ok(Self {
+            levels,
             index,
             dir,
             store: Mutex::new(Store {
@@ -158,6 +180,29 @@ impl Media {
     /// Makes any import still drawing give up, for an engine that is stopping.
     pub fn stop_imports(&self) {
         self.stopping.store(true, Ordering::Relaxed);
+    }
+
+    pub fn levels(&self) -> Arc<Levels> {
+        Arc::clone(&self.levels)
+    }
+
+    /// Keeps how loud a video or sound item plays, and has anything playing it take it at once.
+    pub fn set_volume(&self, id: &MediaId, volume: Volume) -> Result<MediaSummary, VolumeError> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let item = next
+            .items
+            .get_mut(id)
+            .ok_or_else(|| VolumeError::Unknown(id.to_string()))?;
+        if !matches!(item.kind, MediaKind::Video | MediaKind::Audio) {
+            return Err(VolumeError::Silent(id.to_string()));
+        }
+        item.volume = volume;
+        let kept = summary(item);
+        self.save(&mut next).map_err(VolumeError::Save)?;
+        *store = next;
+        self.levels.set(id, volume);
+        Ok(kept)
     }
 
     pub fn list(&self) -> MediaList {
@@ -346,6 +391,7 @@ impl Media {
                 media: id.clone(),
                 source,
                 device: None,
+                levels: self.levels(),
             }),
             first: None,
             live: false,
@@ -417,6 +463,7 @@ impl Media {
                 staging,
                 Item {
                     id: id.clone(),
+                    volume: Volume::FULL,
                     name,
                     kind: MediaKind::Audio,
                     pages: 0,
@@ -460,6 +507,7 @@ impl Media {
             staging,
             Item {
                 id: id.clone(),
+                volume: Volume::FULL,
                 name,
                 kind,
                 pages: 1,
@@ -540,6 +588,7 @@ impl Media {
             staging,
             Item {
                 id: id.clone(),
+                volume: Volume::FULL,
                 name,
                 kind: MediaKind::Presentation,
                 pages,
@@ -621,6 +670,7 @@ impl Media {
             &staging,
             Item {
                 id: bundled.id,
+                volume: Volume::FULL,
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,
@@ -764,6 +814,7 @@ fn summary(item: &Item) -> MediaSummary {
         name: item.name.clone(),
         kind: item.kind,
         duration_ms: item.duration_ms,
+        volume: matches!(item.kind, MediaKind::Video | MediaKind::Audio).then_some(item.volume),
     }
 }
 

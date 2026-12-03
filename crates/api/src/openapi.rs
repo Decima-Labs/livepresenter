@@ -371,6 +371,7 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             },
         }),
     );
+    add_media_volume(paths, generator, problems, &id);
     add_missing_media(paths, generator, problems);
     paths.insert(
         routes::MEDIA_THUMBNAIL.into(),
@@ -395,6 +396,30 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             "x-cli": "library slides",
             "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<Cue>().to_value() } } },
             "responses": ok("The slides", generator.subschema_for::<SlideList>().to_value()),
+        }}),
+    );
+}
+
+fn add_media_volume(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+    id: &Value,
+) {
+    let item = generator.subschema_for::<MediaSummary>().to_value();
+    paths.insert(
+        routes::MEDIA_VOLUME.into(),
+        json!({ "post": {
+            "operationId": "media_volume",
+            "summary": "Set how loud a video or sound item plays, kept with the item; anything playing it now takes it at once",
+            "x-scope": "live:control",
+            "x-cli": "media volume",
+            "parameters": [id],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::library::MediaVolume>().to_value() } } },
+            "responses": {
+                "200": { "description": "The item with its volume", "content": { "application/json": { "schema": item } } },
+                "default": problems,
+            },
         }}),
     );
 }
