@@ -9,9 +9,10 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-client = ["dep:ureq"]
+client = ["dep:ureq", "dep:crc32fast"]
 
 [dependencies]
+crc32fast = { workspace = true, optional = true }
 dirs.workspace = true
 schemars.workspace = true
 serde.workspace = true

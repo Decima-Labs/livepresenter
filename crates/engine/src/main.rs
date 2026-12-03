@@ -15,6 +15,7 @@ mod media;
 mod messages;
 mod ndi;
 mod openlyrics;
+mod pictures;
 mod planning_center;
 mod pptx;
 mod render;
@@ -28,6 +29,7 @@ mod themes;
 mod timers;
 mod tokens;
 mod video;
+mod words;
 mod xml;
 mod zip;
 

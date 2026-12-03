@@ -57,6 +57,7 @@ const app = {
   slidesTicket: 0,
   refTicket: 0,
   refFault: null,
+  refHits: null,
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
@@ -386,6 +387,45 @@ function matches(...texts) {
   return !find || texts.some((text) => folded(text).includes(find));
 }
 
+// The engine finds songs by their words too; until it answers, or when it can't, the shelf
+// narrows by title, CCLI number and author as before.
+function findSongs(words) {
+  if (app.shelf !== "songs" || !words) {
+    app.findWords = "";
+    app.found = null;
+    return;
+  }
+  if (app.findWords === words) return;
+  app.findWords = words;
+  clearTimeout(app.findTimer);
+  app.findTimer = setTimeout(async () => {
+    const hits = await invoke("song_find", { find: { words } }).then((body) => body.hits, () => null);
+    if (app.findWords !== words) return;
+    app.found = hits ? { words, hits } : null;
+    app.drawn.shelf = null;
+    renderShelf();
+  }, 150);
+}
+
+// The line of a found slide with the most of the typed words, shown under the song's title.
+function foundLine(text, words) {
+  const wanted = folded(words).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const lines = String(text).split("\n");
+  const score = (line) => wanted.filter((w) => folded(line).split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w))).length;
+  return lines.reduce((best, line) => (score(line) > score(best) ? line : best), lines[0]);
+}
+
+function foundRow(hit) {
+  const cue = { kind: "song", song: hit.song };
+  const key = cueKey(cue);
+  const meta = hit.slide == null ? (hit.ccli ? `Song · CCLI ${hit.ccli}` : "Song") : `Slide ${hit.slide + 1} · ${foundLine(hit.words, app.found.words)}`;
+  return row(key, hit.title, meta, {
+    current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key && !app.pick.from,
+    live: cueKey(liveCue()?.cue) === key && !app.liveFrom,
+    onPick: () => pickCue(cue, null, hit.slide ?? null),
+  });
+}
+
 // Cameras and capture cards sit on the Media shelf, since a live input goes on screen like a picture.
 function inputRows() {
   return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => cueRow({ kind: "input", input: input.input }, "Live input"));
@@ -393,6 +433,7 @@ function inputRows() {
 
 function renderShelf() {
   const find = $("#find").value.trim();
+  findSongs(find);
   if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find)) return;
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
@@ -418,7 +459,8 @@ function renderShelf() {
       ];
     });
   } else if (app.shelf === "songs") {
-    rows = shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
+    const found = find && app.found?.words === find ? app.found.hits : null;
+    rows = found ? found.map(foundRow) : shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
   } else if (app.shelf === "media") {
     rows = [...inputRows(), ...shelf.list.filter((item) => matches(item.name))
@@ -436,7 +478,7 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -469,7 +511,7 @@ function renderPick() {
   $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => groupChip(id)));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
-    const mark = i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "";
+    const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slide(face.text, themeById(face.theme)),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), (face.text ?? "").split("\n")[0]));
@@ -477,6 +519,7 @@ function renderPick() {
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
     return card;
   }));
+  $("#cueSlides .card.is-found")?.scrollIntoView({ block: "nearest" });
   let empty = null;
   if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
   else if (cueWarning(cue)) empty = ["File missing", cueWarning(cue).why];
@@ -513,8 +556,8 @@ async function loadSlides(cue) {
   renderPick();
 }
 
-function pickCue(cue, from = null) {
-  app.pick = { kind: "cue", cue, from };
+function pickCue(cue, from = null, at = null) {
+  app.pick = { kind: "cue", cue, from, at };
   warnPlaylist(from?.playlist ?? null);
   renderShelf();
   loadSlides(cue);
@@ -600,6 +643,7 @@ function pickBible(bible) {
   app.pick = { kind: "bible", bible, cue: null };
   app.refTicket += 1;
   app.refFault = null;
+  showHits(null);
   $("#ref").value = "";
   renderShelf();
   loadSlides(null);
@@ -628,6 +672,7 @@ async function loadLibrary() {
     invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
   ]);
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
+  app.findWords = "";
   app.missingMedia = missing;
   const settings = await invoke("settings").catch(() => null);
   if (settings) {
@@ -1015,6 +1060,7 @@ const MEDIA_SHEET = {
   pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist."],
   image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
   video: ["Import a video", "Video", "It goes in Media, ready to play or add to a playlist."],
+  pictures: ["Import a folder of pictures", "Pictures", "Each picture becomes a slide, in name order, fitted to the screen. It goes in Media, ready to add to a playlist."],
 };
 
 function importKind(name) {
@@ -1412,11 +1458,12 @@ async function sendPicked(file) {
 // Adds the picked deck under a free id, reloading the library and trying the next id when
 // something else took it meanwhile.
 async function importDeck(imp) {
-  await sendPicked(imp.file);
-  const stem = imp.name.replace(/\.[^.]*$/, "");
+  if (!imp.folder) await sendPicked(imp.file);
+  const stem = imp.folder ? imp.name : imp.name.replace(/\.[^.]*$/, "");
   const name = labelFor(stem);
   for (let tries = 1; ; tries += 1) {
     try {
+      if (imp.folder) return await invoke("media_folder_import", { id: mediaIdFor(stem), name, folder: imp.folder });
       return await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
     } catch (fault) {
       if (fault?.code !== "media_exists" || tries >= 5) throw fault;
@@ -1493,7 +1540,8 @@ function renderImport() {
     const [head, what, why] = MEDIA_SHEET[imp.kind];
     $("#pptxH").textContent = head;
     $("#pptxWhy").textContent = why;
-    $("#pptxFileSize").textContent = `${what} · ${megabytes(imp.size)}`;
+    const count = imp.pictures === undefined ? what : `${imp.pictures} picture${imp.pictures === 1 ? "" : "s"}`;
+    $("#pptxFileSize").textContent = `${count} · ${megabytes(imp.size)}`;
     $("#pptxImport").disabled = !ready || !imp.file;
     $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
   }
@@ -1516,6 +1564,34 @@ function renderImport() {
   ] : []));
   $("#songImport").disabled = !ready || !song;
   $("#songImport").textContent = imp.busy ? "Importing…" : imp.preview?.exists ? "Replace song" : "Import song";
+}
+
+// A folder's pictures come in as one presentation. A loop drives the app headless, so the
+// debug-only drive harness may stand in for the picker.
+async function importFolder() {
+  $("#sheetImportPick").close();
+  let folder = null;
+  let fault = null;
+  try {
+    folder = await (window.__drive?.pickFolder ?? (() => invoke("pick_picture_folder")))();
+  } catch (error) {
+    fault = error;
+  }
+  if (!folder && !fault) return;
+  const name = folder?.replace(/\/+$/, "").split("/").pop() || "Pictures";
+  app.importing = { name, size: 0, kind: "pictures", folder, file: null, bytes: null, preview: null, fault, busy: false };
+  sheetError($("#pptxErr"), fault);
+  $("#sheetPptx").showModal();
+  renderImport();
+  if (fault) return;
+  const picked = app.importing;
+  try {
+    const found = await invoke("picture_folder", { folder });
+    Object.assign(picked, { size: found.bytes, pictures: found.pictures, file: folder });
+  } catch (error) {
+    sheetError($("#pptxErr"), error);
+  }
+  renderImport();
 }
 
 // Imports the picked file, then shows what it became in the library.
@@ -2249,6 +2325,7 @@ function linkFrom(fault) {
 }
 
 function refEmpty(fault) {
+  if (app.refHits) return ["Verses with those words", "Click one to open its passage."];
   if (fault?.kind === "refused" && fault.status === 404) return ["Not in this translation", faultText(fault)];
   if (fault && fault.kind !== "refused" && typeof fault !== "string") return ["Can't open it", faultText(fault)];
   return ["Not a passage", fault ? faultText(fault) : "Try a book, chapter and verses, like John 3:16-18."];
@@ -3293,21 +3370,48 @@ async function pickPassage() {
   const reference = $("#ref").value.trim();
   let passage = null;
   let fault = null;
+  let hits = null;
   if (reference) {
     try {
       passage = (await invoke("bible_lookup", { bible: app.pick.bible, lookup: { reference } })).passage;
     } catch (error) {
       fault = error;
     }
+    // Words with no number aren't a reference, so they're looked for in the verses instead.
+    if (!passage && fault?.status === 422 && !/\d/.test(reference)) {
+      try {
+        const found = await invoke("bible_search", { bible: app.pick.bible, search: { words: reference } });
+        if (found.hits.length) {
+          hits = found;
+          fault = null;
+        } else fault = `No verse in this translation has all of “${reference}”.`;
+      } catch (error) {
+        fault = error;
+      }
+    }
   }
   if (ticket !== app.refTicket) return;
   app.refFault = fault;
+  showHits(hits);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
   app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
+
+function showHits(found) {
+  app.refHits = found;
+  $("#refHits").hidden = !found;
+  $("#refHits").replaceChildren(...(found?.hits ?? []).map((hit) => {
+    const row = el("button", { className: "item", type: "button" }, el("span", { className: "t" }, hit.reference), el("span", { className: "m" }, hit.text));
+    row.addEventListener("click", () => {
+      $("#ref").value = hit.reference;
+      pickPassage();
+    });
+    return row;
+  }), ...(found?.more ? [el("span", { className: "small" }, "More verses have those words; add a word to narrow it.")] : []));
+}
 for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
@@ -3497,6 +3601,7 @@ for (const button of document.querySelectorAll("#impKinds [data-import]")) {
     input.click();
   });
 }
+$("#impFolder").addEventListener("click", importFolder);
 $("#importFile").addEventListener("change", () => {
   const files = [...$("#importFile").files];
   if (files.length > 1) importBatch(files);

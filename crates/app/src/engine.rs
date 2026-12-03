@@ -15,7 +15,8 @@ use livepresenter_api::auth::{
     Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
 };
 use livepresenter_api::bible::{
-    BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported, BibleLookup, BibleVerses,
+    BIBLE_FILE_MAX_BYTES, BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch,
+    BibleVerses,
 };
 use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
@@ -30,6 +31,7 @@ use livepresenter_api::messages::{Message, MessageList, MessageText};
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::settings::Settings;
+use livepresenter_api::song_find::{SongFind, SongHits};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
@@ -641,6 +643,13 @@ pub fn song(engine: tauri::State<'_, Engine>, id: SongId) -> Result<Song, Fault>
     Ok(engine.client()?.song(&id)?)
 }
 
+/// The songs whose words, title, author or CCLI number have every typed word, each with the
+/// first slide that has them, so a song opens where its words are.
+#[tauri::command(async)]
+pub fn song_find(engine: tauri::State<'_, Engine>, find: SongFind) -> Result<SongHits, Fault> {
+    Ok(engine.client()?.song_find(&find)?)
+}
+
 #[tauri::command(async)]
 pub fn playlists(engine: tauri::State<'_, Engine>) -> Result<PlaylistList, Fault> {
     Ok(engine.client()?.playlists()?)
@@ -812,6 +821,15 @@ pub fn bible_lookup(
     lookup: BibleLookup,
 ) -> Result<BibleVerses, Fault> {
     Ok(engine.client()?.bible_lookup(&bible, &lookup)?)
+}
+
+#[tauri::command(async)]
+pub fn bible_search(
+    engine: tauri::State<'_, Engine>,
+    bible: BibleId,
+    search: BibleSearch,
+) -> Result<BibleHits, Fault> {
+    Ok(engine.client()?.bible_search(&bible, &search)?)
 }
 
 #[tauri::command(async)]
@@ -1061,6 +1079,66 @@ pub fn media_file_import(
         *engine.upload.lock().unwrap_or_else(PoisonError::into_inner) = Some(upload);
     }
     Ok(stored?)
+}
+
+/// The Mac's own folder picker, for a folder of pictures to import. A headless run never opens
+/// it, since nothing a loop starts may put a window on screen.
+#[tauri::command]
+pub async fn pick_picture_folder() -> Result<Option<String>, Fault> {
+    if headless() {
+        return Err(Fault::NoPicker {
+            detail: "the folder picker doesn't open in a headless run",
+        });
+    }
+    let Some(picked) = rfd::AsyncFileDialog::new()
+        .set_title("Choose a folder of pictures")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    match picked.path().to_str() {
+        Some(path) => Ok(Some(path.to_owned())),
+        None => Err(Fault::NoPicker {
+            detail: "that folder's path isn't valid text; rename it or pick another",
+        }),
+    }
+}
+
+/// What a folder of pictures would come in as, before it's sent.
+#[derive(Debug, Serialize)]
+pub struct PictureFolder {
+    pictures: usize,
+    bytes: u64,
+}
+
+/// How many pictures the folder holds and their size, or why it can't come in.
+#[tauri::command(async)]
+pub fn picture_folder(folder: PathBuf) -> Result<PictureFolder, Fault> {
+    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    let bytes = pictures
+        .iter()
+        .filter_map(|picture| std::fs::metadata(picture).ok())
+        .map(|meta| meta.len())
+        .sum();
+    Ok(PictureFolder {
+        pictures: pictures.len(),
+        bytes,
+    })
+}
+
+/// Sends a folder's pictures to the media library as one presentation, a page per picture.
+#[tauri::command(async)]
+pub fn media_folder_import(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+    name: Label,
+    folder: PathBuf,
+) -> Result<MediaSummary, Fault> {
+    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    Ok(engine
+        .client()?
+        .media_import_pictures(&id, &name, pictures)?)
 }
 
 /// Imports the playlist bundle the web view sent in pieces, with its songs, themes and media.

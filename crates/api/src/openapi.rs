@@ -282,6 +282,7 @@ fn add_resources(
     crate::songselect::add_paths(paths, generator, problems);
     crate::propresenter::add_paths(paths, generator, problems);
     crate::usage::add_paths(paths, generator, problems);
+    crate::song_find::add_paths(paths, generator, problems);
     crate::messages::add_paths(paths, generator, problems);
     crate::timers::add_paths(paths, generator, problems);
     crate::macros::add_paths(paths, generator, problems);

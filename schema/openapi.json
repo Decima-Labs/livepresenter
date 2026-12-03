@@ -3943,6 +3943,91 @@
         ],
         "type": "object"
       },
+      "SongFind": {
+        "additionalProperties": false,
+        "description": "Words to look for, sent to `POST /v1/library/song-find`.",
+        "properties": {
+          "limit": {
+            "description": "How many songs to answer with, 1 to 200; 50 unless given.",
+            "format": "uint16",
+            "maximum": 200,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "words": {
+            "$ref": "#/components/schemas/Label",
+            "description": "Up to 8 words a slide, or the song's title, author and CCLI number together, must all\nhave, in any order and any case. Each matches a word that starts with it, so \"grac\" finds\n\"Grace\" and \"12345\" finds CCLI 1234567."
+          }
+        },
+        "required": [
+          "words"
+        ],
+        "type": "object"
+      },
+      "SongHit": {
+        "additionalProperties": false,
+        "properties": {
+          "ccli": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "slide": {
+            "description": "The first slide, counting from 0 in the order the song is sung, with every word; left out\nwhen only the title, author or CCLI number has them.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "song": {
+            "$ref": "#/components/schemas/SongId"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "words": {
+            "description": "That slide's words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "song",
+          "title"
+        ],
+        "type": "object"
+      },
+      "SongHits": {
+        "additionalProperties": false,
+        "description": "The songs found: those whose title, author or CCLI number has every word first, then those\nwith a slide that does, each in title order.",
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/SongHit"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "More songs have every word than the limit let through.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hits",
+          "more"
+        ],
+        "type": "object"
+      },
       "SongId": {
         "description": "The id of a song in the library, such as amazing-grace",
         "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
@@ -7344,6 +7429,46 @@
         },
         "summary": "Say what slides a song, Bible passage or media item opens as, in order",
         "x-cli": "library slides",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/song-find": {
+      "post": {
+        "operationId": "song_find",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SongFind"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongHits"
+                }
+              }
+            },
+            "description": "The songs found"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Find the songs whose words, title, author or CCLI number have every one of some words, with the first slide that has them",
+        "x-cli": "song find",
         "x-scope": "library:read"
       }
     },

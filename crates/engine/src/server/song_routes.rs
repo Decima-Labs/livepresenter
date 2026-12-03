@@ -8,6 +8,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::library::SongId;
 use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
+use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SONG_HITS_MAX, SongFind};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::{ProblemCode, Scope, routes};
@@ -15,6 +16,7 @@ use livepresenter_api::{ProblemCode, Scope, routes};
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
+use crate::words::Wanted;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
@@ -28,6 +30,10 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
             write(post(import_pro).layer(DefaultBodyLimit::max(PRO_FILE_MAX_BYTES))),
         )
         .route(
+            routes::SONG_FIND,
+            guarded(Access::Scope(Scope::LibraryRead), post(find)),
+        )
+        .route(
             routes::USAGE,
             guarded(Access::Scope(Scope::LibraryRead), get(usage)),
         )
@@ -36,6 +42,24 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
             guarded(Access::Scope(Scope::LibraryRead), get(show))
                 .merge(write(axum::routing::put(update).delete(delete))),
         )
+}
+
+async fn find(State(shared): State<Shared>, body: Body) -> Response {
+    let asked: SongFind = match object_body(body) {
+        Ok(asked) => asked,
+        Err(response) => return *response,
+    };
+    let limit = asked.limit.unwrap_or(SONG_HITS_DEFAULT);
+    if !(1..=SONG_HITS_MAX).contains(&limit) {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!("limit is how many songs to answer with, 1 to {SONG_HITS_MAX}"),
+        );
+    }
+    match Wanted::parse(asked.words.as_str()) {
+        Ok(wanted) => Json(shared.songs.find_words(&wanted, usize::from(limit))).into_response(),
+        Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+    }
 }
 
 async fn usage(State(shared): State<Shared>) -> Response {

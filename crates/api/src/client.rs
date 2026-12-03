@@ -486,6 +486,13 @@ impl Client {
         self.get_json(&routes::SONG.replace("{id}", &id.to_string()))
     }
 
+    pub fn song_find(
+        &self,
+        find: &crate::song_find::SongFind,
+    ) -> Result<crate::song_find::SongHits, ClientError> {
+        self.post_json(routes::SONG_FIND, find)
+    }
+
     pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
         self.post_json(routes::SONGS, song)
     }
@@ -748,6 +755,21 @@ impl Client {
         file: std::fs::File,
     ) -> Result<MediaSummary, ClientError> {
         self.media_send(id, name, file)
+    }
+
+    /// Sends the pictures a folder holds, as [`crate::picture_folder::pictures`] lists them, as
+    /// one presentation of a page per picture.
+    pub fn media_import_pictures(
+        &self,
+        id: &MediaId,
+        name: &Label,
+        pictures: Vec<PathBuf>,
+    ) -> Result<MediaSummary, ClientError> {
+        self.media_send(
+            id,
+            name,
+            ureq::SendBody::from_owned_reader(crate::picture_folder::pack(pictures)),
+        )
     }
 
     fn media_send(
