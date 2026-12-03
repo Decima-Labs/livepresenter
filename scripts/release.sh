@@ -49,6 +49,8 @@ work=""
 released=false
 finish() {
   local status=$?
+  # A signal now, such as from no_keychain_dialogs, would cut this short and leave the keychain unlocked
+  trap '' INT TERM HUP QUIT
   # bash 3.2 hands this trap a 0 after an unbound variable or a ${name:?} error
   if [ "$status" -eq 0 ] && ! "$released"; then status=1; fi
   if "$autolocking"; then

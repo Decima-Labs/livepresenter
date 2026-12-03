@@ -98,6 +98,8 @@ allowed "Python's open in a loop" "scripts/verify/bundle.sh" $'n="$(python3 -I -
 plant "audience window in a loop" "never opens a window" "scripts/verify/text-slide.sh" '"$engine" --home "$home" --audience-window &'
 plant "Keychain item the engine can't read" "add it with \`keychain_item" "scripts/verify/remote.sh" 'setup security add-generic-password -s planted -a password -w planted -T "$engine" "$keychain"'
 plant "keychain with no dialog watch" "make a scratch one with \`scratch_keychain" "scripts/verify/text-slide.sh" 'setup security create-keychain -p scratch "$scratch/planted.keychain-db"'
+plant "keychain made over two lines with no dialog watch" "make a scratch one with \`scratch_keychain" "scripts/verify/text-slide.sh" $'setup security -q \\\n  create-keychain -p scratch "$scratch/planted.keychain-db"'
+plant "keychain watched only in a heredoc" "make a scratch one with \`scratch_keychain" "scripts/verify/text-slide.sh" $'cat <<EOF > /dev/null\nno_keychain_dialogs\nEOF\nsetup security create-keychain -p scratch "$scratch/planted.keychain-db"'
 plant "keychain unlocked with no dialog watch" "make a scratch one with \`scratch_keychain" "scripts/planted.sh" $'#!/bin/bash\nsecurity unlock-keychain "$keychain" < "$password_file"'
 
 plant "echoed rejection" "quotes what the caller sent" "crates/engine/src/server/song_routes.rs" 'fn planted(r: &axum::extract::rejection::JsonRejection) -> String { r.body_text() }'

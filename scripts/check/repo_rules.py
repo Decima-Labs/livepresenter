@@ -432,9 +432,10 @@ def from_decima_labs(files: list[pathlib.Path], problems: list[str]) -> None:
                                 "instead of the old brand")
 
 
-KEYCHAIN_ITEM = re.compile(r"\badd-generic-password\b")
-KEYCHAIN_OPENED = re.compile(r"\bsecurity\s+(create|unlock)-keychain\b")
-KEYCHAIN_WATCHED = re.compile(r"^\s*(no_keychain_dialogs|scratch_keychain)\b", re.M)
+KEYCHAIN_ITEM = re.compile(r"\badd-(generic|internet)-password\b|\bsecurity\b.*\bimport\b")
+KEYCHAIN_OPENED = re.compile(r"(^|\s)(create|unlock)-keychain\b")
+KEYCHAIN_WATCH = re.compile(r"^\s*(no_keychain_dialogs\s*$|scratch_keychain\s)")
+KEYCHAIN_HELPER_DEFINED = re.compile(r"\b(no_keychain_dialogs|scratch_keychain|keychain_item)\s*\(\s*\)")
 
 
 def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -443,14 +444,18 @@ def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
         if path.suffix != ".sh" or not name.startswith("scripts/") or name in (SETUP_HELPER, PLANTER):
             continue
         text = path.read_text()
-        opened = False
+        opened = watched = False
         for number, masked, _ in shell_commands(text):
+            masked = re.sub(r"\\\n\s*", " ", masked)
+            if KEYCHAIN_HELPER_DEFINED.search(masked):
+                problems.append(f"{name}:{number}: the Keychain helpers live only in {SETUP_HELPER}; call them, don't define them")
+            watched = watched or any(KEYCHAIN_WATCH.match(part) for part in re.split(r"[;&|]+", masked.split("\n", 1)[0]))
             if KEYCHAIN_ITEM.search(masked):
                 problems.append(f"{name}:{number}: a Keychain item the security tool adds is closed to the engine, which "
                                 "then puts a password dialog on this Mac's screen; add it with `keychain_item <keychain> "
                                 f"<binary> <service> <account> <secret>` from {SETUP_HELPER}")
             opened = opened or bool(KEYCHAIN_OPENED.search(masked))
-        if opened and not KEYCHAIN_WATCHED.search(text):
+        if opened and not watched:
             problems.append(f"{name}: it makes or unlocks a keychain, so a Keychain dialog could land on this Mac's screen; "
                             f"make a scratch one with `scratch_keychain <path>` from {SETUP_HELPER}, or call "
                             "`no_keychain_dialogs` before it, which fails the run if a dialog comes up")

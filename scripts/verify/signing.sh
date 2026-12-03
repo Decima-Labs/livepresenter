@@ -92,7 +92,7 @@ notarized "Decima's notarized app" pass "" "$gatekeeper:$stapled" "$decima" "$ap
 
 fake_cargo="$scratch/fake-cargo"
 setup mkdir -p "$fake_cargo"
-setup_to "$fake_cargo/cargo" printf '#!/bin/bash\nif [ "$1" = build ]; then printf "%%s\\n" "${CARGO_TARGET_DIR:-unset}" > "$FAKE_CARGO_LOG"; sleep "${FAKE_CARGO_SLEEP:-0}"; exit 1; fi\nexec "$REAL_CARGO" "$@"\n'
+setup_to "$fake_cargo/cargo" printf '#!/bin/bash\nif [ "$1" = build ]; then printf "%%s\\n" "${CARGO_TARGET_DIR:-unset}" > "$FAKE_CARGO_LOG"; [ -z "${FAKE_CARGO_DEAF:-}" ] || { trap "" TERM; exec sleep "$FAKE_CARGO_SLEEP"; }; sleep "${FAKE_CARGO_SLEEP:-0}"; exit 1; fi\nexec "$REAL_CARGO" "$@"\n'
 setup chmod +x "$fake_cargo/cargo"
 fake_release() {
   (cd "$repo" && env PATH="$fake_cargo:$PATH" REAL_CARGO="$(command -v cargo)" LIVEPRESENTER_SIGN_KEYCHAIN="$keychain" \
@@ -119,6 +119,25 @@ wait "$waiter"
 after="$(keychain_state "$keychain")"
 if [ "$before" = unlocked ] && [ "$after" = locked ]; then note "ok   Ctrl-\\ during a release locks the signing keychain again"
 else failed "Ctrl-\\ during a release: the keychain was $before, then $after"
+fi
+
+# A stand-in pgrep shows a Keychain dialog once the flag is there, so no real one comes up
+dialog="$scratch/dialog"
+setup mkdir -p "$dialog/bin"
+setup_to "$dialog/bin/pgrep" printf '#!/bin/bash\nif [ "$1 $2" = "-x SecurityAgent" ]; then [ -e "%s/up" ] && { echo 99999; exit 0; }; exit 1; fi\nexec /usr/bin/pgrep "$@"\n' "$dialog"
+setup chmod +x "$dialog/bin/pgrep"
+setup rm -f "$scratch/cargo-target"
+FAKE_CARGO_LOG="$scratch/cargo-target" FAKE_CARGO_SLEEP=30 FAKE_CARGO_DEAF=1 fake_release env PATH="$dialog/bin:$fake_cargo:$PATH" \
+  scripts/release.sh "$version" --dry-run > "$evidence/release-dialog.log" 2>&1 &
+waiter=$!
+wait_for "release.sh to reach its build" '[ -s "$scratch/cargo-target" ]'
+before="$(keychain_state "$keychain")"
+setup touch "$dialog/up"
+wait_for "release.sh to stop under a Keychain dialog" '! kill -0 "$waiter" 2> /dev/null' 'tail -2 "$evidence/release-dialog.log"'
+after="$(keychain_state "$keychain")"
+if [ "$before" = unlocked ] && [ "$after" = locked ] && grep -q "Keychain dialog came up" "$evidence/release-dialog.log"; then
+  note "ok   a Keychain dialog during a release stops it, even past a step that ignores TERM, and locks the keychain again"
+else failed "a Keychain dialog during a release: the keychain was $before, then $after; $(tail -1 "$evidence/release-dialog.log")"
 fi
 
 origin="$scratch/origin.git"
