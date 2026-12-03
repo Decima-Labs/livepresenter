@@ -861,6 +861,17 @@ pub fn stage_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Respo
     ))
 }
 
+/// The stage screen drawn for a slide that need not be live, as PNG bytes like `frame`.
+#[tauri::command(async)]
+pub fn stage_preview(
+    engine: tauri::State<'_, Engine>,
+    preview: livepresenter_api::stage::StagePreview,
+) -> Result<tauri::ipc::Response, Fault> {
+    Ok(tauri::ipc::Response::new(
+        engine.client()?.stage_preview(&preview)?,
+    ))
+}
+
 /// The stream screen, which carries the words overlay, as PNG bytes like `frame`.
 #[tauri::command(async)]
 pub fn stream_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
