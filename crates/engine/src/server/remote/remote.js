@@ -1,12 +1,16 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
+const PICKED = "livepresenter.playlist";
 let polling = null;
+let shown = null;
+let listed = null;
+let from = null;
 
-async function call(path, method = "GET") {
-  const init = { method, credentials: "same-origin" };
-  if (method === "POST") {
+async function call(path, body) {
+  const init = { method: body === undefined ? "GET" : "POST", credentials: "same-origin" };
+  if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
-    init.body = "{}";
+    init.body = JSON.stringify(body);
   }
   return fetch(path, init);
 }
@@ -14,6 +18,8 @@ async function call(path, method = "GET") {
 function signedOut() {
   clearInterval(polling);
   polling = null;
+  shown = null;
+  listed = null;
   $("remote").hidden = true;
   $("signin").hidden = false;
   $("pin").focus();
@@ -22,11 +28,20 @@ function signedOut() {
 function show(now) {
   $("signin").hidden = true;
   $("remote").hidden = false;
+  const control = now.role === "control";
+  document.body.classList.toggle("stage", !control);
+  $("operate").hidden = !control;
+  $("clock").textContent = now.clock ?? "";
   $("live").textContent = now.live ?? "Nothing is live";
   $("next").textContent = now.next ?? "—";
+  $("notes").textContent = now.notes ?? "";
+  $("notesBox").hidden = !now.notes;
   const known = now.slide != null && now.slides != null && now.slide < now.slides;
-  $("where").textContent = known ? `· ${now.slide + 1} of ${now.slides}` : "";
-  $("controls").hidden = now.role !== "control";
+  $("where").textContent = known ? `${now.slide + 1} of ${now.slides}` : "";
+  from = now.from ?? null;
+  if (control && listed === null) loadPlaylists();
+  else if (control && from && from.playlist !== shown) openPlaylist(from.playlist);
+  else mark();
   if (!polling) polling = setInterval(refresh, 1500);
 }
 
@@ -51,6 +66,48 @@ async function refresh() {
   }
 }
 
+async function loadPlaylists() {
+  listed = [];
+  const response = await call("/playlists");
+  if (!response.ok) return;
+  listed = (await response.json()).playlists;
+  const pick = $("playlistPick");
+  pick.replaceChildren(...listed.map(({ id, name }) => new Option(name, id)));
+  const known = (id) => id && listed.some((one) => one.id === id);
+  const first = [from?.playlist, localStorage.getItem(PICKED), listed[0]?.id].find(known);
+  if (first) openPlaylist(first);
+}
+
+async function openPlaylist(id) {
+  shown = id;
+  $("playlistPick").value = id;
+  const response = await call(`/playlist?playlist=${encodeURIComponent(id)}`);
+  if (!response.ok || shown !== id) return;
+  const { items } = await response.json();
+  $("items").replaceChildren(
+    ...items.map((title, at) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = title;
+      button.dataset.at = at;
+      item.append(button);
+      return item;
+    }),
+  );
+  mark();
+}
+
+function mark() {
+  const at = from && from.playlist === shown ? String(from.at) : null;
+  for (const button of $("items").querySelectorAll("button")) {
+    const live = button.dataset.at === at;
+    button.classList.toggle("live", live);
+    if (live) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+}
+
 $("signin").addEventListener("submit", async (event) => {
   event.preventDefault();
   const response = await fetch("/login", {
@@ -68,8 +125,23 @@ $("signin").addEventListener("submit", async (event) => {
   $("signinErr").textContent = body.error ?? "Couldn't pair this phone";
 });
 
-for (const [id, path] of [["back", "/back"], ["forward", "/next"], ["clear", "/clear"]]) {
-  $(id).addEventListener("click", async () => answer(await call(path, "POST")));
+$("playlistPick").addEventListener("change", (event) => {
+  localStorage.setItem(PICKED, event.target.value);
+  openPlaylist(event.target.value);
+});
+
+$("items").addEventListener("click", async (event) => {
+  const button = event.target.closest("button");
+  if (!button || !shown) return;
+  answer(await call("/go", { playlist: shown, at: Number(button.dataset.at) }));
+});
+
+for (const button of $("clears").querySelectorAll("button")) {
+  const layers = button.dataset.layers === "all" ? "all" : [button.dataset.layers];
+  button.addEventListener("click", async () => answer(await call("/clear", { layers })));
 }
+
+$("back").addEventListener("click", async () => answer(await call("/back", {})));
+$("forward").addEventListener("click", async () => answer(await call("/next", {})));
 
 refresh();

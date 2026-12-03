@@ -17,18 +17,36 @@
   <p id="signinErr" role="alert"></p>
 </form>
 <main id="remote" hidden>
+  <header><span id="clock"></span><span id="where"></span></header>
   <section aria-live="polite">
-    <p class="label">Live <span id="where"></span></p>
+    <p class="label">Live</p>
     <p id="live" class="words"></p>
+    <div id="notesBox" hidden>
+      <p class="label">Notes</p>
+      <p id="notes" class="words notes"></p>
+    </div>
     <p class="label">Next</p>
     <p id="next" class="words dim"></p>
   </section>
   <p id="err" role="alert"></p>
-  <nav id="controls" hidden>
-    <button id="back" type="button">Back</button>
-    <button id="clear" type="button">Clear</button>
-    <button id="forward" type="button" class="primary">Next</button>
-  </nav>
+  <div id="operate" hidden>
+    <details id="playlistBox">
+      <summary>Playlist</summary>
+      <select id="playlistPick" aria-label="Playlist"></select>
+      <ol id="items"></ol>
+    </details>
+    <div id="clears" role="group" aria-label="Clear">
+      <button type="button" data-layers="slide">Slide</button>
+      <button type="button" data-layers="media">Media</button>
+      <button type="button" data-layers="message">Message</button>
+      <button type="button" data-layers="props">Props</button>
+      <button type="button" data-layers="all" class="danger">Clear all</button>
+    </div>
+    <nav id="controls">
+      <button id="back" type="button">Back</button>
+      <button id="forward" type="button" class="primary">Next</button>
+    </nav>
+  </div>
 </main>
 </body>
 </html>

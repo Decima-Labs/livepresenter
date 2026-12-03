@@ -7,7 +7,9 @@
 # hash; the PIN pairs one phone only; the status lists the phone with its label and role; a foreign Host (421), a
 # foreign Origin (403), a body that isn't JSON (415) and an oversized body (413) are refused; with a song live, /next
 # and /back step its slides as `live status` reads them, step past either end is refused (409) and /clear clears the
-# screens; a phone paired to only watch reads the live slide but is refused Next, Back and Clear (403); `remote
+# screens; a phone lists the playlists and a playlist's items, and tapping one puts it live from its first slide, with /state
+# naming where it came from, its notes and the clock; an unknown playlist or item is refused (404); clearing one layer
+# leaves the rest; a phone paired to only watch reads the live slide but is refused Next, Back, Clear and Go (403); `remote
 # revoke` unpairs one phone at once and an unknown id is refused (exit 3); a phone signing out unpairs itself; five
 # wrong PINs stop the PIN and lock that phone out, even with a new PIN (429); a PIN past its time is refused; a restart
 # keeps the remote on and phones paired, and drops the PIN; the password the remote used to sign in with is taken out
@@ -152,6 +154,22 @@ song = {
 }
 json.dump(song, open(f"{sys.argv[1]}/song.json", "w"))
 json.dump(dict(song, arrangement=["verse-1"]), open(f"{sys.argv[1]}/song-short.json", "w"))
+fill = b"0 0 1 rg 0 0 1600 900 re f"
+objs = [
+    b"<< /Type /Catalog /Pages 2 0 R >>",
+    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1600 900] /Contents 4 0 R /Resources << >>"
+    b" /Annots [<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (Welcome everyone) >>] >>",
+    b"<< /Length %d >>\nstream\n" % len(fill) + fill + b"\nendstream",
+]
+out, offsets = bytearray(b"%PDF-1.7\n"), []
+for n, obj in enumerate(objs, 1):
+    offsets.append(len(out))
+    out += b"%d 0 obj\n" % n + obj + b"\nendobj\n"
+xref = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+open(f"{sys.argv[1]}/sermon.pdf", "wb").write(out)
 PY
 port="$(free_port)"
 
@@ -261,6 +279,57 @@ done
 code="$(post clear /clear --data-binary '{}' -H "$(with "$first")")"
 [ "$code" = 200 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
   && ok "the phone that runs the screens clears them" || fail "clear: $code, $("$cli" live status 2>&1 | head -c 300)"
+
+"$cli" playlist create sunday "Sunday" > /dev/null 2>> "$log" < /dev/null \
+  && "$cli" playlist add sunday '{"kind":"placeholder","title":"Offering"}' > /dev/null 2>> "$log" < /dev/null \
+  && "$cli" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null \
+  && "$cli" media import "$scratch/sermon.pdf" --id sermon > /dev/null 2>> "$log" < /dev/null \
+  && "$cli" playlist add sunday '{"kind":"media","media":"sermon"}' > /dev/null 2>> "$log" < /dev/null \
+  || fail "making the playlist: $(tail -n 2 "$log")"
+code="$(lan playlists GET /playlists -H "$(with "$pastor")")"
+[ "$code" = 200 ] && [ "$(jq_ '[(p["id"], p["name"]) for p in v["playlists"]]' < "$evidence/playlists.body")" = "[('sunday', 'Sunday')]" ] \
+  && ok "a phone lists the playlists" || fail "the playlists: $code $(head -c 300 "$evidence/playlists.body")"
+code="$(lan playlist GET '/playlist?playlist=sunday' -H "$(with "$first")")"
+[ "$code" = 200 ] && [ "$(jq_ 'v["items"]' < "$evidence/playlist.body")" = "['Offering', 'Harbour Lights', 'sermon']" ] \
+  && ok "and reads a playlist's items by title" || fail "the playlist: $code $(head -c 300 "$evidence/playlist.body")"
+code="$(lan playlist-none GET '/playlist?playlist=nope' -H "$(with "$first")")"
+[ "$code" = 404 ] && ok "an unknown playlist is refused (404)" || fail "an unknown playlist: $code"
+code="$(post go-pastor /go --data-binary '{"playlist":"sunday","at":1}' -H "$(with "$pastor")")"
+[ "$code" = 403 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
+  && ok "a watching phone is refused tapping an item live (403)" || fail "the watching phone's go: $code"
+code="$(post go /go --data-binary '{"playlist":"sunday","at":1}' -H "$(with "$first")")"
+[ "$code" = 200 ] && [ "$(live_slide)" = 0 ] && [ "$(jq_ '[v["from"], v["live"].startswith("Lanterns")]' < "$evidence/go.body")" = "[{'playlist': 'sunday', 'at': 1}, True]" ] \
+  && ok "tapping a playlist item puts it live from its first slide, and the state names where it came from" \
+  || fail "go: $code, live slide $(live_slide), $(head -c 300 "$evidence/go.body")"
+code="$(post go-none /go --data-binary '{"playlist":"sunday","at":3}' -H "$(with "$first")")"
+[ "$code" = 404 ] && [ "$(live_slide)" = 0 ] && ok "an item past the playlist's end is refused (404)" || fail "go past the end: $code"
+code="$(post clear-pastor /clear --data-binary '{"layers":["slide"]}' -H "$(with "$pastor")")"
+[ "$code" = 403 ] && [ "$(live_slide)" = 0 ] && ok "and is refused clearing one layer (403)" || fail "the watching phone's layered clear: $code"
+code="$(post clear-media /clear --data-binary '{"layers":["media"]}' -H "$(with "$first")")"
+[ "$code" = 200 ] && [ "$(live_slide)" = 0 ] && ok "clearing only media leaves the live slide up" || fail "clear media: $code, live slide $(live_slide)"
+code="$(post clear-slide /clear --data-binary '{"layers":["slide"]}' -H "$(with "$first")")"
+[ "$code" = 200 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
+  && ok "and clearing the slide layer takes it down" || fail "clear slide: $code, $("$cli" live status 2>&1 | head -c 300)"
+post go-sermon /go --data-binary '{"playlist":"sunday","at":2}' -H "$(with "$first")" > /dev/null
+code="$(lan stage GET /state -H "$(with "$pastor")")"
+[ "$code" = 200 ] && jq_ 'v["clock"]' < "$evidence/stage.body" | grep -Eq '^[0-9]{1,2}:[0-9]{2} [AP]M$' \
+  && [ "$(jq_ 'v["notes"]' < "$evidence/stage.body")" = "Welcome everyone" ] \
+  && ok "with a PDF page live, the watching phone reads its notes and the clock" || fail "the stage state: $code $(head -c 300 "$evidence/stage.body")"
+code="$(post clear-bad /clear --data-binary '{"layers":["lights"]}' -H "$(with "$first")")"
+[ "$code" = 422 ] || [ "$code" = 400 ] && ok "a layer that doesn't exist is refused ($code)" || fail "clear an unknown layer: $code"
+code="$(lan page-ui GET /)"
+missing=""
+for id in playlistPick items clears clock notes; do
+  grep -qF "id=\"$id\"" "$evidence/page-ui.body" || missing="$missing #$id"
+done
+for layer in slide media message props all; do
+  grep -qF "data-layers=\"$layer\"" "$evidence/page-ui.body" || missing="$missing clear-$layer"
+done
+for call in '"/go"' '"/playlists"' '"/clear", { layers }' '"stage"'; do
+  grep -qF "$call" "$evidence/script.body" || missing="$missing $call"
+done
+[ "$code" = 200 ] && [ -z "$missing" ] && ok "the page carries the playlist, a clear button per layer and the stage view" \
+  || fail "the page lacks:$missing ($code)"
 
 "$cli" tokens new "Booth iPad" --kind device --scope admin > "$scratch/device.json" 2>> "$log" < /dev/null
 device="$(jq_ 'v["token"]' < "$scratch/device.json" 2>/dev/null)"

@@ -1,7 +1,7 @@
 //! The phone remote: its switch and pairing on this Mac's API, and the page phones on the
 //! church's network pair with. That page has its own small listener, apart from the API's, so a
-//! paired phone can step the live cue on and back and clear the screens, or only watch, and
-//! nothing else.
+//! paired phone can step the live cue on and back, put up a playlist's item and clear the
+//! screens, or only watch the live slide, its notes and the clock, and nothing else.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -9,19 +9,19 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Request, State};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::serve::ListenerExt;
 use axum::{Json, Router};
-use livepresenter_api::library::Slide;
+use livepresenter_api::library::{Cue, PlaylistId, PlaylistPlace, Slide};
 use livepresenter_api::remote::{
     DEFAULT_PORT, LABEL_MAX_CHARS, PAIRED_FOR_DAYS, PairPhone, PhoneRole, RemoteOn, RemoteStatus,
 };
-use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, routes};
+use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, ShowCue, routes};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -326,6 +326,9 @@ fn lan_router(shared: Shared) -> Router {
             }),
         )
         .route("/clear", post(clear))
+        .route("/playlists", get(playlists))
+        .route("/playlist", get(playlist))
+        .route("/go", post(go))
         .layer(DefaultBodyLimit::max(BODY_MAX_BYTES))
         .layer(axum::middleware::from_fn_with_state(
             shared.clone(),
@@ -542,8 +545,8 @@ async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
     (StatusCode::NO_CONTENT, [(header::SET_COOKIE, gone)]).into_response()
 }
 
-/// What the phone shows: what it may do, the live slide's words, the next slide's, and where in
-/// the item it is.
+/// What the phone shows: what it may do, the live slide's words, the next slide's, where in the
+/// item it is, the playlist place it went up from, the slide's notes and this Mac's clock.
 #[derive(Debug, Default, Serialize)]
 struct Showing {
     role: Option<PhoneRole>,
@@ -551,6 +554,9 @@ struct Showing {
     next: Option<String>,
     slide: Option<u32>,
     slides: Option<u32>,
+    from: Option<PlaylistPlace>,
+    notes: Option<String>,
+    clock: String,
 }
 
 async fn now(State(shared): State<Shared>, Extension(role): Extension<PhoneRole>) -> Response {
@@ -566,30 +572,44 @@ async fn now(State(shared): State<Shared>, Extension(role): Extension<PhoneRole>
 
 async fn showing(shared: &Shared) -> Result<Showing, Response> {
     let state = ask(&shared.proxy, None, UserEvent::State).await?;
-    Ok(match state.live {
-        Live::Nothing => Showing::default(),
-        Live::Text { text, .. } => Showing {
-            live: Some(text.as_str().to_owned()),
-            ..Showing::default()
-        },
-        Live::Cue {
-            cue, index, slide, ..
-        } => {
-            let slides = cue_slides(shared, &cue).ok();
-            let count = slides.as_ref().map(Vec::len);
-            let within =
-                count.is_some_and(|count| usize::try_from(index).is_ok_and(|at| at < count));
-            let next = slides
-                .as_ref()
-                .filter(|_| within)
-                .and_then(|slides| slides.get(usize::try_from(index).ok()?.checked_add(1)?))
-                .map(words);
-            Showing {
-                live: Some(words(&slide)),
-                next,
-                slide: within.then_some(index),
-                slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
-                role: None,
+    let clock = jiff::ZonedDateTime::now().strftime("%-I:%M %p").to_string();
+    Ok(Showing {
+        clock,
+        ..match state.live {
+            Live::Nothing => Showing::default(),
+            Live::Text { text, .. } => Showing {
+                live: Some(text.as_str().to_owned()),
+                ..Showing::default()
+            },
+            Live::Cue {
+                cue,
+                index,
+                slide,
+                from,
+            } => {
+                let slides = cue_slides(shared, &cue).ok();
+                let count = slides.as_ref().map(Vec::len);
+                let within =
+                    count.is_some_and(|count| usize::try_from(index).is_ok_and(|at| at < count));
+                let next = slides
+                    .as_ref()
+                    .filter(|_| within)
+                    .and_then(|slides| slides.get(usize::try_from(index).ok()?.checked_add(1)?))
+                    .map(words);
+                Showing {
+                    live: Some(words(&slide)),
+                    next,
+                    slide: within.then_some(index),
+                    slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
+                    from: from.map(|from| *from),
+                    notes: match &slide {
+                        Slide::Page { notes, .. } => {
+                            notes.as_ref().map(|notes| notes.as_str().to_owned())
+                        }
+                        _ => None,
+                    },
+                    ..Showing::default()
+                }
             }
         }
     })
@@ -617,18 +637,148 @@ async fn step(shared: Shared, peer: SocketAddr, step: Step) -> Response {
     answered(&shared, shown).await
 }
 
+/// Clears what the body names, as `livepresenter live clear` does: `{}` or `{"layers":"all"}`
+/// for everything, or a list of the slide, media, message and props layers.
 async fn clear(
     State(shared): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Body,
 ) -> Response {
+    let clear = match object_body::<Clear>(body) {
+        Ok(clear) => clear,
+        Err(response) => return *response,
+    };
     let turn = Arc::clone(&shared.live).lock_owned().await;
-    tracing::info!(peer = %peer.ip(), "the phone remote cleared the screens");
-    let shown = perform(
-        &shared,
-        Command::Live(LiveCmd::Clear(Clear::default())),
-        Some(turn),
-    )
-    .await;
+    tracing::info!(peer = %peer.ip(), layers = ?clear.layers, "the phone remote cleared the screens");
+    let shown = perform(&shared, Command::Live(LiveCmd::Clear(clear)), Some(turn)).await;
+    answered(&shared, shown).await
+}
+
+/// A playlist by its id and name, for the phone's list of them.
+#[derive(Debug, Serialize)]
+struct PlaylistName {
+    id: PlaylistId,
+    name: String,
+}
+
+async fn playlists(State(shared): State<Shared>) -> Response {
+    let playlists: Vec<PlaylistName> = shared
+        .songs
+        .playlists()
+        .playlists
+        .into_iter()
+        .map(|playlist| PlaylistName {
+            id: playlist.id,
+            name: playlist.name.as_str().to_owned(),
+        })
+        .collect();
+    Json(serde_json::json!({ "playlists": playlists })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Which {
+    playlist: PlaylistId,
+}
+
+/// One playlist's items, each by the name the operator sees.
+#[derive(Debug, Serialize)]
+struct PlaylistItems {
+    id: PlaylistId,
+    name: String,
+    items: Vec<String>,
+}
+
+async fn playlist(
+    State(shared): State<Shared>,
+    which: Result<Query<Which>, QueryRejection>,
+) -> Response {
+    let Ok(Query(Which { playlist })) = which else {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "name the playlist as ?playlist=<id>",
+        );
+    };
+    let Some(found) = shared.songs.playlist(&playlist) else {
+        return refused(StatusCode::NOT_FOUND, "no playlist has that id");
+    };
+    let items = found.items.iter().map(|cue| titled(&shared, cue)).collect();
+    Json(PlaylistItems {
+        id: found.id,
+        name: found.name.as_str().to_owned(),
+        items,
+    })
+    .into_response()
+}
+
+/// What the operator's playlist calls an item.
+fn titled(shared: &Shared, cue: &Cue) -> String {
+    match cue {
+        Cue::Song { song, .. } => shared
+            .songs
+            .find(song)
+            .map_or_else(|| song.to_string(), |found| found.title.as_str().to_owned()),
+        Cue::Scripture { passage, .. } => {
+            let book = crate::bibles::book_name(passage.book);
+            let chapter = passage.chapter.get();
+            match passage.verses {
+                Some(verses) if verses.first == verses.last => {
+                    format!("{book} {chapter}:{}", verses.first.get())
+                }
+                Some(verses) => format!(
+                    "{book} {chapter}:{}-{}",
+                    verses.first.get(),
+                    verses.last.get()
+                ),
+                None => format!("{book} {chapter}"),
+            }
+        }
+        Cue::Media { media, .. } => shared
+            .media
+            .list()
+            .media
+            .into_iter()
+            .find(|found| found.id == *media)
+            .map_or_else(|| media.to_string(), |found| found.name.as_str().to_owned()),
+        Cue::Input { input, .. } => format!("Camera {input}"),
+        Cue::Layout { layout, .. } => format!("Layout {layout}"),
+        Cue::Placeholder { title } => title.as_str().to_owned(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Go {
+    playlist: PlaylistId,
+    at: u32,
+}
+
+/// Puts a playlist's item up from its first slide, as tapping it in the operator's playlist does,
+/// so Next and Back then run on through that playlist.
+async fn go(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Body,
+) -> Response {
+    let Go { playlist, at } = match object_body::<Go>(body) {
+        Ok(go) => go,
+        Err(response) => return *response,
+    };
+    let Some(cue) = shared
+        .songs
+        .playlist(&playlist)
+        .and_then(|found| found.items.into_iter().nth(usize::try_from(at).ok()?))
+    else {
+        return refused(StatusCode::NOT_FOUND, "that playlist has no such item");
+    };
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    tracing::info!(peer = %peer.ip(), %playlist, at, "the phone remote put up a playlist item");
+    let show = ShowCue {
+        cue,
+        slide: 0,
+        from: Some(PlaylistPlace { playlist, at }),
+    };
+    let shown = perform(&shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
     answered(&shared, shown).await
 }
 
