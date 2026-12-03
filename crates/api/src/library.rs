@@ -305,6 +305,12 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// A video plays as soon as it goes up, rather than holding its first frame for Play.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        play: bool,
+        /// When a video put up from a playlist plays to its end, the playlist's next item goes up.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        then_next: bool,
     },
     /// A camera or capture card, shown live from the moment its slide is.
     Input {
@@ -341,13 +347,18 @@ impl Cue {
         }
     }
 
-    /// Whether the two are the same item, whatever transition or slide times each asks for.
+    /// Whether the two are the same item, whatever transition, slide times or way of playing
+    /// each asks for.
     #[must_use]
     pub fn same_item(&self, other: &Self) -> bool {
         let bare = |cue: &Self| {
             let mut cue = cue.clone();
-            if let Self::Song { track, .. } = &mut cue {
-                *track = None;
+            match &mut cue {
+                Self::Song { track, .. } => *track = None,
+                Self::Media {
+                    play, then_next, ..
+                } => (*play, *then_next) = (false, false),
+                _ => {}
             }
             match &mut cue {
                 Self::Song { transition, .. }

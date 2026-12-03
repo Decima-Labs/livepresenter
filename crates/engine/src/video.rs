@@ -105,6 +105,7 @@ pub struct Player {
     now: Mutex<Option<Playing>>,
     sessions: Arc<AtomicU64>,
     on_screen: Arc<AtomicU64>,
+    ended: Arc<AtomicU64>,
     looping: Arc<Looping>,
     backdrop: Arc<Looping>,
     /// Never on: an input that stops has been unplugged or refused, and starting it again would
@@ -138,6 +139,7 @@ impl Player {
             now: Mutex::default(),
             sessions: Arc::default(),
             on_screen: Arc::default(),
+            ended: Arc::default(),
             looping: Arc::default(),
             backdrop: Arc::new(Looping {
                 on: AtomicBool::new(true),
@@ -161,6 +163,11 @@ impl Player {
     /// The session whose frames the screen shows; 0 for none.
     pub fn on_screen(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.on_screen)
+    }
+
+    /// The last session that played to its end without going round again; 0 for none.
+    pub fn ended(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.ended)
     }
 
     /// Plays on `media` if it's paused part way, else starts it from its first frame. Its session.
@@ -267,8 +274,9 @@ impl Player {
         };
         let behind = Arc::ptr_eq(&looping, &self.backdrop);
         let restart = Restart { start, looping };
-        let mut playing =
-            Self::spawn(stream, media, shown, restart, self.proxy.clone()).map_err(|error| {
+        let ended = Arc::clone(&self.ended);
+        let mut playing = Self::spawn(stream, media, shown, restart, ended, self.proxy.clone())
+            .map_err(|error| {
                 self.on_screen.store(0, Ordering::Release);
                 ImportError::Save(error)
             })?;
@@ -301,13 +309,22 @@ impl Player {
         media: Option<&MediaId>,
         shown: Shown,
         restart: Restart,
+        ended: Arc<AtomicU64>,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<Playing> {
         let session = shown.session;
         let stdout = stream.child.stdout.take();
         let first = stream.first.take();
         let child = Arc::new(Mutex::new(stream.child));
-        match Self::start(stdout, first, shown, restart, Arc::clone(&child), proxy) {
+        match Self::start(
+            stdout,
+            first,
+            shown,
+            restart,
+            Arc::clone(&child),
+            ended,
+            proxy,
+        ) {
             Ok((control, thread)) => Ok(Playing {
                 session,
                 media: media.cloned(),
@@ -332,6 +349,7 @@ impl Player {
         mut shown: Shown,
         restart: Restart,
         decoder: Arc<Mutex<Child>>,
+        ended: Arc<AtomicU64>,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<(Sender<Control>, JoinHandle<()>)> {
         let mut frames = read(stdout, first, &shown)?;
@@ -339,22 +357,27 @@ impl Player {
         let thread = std::thread::Builder::new()
             .name("video".into())
             .spawn(move || {
-                while shown.play_out(&frames, &controls, &proxy) == Ended::AtItsEnd
-                    && restart.looping.on.load(Ordering::Acquire)
-                {
+                let end = loop {
+                    let end = shown.play_out(&frames, &controls, &proxy);
+                    if end != Ended::AtItsEnd || !restart.looping.on.load(Ordering::Acquire) {
+                        break end;
+                    }
                     match restart.again(&decoder, &mut shown) {
                         Ok(next) => {
                             frames = next;
                         }
                         Err(error) => {
                             tracing::warn!("couldn't start the video again: {error:#}");
-                            break;
+                            break Ended::Otherwise;
                         }
                     }
-                }
+                };
                 let mut child = decoder.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = child.kill();
                 let _ = child.wait();
+                if end == Ended::AtItsEnd {
+                    ended.store(shown.session, Ordering::Release);
+                }
                 let _ = proxy.send_event(UserEvent::VideoEnded(shown.session));
             })
             .context("starting the video")?;
