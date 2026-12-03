@@ -15,7 +15,7 @@ use livepresenter_api::auth::{
     Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
 };
 use livepresenter_api::bible::{
-    BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported, BibleLookup, BibleVerses,
+    BIBLE_FILE_MAX_BYTES, BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch, BibleVerses,
 };
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
@@ -773,6 +773,15 @@ pub fn bible_lookup(
     lookup: BibleLookup,
 ) -> Result<BibleVerses, Fault> {
     Ok(engine.client()?.bible_lookup(&bible, &lookup)?)
+}
+
+#[tauri::command(async)]
+pub fn bible_search(
+    engine: tauri::State<'_, Engine>,
+    bible: BibleId,
+    search: BibleSearch,
+) -> Result<BibleHits, Fault> {
+    Ok(engine.client()?.bible_search(&bible, &search)?)
 }
 
 #[tauri::command(async)]
