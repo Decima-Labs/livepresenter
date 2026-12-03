@@ -281,6 +281,13 @@ pub fn send(engine: tauri::State<'_, Engine>, command: Command) -> Result<State,
 }
 
 #[tauri::command(async)]
+pub fn screens_identify(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::screens::Identified, Fault> {
+    Ok(engine.client()?.screens_identify()?)
+}
+
+#[tauri::command(async)]
 pub fn screen_pattern(
     engine: tauri::State<'_, Engine>,
     screen: livepresenter_api::screens::ScreenName,
