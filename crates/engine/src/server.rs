@@ -1842,6 +1842,13 @@ async fn token_new(
             "a token needs at least one scope",
         );
     }
+    if new.grant.kind() == TokenKind::Human && caller.grant.kind() != TokenKind::Human {
+        tracing::warn!(
+            token = caller.id,
+            "refused a person's token asked for by a token that isn't a person's"
+        );
+        return problem(ProblemCode::PeopleOnly, ProblemCode::PeopleOnly.title());
+    }
     match shared.tokens.mint(new) {
         Ok(minted) => {
             tracing::warn!(by = caller.id, token = minted.info.id, "minted a token");
