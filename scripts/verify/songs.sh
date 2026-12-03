@@ -158,15 +158,36 @@ grep -qF '"video"' "$evidence/cue-motion.json" && fail "a moving background show
 first="$(moving motion-first)"
 wait_for "the background video to move on under the words" '[[ "$(moving motion-on)" =~ ^[0-9]+$ ]] && [ "$(moving motion-on)" -gt $((${first//[^0-9]/0} + 40)) ]' 'moving motion-on' \
   && ok "the song's background video plays behind its words, red going from $first to $(moving motion-on)" || fail "the moving background: first $first, then $(moving motion-on)"
-# A reading from 100 to 150 is over three seconds from the start and over four from the loop, and the next slide is read
-# a second after its cue, past the frame the screen holds while a video starts: a restart reads under 100 and a carry
-# over the first reading.
-wait_for "the background video to be well into its run but far from its end" \
-  'moving motion-early > "$evidence/early"; before="$(cat "$evidence/early")"; [[ "$before" =~ ^[0-9]+$ ]] && [ "$before" -ge 100 ] && [ "$before" -le 150 ]' 'cat "$evidence/early"' || true
-before="$(cat "$evidence/early")"
-"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 3 > "$evidence/cue-motion-next.json" 2>> "$log"
-hold 1
-carried="$(moving motion-next)"
+# corner <name>: the red of the audience frame's top-left corner under the motion video's green 128, read in well under
+# a second, as png_stats takes seconds on a loaded Mac; or "other" with the colour seen there.
+corner() {
+  local rgb
+  "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  rgb="$("$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$evidence/frame-$1.png" -vf "crop=2:2:4:4,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1 2>> "$log" | xxd -p)"
+  [[ "$rgb" =~ ^[0-9a-f]{6}$ ]] || { echo "other unread"; return; }
+  if [ $((16#${rgb:2:2})) -ge 122 ] && [ $((16#${rgb:2:2})) -le 134 ] && [ $((16#${rgb:4:2})) -le 6 ]; then echo $((16#${rgb:0:2})); else echo "other #$rgb"; fi
+}
+# carried: one try at telling a carry from a restart, from a reading of 90 to 160 taken just before the next slide (3
+# and 2 in turn) is cued, and one taken once the frame moves past the one the screen holds while a video starts. When
+# both fit in 3.5 s, a restart reads under 90 and a carry at least the first reading without reaching the loop, and the
+# pair is kept in $evidence/carried; otherwise the video comes round to try again. Each try is a line in $evidence/tries.
+now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
+carried() {
+  local start before slide held after
+  start="$(now_ms)"
+  before="$(corner motion-early)"
+  [[ "$before" =~ ^[0-9]+$ ]] && [ "$before" -ge 90 ] && [ "$before" -le 160 ] || { echo "$before" >> "$evidence/tries"; return 1; }
+  slide="$(cat "$evidence/slide" 2> /dev/null || echo 3)"
+  "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide "$slide" > "$evidence/cue-motion-next.json" 2>> "$log"
+  echo $((5 - slide)) > "$evidence/slide"
+  held="$(corner motion-next)" after="$held"
+  while [ "$after" = "$held" ] && [ $(($(now_ms) - start)) -le 3500 ]; do after="$(corner motion-next)"; done
+  echo "$before, slide $slide, $held, $after in $(($(now_ms) - start)) ms" >> "$evidence/tries"
+  [ $(($(now_ms) - start)) -le 3500 ] || return 1
+  echo "$before $after" > "$evidence/carried"
+}
+wait_for --within 90 "a carry or a restart of the background video to show within 3.5 s of a reading of 90 to 160" carried 'tail -5 "$evidence/tries"' || true
+read -r before carried < "$evidence/carried" 2> /dev/null
 [[ "$before" =~ ^[0-9]+$ ]] && [[ "$carried" =~ ^[0-9]+$ ]] && [ "$carried" -ge "$before" ] \
   && ok "the next slide with the same background carries the video on rather than starting it again (red $before, then $carried)" || fail "the next slide's background: red $before, then $carried, $(head -c 300 "$evidence/cue-motion-next.json")"
 # looped: whether the reds seen so far, one a line in $evidence/reds, climb past 200 and later fall under 100.
@@ -177,8 +198,8 @@ looped() {
 wait_for "the background video to loop from its end to its start" 'looped' 'tr "\n" " " < "$evidence/reds"' \
   && ok "and loops at its end, red climbing past 200 then back under 100: $(tr '\n' ' ' < "$evidence/reds")" || fail "the background never looped: reds $(tr '\n' ' ' < "$evidence/reds")"
 "$cli" live show "Plain words now" > /dev/null 2>> "$log" < /dev/null
-hold 0.5
-[[ "$(moving motion-gone)" == words* ]] && ok "any other cue stops the background video: $(moving motion-gone)" || fail "the background video after other words went live: $(moving motion-gone)"
+wait_for "other words to stop the background video" '[[ "$(moving motion-gone)" == words* ]]' 'moving motion-gone' \
+  && ok "any other cue stops the background video: $(moving motion-gone)" || fail "the background video after other words went live: $(moving motion-gone)"
 expect update-plain 0 "" "song update takes the background off again" song update "$files/song.json"
 expect cue-past 3 "(slide_not_found)" "cueing past the last slide exits 3, slide_not_found" live cue '{"kind":"song","song":"harbour-lights"}' --slide 5
 
