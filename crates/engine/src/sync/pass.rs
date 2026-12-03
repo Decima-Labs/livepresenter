@@ -51,7 +51,7 @@ const NAME_LABEL: &[u8] = b"livepresenter sync v1 name";
 const DATA_LABEL: &[u8] = b"livepresenter sync v1 data";
 
 /// What this engine knows of the folder, kept in `sync-state.json`.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Memory {
     library: String,
@@ -68,7 +68,7 @@ pub(super) struct Memory {
     on_disk: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Known {
     kind: Kind,
@@ -213,6 +213,7 @@ pub(super) fn run(
         memory.conflicts.clear();
     }
     let mut done = SyncPass::default();
+    let before = memory.clone();
     let pulled = pull(
         &keys,
         &items,
@@ -222,6 +223,16 @@ pub(super) fn run(
         themes,
         &mut done,
     );
+    let (library, playlists) = songs.synced();
+    let kept = library.keep_synced().and_then(|()| playlists.keep_synced());
+    let pulled = match kept {
+        Ok(()) => pulled,
+        Err(error) => {
+            // Read again next pass: what this one took is still only in memory.
+            *memory = before;
+            Err(Refusal::Store(error.into()))
+        }
+    };
     let pushed = pulled.and_then(|()| {
         push(
             &keys,
@@ -613,14 +624,18 @@ fn apply(
         id: &str,
         expected: Option<&str>,
         value: Option<Value>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<String>, String>
+    where
+        T::Id: TryFrom<String>,
+    {
+        let id = T::Id::try_from(id.to_owned()).map_err(|_| format!("{id} isn't an id"))?;
         let item = value
             .map(serde_json::from_value::<T>)
             .transpose()
             .map_err(|error| error.to_string())?;
         let digest = item.as_ref().map(digest_of);
         shelf
-            .replace_synced(id, expected, item)
+            .replace_synced(&id, expected, item)
             .map_err(|error| error.to_string())?;
         Ok(digest)
     }

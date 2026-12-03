@@ -37,6 +37,8 @@ pub struct Shelf<T: Shelved> {
 struct Store<T: Shelved> {
     items: BTreeMap<T::Id, T>,
     on_disk: Option<String>,
+    /// Synced changes held only here until `keep_synced`, or the next edit, saves them.
+    unsaved: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -74,6 +76,7 @@ impl<T: Shelved> Shelf<T> {
             store: Mutex::new(Store {
                 items,
                 on_disk: on_disk.as_deref().map(digest_bytes),
+                unsaved: false,
             }),
         })
     }
@@ -134,37 +137,45 @@ impl<T: Shelved> Shelf<T> {
     }
 
     /// Puts in or takes out what another engine synced, only if the item is still as this engine
-    /// last synced it (`expected`), so an edit made here meanwhile is never lost.
+    /// last synced it (`expected`), so an edit made here meanwhile is never lost. The change is
+    /// held in memory until `keep_synced`, so a pass taking thousands of items writes the file once.
     pub fn replace_synced(
         &self,
-        id: &str,
+        id: &T::Id,
         expected: Option<&str>,
         new: Option<T>,
     ) -> Result<(), StoreError> {
         let mut store = self.lock();
-        let held = store
-            .items
-            .values()
-            .find(|item| item.id().to_string() == id);
+        let held = store.items.get(id);
         if held.map(digest_of).as_deref() != expected {
             return Err(StoreError::Exists(format!("{id} changed here meanwhile")));
         }
-        let mut items = store.items.clone();
-        if let Some(gone) = held.map(Shelved::id) {
-            items.remove(&gone);
+        let Some(item) = new else {
+            store.items.remove(id);
+            store.unsaved = true;
+            return Ok(());
+        };
+        if &item.id() != id {
+            return Err(StoreError::Invalid(format!("it names another {}", T::NOUN)));
         }
-        if let Some(item) = new {
-            if item.id().to_string() != id {
-                return Err(StoreError::Invalid(format!("it names another {}", T::NOUN)));
-            }
-            if let Some(fault) = item.fault() {
-                return Err(StoreError::Invalid(fault));
-            }
-            if items.len() >= T::MAX {
-                return Err(full::<T>());
-            }
-            items.insert(item.id(), item);
+        if let Some(fault) = item.fault() {
+            return Err(StoreError::Invalid(fault));
         }
+        if held.is_none() && store.items.len() >= T::MAX {
+            return Err(full::<T>());
+        }
+        store.items.insert(item.id(), item);
+        store.unsaved = true;
+        Ok(())
+    }
+
+    /// Saves the changes `replace_synced` holds in memory.
+    pub fn keep_synced(&self) -> Result<(), StoreError> {
+        let mut store = self.lock();
+        if !store.unsaved {
+            return Ok(());
+        }
+        let items = store.items.clone();
         self.save(&mut store, items)
     }
 
@@ -187,6 +198,7 @@ impl<T: Shelved> Shelf<T> {
             .map_err(StoreError::Save)?;
         store.on_disk = Some(digest);
         store.items = items;
+        store.unsaved = false;
         Ok(())
     }
 
