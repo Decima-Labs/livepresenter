@@ -52,6 +52,7 @@ const app = {
   shelf: "playlists",
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
+  nextAtEnd: new Set(),
   // The playlist being dragged to a folder, or null.
   dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
@@ -131,7 +132,7 @@ function themeById(id) {
 }
 
 // Mirrors the engine's layout: the theme's sizes are pixels on a 1920 x 1080 canvas.
-function slide(text, theme, emptyText) {
+function slide(text, theme, emptyText, beside) {
   const box = el("div", { className: "slide" });
   if (theme) box.style.background = theme.background;
   if (!text) {
@@ -140,7 +141,9 @@ function slide(text, theme, emptyText) {
   }
   const style = theme?.text;
   const cqw = (px) => `${px / CANVAS_PX_PER_CQW}cqw`;
-  box.append(el("div", {
+  // The engine sets a second translation in the right column of three equal margins.
+  const half = cqw((CANVAS_PX_PER_CQW * 100 + (style?.margin ?? 120)) / 2);
+  const column = (words) => el("div", {
     className: "txt",
     style: style ? {
       color: style.color,
@@ -151,7 +154,12 @@ function slide(text, theme, emptyText) {
       padding: cqw(style.margin),
       ...effectStyle(style.effects, cqw),
     } : { fontSize: cqw(88), textAlign: "center", justifyContent: "center", padding: cqw(120) },
-  }, text));
+  }, words);
+  if (beside) {
+    const [left, right] = [column(text), column(beside)];
+    left.style.paddingRight = right.style.paddingLeft = half;
+    box.append(left, right);
+  } else box.append(column(text));
   return box;
 }
 
@@ -270,7 +278,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
 }
 
 function liveCue() {
@@ -278,7 +286,7 @@ function liveCue() {
 }
 
 function slideFace(s) {
-  if (s.kind === "text") return { text: s.text, theme: s.theme };
+  if (s.kind === "text") return { text: s.text, theme: s.theme, beside: s.beside };
   if (s.kind === "input") return { text: `${cueLabel(s)} · live`, theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
@@ -466,9 +474,55 @@ function playlistRows(playlist, find, folderFound) {
   return [
     head,
     ...(items.length
-      ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : "Media", { playlist: playlist.id, at }))
+      ? items.map(({ cue, at }) => itemRow(playlist, cue, at))
       : [el("div", { className: "small seg" }, "Nothing in it yet")]),
   ];
+}
+
+function itemRow(playlist, cue, at) {
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : "Media", { playlist: playlist.id, at });
+  Object.assign(item, { draggable: true, title: "Drag to move it in the playlist" });
+  item.dataset.playlist = playlist.id;
+  item.dataset.at = String(at);
+  item.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    app.draggingItem = { playlist: playlist.id, at };
+    event.dataTransfer?.setData("text/plain", cueLabel(cue));
+  });
+  item.addEventListener("dragend", endPlaylistDrag);
+  return item;
+}
+
+function itemTarget(event) {
+  const over = event.target.closest?.("#shelf .item[data-at]");
+  return over?.dataset.playlist === app.draggingItem?.playlist ? over : null;
+}
+
+// The open, live and last-opened places follow their items to where the move leaves them.
+async function itemDropped(event) {
+  const { playlist, at: from } = app.draggingItem;
+  const over = itemTarget(event);
+  event.preventDefault();
+  endPlaylistDrag();
+  const to = over ? Number(over.dataset.at) : from;
+  if (to === from) return;
+  let stored;
+  try {
+    stored = await invoke("playlist_move", { id: playlist, from, to });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  const moved = (place) => {
+    if (place?.playlist !== playlist) return place;
+    const at = place.at === from ? to : from < place.at && place.at <= to ? place.at - 1 : to <= place.at && place.at < from ? place.at + 1 : place.at;
+    return { ...place, at };
+  };
+  app.pick = { ...app.pick, from: moved(app.pick.from) };
+  app.liveFrom = moved(app.liveFrom);
+  app.held = moved(app.held);
+  storePlaylist(stored);
 }
 
 // Folders come first, by name, each a heading that folds its playlists away; the playlists in
@@ -495,7 +549,7 @@ function playlistShelf(list, find) {
   return [...filed, ...loose, ...(folders.size ? [el("div", { className: "unfold" }, "Drop here to take it out of its folder")] : [])];
 }
 
-function foldedNames(saved) {
+function storedNames(saved) {
   try {
     const names = JSON.parse(saved ?? "[]");
     return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
@@ -514,6 +568,7 @@ function foldFolder(name) {
 
 function endPlaylistDrag() {
   app.dragging = null;
+  app.draggingItem = null;
   $("#shelf").classList.remove("dragging");
   for (const over of document.querySelectorAll("#shelf .is-over")) over.classList.remove("is-over");
 }
@@ -630,7 +685,7 @@ function renderPick() {
     const face = slideFace(s);
     const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
-      slide(face.text, themeById(face.theme)),
+      slide(face.text, themeById(face.theme), undefined, face.beside),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), (face.text ?? "").split("\n")[0]));
     card.dataset.index = String(i);
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
@@ -748,7 +803,7 @@ function renderSheet() {
       const face = slideFace(s);
       const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
       const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
-        slide(face.text, themeById(face.theme)),
+        slide(face.text, themeById(face.theme), undefined, face.beside),
         el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
       card.dataset.at = String(at);
       card.dataset.index = String(i);
@@ -765,6 +820,7 @@ function renderSheet() {
 
 function pickBible(bible) {
   app.pick = { kind: "bible", bible, cue: null };
+  fillSecond();
   app.refTicket += 1;
   app.refFault = null;
   showHits(null);
@@ -2492,8 +2548,9 @@ function renderPlayer() {
   $("#tcE").textContent = clockText(Math.floor(at / 1000));
   $("#tcR").textContent = length ? `-${clockText(Math.ceil((length - at) / 1000))}` : "";
   const looping = !!app.video?.looping;
+  const end = looping ? "1" : app.nextAtEnd.has(app.pick.cue?.media) ? "next" : "0";
   $$("#player [data-loop]").forEach((button) => {
-    button.setAttribute("aria-pressed", String((button.dataset.loop === "1") === looping));
+    button.setAttribute("aria-pressed", String(button.dataset.loop === end));
     button.disabled = !up || app.sending;
   });
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
@@ -2749,6 +2806,16 @@ function followLive() {
   }
 }
 
+// Whether the video that was playing has just reached its end, still live, and is set to go on to
+// the playlist's next item then. Only a poll asks, so a pause sent from here never counts.
+function endedForNext(ran) {
+  const now = liveCue();
+  const media = now?.slide.kind === "video" ? now.slide.media : null;
+  const length = named("media", media)?.duration_ms;
+  return !!media && cueKey(now.cue) === cueKey(ran.cue) && app.nextAtEnd.has(media) && !!app.video
+    && !app.video.playing && !!length && app.video.position_ms >= length - 1000;
+}
+
 // Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
 // up, as a click on one does in ProPresenter.
 async function showSlide(cue, slide, from) {
@@ -2899,7 +2966,9 @@ async function poll() {
     const state = await invoke("live");
     if (epoch !== app.epoch) return;
     app.link = "up";
+    const ran = app.video?.playing ? liveCue() : null;
     took(state);
+    if (ran && endedForNext(ran)) step(1);
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
@@ -4037,6 +4106,14 @@ for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
   });
 }
 $("#find").addEventListener("input", renderShelf);
+// Any translation but the one picked can go beside it; a choice that's gone falls back to none.
+function fillSecond() {
+  const kept = $("#bibleWith").value;
+  const others = shelfList("bibles").filter((b) => b.id !== app.pick.bible);
+  $("#bibleWith").replaceChildren(el("option", { value: "" }, "None"), ...others.map((b) => el("option", { value: b.id, selected: b.id === kept }, b.name)));
+  $("#bibleLayout").hidden = !$("#bibleWith").value;
+}
+
 // The engine reads the reference, so the box takes every form the CLI does, such as "jn 3 16".
 async function pickPassage() {
   const ticket = ++app.refTicket;
@@ -4068,7 +4145,10 @@ async function pickPassage() {
   showHits(hits);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
-  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
+  const second = $("#bibleWith").value;
+  const layout = $("#bibleLayout [aria-pressed=true]")?.dataset.layout ?? "side_by_side";
+  const parallel = second ? { parallel: { bible: second, layout } } : {};
+  app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}), ...parallel } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
@@ -4085,7 +4165,8 @@ function showHits(found) {
     return row;
   }), ...(found?.more ? [el("span", { className: "small" }, "More verses have those words; add a word to narrow it.")] : []));
 }
-for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
+$("#bibleWith").addEventListener("change", () => { $("#bibleLayout").hidden = !$("#bibleWith").value; pickPassage(); });
+for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
   if (group !== "#perSlide") return;
@@ -4153,7 +4234,12 @@ $("#scrub").addEventListener("pointerup", (event) => {
 });
 $("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
 $$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
-  if (!button.disabled) send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
+  if (button.disabled) return;
+  const media = app.pick.cue?.media;
+  if (button.dataset.loop === "next") app.nextAtEnd.add(media);
+  else app.nextAtEnd.delete(media);
+  localStorage.setItem("nextAtEnd", JSON.stringify([...app.nextAtEnd]));
+  send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
 }));
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key works while typing in a box; a
@@ -4299,13 +4385,13 @@ $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter")
 $("#plCreate").addEventListener("click", createPlaylist);
 $("#plFolder").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#shelf").addEventListener("dragover", (event) => {
-  if (!app.dragging) return;
+  if (!app.dragging && !app.draggingItem) return;
   event.preventDefault();
-  const over = dropTarget(event).over;
+  const over = app.draggingItem ? itemTarget(event) : dropTarget(event).over;
   for (const was of document.querySelectorAll("#shelf .is-over")) if (was !== over) was.classList.remove("is-over");
   over?.classList.add("is-over");
 });
-$("#shelf").addEventListener("drop", fileDropped);
+$("#shelf").addEventListener("drop", (event) => (app.draggingItem ? itemDropped(event) : fileDropped(event)));
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
@@ -4390,7 +4476,8 @@ $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 app.logo = localStorage.getItem("logo");
-app.folded = new Set(foldedNames(localStorage.getItem("folded")));
+app.folded = new Set(storedNames(localStorage.getItem("folded")));
+app.nextAtEnd = new Set(storedNames(localStorage.getItem("nextAtEnd")));
 app.propPick = localStorage.getItem("prop");
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));

@@ -315,13 +315,13 @@ impl Renderer {
             .map(|picture| self.pages.upload(&self.device, &self.queue, picture));
         self.extras.clear();
         self.boxes.clear();
-        let text = match live {
-            Live::Text { text, .. }
-            | Live::Cue {
-                slide: Slide::Text { text, .. },
+        let (text, beside) = match live {
+            Live::Text { text, .. } => (Some(text), None),
+            Live::Cue {
+                slide: Slide::Text { text, beside, .. },
                 ..
-            } => Some(text),
-            Live::Cue { .. } | Live::Nothing => None,
+            } => (Some(text), beside.as_ref()),
+            Live::Cue { .. } | Live::Nothing => (None, None),
         };
         let (Some(text), Some(look)) = (text, scene.look.as_ref()) else {
             self.background = BLANK;
@@ -359,15 +359,33 @@ impl Renderer {
             self.boxes.push(credit);
         }
         let Some(placed) = &scene.placed else {
-            self.words.fill(fs, text.as_str(), style);
+            let Some(beside) = beside else {
+                self.words.fill(fs, text.as_str(), style);
+                return;
+            };
+            let margin = f32::from(style.margin.get());
+            let column = (canvas_width() - 3.0 * margin) / 2.0;
+            let height = canvas_height() - 2.0 * margin;
+            let over = BoxStyle::default();
+            let left = [margin, margin, column, height];
+            self.words.lay_out(fs, text.as_str(), style, &over, left);
+            let mut right = TextBox::new(fs);
+            let at = [2.0 * margin + column, margin, column, height];
+            right.lay_out(fs, beside.as_str(), style, &over, at);
+            self.boxes.push(right);
             return;
         };
         self.words.clear();
+        // A layout has one box for the slide's words, so a second column joins them there.
+        let words = beside.map_or_else(
+            || text.as_str().to_owned(),
+            |beside| format!("{}\n\n{}", text.as_str(), beside.as_str()),
+        );
         for item in placed.layout.items.items() {
             let rect = placed::rect(item.frame);
             match &item.content {
                 Content::Words { style: over } => {
-                    self.words.lay_out(fs, text.as_str(), style, over, rect);
+                    self.words.lay_out(fs, &words, style, over, rect);
                 }
                 Content::Text { text, style: over } => {
                     let mut fixed = TextBox::new(fs);

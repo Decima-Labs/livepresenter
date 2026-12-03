@@ -12,7 +12,12 @@
 # that many verses on each slide (one verse alone, unnumbered), `settings set --verses-per-slide` keeps a default that
 # survives an engine restart and refuses 0, verses or chapters or books the translation lacks exit 3 with
 # `passage_not_found`, the fullest slide's frame stays inside the theme's margins, `theme: bible-large` sets the same
-# words over more slides inside its own margins and a missing theme exits 3 with `theme_not_found`, a garbage,
+# words over more slides inside its own margins and a missing theme exits 3 with `theme_not_found`, a `parallel`
+# second translation sets its words beside the first's (`beside`, each column labelled) or stacked under them (one
+# label naming both), John 3 with KJV keeps both translations' words whole and in order either way, the fullest
+# side-by-side frame draws two columns inside the margins with a clear gap, a missing second translation exits 3 with
+# `bible_not_found` and a passage it lacks with `passage_not_found`, `bible show --with kjv --stacked` puts both
+# live and `--stacked` alone is refused, a garbage,
 # misnamed, inflating or control-character Bible file, or one with a bundled translation's id, stops the engine with a
 # move-it-aside message that quotes none of it, and a broken bundled file stops it with one to reinstall
 # Paths: ^crates/engine/
@@ -292,6 +297,93 @@ sys.exit(0 if s["background"] == "#1c1917" and s["ink_pixels"] > 20000 and box[0
 "$cli" library slides "$(passage John 3 | sed 's/}}$/},"theme":"no-such"}/')" > /dev/null 2> "$evidence/no-theme.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "(theme_not_found)" "$evidence/no-theme.err" && ok "a passage in a theme that doesn't exist: exit 3, theme_not_found" || fail "a passage in a missing theme: exit $code $(head -c 300 "$evidence/no-theme.err")"
+
+with() { passage "$@" | sed "s/}}\$/},\"parallel\":{\"bible\":\"$with\"$layout}}/"; }
+with=kjv layout=''
+slides "$(with Ps 23 1 1)" beside-short
+"$cli" bible lookup kjv Ps 23:1 > "$evidence/kjv-ps23.json" 2>> "$log"
+kjv_ps="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["verses"][0]["text"])' "$evidence/kjv-ps23.json")"
+check="$(python3 -I - "$evidence/beside-short.json" "$kjv_ps" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))["slides"]
+want = [{"kind": "text", "theme": "bible-verse", "text": "Made-up psalm verse 1.\n\nPsalm 23:1 LOOP", "beside": sys.argv[2] + "\n\nPsalm 23:1 KJV"}]
+print("same" if s == want else json.dumps(s))
+PY
+)"
+[ "$check" = same ] && ok "a passage with a second translation sets it beside the first on one slide, each labelled with its translation" || fail "Psalm 23:1 beside KJV: $check $(head -c 300 "$evidence/beside-short.err")"
+layout=',"layout":"stacked"'
+slides "$(with Ps 23 1 1)" stacked-short
+[ "$(texts stacked-short)" = "$(python3 -I -c 'import json,sys; print(json.dumps(["Made-up psalm verse 1.\n\n" + sys.argv[1] + "\n\nPsalm 23:1 LOOP · KJV"]))' "$kjv_ps")" ] \
+  && ! grep -qF '"beside"' "$evidence/stacked-short.json" \
+  && ok "stacked puts the second translation under the first in one block of words, under one label naming both" || fail "Psalm 23:1 stacked: $(head -c 400 "$evidence/stacked-short.json") $(head -c 300 "$evidence/stacked-short.err")"
+"$cli" bible lookup kjv John 3 > "$evidence/kjv-john3.json" 2>> "$log"
+for layout in '' ',"layout":"stacked"'; do
+  name="beside"; [ -n "$layout" ] && name="stacked"
+  slides "$(with John 3)" "$name-chapter"
+  check="$(python3 -I - "$evidence/$name-chapter.json" "$evidence/kjv-john3.json" "$root/scripts/verify/make_bible.py" "$name" <<'PY'
+import json, re, sys, runpy
+made = runpy.run_path(sys.argv[3], run_name="loop")
+slides = json.load(open(sys.argv[1]))["slides"]
+kjv = json.load(open(sys.argv[2]))["verses"]
+stacked = sys.argv[4] == "stacked"
+words, beside, problems = [], [], []
+for slide in slides:
+    if stacked:
+        if "beside" in slide:
+            problems.append("a stacked slide has a column beside it")
+        left, right, label = re.fullmatch(r"(.*)\n\n(.*)\n\n(.*)", slide["text"], re.S).groups()
+        label, other = label.removesuffix(" · KJV") + "", label.replace(" LOOP · ", " ")
+    else:
+        (left, _, label), (right, _, other) = slide["text"].rpartition("\n\n"), slide.get("beside", "").rpartition("\n\n")
+    a = re.fullmatch(r"John 3:(\d+(?:-\d+)?) LOOP", label)
+    b = re.fullmatch(r"John 3:(\d+(?:-\d+)?) KJV", other)
+    if not a or not b or a[1] != b[1]:
+        problems.append(f"labels {label!r} and {other!r}")
+    words += left.split(" ") if left else []
+    beside += right.split(" ") if right else []
+want = [w for n, text in enumerate(made["john"]()[2], 1) if text for w in [str(n)] + text.split(" ")]
+want_kjv = [w for v in kjv for w in [str(v["verse"])] + v["text"].split(" ")]
+if words != want:
+    problems.append("the first translation's words aren't the chapter's in order")
+if beside != want_kjv:
+    problems.append("the second translation's words aren't KJV's John 3 in order")
+print("same" if not problems and len(slides) > 6 else f"{len(slides)} slides: {problems[:4]}")
+PY
+)"
+  [ "$check" = same ] && ok "John 3 with KJV $name keeps both translations' words whole and in order, its labels naming the same verses on every slide" || fail "John 3 with KJV $name: $check $(head -c 300 "$evidence/$name-chapter.err")"
+done
+layout=''
+fullest="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print(max(range(len(s)), key=lambda i: len(s[i]["text"]) + len(s[i]["beside"])))' "$evidence/beside-chapter.json")"
+"$cli" live cue "$(with John 3)" --slide "$fullest" > /dev/null 2>> "$log"
+"$cli" frame --out "$evidence/frame-beside.png" > /dev/null 2>> "$log"
+python3 -I "$root/scripts/verify/png_stats.py" "$evidence/frame-beside.png" > "$evidence/frame-beside.json" 2>> "$log"
+python3 -I -c '
+import json, runpy, sys
+s = json.load(open(sys.argv[1]))
+box = s["ink_box"] or [0, 0, 0, 0]
+width, height, rows = runpy.run_path(sys.argv[3])["decode"](open(sys.argv[2], "rb").read())
+ink = lambda x0, x1: sum(1 for row in rows for x in range(x0, x1) if max(row[x * 4:x * 4 + 3]) > 128)
+middle, left, right = ink(930, 990), ink(200, 900), ink(1020, 1720)
+print(json.dumps({"middle": middle, "left": left, "right": right}))
+sys.exit(0 if s["background"] == "#1c1917" and box[0] >= 190 and box[2] <= 1730 and box[1] >= 40 and box[3] <= 1040 and middle == 0 and left > 5000 and right > 5000 else 1)' \
+  "$evidence/frame-beside.json" "$evidence/frame-beside.png" "$root/scripts/verify/png_stats.py" > "$evidence/frame-beside-halves.json" 2>> "$log" \
+  && ok "the fullest side-by-side slide of John 3 (slide $fullest) draws two columns inside the margins with a clear gap between: $(cat "$evidence/frame-beside-halves.json")" \
+  || fail "the side-by-side frame: $(cat "$evidence/frame-beside.json") $(cat "$evidence/frame-beside-halves.json")"
+with=nope
+"$cli" library slides "$(with John 3)" > /dev/null 2> "$evidence/no-second.err"
+code=$?
+[ "$code" = 3 ] && grep -qF "(bible_not_found)" "$evidence/no-second.err" && grep -qF "nope" "$evidence/no-second.err" \
+  && ok "a second translation that doesn't exist: exit 3, bible_not_found naming it" || fail "a missing second translation: exit $code $(head -c 300 "$evidence/no-second.err")"
+"$cli" library slides "$(passage Gen 1 1 | sed 's/"bible":"loop"/"bible":"kjv"/;s/}}$/},"parallel":{"bible":"loop"}}/')" > /dev/null 2> "$evidence/second-lacks.err"
+code=$?
+[ "$code" = 3 ] && grep -qF "(passage_not_found)" "$evidence/second-lacks.err" && grep -qF "loop has no such passage" "$evidence/second-lacks.err" \
+  && ok "a passage the second translation lacks: exit 3, passage_not_found naming it" || fail "a passage the second lacks: exit $code $(head -c 300 "$evidence/second-lacks.err")"
+"$cli" bible show loop Ps 23:1 --with kjv --stacked > /dev/null 2> "$evidence/show-with.err"
+"$cli" live status > "$evidence/show-with.json" 2>> "$log"
+"$cli" bible show loop Ps 23:1 --stacked > /dev/null 2> "$evidence/show-stacked-alone.err"
+code=$?
+[ "$(field "$evidence/show-with.json" live cue parallel)" = '{"bible": "kjv", "layout": "stacked"}' ] && [[ "$(field "$evidence/show-with.json" live slide text)" == *"Psalm 23:1 LOOP · KJV" ]] && [ "$code" = 2 ] \
+  && ok "bible show --with kjv --stacked puts both translations live, and --stacked alone is refused" || fail "bible show --with: $(head -c 300 "$evidence/show-with.json") $(head -c 300 "$evidence/show-with.err") --stacked alone exit $code"
 "$cli" settings show > "$evidence/settings-empty.json" 2>> "$log"
 "$cli" settings set --verses-per-slide 2 > "$evidence/settings-set.json" 2>> "$log"
 "$cli" settings set --verses-per-slide 0 > /dev/null 2> "$evidence/settings-zero.err"

@@ -2,7 +2,7 @@
 
 use livepresenter_api::bible::{BibleLookup, BibleSearch};
 use livepresenter_api::client::Client;
-use livepresenter_api::library::{BibleId, Cue, Label};
+use livepresenter_api::library::{BibleId, Cue, Label, Parallel};
 use livepresenter_api::{Command, LiveCmd, ShowCue};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
@@ -44,6 +44,10 @@ struct Show {
     /// The theme to set the slides in, such as bible-large; bible-verse unless given.
     #[serde(default)]
     theme: Option<livepresenter_api::ThemeId>,
+    /// A second translation of the same verses on each slide, side by side unless the layout
+    /// is stacked.
+    #[serde(default)]
+    parallel: Option<Parallel>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -143,6 +147,7 @@ impl BibleTool {
                     slide,
                     verses_per_slide,
                     theme,
+                    parallel,
                 }) => as_text(
                     client
                         .bible_lookup(&bible, &BibleLookup { reference })
@@ -152,6 +157,7 @@ impl BibleTool {
                                 passage: found.passage,
                                 verses_per_slide,
                                 theme,
+                                parallel,
                             };
                             client.send(&Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide })))
                         }),

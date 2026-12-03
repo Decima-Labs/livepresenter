@@ -61,6 +61,9 @@
           <div class="seg-ctl" role="group" aria-labelledby="perLab" id="perSlide"><button type="button" data-per="" aria-pressed="true">As many as fit</button><button type="button" data-per="1" aria-pressed="false">1 verse</button><button type="button" data-per="2" aria-pressed="false">2 verses</button></div>
           <span class="lab" id="lookLab">Theme</span>
           <div class="seg-ctl" role="group" aria-labelledby="lookLab" id="bibleLook"><button type="button" data-look="" aria-pressed="true">Bible Verse</button><button type="button" data-look="bible-large" aria-pressed="false">Bible Large</button></div>
+          <label class="lab" id="withLab" for="bibleWith">Second translation</label>
+          <select class="input" id="bibleWith"><option value="">None</option></select>
+          <div class="seg-ctl" role="group" aria-label="Where the second translation goes" id="bibleLayout" hidden><button type="button" data-layout="side_by_side" aria-pressed="true">Side by side</button><button type="button" data-layout="stacked" aria-pressed="false">Stacked</button></div>
         </div>
         <div class="vslides" id="cueSlides"></div>
         <div class="player" id="player" hidden>
@@ -73,7 +76,7 @@
           </div>
           <div class="ploptions">
             <span class="grow small" id="vidState"></span>
-            <div class="seg-ctl" role="group" aria-label="When it ends"><button type="button" data-loop="1" aria-pressed="false">Loop</button><button type="button" data-loop="0" aria-pressed="true">Stop at end</button></div>
+            <div class="seg-ctl" role="group" aria-label="When it ends"><button type="button" data-loop="1" aria-pressed="false">Loop</button><button type="button" data-loop="0" aria-pressed="true">Stop at end</button><button type="button" data-loop="next" aria-pressed="false" title="When it ends, go on to the playlist's next item">Next</button></div>
           </div>
         </div>
         <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><input type="file" id="relinkFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
