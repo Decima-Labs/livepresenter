@@ -106,11 +106,14 @@ function changed() {
 function addBox(kind) {
   if (!lay.draft || lay.draft.items.length >= 32) return;
   if (kind === "words" && lay.draft.items.some((item) => item.content.kind === "words")) return;
-  const media = stills()[0]?.id;
-  if (kind === "media" && !media) {
-    sheetError($("#layErr"), "Import a picture into Media first.");
+  if (kind === "media") {
+    $("#layPicFile").click();
     return;
   }
+  placeBox(kind);
+}
+
+function placeBox(kind, media) {
   lay.draft.items.push({ frame: { ...KINDS[kind].frame }, content: KINDS[kind].content(media) });
   lay.chosen = lay.draft.items.length - 1;
   changed();
@@ -362,6 +365,22 @@ $("#layAddWords").addEventListener("click", () => addBox("words"));
 $("#layAddText").addEventListener("click", () => addBox("text"));
 $("#layAddShape").addEventListener("click", () => addBox("shape"));
 $("#layAddMedia").addEventListener("click", () => addBox("media"));
+$("#layPicFile").accept = Object.keys(IMPORT_KINDS).filter((ext) => IMPORT_KINDS[ext] === "image").map((ext) => `.${ext}`).join(",");
+$("#layPicFile").addEventListener("change", async () => {
+  const file = $("#layPicFile").files[0];
+  $("#layPicFile").value = "";
+  const draft = lay.draft;
+  if (!file || !draft) return;
+  sheetError($("#layErr"), null);
+  try {
+    const item = await importPictureFile(file);
+    lay.media = (await invoke("media")).media;
+    if (lay.draft !== draft || draft.items.length >= 32) return;
+    placeBox("media", item.id);
+  } catch (fault) {
+    sheetError($("#layErr"), faultText(fault));
+  }
+});
 $("#layoutsBtn").addEventListener("click", () => {
   $("#layTheme").replaceChildren(el("option", { value: "" }, "Plain theme"), ...app.themes.map((theme) => el("option", { value: theme.id }, theme.name)));
   $("#layTheme").value = lay.theme;

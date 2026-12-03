@@ -179,7 +179,7 @@
     <aside class="col insp" aria-label="Slide settings">
       <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
       <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
-      <div><h3>Background</h3><div class="groups" id="edBgs"></div><p class="small">A picture from Media behind every slide in this song.</p></div>
+      <div><h3>Background</h3><div class="groups" id="edBgs"></div><input type="file" id="edBgFile" hidden><p class="small">A picture or video behind every slide in this song. One from a file goes into Media too.</p></div>
       <div id="edKeyBox" hidden><h3>Chords</h3><div class="groups"><button class="gbtn" type="button" id="edKeyDown" aria-label="Chords down a semitone">&minus;</button><span class="small" id="edKey" role="status"></span><button class="gbtn" type="button" id="edKeyUp" aria-label="Chords up a semitone">+</button></div><p class="small">Moves every chord on the stage screen up or down, keeping them as written.</p></div>
       <div><h3>Arrangement</h3><div class="arr" id="edArr"></div><p class="small">Groups repeat without copying slides.</p></div>
       <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect, ChordPro, OpenLyrics or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml,.pro,.pro6" hidden>
@@ -505,7 +505,7 @@
           <label class="field"><span class="lab">Words in</span><select class="input" id="layTheme"></select></label></div>
         <div class="row" role="group" aria-label="Add a box">
           <button class="btn sm" type="button" id="layAddWords">+ Slide words</button><button class="btn sm" type="button" id="layAddText">+ Text</button>
-          <button class="btn sm" type="button" id="layAddShape">+ Shape</button><button class="btn sm" type="button" id="layAddMedia">+ Picture</button>
+          <button class="btn sm" type="button" id="layAddShape">+ Shape</button><button class="btn sm" type="button" id="layAddMedia" title="Choose a picture file; it goes into Media too">+ Picture…</button><input type="file" id="layPicFile" hidden>
         </div>
         <div class="laycanvas" id="layCanvas" aria-label="The slide: drag a box to move it, its corner to size it"></div>
         <div class="laypanel" id="layPanel"></div>

@@ -9,7 +9,8 @@
 # verse) and a number that verse, and clicking an arrangement chip puts that part live; that an item set to advance
 # every few seconds runs its slides on its own, back to the first after the last; that Edit slides opens the song
 # in the editor on the live slide, its words ready to type, where typing on the canvas, + Slide, moving a slide to a new
-# group, picking a theme, a background picture or video from Media (shown as its thumbnail) or none, typing the whole
+# group, picking a theme, a background picture or video from Media (shown as its thumbnail), one chosen from a file
+# (which goes into Media) or none, typing the whole
 # song as text with [Label] lines (keeping the chords of a group whose words didn't change), and importing a song file
 # into it each save the song to the engine, typing on the slide that's live says so and reaches the screen, Words
 # overlay shows the words in the stream's lower-third look, Stage shows the engine's stage screen for the slide being
@@ -464,6 +465,11 @@ ask edit-bg-video 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Waves").click()
 ask edit-bg-none 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="None").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("None*"))'
 [ "$(song_background)" = none ] \
   && ok "Background None takes the picture off the song" || fail "after picking None the engine still has background $(song_background)"
+ask edit-bg-file 'const f=d.$("#edBgFile");let accept=null;f.click=()=>{accept=f.accept};d.$("#edBgPick").click();await d.until(()=>accept!==null);delete f.click;d.report({tag:"edit-bg-accept",accept});const b=Uint8Array.from(atob("'"$(base64 < "$files/red.png" | tr -d '\n')"'"),c=>c.charCodeAt(0)),t=new DataTransfer();t.items.add(new File([b],"Sunrise.png"));f.files=t.files;f.dispatchEvent(new Event("change"));await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("Sunrise*"))'
+bg_accept="$(grep -m1 '"tag":"edit-bg-accept"' "$report" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["accept"])' 2>> "$log")"
+[ "$(song_background)" = sunrise ] && [[ ",$bg_accept," == *",.png,"* && ",$bg_accept," == *",.mp4,"* ]] \
+  && [ "$("$cli" media list 2>> "$log" | python3 -I -c 'import json,sys; print(sorted(m["id"] for m in json.load(sys.stdin)["media"] if m["kind"] == "image"))')" = "['red', 'sunrise']" ] \
+  && ok "From a file in Background imports a picture into Media and saves it as the song's background" || fail "after choosing a background file the engine has background $(song_background), accept $bg_accept, app $(cat "$evidence/edit-bg-file.json")"
 song_transpose() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(s.get("transpose", 0), s["sections"][1].get("chords","").split("\n")[0])'; }
 ask edit-key 'd.$("#edKeyUp").click();d.$("#edKeyUp").click();await d.until(s=>s.saved==="Saved"&&s.edKey==="+2 semitones")'
 [ "$(ui edit-bg edKey)" = "As written" ] && [ "$(song_transpose)" = "2 [C]Bring us in, [G]bring us in" ] \

@@ -1588,6 +1588,23 @@ const IMPORT_ACCEPT = {
   bundle: ".lpbundle",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
 };
+$("#edBgFile").accept = IMPORT_ACCEPT.media;
+$("#edBgs").addEventListener("click", (event) => { if (event.target.closest("#edBgPick")) $("#edBgFile").click(); });
+$("#edBgFile").addEventListener("change", async () => {
+  const file = $("#edBgFile").files[0];
+  $("#edBgFile").value = "";
+  const e = app.edit;
+  if (!file || !e) return;
+  try {
+    const item = await importPictureFile(file);
+    if (app.edit !== e) return;
+    e.background = item.id;
+    renderEditor();
+    saveEdit();
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+});
 const MEDIA_SHEET = {
   pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist."],
   pdf: ["Import a PDF", "PDF", "Each page comes in as a picture, fitted to the screen. It goes in Media, ready to add to a playlist."],
@@ -1853,7 +1870,7 @@ function renderEditor() {
     }
     button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
     return button;
-  }));
+  }), el("button", { className: "btn sm", type: "button", id: "edBgPick" }, "From a file…"));
   $("#edKeyBox").hidden = !e.song.sections.some((s) => s.chords);
   $("#edKey").textContent = e.transpose ? `${e.transpose > 0 ? "+" : "\u2212"}${Math.abs(e.transpose)} semitone${Math.abs(e.transpose) === 1 ? "" : "s"}` : "As written";
   $("#edKeyDown").disabled = e.transpose <= -11;
@@ -2031,6 +2048,14 @@ async function importDeck(imp) {
       await loadLibrary();
     }
   }
+}
+
+// Brings one picked picture or video into Media where it is needed, so nobody has to leave a
+// sheet to import it first.
+async function importPictureFile(file) {
+  const item = await importDeck({ file, name: file.name });
+  await loadLibrary();
+  return item;
 }
 
 // Imports the picked file under the missing item's own id, so every playlist, layout and macro
