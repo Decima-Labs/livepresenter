@@ -88,7 +88,7 @@ fn fitted(width: u32, height: u32, most_width: u32, most_height: u32) -> Option<
 }
 
 /// A black `width` x `height` page with the `w` x `h` picture in its middle, its clear parts black.
-fn centred(rgba: &[u8], w: u32, h: u32, width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn centred(rgba: &[u8], w: u32, h: u32, width: u32, height: u32) -> Vec<u8> {
     let index = |n: u32| usize::try_from(n).unwrap_or(0);
     let mut out = [0, 0, 0, 255].repeat(index(width) * index(height));
     let (left, top) = (index((width - w) / 2), index((height - h) / 2));

@@ -1005,6 +1005,49 @@ fn effective_user() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// Closes every descriptor above stderr this process was started holding. macOS frameworks open
+/// some without close-on-exec, so a child would otherwise hold its parent's files open.
+#[allow(unsafe_code)]
+pub fn close_inherited() {
+    let held: Vec<libc::c_int> = std::fs::read_dir("/dev/fd")
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+                .filter(|fd| *fd > 2)
+                .collect()
+        })
+        .unwrap_or_default();
+    for fd in held {
+        // SAFETY: called before this process makes any descriptor of its own, so each one is
+        // inherited and nothing here owns it; closing one already closed only returns EBADF.
+        unsafe { libc::close(fd) };
+    }
+}
+
+/// Ends this process at once when the process that started it is gone, checking every `every`,
+/// so a child nobody waits on can't run on unwatched.
+pub fn end_with_parent(every: std::time::Duration) -> std::io::Result<()> {
+    let parent = std::os::unix::process::parent_id();
+    if parent == 1 {
+        quit_now();
+    }
+    std::thread::Builder::new()
+        .name("parent-watch".into())
+        .spawn(move || {
+            while std::os::unix::process::parent_id() == parent {
+                std::thread::sleep(every);
+            }
+            quit_now();
+        })
+        .map(drop)
+}
+
+#[allow(unsafe_code)]
+fn quit_now() -> ! {
+    // SAFETY: _exit ends the process at once, from any thread, without running anything else.
+    unsafe { libc::_exit(1) }
+}
+
 #[allow(unsafe_code)]
 fn open(path: &Path) -> Result<Library, LoadError> {
     // SAFETY: loading runs the library's initialisers. The path is the shim the release bundles

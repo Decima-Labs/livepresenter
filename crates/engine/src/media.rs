@@ -408,7 +408,7 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let source = staging.dir.join(SOURCE);
         let unreadable = |error: anyhow::Error| ImportError::Unreadable(format!("{error:#}"));
-        if crate::zip::is_zip(&source) {
+        if crate::zip::is_zip(&source) || crate::pdf::is_pdf(&source) {
             return self.import_presentation(staging, id, name, abandoned);
         }
         let tools = self.tools()?;
@@ -477,8 +477,8 @@ impl Media {
         )
     }
 
-    /// Draws each slide of the staged .pptx file, or each picture of a zip of pictures, as a
-    /// page and keeps them as `id`; the file itself isn't kept.
+    /// Draws each slide of the staged .pptx file, each picture of a zip of pictures, or each
+    /// page of a PDF, as a page and keeps them as `id`; the file itself isn't kept.
     fn import_presentation(
         &self,
         staging: &Staging,
@@ -488,12 +488,19 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let source = staging.dir.join(SOURCE);
         let mut unsaved = None;
-        let picture_set =
-            crate::zip::Zip::open(&source).is_ok_and(|zip| crate::pictures::is_picture_set(&zip));
-        let tools = if picture_set {
-            Some(self.tools()?)
+        let deck = if crate::pdf::is_pdf(&source) {
+            Deck::Pdf
+        } else if crate::zip::Zip::open(&source)
+            .is_ok_and(|zip| crate::pictures::is_picture_set(&zip))
+        {
+            Deck::Pictures
         } else {
-            self.tools().ok()
+            Deck::Slides
+        };
+        let tools = match deck {
+            Deck::Pictures => Some(self.tools()?),
+            Deck::Slides => self.tools().ok(),
+            Deck::Pdf => None,
         };
         let picture = staging.dir.join(".picture");
         let stop = || abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed);
@@ -507,8 +514,11 @@ impl Media {
                     anyhow::anyhow!("a page couldn't be saved")
                 })
         };
-        let drawn = match (&tools, picture_set) {
-            (Some(tools), true) => crate::pictures::render(&source, tools, &picture, &stop, save),
+        let drawn = match (&tools, deck) {
+            (_, Deck::Pdf) => crate::pdf::render(&source, &stop, save),
+            (Some(tools), Deck::Pictures) => {
+                crate::pictures::render(&source, tools, &picture, &stop, save)
+            }
             _ => crate::pptx::render(&source, tools.as_ref(), &picture, &stop, save),
         };
         let _ = fs::remove_file(&picture);
@@ -516,10 +526,10 @@ impl Media {
             return Err(ImportError::Save(error));
         }
         let (pages, width, height) = drawn.map_err(|error| {
-            let what = if picture_set {
-                "those pictures"
-            } else {
-                "that presentation"
+            let what = match deck {
+                Deck::Pictures => "those pictures",
+                Deck::Pdf => "that PDF",
+                Deck::Slides => "that presentation",
             };
             ImportError::Unreadable(format!("{what} can't be imported: {error:#}"))
         })?;
@@ -890,4 +900,12 @@ fn remove_dir(dir: &Path) {
         }
         _ => {}
     }
+}
+
+/// What a presentation's pages are drawn from.
+#[derive(Debug, Clone, Copy)]
+enum Deck {
+    Slides,
+    Pictures,
+    Pdf,
 }

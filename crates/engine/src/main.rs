@@ -15,6 +15,7 @@ mod media;
 mod messages;
 mod ndi;
 mod openlyrics;
+mod pdf;
 mod pictures;
 mod pptx;
 mod render;
@@ -34,6 +35,7 @@ mod zip;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -62,7 +64,14 @@ struct Args {
     cut: bool,
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
+    if pdf::requested() {
+        return Ok(pdf::serve());
+    }
+    run().map(|()| ExitCode::SUCCESS)
+}
+
+fn run() -> Result<()> {
     if let Some(shim) = livepresenter_decklink_sys::requested() {
         return livepresenter_decklink_sys::serve(&shim)
             .map_err(|why| anyhow::anyhow!("{} {why}", livepresenter_decklink_sys::HOST_FLAG));
