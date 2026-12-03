@@ -70,6 +70,7 @@ macro_rules! handler {
             engine::playlist_move,
             engine::bibles,
             engine::bible_lookup,
+            engine::bible_search,
             engine::media,
             engine::missing_media,
             engine::slides,

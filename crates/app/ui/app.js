@@ -57,6 +57,7 @@ const app = {
   slidesTicket: 0,
   refTicket: 0,
   refFault: null,
+  refHits: null,
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
@@ -600,6 +601,7 @@ function pickBible(bible) {
   app.pick = { kind: "bible", bible, cue: null };
   app.refTicket += 1;
   app.refFault = null;
+  showHits(null);
   $("#ref").value = "";
   renderShelf();
   loadSlides(null);
@@ -2249,6 +2251,7 @@ function linkFrom(fault) {
 }
 
 function refEmpty(fault) {
+  if (app.refHits) return ["Verses with those words", "Click one to open its passage."];
   if (fault?.kind === "refused" && fault.status === 404) return ["Not in this translation", faultText(fault)];
   if (fault && fault.kind !== "refused" && typeof fault !== "string") return ["Can't open it", faultText(fault)];
   return ["Not a passage", fault ? faultText(fault) : "Try a book, chapter and verses, like John 3:16-18."];
@@ -3293,21 +3296,48 @@ async function pickPassage() {
   const reference = $("#ref").value.trim();
   let passage = null;
   let fault = null;
+  let hits = null;
   if (reference) {
     try {
       passage = (await invoke("bible_lookup", { bible: app.pick.bible, lookup: { reference } })).passage;
     } catch (error) {
       fault = error;
     }
+    // Words with no number aren't a reference, so they're looked for in the verses instead.
+    if (!passage && fault?.status === 422 && !/\d/.test(reference)) {
+      try {
+        const found = await invoke("bible_search", { bible: app.pick.bible, search: { words: reference } });
+        if (found.hits.length) {
+          hits = found;
+          fault = null;
+        } else fault = `No verse in this translation has all of “${reference}”.`;
+      } catch (error) {
+        fault = error;
+      }
+    }
   }
   if (ticket !== app.refTicket) return;
   app.refFault = fault;
+  showHits(hits);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
   app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
+
+function showHits(found) {
+  app.refHits = found;
+  $("#refHits").hidden = !found;
+  $("#refHits").replaceChildren(...(found?.hits ?? []).map((hit) => {
+    const row = el("button", { className: "item", type: "button" }, el("span", { className: "t" }, hit.reference), el("span", { className: "m" }, hit.text));
+    row.addEventListener("click", () => {
+      $("#ref").value = hit.reference;
+      pickPassage();
+    });
+    return row;
+  }), ...(found?.more ? [el("span", { className: "small" }, "More verses have those words; add a word to narrow it.")] : []));
+}
 for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
