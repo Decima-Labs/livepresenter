@@ -2,7 +2,7 @@
 //! it, and link the command-line tool onto the PATH.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use livepresenter_api::client::{Client, ClientError};
 use tauri::Manager;
@@ -17,27 +17,44 @@ fn bundle_dir() -> Option<PathBuf> {
     dir.ends_with("Contents/MacOS").then(|| dir.to_path_buf())
 }
 
-/// Starts the bundled engine on `home`, off the main thread, unless one already answers there.
+/// How often the app looks for its engine while it runs.
+const WATCH: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Starts the bundled engine on `home`, off the main thread, unless one already answers there, and
+/// starts it again whenever it stops while the app runs, so a crashed or killed engine is back on
+/// the audience screens in seconds rather than once someone thinks to quit and reopen the app.
 /// It keeps running after the app quits, so closing the operator window never blanks the
 /// audience screens.
 pub fn start_engine(home: Option<PathBuf>) {
+    let (Some(dir), Some(home)) = (bundle_dir(), home) else {
+        return;
+    };
     std::thread::spawn(move || {
-        if let (Some(dir), Some(home)) = (bundle_dir(), home) {
-            spawn_engine(&dir, &home);
+        let mut ours: Option<Child> = None;
+        loop {
+            // An engine this app started is reaped once it dies, as a zombie would still look alive.
+            if ours
+                .as_mut()
+                .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
+            {
+                ours = absent(&home).then(|| spawn_engine(&dir, &home)).flatten();
+            }
+            std::thread::sleep(WATCH);
         }
     });
 }
 
-fn spawn_engine(dir: &Path, home: &Path) {
-    let absent = matches!(
+/// Whether no engine answers on `home`.
+fn absent(home: &Path) -> bool {
+    matches!(
         Client::from_home(home, None).and_then(|client| client.health()),
         Err(ClientError::NotRunning { .. }
             | ClientError::Stale { .. }
             | ClientError::EngineFile { .. })
-    );
-    if !absent {
-        return;
-    }
+    )
+}
+
+fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
     let log = std::env::var_os("HOME")
         .map(|user| PathBuf::from(user).join("Library/Logs/LivePresenter"))
         .and_then(|logs| {
@@ -53,14 +70,15 @@ fn spawn_engine(dir: &Path, home: &Path) {
         None => (Stdio::null(), Stdio::null()),
     };
     // The engine still stays offscreen when LIVEPRESENTER_HEADLESS is set.
-    let _ = Command::new(dir.join("livepresenterd"))
+    Command::new(dir.join("livepresenterd"))
         .arg("--home")
         .arg(home)
         .arg("--audience-window")
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
-        .spawn();
+        .spawn()
+        .ok()
 }
 
 /// Adds Install Command-Line Tool… to the app menu and Keyboard Shortcuts to the Help menu, when
