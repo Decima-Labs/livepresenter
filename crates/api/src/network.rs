@@ -1,5 +1,7 @@
 //! The API on the church's network, for Companion or a second Mac: off until a person turns it
-//! on, and every route on it needs a token made with `tokens new`.
+//! on, and every route on it needs a token made with `tokens new`. The same port takes OSC over
+//! UDP from a lighting desk: the address is a command's route, such as `/v1/live/next`, the first
+//! argument the desk's token and an optional second argument the command's JSON body.
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
@@ -22,8 +24,8 @@ pub enum NetworkStatus {
     },
 }
 
-/// Opens the API to this Mac's network. The token on this Mac (`api-token`) is never accepted
-/// there; give each computer a token of its own.
+/// Opens the API to this Mac's network, and to OSC on the same port. The token on this Mac
+/// (`api-token`) is never accepted there; give each computer a token of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkOn {

@@ -9,8 +9,11 @@
 # connections open with half-sent requests leaves room for Companion; 300 refused requests with long paths add little
 # to the engine's log; a request begun before `network off` is refused when it finishes; an `off` that can't be saved
 # says the API opens again at restart; and a kept port another program holds at start, or a kept port 0, leaves the
-# API off, and off after the next restart too
+# API off, and off after the next restart too. A lighting desk's OSC on the same port, over UDP, runs a command with
+# Companion's token, by the command's route alone or with its JSON body; a message with no token, a made-up one or this
+# Mac's own changes nothing; and after `network off`, nothing does
 # Owns: ^crates/engine/src/server/network_routes\.rs$
+# Owns: ^crates/engine/src/server/osc\.rs$
 # Owns: ^crates/cli/src/network\.rs$
 # Owns: ^crates/api/src/network\.rs$
 # Paths: ^crates/engine/
@@ -95,6 +98,19 @@ far() {
   curl -s -m 5 -o "$evidence/$name.body" -w '%{http_code}' -X "$method" "$@" "http://127.0.0.1:$port$path"
 }
 bearer() { printf 'Authorization: Bearer %s' "$1"; }
+# Sends one OSC message as a lighting desk would: $1 the host, $2 the address, then its string arguments.
+osc() {
+  python3 -I - "$port" "$@" <<'PY'
+import socket, sys
+def padded(text):
+    data = text.encode() + b"\0"
+    return data + b"\0" * (-len(data) % 4)
+port, host, address, strings = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
+message = padded(address) + padded("," + "s" * len(strings)) + b"".join(padded(s) for s in strings)
+socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(message, (host, port))
+PY
+}
+live_shows() { "$cli" live status 2> /dev/null < /dev/null | grep -qF "$1"; }
 listening() { curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/"; }
 # Step $1 should answer $2 with the problem code $3.
 refused() {
@@ -151,6 +167,22 @@ if [ -n "$lan_ip" ]; then
 else
   note "skip this Mac has no network address on en0 or en1"
 fi
+
+osc_host="${lan_ip:-127.0.0.1}"
+osc "$osc_host" /v1/live/show-text "$companion" '{"text":"Desk Cue One"}'
+wait_for "the desk's words to go live" 'live_shows "Desk Cue One"' && ok "a lighting desk's OSC with Companion's token puts words on the screens" \
+  || fail "OSC show-text from $osc_host: $(tail -c 300 "$evidence/engine.log")"
+osc "$osc_host" /v1/live/clear "$companion"
+wait_for "the desk's clear to take the words off" '! live_shows "Desk Cue One"' && ok "and a command's route alone, with no body, clears them" \
+  || fail "OSC clear: $(tail -c 300 "$evidence/engine.log")"
+osc "$osc_host" /v1/live/show-text
+osc "$osc_host" /v1/live/show-text '{"text":"Desk Cue Bare"}'
+osc "$osc_host" /v1/live/show-text lp_dev_0000000000000000000000000000000000000000000000000000000000000000 '{"text":"Desk Cue Made Up"}'
+osc "$osc_host" /v1/live/show-text "$local_token" '{"text":"Desk Cue Local"}'
+hold 2
+"$cli" live status > "$evidence/osc-refused.out" 2>&1 < /dev/null
+! grep -qF "Desk Cue" "$evidence/osc-refused.out" && ok "OSC with no token, a made-up one or this Mac's own changes nothing" \
+  || fail "a refused OSC message went live: $(head -c 300 "$evidence/osc-refused.out")"
 
 refused far-on 403 far_device "a person's admin token can't open the network from the network" POST /v1/network -H "$(bearer "$person")" -H 'Content-Type: application/json' --data '{}'
 refused far-off 403 far_device "nor close it" DELETE /v1/network -H "$(bearer "$person")"
@@ -226,6 +258,9 @@ PY
 grep -qF '"state":"off"' "$evidence/begun.txt" && ok "network off closes the API to the network" || fail "network off: $(head -c 300 "$evidence/begun.txt")"
 ! grep -qF '200 OK' "$evidence/begun.txt" && ok "and a request begun before it is refused when it finishes" || fail "a request begun before off was served: $(head -c 300 "$evidence/begun.txt")"
 wait_for "port $port to close" '! listening' && ok "and closes its port" || fail "port $port still answers after network off"
+osc "$osc_host" /v1/live/show-text "$companion" '{"text":"Desk Cue Closed"}'
+hold 2
+live_shows "Desk Cue Closed" && fail "OSC still runs after network off" || ok "and OSC changes nothing after it"
 stop_engine
 start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 expect off-restarted 0 '"state":"off"' "and it stays off after a restart" network status

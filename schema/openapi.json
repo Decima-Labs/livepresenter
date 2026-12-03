@@ -3500,7 +3500,7 @@
       },
       "NetworkOn": {
         "additionalProperties": false,
-        "description": "Opens the API to this Mac's network. The token on this Mac (`api-token`) is never accepted\nthere; give each computer a token of its own.",
+        "description": "Opens the API to this Mac's network, and to OSC on the same port. The token on this Mac\n(`api-token`) is never accepted there; give each computer a token of its own.",
         "properties": {
           "port": {
             "description": "1026 when not given.",
