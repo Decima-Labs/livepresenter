@@ -2,7 +2,9 @@
 # Proves: A live video with an AAC soundtrack plays its sound with its picture, into a file in place of the speakers:
 # cueing it makes no sound, play sends its 440 Hz first half through the chosen output by its place in FFmpeg's list,
 # pause silences it and ends its decoder, play carries the sound on, a seek to 4 s plays its 1000 Hz second half, the
-# meter in `live status` reads it, `media volume 50` turns it to a quarter at once, and stop ends it with the picture; a video without a
+# meter in `live status` reads it, `media volume 50` turns it to a quarter at once, and stop ends it with the picture; set
+# to loop it falls silent under walk-in music and comes back when the music stops, while a video that doesn't loop
+# still plays over the music; a video without a
 # soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
 # engine says why
 # Owns: ^crates/engine/src/video\.rs$
@@ -67,6 +69,15 @@ make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
 size() { stat -f %z "$sink" 2>/dev/null || echo 0; }
 # tones <name> <from byte>: how loud 440 Hz and 1000 Hz are in each 50 ms of the sink from that byte
 tones() { setup_to "$evidence/tones-$1.json" python3 -I "$root/scripts/verify/tones.py" "$sink" "$2" 440 1000; }
+# chunks <name> <from byte>: how many of the mixers' 10 ms chunks from that byte are the video at full volume (peak
+# about 0.35), the quieter walk-in music (about 0.2) or silent, as two mixers writing to the sink interleave whole chunks
+chunks() {
+  setup_to "$evidence/chunks-$1.json" python3 -I -c 'import array,json,sys
+b=open(sys.argv[1],"rb").read()[int(sys.argv[2]):]
+a=array.array("f"); a.frombytes(b[:len(b)//3840*3840])
+p=[max(map(abs,a[i:i+960])) for i in range(0,len(a),960)]
+print(json.dumps({"video":sum(0.3<x<0.45 for x in p),"music":sum(0.15<x<0.27 for x in p),"silent":sum(x<0.01 for x in p),"chunks":len(p),"peaks":sorted({round(x,2) for x in p})}))' "$sink" "$2"
+}
 status() { "$cli" live status > "$evidence/status-$1.json" 2>> "$log"; }
 cue() { "$cli" live cue "{\"kind\":\"media\",\"media\":\"$1\"}" > /dev/null 2>> "$log" || fail "cueing $1: $(tail -n 2 "$log")"; }
 soundtracks() { pgrep -f "file:$home/media/.*-map 0:a:0" 2>/dev/null; }
@@ -86,6 +97,7 @@ devices() {
 
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=6" -f lavfi -i "aevalsrc=0.5*sin(2*PI*if(lt(t\,3)\,440\,1000)*t):s=48000:d=6" -c:v mpeg4 -c:a aac -ac 2 -shortest "$files/talk.mp4"
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -c:v mpeg4 "$files/quiet.mp4"
+make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=30,volume=2.5" -ac 2 -c:a flac "$files/walk.flac"
 devices yes
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
@@ -94,6 +106,7 @@ wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fa
 for item in talk quiet; do
   "$cli" media import "$files/$item.mp4" --id "$item" > /dev/null 2>> "$log" || { fail "importing $item.mp4: $(tail -n 2 "$log")"; exit 1; }
 done
+"$cli" media import "$files/walk.flac" --id walk > /dev/null 2>> "$log" || { fail "importing walk.flac: $(tail -n 2 "$log")"; exit 1; }
 "$cli" audio output "AppleUSBAudioEngine:Behringer:X32:0002:1" > /dev/null 2>> "$log" || fail "choosing the desk: $(tail -n 2 "$log")"
 
 cue talk
@@ -138,6 +151,40 @@ wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 
 stopped="$(size)"
 hold 0.8
 [ "$(size)" = "$stopped" ] && ok "stop ends the sound with the picture" || fail "stopped: the sound went on from $stopped to $(size) bytes"
+
+"$cli" media volume talk 100 > /dev/null 2>> "$log" || fail "media volume 100: $(tail -n 2 "$log")"
+cue talk
+"$cli" live loop on > /dev/null 2>> "$log" || fail "live loop on: $(tail -n 2 "$log")"
+"$cli" live play > /dev/null 2>> "$log" || fail "playing the loop: $(tail -n 2 "$log")"
+wait_for "the loop's sound" '[ "$(size)" -ge $((stopped + 192000)) ]' 'size'
+"$cli" audio play walk > /dev/null 2>> "$log" || fail "audio play walk: $(tail -n 2 "$log")"
+hold 0.3
+under="$(size)"
+wait_for "a second under the music" '[ "$(size)" -ge $((under + 768000)) ]' 'size' \
+  && chunks hushed "$under" && holds "$evidence/chunks-hushed.json" "r['video'] == 0 and r['music'] >= 80 and r['silent'] >= 80" \
+  && ok "walk-in music hushes a looping video's sound at once, so the pre-service loop and the music don't play over each other" \
+  || fail "the loop under the music: $(cat "$evidence/chunks-hushed.json")"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log" || fail "audio stop: $(tail -n 2 "$log")"
+hold 0.3
+after="$(size)"
+wait_for "half a second after the music" '[ "$(size)" -ge $((after + 192000)) ]' 'size' \
+  && chunks unhushed "$after" && holds "$evidence/chunks-unhushed.json" "r['video'] >= 40 and r['music'] == 0" \
+  && ok "and its sound comes back when the music stops" || fail "the loop after the music: $(cat "$evidence/chunks-unhushed.json")"
+"$cli" live stop > /dev/null 2>> "$log"
+"$cli" live loop off > /dev/null 2>> "$log" || fail "live loop off: $(tail -n 2 "$log")"
+
+cue talk
+"$cli" audio play walk > /dev/null 2>> "$log" || fail "audio play walk again: $(tail -n 2 "$log")"
+"$cli" live play > /dev/null 2>> "$log" || fail "playing over the music: $(tail -n 2 "$log")"
+wait_for "the soundtrack to start" '[ -n "$(soundtracks)" ]' 'soundtracks'
+hold 0.3
+over="$(size)"
+wait_for "a second over the music" '[ "$(size)" -ge $((over + 768000)) ]' 'size' \
+  && chunks over "$over" && holds "$evidence/chunks-over.json" "r['video'] >= 80 and r['music'] >= 80" \
+  && ok "a video that doesn't loop still plays its sound over the music" || fail "a video over the music: $(cat "$evidence/chunks-over.json")"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+"$cli" live stop > /dev/null 2>> "$log"
+wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
 
 cue quiet
 before="$(size)"

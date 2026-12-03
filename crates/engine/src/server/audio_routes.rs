@@ -75,6 +75,7 @@ async fn play(
                 length,
                 from: Duration::ZERO,
                 video: false,
+                hush: None,
             }),
             Err(error) => return problem(ProblemCode::MediaUnreadable, &error.to_string()),
         }

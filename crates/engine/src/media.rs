@@ -419,6 +419,7 @@ impl Media {
                 source,
                 device: None,
                 levels: self.levels(),
+                looping: None,
             }),
             first: None,
             live: false,
