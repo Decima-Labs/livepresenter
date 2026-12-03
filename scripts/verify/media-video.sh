@@ -5,7 +5,8 @@
 # stops with its decoder gone when words go live; the media list gives its length; `live seek` shows a held frame from
 # that point or plays on from it; with `live loop on` it starts again from its first frame when it ends, and a video
 # keeps the loop or stop set while it was live for the next time it goes live; play with no
-# video live is refused with `no_video_live`; a 1080p60 video plays without the engine's memory growing; a jump in a
+# video live is refused with `no_video_live`; a 1080p60 video plays without the engine's memory growing; a 4K video
+# put live and played is moving within 500 ms; a jump in a
 # video's timestamps doesn't balloon its decoder; a pipe swapped in for a video's original is refused at once while
 # words still go live; stop works on a video deleted while it played; an assistant's command waiting behind a person's
 # slow play is refused if the AI window closes or its token is revoked first; a body that isn't a JSON object is
@@ -15,7 +16,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that the media list gives its length, that seek moves it to a point held or playing, that with loop on it starts again at its end, that a video keeps its own loop or stop for the next time it goes live, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that a jump in a video's timestamps doesn't balloon its decoder, that a pipe swapped in for a video's original is refused at once, that stop still works on a video deleted while it played, that an assistant's command waiting behind a person's slow play is refused if its AI window closes or its token is revoked first, and that play, pause and stop refuse a body that isn't a JSON object"
+usage="usage: scripts/verify/media-video.sh [--bin <dir>]: imports a generated video whose red rises frame by frame into the built engine on a scratch home and proves from the audience frame and live status that play, pause and stop through the CLI and MCP move it, hold it and rewind it, that FFmpeg decodes it with VideoToolbox, that it ends on its last frame, that the media list gives its length, that seek moves it to a point held or playing, that with loop on it starts again at its end, that a video keeps its own loop or stop for the next time it goes live, that it stops when something else goes live, that a 1080p60 video plays without the engine's memory growing, that a 4K video put live and played moves within 500 ms, that a jump in a video's timestamps doesn't balloon its decoder, that a pipe swapped in for a video's original is refused at once, that stop still works on a video deleted while it played, that an assistant's command waiting behind a person's slow play is refused if its AI window closes or its token is revoked first, and that play, pause and stop refuse a body that isn't a JSON object"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -82,6 +83,7 @@ decoders() { pgrep -f "file:$home/media/" 2>/dev/null; }
 
 make -f lavfi -i "color=c=black:s=640x360:r=30:d=8,format=gbrp,geq=r='min(N\,255)':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/ramp.mp4"
 make -f lavfi -i "testsrc2=s=1920x1080:r=60:d=8" -c:v h264_videotoolbox -b:v 8M -pix_fmt yuv420p "$files/big.mp4"
+make -f lavfi -i "testsrc2=s=3840x2160:r=30:d=4" -c:v h264_videotoolbox -b:v 20M -pix_fmt yuv420p "$files/uhd.mp4"
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -vf "setpts='if(gte(N,30),PTS+80000/TB,PTS)'" -fps_mode passthrough -c:v mpeg4 "$files/gap.mkv"
 
 # FFmpeg through a wrapper that can be made slow to start, so a person's play can hold the turn.
@@ -242,6 +244,16 @@ after="$(rss)"
 [ "$before" -gt 0 ] && [ $((after - before)) -lt 150 ] \
   && ok "a 1080p60 video plays without the engine's memory growing (${before} then ${after} MiB)" || fail "memory while a 1080p60 video plays: ${before} MiB then ${after} MiB three seconds later"
 
+"$cli" media import "$files/uhd.mp4" --id uhd > /dev/null 2>> "$log" || fail "importing uhd.mp4"
+started="$(now_ms)"
+cue uhd && "$cli" live play > /dev/null 2>> "$log"
+until status uhd && [ "$(video uhd position_ms)" -gt 0 ] 2> /dev/null; do [ $(( $(now_ms) - started )) -gt 10000 ] && break; done
+# What the video has played is taken off the time since cue, so polling slowly never counts as starting slowly.
+took=$(( $(now_ms) - started - $(video uhd position_ms) ))
+"$cli" live stop > /dev/null 2>> "$log"
+[ "$took" -le 500 ] && ok "a 4K video put live and played starts moving in $took ms (budget 500 ms)" \
+  || fail "a 4K video put live and played took $took ms to start moving, over its 500 ms budget: $(cat "$evidence/status-uhd.json")"
+
 # decoder_mib <id>: the resident memory of the decoders reading that item, in MiB
 decoder_mib() { ps -o rss= -p "$(pgrep -d, -f "file:$home/media/$1/" || echo 0)" 2>/dev/null | awk '{n += $1} END {print int(n / 1024)}'; }
 "$cli" media import "$files/gap.mkv" --id gap > /dev/null 2>> "$log" || fail "importing gap.mkv"
@@ -296,6 +308,8 @@ queued() {
   "$cli" mcp arm --seconds 120 > /dev/null 2>> "$log" < /dev/null
   cue held
   touch "$scratch/slow"
+  # Without its kept probe, play waits on the slow ffprobe.
+  rm -f "${home:?}/media/held/probe.json"
   "$cli" live play > /dev/null 2>> "$log" &
   local person=$!
   hold 1

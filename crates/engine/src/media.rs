@@ -35,6 +35,10 @@ pub const PAGE_MAX_HEIGHT: u32 = 2160;
 /// A page's PNG is never larger than its pixels stored with no compression at all.
 pub(crate) const PAGE_FILE_MAX_BYTES: u64 = 40 * 1024 * 1024;
 const SOURCE: &str = "source";
+/// What ffprobe found in a video's original, kept beside it so putting the video live doesn't
+/// wait on ffprobe.
+const PROBE_FILE: &str = "probe.json";
+const PROBE_MAX_BYTES: u64 = 4096;
 const POSTER_AT: Duration = Duration::from_secs(1);
 const STAGING_PREFIX: &str = ".import-";
 
@@ -72,6 +76,38 @@ struct Item {
     /// Whether this video loops when it ends, kept from the last `live loop` while it was live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     looping: Option<SetLoop>,
+}
+
+/// A probe of an original, which holds only while the original's inode, size and time are as
+/// they were when it was probed.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Probed {
+    stamp: Stamp,
+    probe: crate::ffmpeg::Probe,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stamp {
+    inode: u64,
+    bytes: u64,
+    modified_s: i64,
+    modified_ns: i64,
+}
+
+impl Stamp {
+    fn of(file: &Path) -> Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let meta =
+            fs::symlink_metadata(file).with_context(|| format!("reading {}", file.display()))?;
+        Ok(Self {
+            inode: meta.ino(),
+            bytes: meta.len(),
+            modified_s: meta.mtime(),
+            modified_ns: meta.mtime_nsec(),
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -334,7 +370,7 @@ impl Media {
         if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
             bail!("{id}'s original isn't the file LivePresenter kept");
         }
-        let probe = tools.probe(&source)?;
+        let probe = probed(&tools, &source)?;
         let at = probe
             .seconds
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
@@ -392,8 +428,7 @@ impl Media {
                 "{id}'s original isn't the file LivePresenter kept; import it again"
             )));
         }
-        let probe = tools
-            .probe(&source)
+        let probe = probed(&tools, &source)
             .map_err(|error| ImportError::Unreadable(format!("{error:#}")))?;
         if probe.format.ends_with("_pipe") || !VIDEO_CODECS.contains(&probe.codec.as_str()) {
             return Err(ImportError::Unreadable(format!(
@@ -532,6 +567,8 @@ impl Media {
             fs::remove_file(&source)
                 .context("removing an image's original")
                 .map_err(ImportError::Save)?;
+        } else {
+            keep_probe(&source, &probe);
         }
         self.keep(
             staging,
@@ -847,6 +884,41 @@ fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
         }
     }
     Ok(items)
+}
+
+/// The probe kept beside `source`, or a new one, kept for next time, when that is missing, damaged
+/// or of another file.
+fn probed(tools: &Tools, source: &Path) -> Result<crate::ffmpeg::Probe> {
+    let stamp = Stamp::of(source)?;
+    let kept = source.with_file_name(PROBE_FILE);
+    if let Ok(Some(bytes)) = read_own_file(&kept, PROBE_MAX_BYTES)
+        && let Ok(probed) = serde_json::from_slice::<Probed>(&bytes)
+        && probed.stamp == stamp
+        && probed.probe.width > 0
+        && probed.probe.height > 0
+    {
+        return Ok(probed.probe);
+    }
+    let probe = tools.probe(source)?;
+    keep_probe(source, &probe);
+    Ok(probe)
+}
+
+/// Keeps `probe` beside `source`; a probe that can't be kept is only made again next time.
+fn keep_probe(source: &Path, probe: &crate::ffmpeg::Probe) {
+    let kept = Stamp::of(source).and_then(|stamp| {
+        let bytes = serde_json::to_vec(&Probed {
+            stamp,
+            probe: probe.clone(),
+        })?;
+        crate::home::write_private(&source.with_file_name(PROBE_FILE), &bytes)
+    });
+    if let Err(error) = kept {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "couldn't keep a video's probe"
+        );
+    }
 }
 
 fn summary(item: &Item) -> MediaSummary {

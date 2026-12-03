@@ -136,8 +136,9 @@ with zipfile.ZipFile(path) as z:
     if names[0] != "bundle.json":
         sys.exit(f"the first part is {names[0]}")
     want = {"bundle.json"}
+    # A video's kept probe holds only for its own copy of the original, so it stays home.
     for item in ("backdrop", "clip", "tone"):
-        want.update(f"media/{item}/{file}" for file in os.listdir(os.path.join(media, item)))
+        want.update(f"media/{item}/{file}" for file in os.listdir(os.path.join(media, item)) if file != "probe.json")
     if set(names) != want or len(names) != len(want):
         sys.exit(f"parts {sorted(names)} want {sorted(want)}")
     for name in want - {"bundle.json"}:
