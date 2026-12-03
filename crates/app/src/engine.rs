@@ -41,7 +41,7 @@ use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
-use livepresenter_api::timers::{Timer, TimerKind, TimerList};
+use livepresenter_api::timers::{AtZero, Timer, TimerKind, TimerList};
 use livepresenter_api::usage::{Day, UsageList, between, report};
 use livepresenter_api::{Command, Scope, State, Theme, ThemeFile, ThemeId, ThemeList, home};
 use serde::Serialize;
@@ -918,6 +918,7 @@ pub fn timer_add(
     engine: tauri::State<'_, Engine>,
     name: String,
     kind: TimerKind,
+    at_zero: Option<AtZero>,
 ) -> Result<Timer, Fault> {
     let name = label(name, "a timer's name")?;
     let client = engine.client()?;
@@ -936,7 +937,7 @@ pub fn timer_add(
         id,
         name,
         kind,
-        at_zero: None,
+        at_zero,
     })?)
 }
 
