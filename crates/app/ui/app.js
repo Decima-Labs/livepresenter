@@ -1265,13 +1265,13 @@ function openPlaylistSheet(cue) {
   app.plFor = cue;
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
   $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
-  $("#plName").value = "";
+  $("#plName").value = cue ? "" : nextSundayName();
   $("#plFolder").value = "";
   $("#plFolders").replaceChildren(...[...new Set(shelfList("playlists").map((p) => p.folder).filter(Boolean))].sort().map((name) => el("option", { value: name })));
   sheetError($("#plErr"), null);
   $("#sheetPlaylist").showModal();
   renderPlaylistSheet();
-  if (!cue) $("#plName").focus();
+  if (!cue) $("#plName").select();
 }
 
 function renderPlaylistSheet() {
