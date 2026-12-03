@@ -2229,7 +2229,7 @@ async fn playback(shared: &Shared, playing: Option<bool>, rewind: Rewind) -> Res
 async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Response>> {
     let (media, page) = match live {
         Live::Cue {
-            slide: Slide::Page { media, page },
+            slide: Slide::Page { media, page, .. },
             ..
         } => (media.clone(), *page),
         Live::Cue {

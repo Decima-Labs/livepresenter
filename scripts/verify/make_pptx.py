@@ -226,6 +226,25 @@ def patch_central(out, offset, value, fmt):
         file.write(data)
 
 
+def notes_slide(paragraphs):
+    """A notes page as Keynote's Export To PowerPoint writes it: the slide's picture, its
+    presenter notes in a quarter-size body placeholder, and the slide number."""
+    def shape(ph, body=""):
+        return (
+            f'<p:sp><p:nvSpPr><p:cNvPr id="2" name="n"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr>'
+            f'<p:spPr/>{body}</p:sp>'
+        )
+    text = "".join(f"<a:p>{p}</a:p>" for p in paragraphs)
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><p:notes xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
+        "<p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>"
+        + shape('<p:ph type="sldImg"/>')
+        + shape('<p:ph type="body" sz="quarter" idx="1"/>', f"<p:txBody><a:bodyPr/>{text}</p:txBody>")
+        + shape('<p:ph type="sldNum" sz="quarter" idx="5"/>', "<p:txBody><a:bodyPr/><a:p><a:r><a:t>SLIDE-NUMBER</a:t></a:r></a:p></p:txBody>")
+        + "</p:spTree></p:cSld></p:notes>"
+    )
+
+
 def main():
     kind, out = sys.argv[1], sys.argv[2]
     parts = good()
@@ -293,6 +312,19 @@ def main():
         write(parts, out)
     elif kind == "padded":
         write(parts, out, padding="ppt/slides/slide2.xml")
+    elif kind == "keynote-notes":
+        # Slide 2 has presenter notes, in runs, across a line break and two paragraphs; slide 4
+        # has a notes page with nothing in its body; the rest have none.
+        parts["ppt/notesSlides/notesSlide1.xml"] = notes_slide([
+            "<a:r><a:t>Welcome </a:t></a:r><a:r><a:rPr b=\"1\"/><a:t>everyone</a:t></a:r><a:br/><a:r><a:t>Ask them to stand</a:t></a:r>",
+            "<a:r><a:t>Read John 3:16 &amp; pause</a:t></a:r>",
+        ])
+        parts["ppt/notesSlides/_rels/notesSlide1.xml.rels"] = rels(("rS", "slide", "../slides/slide2.xml", ""))
+        parts["ppt/notesSlides/notesSlide2.xml"] = notes_slide(["<a:endParaRPr/>"])
+        notes = lambda n: ("rN", "notesSlide", f"../notesSlides/notesSlide{n}.xml", "")
+        parts["ppt/slides/_rels/slide2.xml.rels"] = rels(("rL", "slideLayout", "../slideLayouts/slideLayout1.xml", ""), notes(1))
+        parts["ppt/slides/_rels/slide4.xml.rels"] = rels(notes(2))
+        write(parts, out)
     elif kind == "placeholders":
         # Each of the slide's placeholders matches the last of the layout's many shapes.
         layout = parts["ppt/slideLayouts/slideLayout1.xml"]

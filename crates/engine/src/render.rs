@@ -60,6 +60,9 @@ const STAGE_NEXT: f32 = 48.0;
 const STAGE_WORDS_TOP: f32 = 180.0;
 const STAGE_NEXT_TOP: f32 = 760.0;
 const STAGE_GAP: f32 = 20.0;
+/// The small copy of a live page drawn above its speaker notes: left, top, width and height.
+const STAGE_PAGE: [f32; 4] = [STAGE_MARGIN, STAGE_WORDS_TOP, 640.0, 360.0];
+const STAGE_NOTES_TOP: f32 = STAGE_PAGE[1] + STAGE_PAGE[3] + 2.0 * STAGE_GAP;
 const STAGE_LIGHT: [u8; 3] = [255, 255, 255];
 const STAGE_TIMER: [u8; 3] = [255, 196, 64];
 const STAGE_OVER: [u8; 3] = [255, 80, 64];
@@ -1127,7 +1130,8 @@ impl Renderer {
 
 impl Renderer {
     /// Draws the stage screen: the clock and a timer along the top, the live words large under
-    /// them, and the next slide's words dimmed along the foot.
+    /// them, and the next slide's words dimmed along the foot. A live page with speaker notes
+    /// shows small with its notes under it instead.
     fn draw_stage(
         &mut self,
         target: &wgpu::TextureView,
@@ -1218,6 +1222,9 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
+            if stage_notes(stage).is_some() {
+                self.draw_stage_page(&mut pass);
+            }
             self.glyphs
                 .render(&self.atlas, &self.viewport, &mut pass)
                 .context("drawing the stage text")?;
@@ -1231,8 +1238,31 @@ impl Renderer {
     }
 }
 
+impl Renderer {
+    /// The live page, small in the stage screen's corner above its notes.
+    fn draw_stage_page(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(page) = &self.page else {
+            return;
+        };
+        let [left, top, width, height] = STAGE_PAGE;
+        pass.set_viewport(left, top, width, height, 0.0, 1.0);
+        pass.set_pipeline(&self.pages.pipeline);
+        pass.set_bind_group(0, &page.bind, &[]);
+        pass.draw(0..4, 0..1);
+        pass.set_viewport(0.0, 0.0, canvas_width(), canvas_height(), 0.0, 1.0);
+    }
+}
+
 /// A piece of the stage screen's text laid out: its left, top, bottom and colour.
 type Laid = (Buffer, f32, f32, f32, [u8; 3]);
+
+/// The live page's speaker notes, when the stage shows the slides.
+fn stage_notes(stage: &StageView) -> Option<&str> {
+    matches!(stage.shows, StageShows::Slides | StageShows::Chords)
+        .then_some(stage.notes.as_ref())
+        .flatten()
+        .map(NoteText::as_str)
+}
 
 /// The live words with their chords, when the stage shows chords and the slide has them.
 fn stage_chords(stage: &StageView) -> Option<&str> {
@@ -1336,7 +1366,9 @@ type StagePart<'a> = (
 
 fn stage_parts(stage: &StageView) -> [StagePart<'_>; 4] {
     let timer = stage.timer.as_ref();
+    let notes = stage_notes(stage);
     let (words, next) = match stage.shows {
+        _ if notes.is_some() => ("", notes.unwrap_or_default()),
         StageShows::Notes => (stage.note.as_ref().map_or("", NoteText::as_str), ""),
         StageShows::Chords if stage_chords(stage).is_some() => {
             ("", stage.next.as_ref().map_or("", SlideText::as_str))
@@ -1380,8 +1412,16 @@ fn stage_parts(stage: &StageView) -> [StagePart<'_>; 4] {
             STAGE_NEXT,
             SANS,
             glyphon::cosmic_text::Align::Left,
-            STAGE_NEXT_TOP,
-            STAGE_DIM,
+            if notes.is_some() {
+                STAGE_NOTES_TOP
+            } else {
+                STAGE_NEXT_TOP
+            },
+            if notes.is_some() {
+                STAGE_LIGHT
+            } else {
+                STAGE_DIM
+            },
         ),
     ]
 }

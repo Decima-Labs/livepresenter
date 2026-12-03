@@ -535,6 +535,9 @@ pub enum Slide {
     Page {
         media: MediaId,
         page: u32,
+        /// The speaker notes that came with the page, shown on the stage screen under it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notes: Option<crate::screens::NoteText>,
     },
     Video {
         media: MediaId,

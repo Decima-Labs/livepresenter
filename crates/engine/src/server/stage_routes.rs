@@ -106,6 +106,16 @@ async fn view(
         ));
     }
     let state = ask(&shared.proxy, None, UserEvent::State).await?;
+    let notes = match (&instead, &state.live) {
+        (
+            None,
+            Live::Cue {
+                slide: Slide::Page { notes, .. },
+                ..
+            },
+        ) => notes.clone(),
+        _ => None,
+    };
     let (current, next, chords) = match (instead, &state.live) {
         (Some(given), _) => given,
         (None, Live::Text { text, .. }) => (Some(text.clone()), None, None),
@@ -143,6 +153,7 @@ async fn view(
         clock,
         shows: state.screens.look.stage,
         note: state.screens.note,
+        notes,
     })
 }
 

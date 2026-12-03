@@ -5307,6 +5307,17 @@
               "media": {
                 "$ref": "#/components/schemas/MediaId"
               },
+              "notes": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NoteText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The speaker notes that came with the page, shown on the stage screen under it."
+              },
               "page": {
                 "format": "uint32",
                 "minimum": 0,
@@ -5873,6 +5884,17 @@
               }
             ],
             "description": "The note for the stage, drawn in place of the words while it shows notes."
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The live page's speaker notes, drawn under a small copy of the page."
           },
           "shows": {
             "$ref": "#/components/schemas/StageShows",

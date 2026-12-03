@@ -18,7 +18,9 @@ use livepresenter_api::library::{
     Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_THUMBNAIL_HEIGHT, MEDIA_THUMBNAIL_WIDTH,
     MediaId, MediaKind, MediaList, MediaSummary, Slide, Volume,
 };
+use livepresenter_api::screens::NoteText;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
+use livepresenter_api::{SLIDE_TEXT_MAX_CHARS, SlideText};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +78,9 @@ struct Item {
     /// Whether this video loops when it ends, kept from the last `live loop` while it was live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     looping: Option<SetLoop>,
+    /// The speaker notes that came with a presentation's pages, by page.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    notes: BTreeMap<u32, NoteText>,
 }
 
 /// A probe of an original, which holds only while the original's inode, size and time are as
@@ -283,6 +288,7 @@ impl Media {
                 .map(|page| Slide::Page {
                     media: id.clone(),
                     page,
+                    notes: item.notes.get(&page).cloned(),
                 })
                 .collect(),
         })
@@ -529,6 +535,7 @@ impl Media {
                     id: id.clone(),
                     volume: Volume::FULL,
                     looping: None,
+                    notes: BTreeMap::new(),
                     name,
                     kind: MediaKind::Audio,
                     pages: 0,
@@ -576,6 +583,7 @@ impl Media {
                 id: id.clone(),
                 volume: Volume::FULL,
                 looping: None,
+                notes: BTreeMap::new(),
                 name,
                 kind,
                 pages: 1,
@@ -604,6 +612,9 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let source = staging.dir.join(SOURCE);
         let mut unsaved = None;
+        if crate::zip::Zip::open(&source).is_ok_and(|zip| is_keynote(&zip)) {
+            return Err(ImportError::Unreadable(KEYNOTE_REFUSAL.to_owned()));
+        }
         let deck = if crate::pdf::is_pdf(&source) {
             Deck::Pdf
         } else if crate::zip::Zip::open(&source)
@@ -620,7 +631,11 @@ impl Media {
         };
         let picture = staging.dir.join(".picture");
         let stop = || abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed);
-        let save = |number, rgba: &[u8], width, height| {
+        let mut notes = BTreeMap::new();
+        let mut save = |number, rgba: &[u8], width, height, words: Option<String>| {
+            if let Some(kept) = words.as_deref().and_then(kept_notes) {
+                notes.insert(number, kept);
+            }
             crate::render::encode_png(rgba, width, height)
                 .and_then(|png| {
                     crate::home::write_private(&staging.dir.join(page_file(number)), &png)
@@ -633,7 +648,9 @@ impl Media {
         let drawn = match (&tools, deck) {
             (_, Deck::Pdf) => crate::pdf::render(&source, &stop, save),
             (Some(tools), Deck::Pictures) => {
-                crate::pictures::render(&source, tools, &picture, &stop, save)
+                crate::pictures::render(&source, tools, &picture, &stop, |n, rgba, w, h| {
+                    save(n, rgba, w, h, None)
+                })
             }
             _ => crate::pptx::render(&source, tools.as_ref(), &picture, &stop, save),
         };
@@ -664,6 +681,7 @@ impl Media {
                 width,
                 height,
                 duration_ms: None,
+                notes,
             },
         )
     }
@@ -747,6 +765,7 @@ impl Media {
                 id: bundled.id,
                 volume: bundled.volume,
                 looping: bundled.looping,
+                notes: BTreeMap::new(),
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,
@@ -1072,4 +1091,27 @@ enum Deck {
     Slides,
     Pictures,
     Pdf,
+}
+
+/// A page's notes as slide words: control and invisible characters dropped, cut to what a slide
+/// holds; none when nothing shows.
+fn kept_notes(words: &str) -> Option<NoteText> {
+    let words: String = words
+        .chars()
+        .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+        .filter(|c| SlideText::try_from(c.to_string()).is_ok())
+        .take(SLIDE_TEXT_MAX_CHARS)
+        .collect();
+    NoteText::try_from(words.trim().to_owned()).ok()
+}
+
+/// What a Keynote file gets: its format is Apple's own and undocumented, and Keynote's export to
+/// `PowerPoint` keeps the presenter notes a PDF loses.
+pub const KEYNOTE_REFUSAL: &str = "LivePresenter can't open Keynote files directly. In Keynote, \
+choose File > Export To > PowerPoint and import that file. Your presenter notes come along. (PDF \
+works too, without notes.)";
+
+/// Whether the zip is a Keynote file, whose slides live in Apple's own archive files.
+fn is_keynote(zip: &crate::zip::Zip) -> bool {
+    zip.contains("Index/Document.iwa") || zip.contains("Index.zip")
 }
