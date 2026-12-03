@@ -106,7 +106,7 @@ python3 -I -c 'import json,sys; w,b=(json.loads(a) for a in sys.argv[1:]); sys.e
 "$cli" live clear > /dev/null 2>> "$log"
 "$cli" playlist create sunday "Sunday" > /dev/null 2>> "$log" && "$cli" playlist add sunday '{"kind":"media","media":"clip"}' > /dev/null 2>> "$log" || fail "making a playlist with the video"
 ask clicked 'd.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$("#shelf .seg[data-playlist=sunday]"));d.$("#shelf .item").click();await d.until(()=>!d.$("#sheetBtn").hidden);d.$("#sheetBtn").click();await d.until(()=>d.$$("#cueSlides .card").length>0);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.whatson.includes("video playing"))'
-[ "$(status 's["live"].get("slide")')" = '{"kind": "video", "media": "clip"}' ] && [ "$(status 's.get("video",{}).get("playing")')" = true ] \
+wait_for 'the clicked video to play' '[ "$(status '\''s.get("video",{}).get("playing")'\'')" = true ]' && [ "$(status 's["live"].get("slide")')" = '{"kind": "video", "media": "clip"}' ] \
   && ok "one click on the video's slide in the playlist's running order puts it up playing, as in ProPresenter" || fail "a click on the video's slide: engine $(status 's'), app $(cat "$evidence/clicked.json")"
 
 "$cli" live clear > /dev/null 2>> "$log"
