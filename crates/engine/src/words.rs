@@ -1,7 +1,9 @@
 //! Words someone looks for: each matches a word that starts with it, ignoring case, punctuation
-//! and apostrophes, so "lords" finds "LORD’S" and "love" finds "loved".
+//! apostrophes and accents, so "lords" finds "LORD’S", "love" finds "loved" and "amo" finds "amó".
 
 use livepresenter_api::bible::SEARCH_WORDS_MAX;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SearchError {
@@ -41,18 +43,23 @@ impl Wanted {
     }
 }
 
-/// Splits words at anything but a letter, digit or apostrophe, so "Lord's" stays one word.
+/// Splits words at anything but a letter, digit, accent or apostrophe, so "Lord's" stays one word
+/// and so does an "Ezechîas" whose accent is a mark of its own.
 fn split(words: &str) -> impl Iterator<Item = &str> {
     words
-        .split(|c: char| !c.is_alphanumeric() && !is_apostrophe(c))
+        .split(|c: char| !c.is_alphanumeric() && !is_apostrophe(c) && !is_combining_mark(c))
         .filter(|word| word.chars().any(char::is_alphanumeric))
 }
 
-/// A word in lower case without its apostrophes, so "Lord's", "LORD’S" and "lords" match.
+/// A word in lower case without its apostrophes or accents, so "Lord's", "LORD’S" and "lords"
+/// match, and so do "Así", "ASÍ" and "asi" however the accent is written. Hangul comes apart into
+/// its letters both sides alike, so a word still matches the start of a longer one.
 fn fold(word: &str) -> impl Iterator<Item = char> {
     word.chars()
         .filter(|&c| !is_apostrophe(c))
         .flat_map(char::to_lowercase)
+        .nfd()
+        .filter(|&c| !is_combining_mark(c))
 }
 
 fn is_apostrophe(c: char) -> bool {
