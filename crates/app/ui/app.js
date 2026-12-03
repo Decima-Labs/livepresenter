@@ -648,6 +648,7 @@ function renderShelf() {
       live: liveCue()?.cue.kind === "scripture" && liveCue().cue.bible === bible.id,
       onPick: () => pickBible(bible.id),
     }));
+    if (find && !rows.length) rows = shelf.list.map((bible) => row(`find|${bible.id}`, find, `Open in ${bible.name}`, { current: false, live: false, onPick: () => findPassage(bible.id, find) }));
   }
   if (shelf?.list?.length && !rows.length) rows = [emptyState("Nothing matches", `Nothing on this shelf has \u201c${find}\u201d in it.`)];
   $("#shelf").replaceChildren(...rows);
@@ -857,6 +858,14 @@ function pickBible(bible) {
   if ($("#ref").value.trim()) pickPassage();
   else loadSlides(null);
   $("#ref").focus();
+}
+
+// A reference typed into the Bible shelf's search box opens in the translation picked.
+function findPassage(bible, reference) {
+  $("#find").value = "";
+  app.pick = { kind: "bible", bible, cue: null };
+  $("#ref").value = reference;
+  pickBible(bible);
 }
 
 function pickWords() {
