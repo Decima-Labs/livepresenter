@@ -419,6 +419,7 @@ impl App {
             matches!(
                 self.kept().of(screen),
                 crate::displays::KeptPlacement::Display { .. }
+                    | crate::displays::KeptPlacement::Unchosen
             )
         })
     }

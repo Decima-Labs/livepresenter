@@ -18,8 +18,10 @@ use winit::monitor::MonitorHandle;
 pub const DISPLAYS_ENV: &str = "LIVEPRESENTER_DISPLAYS";
 const FAKE_MAX_BYTES: u64 = 64 << 10;
 
-/// Where each screen goes. The audience screen not chosen yet goes in a window; the stage
-/// screen goes nowhere until it's given a display, as most rooms show it on DeckLink or NDI.
+/// Where each screen goes. The audience screen not chosen yet fills the first display that isn't
+/// the Mac's own, as a projector plugged in for the first service is where it belongs, and goes in
+/// a window while there is none; the stage screen goes nowhere until it's given a display, as most
+/// rooms show it on DeckLink or NDI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
@@ -32,7 +34,7 @@ pub struct Kept {
 impl Default for Kept {
     fn default() -> Self {
         Self {
-            audience: KeptPlacement::Window,
+            audience: KeptPlacement::Unchosen,
             stage: off(),
         }
     }
@@ -46,6 +48,7 @@ fn off() -> KeptPlacement {
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KeptPlacement {
     #[default]
+    Unchosen,
     Window,
     Display {
         display: KeptDisplay,
@@ -122,6 +125,15 @@ impl KeptPlacement {
     #[must_use]
     pub fn plan(&self, displays: &[Display]) -> Plan {
         match self {
+            Self::Unchosen => {
+                displays
+                    .iter()
+                    .find(|d| !d.main)
+                    .map_or(Plan::Window, |d| Plan::On {
+                        display: d.id.clone(),
+                        full_screen: true,
+                    })
+            }
             Self::Window => Plan::Window,
             Self::Off => Plan::Hidden,
             Self::Display {
@@ -137,6 +149,15 @@ impl KeptPlacement {
     #[must_use]
     pub fn report(&self, screen: DisplayScreen, displays: &[Display]) -> ScreenDisplay {
         let chosen = match self {
+            Self::Unchosen => displays
+                .iter()
+                .find(|d| !d.main)
+                .map_or(Chosen::Window, |d| Chosen::Display {
+                    display: d.id.clone(),
+                    name: d.name.clone(),
+                    full_screen: true,
+                    connected: true,
+                }),
             Self::Window => Chosen::Window,
             Self::Off => Chosen::Off,
             Self::Display {
