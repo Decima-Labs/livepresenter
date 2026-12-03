@@ -39,6 +39,9 @@ const COOKIE: &str = "lp_remote";
 /// Every open connection holds a file the engine shares with its own API, so a flood of idle
 /// connections from the network could otherwise leave this Mac's apps unable to reach it.
 const CONNECTIONS_MAX: usize = 32;
+/// One computer trickling bytes can hold a connection open for good, so each may hold only a
+/// few of them and the rest stay free for everyone else.
+const PEER_CONNECTIONS_MAX: usize = 6;
 /// A phone polls every 1.5 s, so a connection quiet for this long has been left behind.
 const IDLE_FOR: Duration = Duration::from_secs(20);
 const BODY_MAX_BYTES: usize = 1024;
@@ -550,13 +553,57 @@ pub(super) fn capped(listener: TcpListener) -> Capped {
     Capped {
         listener,
         open: Arc::new(Semaphore::new(CONNECTIONS_MAX)),
+        peers: Arc::default(),
     }
 }
 
-/// A LAN listener, holding at most [`CONNECTIONS_MAX`] connections open at once and closing any more.
+/// A LAN listener, holding at most [`CONNECTIONS_MAX`] connections open at once, and
+/// [`PEER_CONNECTIONS_MAX`] from any one computer, and closing any more.
 pub(super) struct Capped {
     listener: TcpListener,
     open: Arc<Semaphore>,
+    peers: Arc<std::sync::Mutex<std::collections::HashMap<IpAddr, usize>>>,
+}
+
+/// One of a computer's connections, given back when the connection closes.
+struct PeerSlot {
+    peers: Arc<std::sync::Mutex<std::collections::HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl PeerSlot {
+    fn take(
+        peers: &Arc<std::sync::Mutex<std::collections::HashMap<IpAddr, usize>>>,
+        ip: IpAddr,
+    ) -> Option<Self> {
+        let mut held = peers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = held.entry(ip).or_default();
+        if *count >= PEER_CONNECTIONS_MAX {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            peers: Arc::clone(peers),
+            ip,
+        })
+    }
+}
+
+impl Drop for PeerSlot {
+    fn drop(&mut self) {
+        let mut held = self
+            .peers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = held.get_mut(&self.ip) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.ip);
+            }
+        }
+    }
 }
 
 impl axum::serve::Listener for Capped {
@@ -567,13 +614,16 @@ impl axum::serve::Listener for Capped {
         loop {
             let (stream, peer) = axum::serve::Listener::accept(&mut self.listener).await;
             // Closed at once rather than queued, so a phone gets in as soon as idle ones are dropped.
+            let Some(slot) = PeerSlot::take(&self.peers, peer.ip()) else {
+                continue;
+            };
             let Ok(held) = Arc::clone(&self.open).try_acquire_owned() else {
                 continue;
             };
             let quiet = Quiet {
                 stream,
                 deadline: Box::pin(tokio::time::sleep(IDLE_FOR)),
-                _held: held,
+                _held: (held, slot),
             };
             return (quiet, peer);
         }
@@ -588,7 +638,7 @@ impl axum::serve::Listener for Capped {
 pub(super) struct Quiet {
     stream: TcpStream,
     deadline: Pin<Box<Sleep>>,
-    _held: OwnedSemaphorePermit,
+    _held: (OwnedSemaphorePermit, PeerSlot),
 }
 
 impl AsyncRead for Quiet {

@@ -357,7 +357,9 @@ fn output_routes(router: Router<Shared>) -> Router<Shared> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Door {
     Local,
-    Network,
+    /// The number of the listener it came in on; once that listener is closed, nothing more
+    /// on its connections is served, even a request begun before.
+    Network(u64),
 }
 
 fn router(shared: Shared, door: Door) -> Router {
@@ -1214,19 +1216,25 @@ async fn guard(
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
         .map(|info| info.0.ip());
-    if let Some((code, detail)) = refusal(&shared, door, peer, headers) {
-        tracing::warn!(
-            path,
-            ?door,
-            ?peer,
-            code = <&str>::from(code),
-            "refused a request"
-        );
+    let refused = match refusal(&shared, door, peer, headers) {
+        None => network_routes::closed(&shared, door).await,
+        some => some,
+    };
+    if let Some((code, detail)) = refused {
+        if refusal_logged() {
+            tracing::warn!(
+                path = shown_path(&path),
+                ?door,
+                ?peer,
+                code = <&str>::from(code),
+                "refused a request"
+            );
+        }
         return problem(code, detail);
     }
     // On the network every route, health too, needs a token, and never this Mac's own: it sits
     // in a file any app here can read, so it proves nothing about a computer elsewhere.
-    if door == Door::Network || path != routes::HEALTH {
+    if door != Door::Local || path != routes::HEALTH {
         let presented = headers
             .get(header::AUTHORIZATION)
             .map(axum::http::HeaderValue::as_bytes)
@@ -1236,18 +1244,44 @@ async fn guard(
             .resolve(presented)
             .filter(|caller| door == Door::Local || caller.id != crate::tokens::LOCAL_ID)
         else {
-            tracing::warn!(
-                path,
-                ?door,
-                ?peer,
-                "refused a request without a valid token"
-            );
+            if refusal_logged() {
+                tracing::warn!(
+                    path = shown_path(&path),
+                    ?door,
+                    ?peer,
+                    "refused a request without a valid token"
+                );
+            }
             return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
         };
         request.extensions_mut().insert(caller);
     }
     request.extensions_mut().insert(door);
     next.run(request).await
+}
+
+/// A computer on the network with no token can send refusals as fast as it likes, so the log
+/// keeps at most this many a second and the start of each path.
+const REFUSALS_LOGGED_PER_SECOND: u32 = 10;
+const PATH_LOGGED_CHARS: usize = 120;
+
+fn refusal_logged() -> bool {
+    static SECOND: Mutex<(u64, u32)> = Mutex::new((0, 0));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let mut second = SECOND.lock().unwrap_or_else(PoisonError::into_inner);
+    if second.0 != now {
+        *second = (now, 0);
+    }
+    second.1 += 1;
+    second.1 <= REFUSALS_LOGGED_PER_SECOND
+}
+
+fn shown_path(path: &str) -> &str {
+    path.char_indices()
+        .nth(PATH_LOGGED_CHARS)
+        .map_or(path, |(at, _)| &path[..at])
 }
 
 fn refusal(
@@ -1264,7 +1298,7 @@ fn refusal(
                 return Some((ProblemCode::ForeignHost, ProblemCode::ForeignHost.title()));
             }
         }
-        Door::Network => {
+        Door::Network(_) => {
             if !peer.is_some_and(remote_routes::nearby) {
                 return Some((ProblemCode::FarDevice, ProblemCode::FarDevice.title()));
             }

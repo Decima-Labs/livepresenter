@@ -4,6 +4,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
@@ -32,7 +33,20 @@ pub struct Kept {
 #[derive(Debug)]
 pub(super) struct Wide {
     port: u16,
+    number: u64,
     stop: oneshot::Sender<()>,
+}
+
+/// Refuses a request that came in on a network listener since closed or replaced.
+pub(super) async fn closed(shared: &Shared, door: Door) -> Option<(ProblemCode, &'static str)> {
+    let Door::Network(number) = door else {
+        return None;
+    };
+    let open = shared.wide.lock().await.as_ref().map(|wide| wide.number);
+    (open != Some(number)).then_some((
+        ProblemCode::FarDevice,
+        "the API is no longer open to the network",
+    ))
 }
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -52,14 +66,21 @@ pub(super) async fn open_kept(shared: &Shared) {
     let Some(port) = shared.network.get().port else {
         return;
     };
-    if let Ok(listener) = bind(port).await {
+    if port != 0
+        && let Ok(listener) = bind(port).await
+    {
         *shared.wide.lock().await = Some(start(shared, listener, port));
-    } else {
-        tracing::error!(
-            port,
-            "another program holds the network API's port; other computers can't reach the engine until it is turned on again"
-        );
+        return;
     }
+    // Turned off rather than left waiting, so status says what other computers find and the
+    // API doesn't open again by surprise at a later restart.
+    let network = Arc::clone(&shared.network);
+    let kept = tokio::task::spawn_blocking(move || network.set(Kept::default())).await;
+    tracing::error!(
+        port,
+        turned_off = matches!(kept, Ok(Ok(_))),
+        "the API couldn't listen on its network port, so it is off the network until a person turns it on again"
+    );
 }
 
 async fn status(State(shared): State<Shared>) -> Json<NetworkStatus> {
@@ -108,7 +129,7 @@ async fn turn_on(
     let network = Arc::clone(&shared.network);
     let kept = tokio::task::spawn_blocking(move || network.set(Kept { port: Some(port) })).await;
     if !matches!(kept, Ok(Ok(_))) {
-        return store_failed(kept);
+        return store_failed(kept, "nothing was changed; see the engine log");
     }
     if let Some(listener) = fresh {
         if let Some(old) = wide.take() {
@@ -140,13 +161,19 @@ async fn turn_off(
     let kept = tokio::task::spawn_blocking(move || network.set(Kept::default())).await;
     drop(wide);
     if !matches!(kept, Ok(Ok(_))) {
-        return store_failed(kept);
+        return store_failed(
+            kept,
+            "the API is closed to the network now, but network.json couldn't be saved, so it opens again when the engine restarts; see the engine log",
+        );
     }
     tracing::info!(by = caller.id, "closed the API to this Mac's network");
     Json(NetworkStatus::Off).into_response()
 }
 
-fn store_failed(kept: Result<anyhow::Result<Kept>, tokio::task::JoinError>) -> Response {
+fn store_failed(
+    kept: Result<anyhow::Result<Kept>, tokio::task::JoinError>,
+    detail: &str,
+) -> Response {
     let error = match kept {
         Ok(Err(error)) => format!("{error:#}"),
         Err(error) => error.to_string(),
@@ -156,7 +183,7 @@ fn store_failed(kept: Result<anyhow::Result<Kept>, tokio::task::JoinError>) -> R
         error,
         "couldn't keep whether the API is open to the network"
     );
-    problem(ProblemCode::NetworkStoreFailed, "see the engine log")
+    problem(ProblemCode::NetworkStoreFailed, detail)
 }
 
 async fn bind(port: u16) -> Result<TcpListener, Response> {
@@ -178,8 +205,10 @@ async fn bind(port: u16) -> Result<TcpListener, Response> {
 }
 
 fn start(shared: &Shared, listener: TcpListener, port: u16) -> Wide {
+    static OPENED: AtomicU64 = AtomicU64::new(0);
+    let number = OPENED.fetch_add(1, Ordering::Relaxed);
     let (stop, stopped) = oneshot::channel::<()>();
-    let app = super::router(shared.clone(), Door::Network)
+    let app = super::router(shared.clone(), Door::Network(number))
         .into_make_service_with_connect_info::<SocketAddr>();
     // axum gives peer addresses only to its own listeners and to tapped ones.
     let listener = capped(listener).tap_io(|_| {});
@@ -194,5 +223,5 @@ fn start(shared: &Shared, listener: TcpListener, port: u16) -> Wide {
         }
     });
     tracing::info!(port, "the API is listening on this Mac's network");
-    Wide { port, stop }
+    Wide { port, number, stop }
 }

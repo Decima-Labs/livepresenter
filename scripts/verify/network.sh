@@ -5,7 +5,11 @@
 # Mac's own token (401), a foreign Host and an Origin (403); a token made with `tokens new` reads and runs the live
 # screens; even a person's admin token can't open or close the network from the network (403); a restart keeps it
 # open; a port another program holds is refused (`network_port_taken`); and `network off` closes the port and stays
-# off after a restart, while this Mac's own apps reach the API throughout
+# off after a restart, while this Mac's own apps reach the API throughout. Against an attacker: one computer holding
+# connections open with half-sent requests leaves room for Companion; 300 refused requests with long paths add little
+# to the engine's log; a request begun before `network off` is refused when it finishes; an `off` that can't be saved
+# says the API opens again at restart; and a kept port another program holds at start, or a kept port 0, leaves the
+# API off, and off after the next restart too
 # Owns: ^crates/engine/src/server/network_routes\.rs$
 # Owns: ^crates/cli/src/network\.rs$
 # Owns: ^crates/api/src/network\.rs$
@@ -163,6 +167,40 @@ wait_for "port $port to listen again" listening || fail "nothing listens on $por
 got="$(far after-restart GET /v1/live -H "$(bearer "$companion")")"
 [ "$got" = 200 ] && ok "and Companion's token still works" || fail "Companion after a restart: $got"
 
+if [ -n "$lan_ip" ]; then
+  python3 -I - "$port" "$lan_ip" "$companion" > "$evidence/hog.txt" 2>&1 <<'PY'
+import socket, sys, urllib.request
+port, lan, token = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+held = []
+for _ in range(40):
+    s = socket.create_connection(("127.0.0.1", port), timeout=3)
+    s.sendall(b"GET /v1/live HTTP/1.1\r\nX-Slow: ")
+    held.append(s)
+answer = urllib.request.urlopen(urllib.request.Request(f"http://{lan}:{port}/v1/live", headers={"Authorization": "Bearer " + token}), timeout=4)
+print(answer.status)
+PY
+  [ "$(tail -n 1 "$evidence/hog.txt")" = 200 ] && ok "one computer holding 40 half-sent requests open leaves room for Companion" || fail "Companion while one computer holds connections: $(tail -c 300 "$evidence/hog.txt")"
+else
+  note "skip this Mac has no network address on en0 or en1"
+fi
+
+before="$(stat -f %z "$evidence/engine.log")"
+python3 -I - "$port" > "$evidence/long-paths.txt" 2>&1 <<'PY'
+import socket, sys
+port = int(sys.argv[1])
+ask = b"GET /" + b"a" * 60000 + f" HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode()
+s = socket.create_connection(("127.0.0.1", port), timeout=5)
+for _ in range(300):
+    s.sendall(ask)
+    seen = b""
+    while b'"unauthorized"' not in seen:
+        seen += s.recv(65536)
+print("sent")
+PY
+grew=$(( $(stat -f %z "$evidence/engine.log") - before ))
+[ "$(cat "$evidence/long-paths.txt")" = sent ] && [ "$grew" -lt 20000 ] && ok "300 refused requests with 60 KB paths add $grew bytes to the engine's log" \
+  || fail "300 refused long paths: the log grew $grew bytes; $(tail -c 300 "$evidence/long-paths.txt")"
+
 taken="$(free_port)"
 python3 -I -c 'import socket,sys,signal; s=socket.socket(); s.bind(("0.0.0.0", int(sys.argv[1]))); s.listen(); open(sys.argv[2], "w").close(); signal.pause()' "$taken" "$scratch/held" &
 holder_pid=$!
@@ -173,12 +211,56 @@ wait_for "port $taken to be held" '[ -e "$scratch/held" ]'
   || fail "a taken port: $(cat "$evidence/taken.out" "$evidence/taken.err")"
 stop_pid "$holder_pid"; holder_pid=""
 
-expect off-again 0 '"state":"off"' "network off closes the API to the network" network off
+python3 -I - "$port" "$companion" "$cli" > "$evidence/begun.txt" 2>&1 <<'PY'
+import socket, subprocess, sys
+port, token, cli = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+s = socket.create_connection(("127.0.0.1", port), timeout=5)
+s.sendall(f"GET /v1/live HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nX-Slow: ".encode())
+print(subprocess.run([cli, "network", "off"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip())
+s.sendall(b"a\r\n\r\n")
+try:
+    print(s.recv(65536).decode(errors="replace"))
+except OSError as error:
+    print("closed", error)
+PY
+grep -qF '"state":"off"' "$evidence/begun.txt" && ok "network off closes the API to the network" || fail "network off: $(head -c 300 "$evidence/begun.txt")"
+! grep -qF '200 OK' "$evidence/begun.txt" && ok "and a request begun before it is refused when it finishes" || fail "a request begun before off was served: $(head -c 300 "$evidence/begun.txt")"
 wait_for "port $port to close" '! listening' && ok "and closes its port" || fail "port $port still answers after network off"
 stop_engine
 start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 expect off-restarted 0 '"state":"off"' "and it stays off after a restart" network status
 listening && fail "port $port answers after a restart with the network off" || ok "with nothing listening"
+
+"$cli" network on --port "$port" > /dev/null 2>> "$log" < /dev/null
+chmod 500 "$home"
+"$cli" network off > "$evidence/off-unsaved.out" 2> "$evidence/off-unsaved.err" < /dev/null
+code=$?
+chmod 700 "$home"
+[ "$code" = 1 ] && grep -qF "opens again when the engine restarts" "$evidence/off-unsaved.err" \
+  && ok "an off that can't be saved says the API opens again at restart" || fail "an unsaved off: exit $code; $(cat "$evidence/off-unsaved.err")"
+
+"$cli" network on --port "$port" > /dev/null 2>> "$log" < /dev/null
+stop_engine
+rm -f "$scratch/held"
+python3 -I -c 'import socket,sys,signal,time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+for _ in range(40):
+    try: s.bind(("0.0.0.0", int(sys.argv[1]))); break
+    except OSError: time.sleep(0.5)
+s.listen(); open(sys.argv[2], "w").close(); signal.pause()' "$port" "$scratch/held" &
+holder_pid=$!
+wait_for "port $port to be held" '[ -e "$scratch/held" ]'
+start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+expect held-at-start 0 '"state":"off"' "a kept port another program holds at start leaves the API off" network status
+stop_pid "$holder_pid"; holder_pid=""
+stop_engine
+start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+expect held-then-free 0 '"state":"off"' "and off after the next restart too" network status
+
+stop_engine
+setup_to "$home/network.json" printf '{"port":0}'
+start_engine || { fail "the engine didn't start with port 0 kept; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+expect port-zero 0 '"state":"off"' "a kept port 0 leaves the API off" network status
 
 stop_engine
 note "evidence in $evidence"
