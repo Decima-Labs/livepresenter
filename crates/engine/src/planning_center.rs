@@ -4,11 +4,12 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use livepresenter_api::library::Label;
 use livepresenter_api::planning_center::{PlanningCenterPlan, PlanningCenterStatus};
+use livepresenter_api::playlists::PLAYLIST_ITEMS_MAX;
 use serde::{Deserialize, Serialize};
 
 use crate::home::{parse_own_file, remove_if_present, write_private};
@@ -26,8 +27,12 @@ const BODY_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const TOKEN_PART_MAX: usize = 200;
 const SERVICE_TYPES_MAX: usize = 25;
 const PLANS_PER_TYPE: usize = 5;
-const ITEM_PAGES_MAX: usize = 3;
+const ITEM_PAGES_MAX: usize = 4;
 const PAGE: usize = 100;
+/// Each call to the engine ends within this, under the CLI's and the app's 10 seconds, so a slow
+/// Planning Center never outlives the request that asked for it.
+const CALL_LIMIT: Duration = Duration::from_secs(8);
+const RETRY_AFTER_MAX: u32 = 3600;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -39,6 +44,8 @@ pub enum Refusal {
     NotFound(String),
     #[error("{0}")]
     Unreachable(String),
+    #[error("{0}")]
+    TooLong(String),
     #[error("{0:#}")]
     Store(anyhow::Error),
 }
@@ -68,7 +75,11 @@ pub struct PlanningCenter {
     file: PathBuf,
     keychain: Option<PathBuf>,
     host: String,
+    /// The Keychain account, one per engine home, so one home's token never serves another.
+    account: String,
     organization: Mutex<Option<Label>>,
+    /// Held while the file and the Keychain item change together; never across a network call.
+    changing: Mutex<()>,
 }
 
 impl PlanningCenter {
@@ -88,11 +99,14 @@ impl PlanningCenter {
             ),
             None => None,
         };
+        let account = format!("{ACCOUNT} {}", file.parent().unwrap_or(&file).display());
         Ok(Self {
             file,
             keychain: std::env::var_os(KEYCHAIN_ENV).map(PathBuf::from),
             host,
+            account,
             organization: Mutex::new(organization),
+            changing: Mutex::new(()),
         })
     }
 
@@ -107,34 +121,43 @@ impl PlanningCenter {
     /// The token is malformed or refused, Planning Center can't be reached, or it can't be kept.
     pub fn connect(&self, app_id: &str, secret: &str) -> Result<PlanningCenterStatus, Refusal> {
         let credential = Credential::new(app_id, secret)?;
-        let mut organization = self.lock();
-        let root: Root = self.get(&credential, "/services/v2")?;
+        let root: Root = self.get(&credential, "/services/v2", Instant::now() + CALL_LIMIT)?;
         let name = Label::try_from(root.data.attributes.name.clone()).map_err(|_| {
             Refusal::Unreachable(
                 "Planning Center gave an organization name the engine can't show".into(),
             )
         })?;
-        keychain::store(self.keychain.as_deref(), credential.joined.as_bytes())
-            .map_err(Refusal::Store)?;
         let bytes = serde_json::to_vec_pretty(&Saved {
             organization: name.clone(),
         })
         .map_err(|error| Refusal::Store(error.into()))?;
-        if let Err(error) = write_private(&self.file, &bytes) {
-            let _ = keychain::forget(self.keychain.as_deref());
+        let _changing = self.changing();
+        // The file first: a home that can't be written changes nothing, and a stop between the
+        // two leaves a file without a token, which the next call reads as off.
+        let previous = read_if_present(&self.file).map_err(Refusal::Store)?;
+        write_private(&self.file, &bytes).map_err(Refusal::Store)?;
+        if let Err(error) = keychain::store(
+            self.keychain.as_deref(),
+            &self.account,
+            credential.joined.as_bytes(),
+        ) {
+            let _ = match previous {
+                Some(previous) => write_private(&self.file, &previous),
+                None => remove_if_present(&self.file),
+            };
             return Err(Refusal::Store(error));
         }
-        *organization = Some(name);
-        Ok(status(organization.clone()))
+        *self.lock() = Some(name.clone());
+        Ok(status(Some(name)))
     }
 
     /// # Errors
     /// The Keychain item or the file couldn't be removed.
     pub fn disconnect(&self) -> Result<PlanningCenterStatus, Refusal> {
-        let mut organization = self.lock();
-        keychain::forget(self.keychain.as_deref()).map_err(Refusal::Store)?;
+        let _changing = self.changing();
         remove_if_present(&self.file).map_err(Refusal::Store)?;
-        *organization = None;
+        *self.lock() = None;
+        keychain::forget(self.keychain.as_deref(), &self.account).map_err(Refusal::Store)?;
         Ok(PlanningCenterStatus::Off)
     }
 
@@ -144,19 +167,27 @@ impl PlanningCenter {
     /// Not connected, the token was refused, or Planning Center can't be reached.
     pub fn plans(&self) -> Result<Vec<PlanningCenterPlan>, Refusal> {
         let credential = self.credential()?;
+        let deadline = Instant::now() + CALL_LIMIT;
         let types: List<Named> = self.get(
             &credential,
             &format!("/services/v2/service_types?per_page={SERVICE_TYPES_MAX}&order=sequence"),
+            deadline,
         )?;
         let mut plans = Vec::new();
         for service_type in types.data {
-            let id = numeric(&service_type.id)?;
+            let Ok(id) = numeric(&service_type.id) else {
+                tracing::warn!(
+                    "Planning Center gave a service type id that isn't digits; left out"
+                );
+                continue;
+            };
             let Some(type_name) = label_or(&service_type.attributes.name, "Service") else {
                 continue;
             };
             let found: List<PlanAttributes> = self.get(
                 &credential,
                 &format!("/services/v2/service_types/{id}/plans?filter=future&order=sort_date&per_page={PLANS_PER_TYPE}"),
+                deadline,
             )?;
             for plan in found.data {
                 let a = plan.attributes;
@@ -167,12 +198,20 @@ impl PlanningCenter {
                 let Some(name) = label_or(&name, "Untitled plan") else {
                     continue;
                 };
+                let (Ok(plan), Some(sort_date)) =
+                    (numeric(&plan.id), a.sort_date.filter(|date| is_time(date)))
+                else {
+                    tracing::warn!(
+                        "Planning Center gave a plan without a digit id or a time; left out"
+                    );
+                    continue;
+                };
                 plans.push(PlanningCenterPlan {
                     service_type: id.clone(),
                     service_type_name: type_name.clone(),
-                    plan: numeric(&plan.id)?,
+                    plan,
                     name,
-                    sort_date: a.sort_date.unwrap_or_default(),
+                    sort_date,
                 });
             }
         }
@@ -189,7 +228,8 @@ impl PlanningCenter {
         let credential = self.credential()?;
         let (service_type, plan) = (numeric(service_type)?, numeric(plan)?);
         let base = format!("/services/v2/service_types/{service_type}/plans/{plan}");
-        let found: One<PlanAttributes> = self.get(&credential, &base)?;
+        let deadline = Instant::now() + CALL_LIMIT;
+        let found: One<PlanAttributes> = self.get(&credential, &base, deadline)?;
         let a = found.data.attributes;
         let name = match (a.dates.as_deref(), a.title.as_deref().map(str::trim)) {
             (Some(dates), Some(title)) if !title.is_empty() => format!("{dates} · {title}"),
@@ -197,7 +237,7 @@ impl PlanningCenter {
             (None, Some(title)) if !title.is_empty() => title.to_owned(),
             _ => "Planning Center plan".to_owned(),
         };
-        let mut raw = Vec::new();
+        let mut raw: Vec<Items> = Vec::new();
         for page in 0..ITEM_PAGES_MAX {
             let items: Items = self.get(
                 &credential,
@@ -205,12 +245,19 @@ impl PlanningCenter {
                     "{base}/items?include=song&per_page={PAGE}&offset={}",
                     page * PAGE
                 ),
+                deadline,
             )?;
             let full = items.data.len() == PAGE;
             raw.push(items);
             if !full {
                 break;
             }
+        }
+        let count: usize = raw.iter().map(|page| page.data.len()).sum();
+        if count > PLAYLIST_ITEMS_MAX {
+            return Err(Refusal::TooLong(format!(
+                "a playlist holds at most {PLAYLIST_ITEMS_MAX} items; that plan has more"
+            )));
         }
         let mut items: Vec<(i64, Item)> = Vec::new();
         for page in &raw {
@@ -233,9 +280,25 @@ impl PlanningCenter {
         if self.lock().is_none() {
             return Err(Refusal::Off);
         }
-        let bytes = keychain::load(self.keychain.as_deref())
-            .map_err(Refusal::Store)?
-            .ok_or(Refusal::Off)?;
+        let Some(bytes) =
+            keychain::load(self.keychain.as_deref(), &self.account).map_err(Refusal::Store)?
+        else {
+            // The token left the Keychain, or the home came from another Mac: it's off now.
+            let _changing = self.changing();
+            if keychain::load(self.keychain.as_deref(), &self.account)
+                .is_ok_and(|bytes| bytes.is_none())
+            {
+                tracing::warn!("the Planning Center token isn't in the Keychain; now off");
+                if let Err(error) = remove_if_present(&self.file) {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "couldn't remove planning-center.json"
+                    );
+                }
+                *self.lock() = None;
+            }
+            return Err(Refusal::Off);
+        };
         let joined = String::from_utf8(bytes).map_err(|_| {
             Refusal::Refused("the Keychain item isn't one this engine wrote; connect again".into())
         })?;
@@ -246,7 +309,14 @@ impl PlanningCenter {
         &self,
         credential: &Credential,
         path: &str,
+        deadline: Instant,
     ) -> Result<T, Refusal> {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Refusal::Unreachable(
+                "Planning Center took too long to answer; try again".into(),
+            ));
+        }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .tls_config(
                 ureq::tls::TlsConfig::builder()
@@ -258,7 +328,7 @@ impl PlanningCenter {
             .proxy(None)
             .max_redirects(0)
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
+            .timeout_global(Some(left))
             .user_agent(format!(
                 "LivePresenter/{} (Decima Labs)",
                 env!("CARGO_PKG_VERSION")
@@ -267,7 +337,11 @@ impl PlanningCenter {
             .into();
         let unreachable = |error: ureq::Error| {
             tracing::warn!(%error, path, "couldn't reach Planning Center");
-            Refusal::Unreachable(format!("Planning Center couldn't be reached: {error}"))
+            Refusal::Unreachable(if matches!(error, ureq::Error::Timeout(_)) {
+                "Planning Center took too long to answer; try again".to_owned()
+            } else {
+                format!("Planning Center couldn't be reached: {error}")
+            })
         };
         let mut response = agent
             .get(format!("{}{path}", self.host))
@@ -294,7 +368,9 @@ impl PlanningCenter {
                     .headers()
                     .get("Retry-After")
                     .and_then(|v| v.to_str().ok())
-                    .unwrap_or("a few");
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .filter(|seconds| *seconds <= RETRY_AFTER_MAX)
+                    .map_or_else(|| "a few".to_owned(), |seconds| seconds.to_string());
                 return Err(Refusal::Unreachable(format!(
                     "Planning Center asked the engine to slow down; try again in {wait} seconds"
                 )));
@@ -321,6 +397,10 @@ impl PlanningCenter {
             })
     }
 
+    fn changing(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Label>> {
         self.organization
             .lock()
@@ -338,6 +418,15 @@ fn is_loopback(url: &str) -> bool {
     url.strip_prefix("http://127.0.0.1:")
         .map(|rest| rest.trim_end_matches('/'))
         .is_some_and(|port| port.parse::<u16>().is_ok())
+}
+
+/// An RFC 3339 time as Planning Center writes one: digits and its few marks, nothing longer.
+fn is_time(text: &str) -> bool {
+    (10..=40).contains(&text.len())
+        && text.bytes().take(4).all(|b| b.is_ascii_digit())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b"-:TZ+.".contains(&b))
 }
 
 fn numeric(id: &str) -> Result<String, Refusal> {
@@ -545,7 +634,7 @@ mod keychain {
     use security_framework::os::macos::keychain::SecKeychain;
     use security_framework::os::macos::passwords::find_generic_password;
 
-    use super::{ACCOUNT, SERVICE};
+    use super::SERVICE;
 
     const NOT_FOUND: i32 = -25300;
 
@@ -557,24 +646,24 @@ mod keychain {
         }
     }
 
-    pub(super) fn store(path: Option<&Path>, secret: &[u8]) -> Result<()> {
+    pub(super) fn store(path: Option<&Path>, account: &str, secret: &[u8]) -> Result<()> {
         open(path)?
-            .set_generic_password(SERVICE, ACCOUNT, secret)
+            .set_generic_password(SERVICE, account, secret)
             .context("saving the Planning Center token in the Keychain")
     }
 
-    pub(super) fn load(path: Option<&Path>) -> Result<Option<Vec<u8>>> {
+    pub(super) fn load(path: Option<&Path>, account: &str) -> Result<Option<Vec<u8>>> {
         let keychain = open(path)?;
-        match find_generic_password(Some(&[keychain]), SERVICE, ACCOUNT) {
+        match find_generic_password(Some(&[keychain]), SERVICE, account) {
             Ok((password, _)) => Ok(Some(password.to_owned())),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
             Err(error) => Err(error).context("reading the Planning Center token from the Keychain"),
         }
     }
 
-    pub(super) fn forget(path: Option<&Path>) -> Result<()> {
+    pub(super) fn forget(path: Option<&Path>, account: &str) -> Result<()> {
         let keychain = open(path)?;
-        match find_generic_password(Some(&[keychain]), SERVICE, ACCOUNT) {
+        match find_generic_password(Some(&[keychain]), SERVICE, account) {
             Ok((_, item)) => {
                 item.delete();
                 Ok(())
@@ -593,15 +682,15 @@ mod keychain {
 
     use anyhow::{Result, bail};
 
-    pub(super) fn store(_: Option<&Path>, _: &[u8]) -> Result<()> {
+    pub(super) fn store(_: Option<&Path>, _: &str, _: &[u8]) -> Result<()> {
         bail!("Planning Center needs the macOS Keychain")
     }
 
-    pub(super) fn load(_: Option<&Path>) -> Result<Option<Vec<u8>>> {
+    pub(super) fn load(_: Option<&Path>, _: &str) -> Result<Option<Vec<u8>>> {
         Ok(None)
     }
 
-    pub(super) fn forget(_: Option<&Path>) -> Result<()> {
+    pub(super) fn forget(_: Option<&Path>, _: &str) -> Result<()> {
         Ok(())
     }
 }
