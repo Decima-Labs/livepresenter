@@ -1656,6 +1656,17 @@
                   }
                 ],
                 "description": "The theme for this playlist item only, in place of the song's own."
+              },
+              "transition": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Transition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How the screens go to this item's slides and between them, in place of each screen's\nown transition; left out, each screen's own."
               }
             },
             "required": [
@@ -1699,6 +1710,17 @@
                 ],
                 "description": "The theme the slides are set in, and fitted to; bible-verse unless given."
               },
+              "transition": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Transition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How the screens go to this item's slides and between them, in place of each screen's\nown transition; left out, each screen's own."
+              },
               "verses_per_slide": {
                 "description": "At most this many verses on a slide; without it, as many as fit.",
                 "format": "uint8",
@@ -1726,6 +1748,17 @@
               },
               "media": {
                 "$ref": "#/components/schemas/MediaId"
+              },
+              "transition": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Transition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How the screens go to this item's slides and between them, in place of each screen's\nown transition; left out, each screen's own."
               }
             },
             "required": [
@@ -1744,6 +1777,17 @@
               "kind": {
                 "const": "input",
                 "type": "string"
+              },
+              "transition": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Transition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How the screens go to this item's slides and between them, in place of each screen's\nown transition; left out, each screen's own."
               }
             },
             "required": [
@@ -1780,6 +1824,17 @@
               },
               "layout": {
                 "$ref": "#/components/schemas/LayoutId"
+              },
+              "transition": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Transition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How the screens go to this item's slides and between them, in place of each screen's\nown transition; left out, each screen's own."
               }
             },
             "required": [

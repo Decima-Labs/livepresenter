@@ -204,6 +204,7 @@ fn match_items(
                 song: song.clone(),
                 theme: None,
                 background: None,
+                transition: None,
             });
             matched.push(PlanningCenterMatched {
                 item: label,

@@ -284,6 +284,7 @@ fn playlist(
                     song: song.clone(),
                     theme: None,
                     background: None,
+                    transition: None,
                 }),
                 None => match placeholder(&name, &file) {
                     Some(title) => {
