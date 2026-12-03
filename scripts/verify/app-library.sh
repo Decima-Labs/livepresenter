@@ -69,7 +69,7 @@ json.dump({
 PY
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
 
-start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+start_app main -- -AppleLanguages "(en-US)" -AppleLocale en_US && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # shelf <name>: picks a shelf tab and waits for its list to load.
 shelf() { printf 'd.$("#shelves [data-shelf=%s]").click();await d.until(s=>s.shelf==="%s"&&s.empty!=="Loading");' "$1" "$1"; }
@@ -228,7 +228,7 @@ ask run-back "$(key PageUp)"'await d.until(s=>s.title==="John 3:16 LOOP");'"$(ke
   && ok "Page Up before an item's first slide goes back to the last slide of the playlist's item before" || fail "Page Up back through the playlist: engine $(live_is), app $(cat "$evidence/run-back.json")"
 # An app quit by accident mid-service opens again still knowing the playlist place, so Page Down runs on.
 # It's a real restart: the place is kept in the engine's home, not in the app's web storage.
-start_app reopened
+start_app reopened -- -AppleLanguages "(en-US)" -AppleLocale en_US
 ask reopened 'await d.until(s=>s.link==="up"&&s.nextUp.startsWith("Next: John"));'"$(key PageDown)"'await d.until(s=>s.nextUp==="Last slide of this item"||s.nextUp.startsWith("Next: Red"))'
 at_reopened="$(live_is)"
 ask reopened-back "$(key PageUp)"'await d.until(s=>s.nextUp.startsWith("Next: John"));'"$(shelf playlists)$(pick "Harbour Lights")"
@@ -514,7 +514,7 @@ ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length=
 # A volunteer finds a deleted picture before the service does: the shelf badges it and its playlist,
 # opening it says the file is missing, and Relink… brings the picked file back under its own id.
 "$cli" media delete red > /dev/null 2>> "$log"
-start_app missing
+start_app missing -- -AppleLanguages "(en-US)" -AppleLocale en_US
 ask missing "$(shelf playlists)await d.until(s=>s.rows.length>0&&s.segBadges.length>0);"
 [ "$(ui missing segBadges)" = '["1 missing"]' ] && [ "$(ui missing badges)" = '["", "", "Missing", ""]' ] \
   && ok "a playlist item whose picture was deleted is badged Missing, and its playlist says 1 missing" \
