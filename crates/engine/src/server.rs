@@ -129,6 +129,8 @@ struct Shared {
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
     ndi: Arc<Ndi>,
+    /// The sound that goes out with the picture over NDI and DeckLink.
+    bus: Arc<crate::audio::Bus>,
     themes: Arc<Themes>,
     songs: Arc<Songs>,
     bibles: Arc<Bibles>,
@@ -185,6 +187,7 @@ pub fn spawn(
         arm: Arc::default(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
+        bus: crate::audio::Bus::new(config.ndi.clone(), config.decklink.feed()),
         decklink: Arc::new(config.decklink),
         ndi: Arc::new(config.ndi),
         themes: Arc::new(config.themes),
@@ -1871,10 +1874,7 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
     let library = Arc::clone(&shared.media);
     let kept = Arc::clone(&shared.sound);
     let looping = shared.player.looping();
-    let taps = crate::audio::Taps {
-        ndi: Some((*shared.ndi).clone()),
-        decklink: Some(shared.decklink.feed()),
-    };
+    let bus = Arc::clone(&shared.bus);
     let media = media.clone();
     Arc::new(move |from| {
         let mut stream = library.playback(&media, from)?;
@@ -1884,7 +1884,7 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
                 Ok(device) => {
                     sound.device = device;
                     sound.looping = Some(Arc::clone(&looping));
-                    sound.taps = taps.clone();
+                    sound.bus = Some(Arc::clone(&bus));
                     Some(sound)
                 }
                 Err(error) => {

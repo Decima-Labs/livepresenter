@@ -8,7 +8,8 @@
 # own, and `--same-as-music` sends it back; `--pair 3` plays it on channels 3 and 4 with 1 and 2 silent, and a pair
 # starting on an even channel or past the output's channels is refused; with a fake NDI runtime, the sound goes out
 # with the audience and stream screens as 48 kHz stereo and not with the words overlay, and with a fake DeckLink card
-# it is embedded in the audience screen's SDI output; a video without a soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
+# it is embedded in the audience screen's SDI output; walk-in music goes out over NDI too, mixed with a video
+# playing over it and alone under a looping video it hushes; a video without a soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
 # engine says why
 # Owns: ^crates/engine/src/video\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|sound_outputs\.rs)$
@@ -278,6 +279,35 @@ read -r sdi_frames sdi_left sdi_right < "$sdi.frame.sound" 2>/dev/null
   && ok "video sound is embedded in the DeckLink audience output ($sdi_frames frames, peaks $sdi_left $sdi_right)" \
   || fail "video sound on SDI: ${sdi_frames:-0} audio samples, peaks ${sdi_left:-none} ${sdi_right:-none}"
 "$cli" live stop > /dev/null 2>> "$log"
+
+# on_ndi <what>: from now, wait for half a second of sound on the stream and print its frame count and loudest peak
+on_ndi() {
+  mark="$(($(wc -l < "$ndi_log") + 1))"
+  wait_for "half a second of $1 over NDI" '[ "$(ndi_sound "Live Stream" | cut -d" " -f1)" -ge 50 ]' 'ndi_sound "Live Stream"'
+  ndi_sound "Live Stream" | cut -d" " -f1,2
+}
+between() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) < float(sys.argv[1]) < float(sys.argv[3]) else 1)' "$@"; }
+"$cli" audio play walk > /dev/null 2>> "$log" || fail "audio play walk with NDI on: $(tail -n 2 "$log")"
+read -r music_frames music_peak <<< "$(on_ndi "walk-in music")"
+[ "$music_frames" -ge 50 ] && between "$music_peak" 0.1 0.3 && ok "walk-in music goes out over NDI with the audience and stream screens (peak $music_peak)" \
+  || fail "walk-in music over NDI: $music_frames frames, peak $music_peak"
+cue talk
+"$cli" live play > /dev/null 2>> "$log" || fail "playing over the music with NDI on: $(tail -n 2 "$log")"
+wait_for "the video over the music" 'status mixed; holds "$evidence/status-mixed.json" "r[\"video\"][\"position_ms\"] > 300"' 'cat "$evidence/status-mixed.json"'
+read -r mixed_frames mixed_peak <<< "$(on_ndi "video over music")"
+[ "$mixed_frames" -ge 50 ] && between "$mixed_peak" 0.45 1 && ok "a video playing over walk-in music is mixed with it on NDI, not taking turns (peak $mixed_peak)" \
+  || fail "video and music on NDI: $mixed_frames frames, peak $mixed_peak"
+"$cli" live stop > /dev/null 2>> "$log"
+cue talk
+"$cli" live loop on > /dev/null 2>> "$log"
+"$cli" live play > /dev/null 2>> "$log" || fail "playing the loop with NDI on: $(tail -n 2 "$log")"
+wait_for "the loop under the music" 'status hushed-ndi; holds "$evidence/status-hushed-ndi.json" "r[\"video\"][\"position_ms\"] > 300"' 'cat "$evidence/status-hushed-ndi.json"'
+read -r hushed_frames hushed_peak <<< "$(on_ndi "the hushed loop")"
+[ "$hushed_frames" -ge 50 ] && between "$hushed_peak" 0.1 0.3 && ok "on NDI too a looping video is hushed under walk-in music, which carries on (peak $hushed_peak)" \
+  || fail "the loop under music on NDI: $hushed_frames frames, peak $hushed_peak"
+"$cli" live stop > /dev/null 2>> "$log"
+"$cli" live loop off > /dev/null 2>> "$log"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
 "$cli" output ndi set > /dev/null 2>> "$log"
 "$cli" output decklink audience off > /dev/null 2>> "$log"
 wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'

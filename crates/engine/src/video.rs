@@ -62,8 +62,8 @@ pub struct Soundtrack {
     pub levels: Arc<Levels>,
     /// The live video's loop, which hushes its sound under walk-in music while it is on.
     pub looping: Option<Arc<Looping>>,
-    /// The outputs that carry the sound with the picture: NDI and DeckLink.
-    pub taps: crate::audio::Taps,
+    /// The sound that goes out with the picture, mixed with walk-in music.
+    pub bus: Option<Arc<crate::audio::Bus>>,
 }
 
 impl Soundtrack {
@@ -86,7 +86,7 @@ impl Soundtrack {
             false,
             crate::audio::Destination {
                 device: self.device,
-                taps: self.taps.clone(),
+                bus: self.bus.clone(),
             },
             &self.levels,
         ) {

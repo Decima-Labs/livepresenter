@@ -1,6 +1,7 @@
 //! Walk-in music: sound items from the media library played in turn, each dissolving into the
 //! next, until stopped with a fade.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
@@ -90,6 +91,7 @@ async fn play(
     let audio = shared.audio.clone();
     let kept = shared.sound.get();
     let levels = shared.media.levels();
+    let bus = Arc::clone(&shared.bus);
     let started = tokio::task::spawn_blocking(move || {
         let device = sound_outputs::route(&tools, kept.chosen.as_ref())?;
         audio.play(
@@ -99,7 +101,7 @@ async fn play(
             request.repeat,
             crate::audio::Destination {
                 device,
-                taps: crate::audio::Taps::default(),
+                bus: Some(bus),
             },
             &levels,
         )
