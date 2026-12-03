@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves: Launches the engine on a scratch home with a made-up Bible, and the operator app headless against it, through
+# Proves: New song on the Songs shelf stores a typed song and opens it. Also: Launches the engine on a scratch home with a made-up Bible, and the operator app headless against it, through
 # the same harness as `app-live.sh` (`app_drive.sh`). It checks each empty shelf says so; that a song, service, picture
 # and passage added through the CLI appear on their shelves; that the search box narrows a shelf by title or CCLI
 # number, finds a song by its words (with `song find`) and opens it marked at the matching slide, keeps a service's
@@ -549,5 +549,16 @@ ask noread 'await d.until(s=>s.link==="up"&&s.empty!=="Loading"&&s.empty!=="Not 
 [ "$(ui noread link)" = up ] && [ "$(ui noread empty)" = "Can't read the library" ] && [ -n "$(ui noread emptyWhy)" ] \
   && ok "a token without library:read still connects, and the shelf says why it's empty: $(ui noread emptyWhy)" \
   || fail "with a token that can't read the library the app shows $(cat "$evidence/noread.json")"
+
+# A volunteer types a song that isn't in the library yet.
+start_app newsong
+ask new-song "$(shelf songs)"'d.$("#newSongBtn").click();d.type("#newSongTitle","Morning Lantern");d.type("#newSongWords","Light the morning\nLead us home\n\nSecond made-up slide");d.$("#newSongMake").click();await d.until(s=>s.title==="Morning Lantern"&&s.slides.length===2)'
+"$cli" song show morning-lantern > "$evidence/new-song-engine.json" 2>> "$log"
+python3 -I - "$evidence/new-song-engine.json" <<'PY' && ok "New song on the Songs shelf stores the typed title and words and opens the song" || fail "New song: engine $(cat "$evidence/new-song-engine.json"), app $(cat "$evidence/new-song.json")"
+import json, sys
+song = json.load(open(sys.argv[1]))
+assert song["title"] == "Morning Lantern", song
+assert song["sections"] == [{"id": "verse-1", "text": "Light the morning\nLead us home\n\nSecond made-up slide"}], song
+PY
 
 finish

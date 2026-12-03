@@ -106,6 +106,7 @@ macro_rules! handler {
             engine::bundle_import,
             engine::media_file_chunk,
             engine::song_replace,
+            engine::song_new,
             engine::song_find,
             engine::import_limits,
             engine::bible_file_import,

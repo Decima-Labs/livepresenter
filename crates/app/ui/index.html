@@ -33,7 +33,7 @@
         <input class="input" id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Search this shelf" aria-label="Search this shelf" aria-keyshortcuts="Meta+F">
       </div>
       <div class="scroll"><div class="shelf" id="shelf"></div></div>
-      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="newSvcBtn" hidden title="Copy a playlist, with its items, under next Sunday's date">New service from…</button><button class="btn" type="button" id="importBtn" title="Bring in songs from ProPresenter or SongSelect, a PowerPoint, pictures or video">Import</button><input type="file" id="importFile" multiple hidden></div>
+      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newSongBtn" hidden>New song</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="newSvcBtn" hidden title="Copy a playlist, with its items, under next Sunday's date">New service from…</button><button class="btn" type="button" id="importBtn" title="Bring in songs from ProPresenter or SongSelect, a PowerPoint, pictures or video">Import</button><input type="file" id="importFile" multiple hidden></div>
     </section>
 
     <section class="col center" aria-label="Item" id="cuePane" hidden>
@@ -425,6 +425,15 @@
       <div class="field" id="plFolderField"><label for="plFolder">Folder</label><input class="input" id="plFolder" list="plFolders" autocomplete="off" spellcheck="false" placeholder="None, or a name like Sunday AM"><datalist id="plFolders"></datalist></div>
     </div>
     <footer><span class="err" id="plErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetNewSong" aria-labelledby="newSongH">
+    <header><h2 id="newSongH">New song</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <form class="body" id="newSongForm">
+      <div class="field"><label for="newSongTitle">Title</label><input class="input" id="newSongTitle" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="newSongWords">First verse</label><textarea class="edtext" id="newSongWords" spellcheck="false" placeholder="A blank line starts a new slide. Edit slides adds the other verses."></textarea></div>
+    </form>
+    <footer><span class="err" id="newSongErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" form="newSongForm" id="newSongMake" disabled>Add song</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetService" aria-labelledby="svcH">

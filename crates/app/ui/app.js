@@ -623,6 +623,7 @@ function renderShelf() {
   if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find)) return;
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
+  $("#newSongBtn").hidden = app.shelf !== "songs";
   $("#newPlBtn").hidden = app.shelf !== "playlists";
   $("#newSvcBtn").hidden = app.shelf !== "playlists" || !shelfList("playlists").length;
   const shelf = app.library[app.shelf];
@@ -995,6 +996,7 @@ function renderMessage() {
   $("#timersBtn").disabled = app.link !== "up";
   $("#macrosBtn").disabled = app.link !== "up";
   $("#importBtn").disabled = app.link !== "up";
+  $("#newSongBtn").disabled = app.link !== "up";
   $("#newPlBtn").disabled = app.link !== "up";
   $("#newSvcBtn").disabled = app.link !== "up";
   renderImport();
@@ -1015,6 +1017,38 @@ function storePlaylist(playlist) {
   renderPlaylistSheet();
   renderServiceSheet();
   loadLibrary();
+}
+
+function openNewSong() {
+  if (locked() || app.link !== "up") return;
+  $("#newSongForm").reset();
+  $("#newSongMake").disabled = true;
+  sheetError($("#newSongErr"), null);
+  $("#sheetNewSong").showModal();
+  $("#newSongTitle").focus();
+}
+
+const newSongText = () => $("#newSongWords").value.replace(/\r/g, "").replace(/\t/g, " ").trim();
+
+async function addNewSong(event) {
+  event.preventDefault();
+  const title = $("#newSongTitle").value.trim();
+  const text = newSongText();
+  if (!title || !text || $("#newSongMake").disabled) return;
+  $("#newSongMake").disabled = true;
+  const id = freeId(title, new Set(shelfList("songs").map((song) => song.id)), 64, "song");
+  let made;
+  try {
+    made = await invoke("song_new", { song: { id, title, sections: [{ id: "verse-1", text }] } });
+  } catch (fault) {
+    sheetError($("#newSongErr"), fault);
+    $("#newSongMake").disabled = false;
+    return;
+  }
+  $("#sheetNewSong").close();
+  await loadLibrary();
+  pickCue({ kind: "song", song: made.id });
+  toast(`Added ${made.title} to Songs`);
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -4577,6 +4611,9 @@ $("#macCancel").addEventListener("click", () => {
   app.drawn.macros = "";
   renderMacros();
 });
+$("#newSongBtn").addEventListener("click", openNewSong);
+$("#newSongForm").addEventListener("input", () => { $("#newSongMake").disabled = !$("#newSongTitle").value.trim() || !newSongText(); });
+$("#newSongForm").addEventListener("submit", addNewSong);
 $("#newPlBtn").addEventListener("click", () => openPlaylistSheet(null));
 $("#newSvcBtn").addEventListener("click", openServiceSheet);
 $("#svcName").addEventListener("input", renderServiceSheet);

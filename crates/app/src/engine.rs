@@ -1174,6 +1174,12 @@ pub fn song_file_import(
     })
 }
 
+/// Stores a song the operator typed, refusing an id the library already has.
+#[tauri::command(async)]
+pub fn song_new(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
+    Ok(engine.client()?.song_add(&song)?)
+}
+
 /// Stores the song a picked file holds in place of the one with its id, as the preview showed it.
 #[tauri::command(async)]
 pub fn song_replace(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
