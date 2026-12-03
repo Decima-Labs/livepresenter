@@ -882,6 +882,11 @@ async function loadLibrary() {
   const settings = await invoke("settings").catch(() => null);
   if (settings) {
     app.settings = settings;
+    app.logo = settings.logo ?? null;
+    // Before the engine kept the logo, the app kept it on this Mac; it moves over once.
+    const kept = localStorage.getItem("logo");
+    if (kept && !settings.logo && named("media", kept)) setLogo(kept);
+    localStorage.removeItem("logo");
     const per = $(`#perSlide [data-per="${settings.verses_per_slide ?? ""}"]`) ?? $('#perSlide [data-per=""]');
     $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === per)));
   }
@@ -3215,7 +3220,7 @@ async function step(delta) {
   if (!(await showSlide(item.cue, slide, from)) && app.pick.kind === "cue") pickCue(item.cue, from);
 }
 
-// The church's logo: a picture from Media, chosen with Use as logo and kept on this Mac.
+// The church's logo: a picture from Media, chosen with Use as logo and kept in the engine's settings.
 function logoLive() {
   const cue = liveCue()?.cue;
   return !!app.logo && cue?.kind === "media" && cue.media === app.logo;
@@ -3228,11 +3233,19 @@ function toggleLogo() {
   else send({ area: "live", type: "show_cue", cue: { kind: "media", media: app.logo }, slide: 0 });
 }
 
-function useAsLogo() {
+async function useAsLogo() {
   const cue = app.pick.cue;
   if (cue?.kind !== "media") return;
-  app.logo = cue.media;
-  localStorage.setItem("logo", cue.media);
+  await setLogo(cue.media);
+}
+
+async function setLogo(media) {
+  try {
+    app.settings = await invoke("settings_set", { settings: { ...app.settings, logo: media } });
+    app.logo = media;
+  } catch (fault) {
+    toast(`The logo wasn't changed: ${faultText(fault)}`);
+  }
   renderPick();
   renderButtons();
 }
@@ -4933,7 +4946,6 @@ $("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMP
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
-app.logo = localStorage.getItem("logo");
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 app.advance = storedAdvance(localStorage.getItem("advance"));
 $("#advSel").addEventListener("change", setAdvance);

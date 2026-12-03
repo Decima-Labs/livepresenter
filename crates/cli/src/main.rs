@@ -229,6 +229,9 @@ enum SettingsAction {
         /// left out, the starter lyrics theme
         #[arg(long)]
         song_theme: Option<String>,
+        /// The church's logo, a picture from Media that F12 puts on every screen
+        #[arg(long)]
+        logo: Option<String>,
     },
 }
 
@@ -750,12 +753,17 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
             ccli_licence,
             stream_theme,
             song_theme,
+            logo,
         } => serde_json::to_string(&client.settings_set(
             &livepresenter_api::settings::Settings {
                 verses_per_slide: *verses_per_slide,
                 ccli_licence: *ccli_licence,
                 stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
                 song_theme: song_theme.clone().map(ThemeId::try_from).transpose()?,
+                logo: logo
+                    .clone()
+                    .map(MediaId::try_from)
+                    .transpose()?,
             },
         )?)?,
     })

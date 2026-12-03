@@ -28,6 +28,9 @@ pub struct Settings {
     /// it the starter lyrics theme.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song_theme: Option<crate::theme::ThemeId>,
+    /// The church's logo, a picture from Media that F12 puts on every screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<crate::library::MediaId>,
 }
 
 pub const LICENCE_NUMBER_MAX: u32 = 99_999_999;
