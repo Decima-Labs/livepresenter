@@ -1334,6 +1334,14 @@
           }
         ]
       },
+      "CopyrightOn": {
+        "enum": [
+          "first",
+          "last",
+          "every"
+        ],
+        "type": "string"
+      },
       "CountdownSeconds": {
         "description": "How long the countdown runs, in seconds",
         "maximum": 86400,
@@ -2124,7 +2132,7 @@
         "type": "object"
       },
       "InputId": {
-        "maxLength": 255,
+        "maxLength": 257,
         "minLength": 1,
         "type": "string"
       },
@@ -2267,6 +2275,12 @@
           "layout"
         ],
         "type": "object"
+      },
+      "LicenceNumber": {
+        "description": "A church's CCLI copyright licence number",
+        "maximum": 99999999,
+        "minimum": 1,
+        "type": "integer"
       },
       "Live": {
         "oneOf": [
@@ -3602,6 +3616,17 @@
         "additionalProperties": false,
         "description": "The operator's choices, kept in the engine's home across restarts.",
         "properties": {
+          "ccli_licence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LicenceNumber"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The church's CCLI copyright licence number, shown on song slides whose theme carries the\ncopyright line."
+          },
           "verses_per_slide": {
             "description": "At most this many verses on a slide when a Bible passage is opened; without it, as many as\nfit.",
             "format": "uint8",
@@ -3771,6 +3796,17 @@
                   }
                 ],
                 "description": "The same words with each chord in square brackets before the syllable it falls on,\nfor the stage screen. Left out when the song has no chords."
+              },
+              "copyright": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SlideText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The song's copyright line, along the bottom of the slide, when its theme shows one here."
               },
               "kind": {
                 "const": "text",
@@ -4703,6 +4739,17 @@
         "properties": {
           "background": {
             "$ref": "#/components/schemas/Rgb"
+          },
+          "copyright": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CopyrightOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which slides of a song show its copyright line along the bottom: title, author,\ncopyright, CCLI song number and the church's licence number. Left out, none do."
           },
           "id": {
             "$ref": "#/components/schemas/ThemeId"

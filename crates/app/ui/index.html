@@ -33,7 +33,7 @@
         <input class="input" id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Search this shelf" aria-label="Search this shelf" aria-keyshortcuts="Meta+F">
       </div>
       <div class="scroll"><div class="shelf" id="shelf"></div></div>
-      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="importBtn" title="Bring in songs from ProPresenter or SongSelect, a PowerPoint, pictures or video">Import</button><input type="file" id="importFile" multiple hidden></div>
+      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="newSvcBtn" hidden title="Copy a playlist, with its items, under next Sunday's date">New service from…</button><button class="btn" type="button" id="importBtn" title="Bring in songs from ProPresenter or SongSelect, a PowerPoint, pictures or video">Import</button><input type="file" id="importFile" multiple hidden></div>
     </section>
 
     <section class="col center" aria-label="Item" id="cuePane" hidden>
@@ -265,9 +265,11 @@
         <p class="lead">Import songs from SongSelect files. Every song that goes live is logged with its CCLI number for reporting.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">Import</span><span class="v">A .usr or .txt file from SongSelect<button type="button" class="btn sm" id="ccliImport">Import a SongSelect file</button></span></div>
+          <div><label class="k grow" for="ccliLicence">Church licence number</label><span class="v">Shown in a song's copyright line on themes that have one<span class="small" id="licenceNote" role="status"></span><input class="input" id="ccliLicence" inputmode="numeric" maxlength="8" autocomplete="off" spellcheck="false" placeholder="None" aria-describedby="licenceErr"></span></div>
           <div><span class="k grow">Usage this quarter</span><span class="v" id="ccliCount"></span></div>
           <div><span class="k grow">Report</span><span class="v">Every song since <span id="ccliFrom"></span>, as CSV<span class="small" id="exportNote" role="status"></span><button type="button" class="btn sm" id="ccliExport">Export report</button></span></div>
         </div>
+        <span class="err" id="licenceErr" role="alert" hidden></span>
         <div class="empty-state" id="usageEmpty" hidden><b id="usageEmptyHead"></b><span id="usageEmptyWhy"></span></div>
         <div class="kvlist boxed" id="usageList"></div>
       </section>
@@ -385,6 +387,16 @@
     <footer><span class="err" id="plErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
 
+  <dialog class="sheet" id="sheetService" aria-labelledby="svcH">
+    <header><h2 id="svcH">New service from…</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="field"><label for="svcName">Name</label><input class="input" id="svcName" autocomplete="off" spellcheck="false"></div>
+      <p class="small">Pick the playlist to copy. The new one keeps its items in order, each set as it was.</p>
+      <div class="kvlist" id="svcList"></div>
+    </div>
+    <footer><span class="err" id="svcErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button></footer>
+  </dialog>
+
   <dialog class="sheet" id="sheetImportPick" aria-labelledby="impH">
     <header><h2 id="impH">Import</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="body">
@@ -459,6 +471,15 @@
     <div class="body">
       <div class="kvlist" id="macroList"></div>
       <div class="empty-state" id="macroEmpty" hidden><b id="macroEmptyHead"></b><span id="macroEmptyWhy"></span></div>
+      <div id="macNew">
+        <div class="lab" id="macNewLab">New macro</div>
+        <div class="row"><input class="input grow" id="macNewName" aria-label="Macro name" placeholder="Sermon starts" autocomplete="off" spellcheck="false"></div>
+        <div class="lab">Steps</div>
+        <div class="kvlist" id="macSteps"></div>
+        <div class="row"><select class="input grow" id="macStepKind" aria-label="Add a step"></select><button class="btn" type="button" id="macStepAdd">Add step</button></div>
+        <div class="row" id="macStepExtra" hidden></div>
+        <div class="row"><span class="err" id="macNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="macCancel" hidden>Cancel</button><button class="btn primary" type="button" id="macSave" disabled>Save macro</button></div>
+      </div>
     </div>
     <footer><span class="err" id="macroErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
@@ -489,6 +510,7 @@
         <div class="row"><span class="seg-ctl" role="group" aria-label="Line up the words" id="thAlign"><button type="button" data-v="left">Left</button><button type="button" data-v="center">Centre</button><button type="button" data-v="right">Right</button></span>
           <span class="seg-ctl" role="group" aria-label="Where the words sit" id="thPosition"><button type="button" data-v="top">Top</button><button type="button" data-v="middle">Middle</button><button type="button" data-v="bottom">Bottom</button></span></div>
         <div class="row" role="group" aria-label="Help the words read over busy video"><label class="field"><span class="lab"><input type="checkbox" id="thShadowOn"> Shadow</span><input class="input" type="number" id="thShadow" min="1" max="40" aria-label="Shadow distance"></label><label class="field"><span class="lab"><input type="checkbox" id="thOutlineOn"> Outline</span><input class="input" type="number" id="thOutline" min="1" max="40" aria-label="Outline width"></label><label class="field"><span class="lab"><input type="checkbox" id="thGlowOn"> Glow</span><input class="input" type="number" id="thGlow" min="1" max="40" aria-label="Glow size"></label></div>
+        <div class="row"><span class="lab">Copyright line</span><span class="seg-ctl" role="group" aria-label="Which song slides show the copyright line" id="thCopyright"><button type="button" data-v="">Off</button><button type="button" data-v="first">First slide</button><button type="button" data-v="last">Last slide</button><button type="button" data-v="every">Every slide</button></span></div>
         <p class="small" id="themeNote"></p>
       </div>
     </div>

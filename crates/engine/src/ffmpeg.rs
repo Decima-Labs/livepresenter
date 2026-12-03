@@ -288,6 +288,28 @@ impl Tools {
         command.spawn().context("starting FFmpeg")
     }
 
+    /// Takes `width` x `height` BGRA frames on standard input, `rate` a second, and sends them on
+    /// fitted inside `out_width` x `out_height` as [`Self::camera`] sends a camera.
+    pub fn raw_feed(
+        &self,
+        (width, height): (u32, u32),
+        rate: f64,
+        out_width: u32,
+        out_height: u32,
+    ) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .stdin(Stdio::piped())
+            .args(["-loglevel", "error", "-protocol_whitelist", "pipe"])
+            .args(["-f", "rawvideo", "-pix_fmt", "bgra", "-video_size"])
+            .arg(format!("{width}x{height}"))
+            .arg("-framerate")
+            .arg(format!("{rate:.3}"))
+            .args(["-i", "pipe:0"]);
+        live_output(&mut command, out_width, out_height);
+        command.spawn().context("starting FFmpeg")
+    }
+
     /// Plays `file` over and over at its own speed as [`Self::camera`] sends a camera, standing in
     /// for one where no camera may be opened.
     pub fn feed(&self, file: &Path, width: u32, height: u32) -> Result<Child> {
