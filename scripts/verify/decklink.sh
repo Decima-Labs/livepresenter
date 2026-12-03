@@ -872,7 +872,9 @@ else
 fi
 if start_engine health-backwards "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_LIE=backwards; then
   wait_running
-  audience health-backwards-1 show
+  # The read that first finds the output running takes its first health reading; on a busy Mac
+  # another read after it could come over a second later and take the second.
+  cp "$evidence/running-now.out" "$evidence/health-backwards-1.out"
   hold 1.1
   audience health-backwards-2 show
   first="$(health_is health-backwards-1)"
