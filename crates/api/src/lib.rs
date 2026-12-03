@@ -27,6 +27,7 @@ pub mod picture_folder;
 pub mod playlists;
 pub mod problem;
 pub mod propresenter;
+pub mod props;
 pub mod remote;
 pub mod screens;
 pub mod settings;
@@ -329,6 +330,9 @@ pub struct State {
     /// The message shown over what is live; present only while one is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<messages::ShownMessage>,
+    /// The prop above the slides; present only while one is up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prop: Option<props::ShownProp>,
     /// The timers that have been started, as the stage shows them; present only while one is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timers: Vec<timers::TimerReading>,

@@ -9,6 +9,7 @@ mod layouts;
 mod macros;
 mod messages;
 mod playlists;
+mod props;
 mod remote;
 mod screens;
 mod songs;
@@ -88,6 +89,9 @@ enum Action {
     /// Messages shown over the audience screens, such as a page for a child's parent
     #[command(subcommand)]
     Message(messages::MessageAction),
+    /// Props: a picture, such as the church's logo, shown above the slides until taken down
+    #[command(subcommand)]
+    Prop(props::PropAction),
     /// Timers for the stage: countdowns, count-ups and countdowns to a time of day
     #[command(subcommand)]
     Timer(timers::TimerAction),
@@ -709,6 +713,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Song(action) => songs::run(action, client)?,
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,
+        Action::Prop(action) => props::run(action, client)?,
         Action::Timer(action) => timers::run(action, client)?,
         Action::Macro(action) => macros::run(action, client)?,
         Action::Layout(action) => layouts::run(action, client)?,

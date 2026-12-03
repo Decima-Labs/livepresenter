@@ -837,6 +837,11 @@
         "description": "Takes the message down, leaving what is live under it.",
         "type": "object"
       },
+      "ClearProp": {
+        "additionalProperties": false,
+        "description": "Takes the prop down, leaving the slides under it.",
+        "type": "object"
+      },
       "ClearStageNote": {
         "additionalProperties": false,
         "type": "object"
@@ -1029,6 +1034,37 @@
                 "properties": {
                   "type": {
                     "const": "clear_message",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts a picture from Media above the slides, in place of any prop already up.",
+                "properties": {
+                  "media": {
+                    "$ref": "#/components/schemas/MediaId",
+                    "description": "A picture in Media; see `GET /v1/library/media`."
+                  },
+                  "type": {
+                    "const": "show_prop",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "media"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Takes the prop down, leaving the slides under it.",
+                "properties": {
+                  "type": {
+                    "const": "clear_prop",
                     "type": "string"
                   }
                 },
@@ -2181,6 +2217,11 @@
           },
           "message": {
             "description": "The message band.",
+            "type": "boolean"
+          },
+          "props": {
+            "default": true,
+            "description": "The prop, above the slides and under the message; shown when left out, as before props.",
             "type": "boolean"
           },
           "slide": {
@@ -3774,6 +3815,20 @@
         ],
         "type": "object"
       },
+      "ShowProp": {
+        "additionalProperties": false,
+        "description": "Puts a picture from Media above the slides, in place of any prop already up.",
+        "properties": {
+          "media": {
+            "$ref": "#/components/schemas/MediaId",
+            "description": "A picture in Media; see `GET /v1/library/media`."
+          }
+        },
+        "required": [
+          "media"
+        ],
+        "type": "object"
+      },
       "ShowText": {
         "additionalProperties": false,
         "properties": {
@@ -3822,6 +3877,19 @@
         "required": [
           "message",
           "text"
+        ],
+        "type": "object"
+      },
+      "ShownProp": {
+        "additionalProperties": false,
+        "description": "The prop above the slides.",
+        "properties": {
+          "media": {
+            "$ref": "#/components/schemas/MediaId"
+          }
+        },
+        "required": [
+          "media"
         ],
         "type": "object"
       },
@@ -4462,6 +4530,17 @@
               }
             ],
             "description": "The message shown over what is live; present only while one is up."
+          },
+          "prop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShownProp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The prop above the slides; present only while one is up."
           },
           "screens": {
             "$ref": "#/components/schemas/Screens",
@@ -8510,6 +8589,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/clear-prop": {
+      "post": {
+        "operationId": "live_clear_prop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearProp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the prop down, leaving the slides under it",
+        "x-cli": "prop clear",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/clear-stage-note": {
       "post": {
         "operationId": "live_clear_stage_note",
@@ -8987,6 +9106,46 @@
         },
         "summary": "Put a stored message, with its blanks filled in, over whatever the audience screens show",
         "x-cli": "message show",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/show-prop": {
+      "post": {
+        "operationId": "live_show_prop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowProp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a picture from Media, such as a logo, above the slides on each screen whose look shows props",
+        "x-cli": "prop show",
         "x-scope": "live:control"
       }
     },

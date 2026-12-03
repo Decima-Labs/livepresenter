@@ -47,6 +47,7 @@
         <span class="row" id="plItemCtl" hidden><button class="btn sm" type="button" id="plUp" aria-label="Move up in the playlist">Move up</button><button class="btn sm" type="button" id="plDown" aria-label="Move down in the playlist">Move down</button><button class="btn sm" type="button" id="plRemove">Remove from playlist</button></span>
         <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
         <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
+        <button class="btn sm" type="button" id="propSet" hidden title="Props shows this picture above the slides">Use as prop</button>
         <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
       </div>
       <div class="arr" id="cueArr" aria-label="Arrangement" hidden></div>
@@ -140,6 +141,7 @@
       <div class="toggles">
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled><span class="tt">Freeze<span class="switch" aria-hidden="true"></span></span><span class="ts">Screens hold; click around safely</span></button>
         <button class="tog" type="button" id="allTog" aria-pressed="false" disabled><span class="tt">All screens<span class="switch" aria-hidden="true"></span></span><span class="ts">Stage shows the slide too</span></button>
+        <button class="tog" type="button" id="propTog" aria-pressed="false" disabled><span class="tt">Props<span class="switch" aria-hidden="true"></span></span><span class="ts" id="propWhat">Pick a picture and choose Use as prop</span></button>
       </div>
       <div class="banner" id="msgBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="msgText"></span><button class="btn sm" type="button" id="msgClear">Clear message <kbd>F6</kbd></button></div>
       <div class="tools">

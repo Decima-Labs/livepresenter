@@ -9,7 +9,7 @@ use livepresenter_api::{Command, LiveCmd};
 
 #[derive(Debug, Args)]
 pub struct LookArgs {
-    /// What the audience screen draws: any of slide, media and message, joined by commas, or none
+    /// What the audience screen draws: any of slide, media, message and props, joined by commas, or none
     #[arg(long, value_parser = layers)]
     audience: Option<Layers>,
     /// What the stream screen draws, written the same way
@@ -160,6 +160,7 @@ fn layers(given: &str) -> Result<Layers, String> {
         slide: false,
         media: false,
         message: false,
+        props: false,
     };
     if given == "none" {
         return Ok(layers);
@@ -169,7 +170,12 @@ fn layers(given: &str) -> Result<Layers, String> {
             "slide" => &mut layers.slide,
             "media" => &mut layers.media,
             "message" => &mut layers.message,
-            _ => return Err("name slide, media and message, joined by commas, or none".into()),
+            "props" => &mut layers.props,
+            _ => {
+                return Err(
+                    "name slide, media, message and props, joined by commas, or none".into(),
+                );
+            }
         };
         *on = true;
     }

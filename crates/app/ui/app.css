@@ -358,4 +358,4 @@ svg[hidden] { display: none; }
 #timNew .row { align-items: center; flex-wrap: nowrap; }
 
 /* A locked app keeps the live controls and hides what changes the library or the setup. */
-:root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #logoSet, #newPlBtn, #newSvcBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }
+:root[data-locked] :is(.modes, #editBtn, #plItemCtl, #addToBtn, #logoSet, #propSet, #newPlBtn, #newSvcBtn, #importBtn, #ccliImport, #sheetImportPick [data-import], #msgNewBtn, #msgNew, #timNew) { display: none !important; }

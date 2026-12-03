@@ -22,6 +22,13 @@ pub struct Layers {
     pub media: bool,
     /// The message band.
     pub message: bool,
+    /// The prop, above the slides and under the message; shown when left out, as before props.
+    #[serde(default = "shown")]
+    pub props: bool,
+}
+
+fn shown() -> bool {
+    true
 }
 
 impl Default for Layers {
@@ -30,6 +37,7 @@ impl Default for Layers {
             slide: true,
             media: true,
             message: true,
+            props: true,
         }
     }
 }
