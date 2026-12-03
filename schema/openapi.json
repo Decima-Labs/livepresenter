@@ -270,6 +270,11 @@
         ],
         "type": "object"
       },
+      "Back": {
+        "additionalProperties": false,
+        "description": "Puts the live item's slide before the one showing on the screens.",
+        "type": "object"
+      },
       "Backup": {
         "additionalProperties": false,
         "description": "A copy of the library and settings, without media, imported Bibles, tokens or the sync key.",
@@ -1031,6 +1036,32 @@
                 "required": [
                   "type",
                   "cue"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does.",
+                "properties": {
+                  "type": {
+                    "const": "next",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts the live item's slide before the one showing on the screens.",
+                "properties": {
+                  "type": {
+                    "const": "back",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
                 ],
                 "type": "object"
               },
@@ -3270,6 +3301,11 @@
           "name",
           "grant"
         ],
+        "type": "object"
+      },
+      "Next": {
+        "additionalProperties": false,
+        "description": "Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does.",
         "type": "object"
       },
       "NoteText": {
@@ -9171,6 +9207,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/back": {
+      "post": {
+        "operationId": "live_back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Back"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put the live item's slide before the one showing on every audience screen",
+        "x-cli": "live back",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/clear": {
       "post": {
         "operationId": "live_clear",
@@ -9368,6 +9444,46 @@
         },
         "summary": "Hold the audience and stream screens on the frame they show, while the stage follows what goes live",
         "x-cli": "live freeze",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/next": {
+      "post": {
+        "operationId": "live_next",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Next"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put the live item's next slide on every audience screen",
+        "x-cli": "live next",
         "x-scope": "live:control"
       }
     },

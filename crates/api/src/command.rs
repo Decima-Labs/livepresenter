@@ -58,6 +58,8 @@ pub enum Command {
 pub enum LiveCmd {
     ShowText(ShowText),
     ShowCue(ShowCue),
+    Next(Next),
+    Back(Back),
     Clear(Clear),
     Play(Play),
     Pause(Pause),
@@ -102,6 +104,16 @@ pub struct ShowCue {
     #[serde(default)]
     pub slide: u32,
 }
+
+/// Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Next {}
+
+/// Puts the live item's slide before the one showing on the screens.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Back {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +183,20 @@ impl Command {
     }
 }
 
+const NEXT: Operation = Operation {
+    id: "live_next",
+    path: "/v1/live/next",
+    scope: Scope::LiveControl,
+    cli: "live next",
+    summary: "Put the live item's next slide on every audience screen",
+};
+const BACK: Operation = Operation {
+    id: "live_back",
+    path: "/v1/live/back",
+    scope: Scope::LiveControl,
+    cli: "live back",
+    summary: "Put the live item's slide before the one showing on every audience screen",
+};
 const SEEK: Operation = Operation {
     id: "live_seek",
     path: "/v1/live/seek",
@@ -221,6 +247,8 @@ impl Kind {
                 cli: "live cue",
                 summary: "Put one slide of a song, Bible passage or media item on every audience screen",
             },
+            Self::Live(LiveKind::Next) => NEXT,
+            Self::Live(LiveKind::Back) => BACK,
             Self::Live(LiveKind::Clear) => Operation {
                 id: "live_clear",
                 path: "/v1/live/clear",
@@ -306,6 +334,8 @@ impl Kind {
             Self::Live(kind) => Command::Live(match kind {
                 LiveKind::ShowText => LiveCmd::ShowText(serde_json::from_str(body)?),
                 LiveKind::ShowCue => LiveCmd::ShowCue(serde_json::from_str(body)?),
+                LiveKind::Next => LiveCmd::Next(serde_json::from_str(body)?),
+                LiveKind::Back => LiveCmd::Back(serde_json::from_str(body)?),
                 LiveKind::Clear => LiveCmd::Clear(serde_json::from_str(body)?),
                 LiveKind::Play => LiveCmd::Play(serde_json::from_str(body)?),
                 LiveKind::Pause => LiveCmd::Pause(serde_json::from_str(body)?),
@@ -335,6 +365,8 @@ impl Kind {
         match self {
             Self::Live(LiveKind::ShowText) => generator.subschema_for::<ShowText>(),
             Self::Live(LiveKind::ShowCue) => generator.subschema_for::<ShowCue>(),
+            Self::Live(LiveKind::Next) => generator.subschema_for::<Next>(),
+            Self::Live(LiveKind::Back) => generator.subschema_for::<Back>(),
             Self::Live(LiveKind::Clear) => generator.subschema_for::<Clear>(),
             Self::Live(LiveKind::Play) => generator.subschema_for::<Play>(),
             Self::Live(LiveKind::Pause) => generator.subschema_for::<Pause>(),

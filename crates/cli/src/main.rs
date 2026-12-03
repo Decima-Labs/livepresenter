@@ -31,8 +31,8 @@ use livepresenter_api::propresenter;
 use livepresenter_api::screens::{Freeze, Unfreeze};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
-    Clear, Command, Grant, LiveCmd, NewToken, Pause, Play, ProblemCode, Seek, SetLoop, ShowCue,
-    ShowText, SlideText, Stop, ThemeFile, ThemeFileFormat, ThemeId, TokenKind, TokenName,
+    Back, Clear, Command, Grant, LiveCmd, NewToken, Next, Pause, Play, ProblemCode, Seek, SetLoop,
+    ShowCue, ShowText, SlideText, Stop, ThemeFile, ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
 
 #[derive(Debug, Parser)]
@@ -253,6 +253,10 @@ enum LiveAction {
         #[arg(long, default_value_t = 0)]
         slide: u32,
     },
+    /// Put the live item's next slide on every audience screen
+    Next,
+    /// Put the live item's slide before the one showing on every audience screen
+    Back,
     /// Clear the audience screens
     Clear,
     /// Play the video on the audience screens, from where it is
@@ -638,6 +642,8 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         action @ (LiveAction::Clear
+        | LiveAction::Next
+        | LiveAction::Back
         | LiveAction::Play
         | LiveAction::Pause
         | LiveAction::Stop
@@ -646,6 +652,8 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
         | LiveAction::Freeze
         | LiveAction::Unfreeze) => {
             let command = Command::Live(match action {
+                LiveAction::Next => LiveCmd::Next(Next {}),
+                LiveAction::Back => LiveCmd::Back(Back {}),
                 LiveAction::Play => LiveCmd::Play(Play {}),
                 LiveAction::Pause => LiveCmd::Pause(Pause {}),
                 LiveAction::Stop => LiveCmd::Stop(Stop {}),
