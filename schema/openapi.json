@@ -1429,6 +1429,17 @@
                 "const": "scripture",
                 "type": "string"
               },
+              "parallel": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Parallel"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A second translation of the same verses on each slide."
+              },
               "passage": {
                 "$ref": "#/components/schemas/Passage"
               },
@@ -3041,6 +3052,37 @@
         ],
         "type": "object"
       },
+      "Parallel": {
+        "additionalProperties": false,
+        "description": "A second translation shown with the first, and how the two share a slide.",
+        "properties": {
+          "bible": {
+            "$ref": "#/components/schemas/BibleId"
+          },
+          "layout": {
+            "$ref": "#/components/schemas/ParallelLayout",
+            "default": "side_by_side"
+          }
+        },
+        "required": [
+          "bible"
+        ],
+        "type": "object"
+      },
+      "ParallelLayout": {
+        "oneOf": [
+          {
+            "const": "side_by_side",
+            "description": "The first translation on the left and the second on the right.",
+            "type": "string"
+          },
+          {
+            "const": "stacked",
+            "description": "The first translation above the second.",
+            "type": "string"
+          }
+        ]
+      },
       "Passage": {
         "additionalProperties": false,
         "description": "Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.",
@@ -4135,6 +4177,17 @@
                   }
                 ],
                 "description": "A picture from the media library behind the words, over the theme's colour."
+              },
+              "beside": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SlideText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Words set in a column to the right of `text`'s, such as a second translation."
               },
               "chords": {
                 "anyOf": [
