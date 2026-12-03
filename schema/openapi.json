@@ -3260,7 +3260,7 @@
         "type": "object"
       },
       "MessageText": {
-        "description": "One line, with each blank written as its name in braces, such as \"Parent of {Child}, please come to {Room}\". A name is letters, digits, spaces or underscores, starting with a letter; braces appear only around blanks, and no control or invisible characters are allowed.",
+        "description": "One line, or two for a name over a title such as \"{Name}\\n{Title}\", with each blank written as its name in braces, such as \"Parent of {Child}, please come to {Room}\". The second line shows smaller under the first, which is bold. A name is letters, digits, spaces or underscores, starting with a letter; braces appear only around blanks, and no control or invisible characters are allowed.",
         "maxLength": 200,
         "minLength": 1,
         "type": "string"

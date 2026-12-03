@@ -2754,9 +2754,11 @@ async function openPage() {
 
 async function saveMessage() {
   if ($("#msgSave").disabled) return;
-  if (await storeMessage($("#msgNewName").value.trim(), $("#msgNewText").value.trim())) {
+  const second = $("#msgNewLine2").value.trim();
+  if (await storeMessage($("#msgNewName").value.trim(), $("#msgNewText").value.trim() + (second ? `\n${second}` : ""))) {
     $("#msgNewName").value = "";
     $("#msgNewText").value = "";
+    $("#msgNewLine2").value = "";
   }
 }
 

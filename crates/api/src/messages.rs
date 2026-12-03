@@ -44,7 +44,7 @@ pub struct MessageText(String);
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum MessageError {
     #[error(
-        "a message is 1 to {MESSAGE_TEXT_MAX_CHARS} characters on one line, with no control or invisible characters"
+        "a message is 1 to {MESSAGE_TEXT_MAX_CHARS} characters on one line, or two such as a name over a title, with no control or invisible characters"
     )]
     Text,
     #[error(
@@ -111,7 +111,13 @@ impl TryFrom<String> for MessageText {
     type Error = MessageError;
 
     fn try_from(text: String) -> Result<Self, MessageError> {
-        if text.chars().count() > MESSAGE_TEXT_MAX_CHARS || Label::try_from(text.clone()).is_err() {
+        let lines = text.split('\n').collect::<Vec<_>>();
+        if text.chars().count() > MESSAGE_TEXT_MAX_CHARS
+            || lines.len() > 2
+            || lines
+                .iter()
+                .any(|line| Label::try_from((*line).to_owned()).is_err())
+        {
             return Err(MessageError::Text);
         }
         let blanks = parts(&text)?
@@ -194,7 +200,7 @@ impl JsonSchema for MessageText {
             "type": "string",
             "minLength": 1,
             "maxLength": MESSAGE_TEXT_MAX_CHARS,
-            "description": "One line, with each blank written as its name in braces, such as \"Parent of {Child}, please come to {Room}\". A name is letters, digits, spaces or underscores, starting with a letter; braces appear only around blanks, and no control or invisible characters are allowed.",
+            "description": "One line, or two for a name over a title such as \"{Name}\\n{Title}\", with each blank written as its name in braces, such as \"Parent of {Child}, please come to {Room}\". The second line shows smaller under the first, which is bold. A name is letters, digits, spaces or underscores, starting with a letter; braces appear only around blanks, and no control or invisible characters are allowed.",
         })
     }
 }
