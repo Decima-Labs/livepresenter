@@ -3,7 +3,7 @@
 # while an mp4 with an AAC soundtrack imports as a video, never as sound, and plays them as walk-in music into a file in place of the speakers:
 # the first plays alone, then dissolves into the second over the crossfade asked for with both at equal power half
 # way, with no gap from first sound to last, and `--once` ends after the second; a stop fades the music out over the
-# time asked for and the decoders go; a one-track list starts again after its end; a stop with no fade ends it at
+# time asked for and the decoders go; a one-track list starts again after its end with no gap; a stop with no fade ends it at
 # once; `media volume 50` turns a playing track to a quarter of its level at once, the meter in `live status` reads
 # the level and reads nothing in silence, and the volume shows in `media list` and
 # survives a restart; the sound items survive a restart; a sound item is refused as a cue, a thumbnail, a layout
@@ -180,15 +180,29 @@ sys.exit(0 if 800 <= fade <= 1150 and falling and peaks[-1] < solo * 0.1 else 1)
 EOF
 [ $? = 0 ] && ok "the music fades out over 1 s ($(cat "$evidence/fade.txt"))" || fail "the fade: $(cat "$evidence/fade.txt")"
 
-# A one-track list starts again after its end, until a stop with no fade ends it at once.
+# A one-track list starts again after its end with no gap, until a stop with no fade ends it at once.
+from="$(size)"
 "$cli" audio play high --crossfade-ms 0 > /dev/null 2>> "$log"
-hold 1.5
+wait_for "two seconds into the track" "playing again \"(r['playing'] or {}).get('position_ms', 0) > 2000\"" 'cat "$evidence/status-again.json"' || fail "the music didn't play"
 wait_for --within 15 "the track to come round again" "playing again \"(r['playing'] or {}).get('position_ms', 99999) < 1000\"" 'cat "$evidence/status-again.json"' \
+  && wait_for "half a second into its second time" "playing again \"(r['playing'] or {}).get('position_ms', 0) >= 500\"" 'cat "$evidence/status-again.json"' \
   && ok "a one-track list starts again after its end" || fail "the single track didn't repeat"
 "$cli" audio stop --fade-ms 0 > "$evidence/cut.json" 2>> "$log"
 holds "$evidence/cut.json" "r['playing'] is None" && playing cut "r['playing'] is None" && ok "a stop with no fade ends the music at once" \
   || fail "audio stop --fade-ms 0: $(head -c 300 "$evidence/cut.json") $(head -c 300 "$evidence/status-cut.json")"
 wait_for "the decoders to go" '[ -z "$(decoders)" ]' decoders || fail "decoders left after a stop: $(decoders)"
+tones again "$from"
+python3 -I - "$evidence/tones-again.json" > "$evidence/again.txt" 2>> "$log" <<'EOF'
+import json, sys
+w = json.load(open(sys.argv[1]))["windows"]
+heard = [x["ms"] for x in w if x["peak"] > 0.02]
+inner = [x for x in w if heard[0] + 50 <= x["ms"] <= heard[-1] - 50]
+full = sorted(x["1000"] for x in inner)[len(inner) // 2]
+dips = [(x["ms"], round(x["1000"] / full, 2)) for x in inner if x["1000"] < full * 0.9]
+print(f"{(heard[-1] - heard[0]) / 1000:.1f} s heard, dips {dips[:5]}")
+sys.exit(0 if heard[-1] - heard[0] > 4400 and not dips else 1)
+EOF
+[ $? = 0 ] && ok "the track comes round again with no gap ($(cat "$evidence/again.txt"))" || fail "the repeat: $(cat "$evidence/again.txt")"
 
 # A volume turns a playing track down at once, the meter reads it, and silence reads as no level.
 "$cli" audio play high --crossfade-ms 0 > /dev/null 2>> "$log"

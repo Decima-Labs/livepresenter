@@ -10,7 +10,7 @@
 # Paths: ^crates/api/src/theme\.rs$
 loop=app-theme-font
 usage="usage: scripts/verify/app-theme-font.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then lists the installed fonts, saves a theme in one from the theme sheet, and checks the audience screen draws it, with a missing font falling back to the bundled one. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,theme:!!($("#sheetTheme")||{}).open,installed:$$("#thFontInstalled option").map(o=>o.value),font:($("#thFont")||{}).value??"",preview:($("#sheetTheme .txt")||{style:{}}).style.fontFamily??""}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,lyricsCard:!!$("#themeGrid [data-theme=lyrics]"),theme:!!($("#sheetTheme")||{}).open,installed:$$("#thFontInstalled option").map(o=>o.value),font:($("#thFont")||{}).value??"",preview:($("#sheetTheme .txt")||{style:{}}).style.fontFamily??""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 files="$scratch/files"
@@ -28,7 +28,7 @@ print(next(f for f in ["Georgia", "Times New Roman", "Courier New", "Didot"] if 
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
-ask saved 'await d.until(s=>s.link==="up");d.$("[data-mode=setup]").click();d.$("[data-pane=themes]").click();await d.until(s=>s.themesPane);d.$("#themeGrid [data-theme=lyrics]").click();await d.until(s=>s.theme&&s.installed.includes("installed:'"$font"'"));d.type("#thName","Grace Church");const f=d.$("#thFont");f.value="installed:'"$font"'";f.dispatchEvent(new Event("change"));await d.until(s=>s.preview.replace(/"/g,"").startsWith("'"$font"',"));d.report(d.snap("picked"));d.$("#themeSave").click();await d.until(s=>!s.theme)'
+ask saved 'await d.until(s=>s.link==="up");d.$("[data-mode=setup]").click();d.$("[data-pane=themes]").click();await d.until(s=>s.themesPane&&s.lyricsCard);d.$("#themeGrid [data-theme=lyrics]").click();await d.until(s=>s.theme&&s.installed.includes("installed:'"$font"'"));d.type("#thName","Grace Church");const f=d.$("#thFont");f.value="installed:'"$font"'";f.dispatchEvent(new Event("change"));await d.until(s=>s.preview.replace(/"/g,"").startsWith("'"$font"',"));d.report(d.snap("picked"));d.$("#themeSave").click();await d.until(s=>!s.theme)'
 "$cli" theme list > "$evidence/themes.json" 2>> "$log"
 mine="$(python3 -I -c '
 import json, sys
