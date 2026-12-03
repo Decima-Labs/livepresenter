@@ -254,12 +254,18 @@ picks "a docs-only change" "" 'echo planted >> README.md'
 picks "a path nothing names" every 'mkdir -p planted && echo planted > planted/notes.txt'
 picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
 engine_wide="$(cd "$scratch" && grep -lx '# Paths: ^crates/engine/' scripts/verify/*.sh | sed 's#^scripts/verify/##' | LC_ALL=C sort | tr '\n' ' ')"
-picks "an engine change" "$engine_wide" 'echo "// planted" >> crates/engine/src/render.rs'
+# Every loop whose `# Paths:` match render.rs: the engine-wide ones, and any that names the file itself.
+render_loops="$(cd "$scratch" && for loop in scripts/verify/*.sh; do
+  while IFS= read -r pattern; do
+    if grep -qE -- "$pattern" <<<crates/engine/src/render.rs; then printf '%s\n' "${loop##*/}"; break; fi
+  done < <(sed -n 's/^# Paths: //p' "$loop")
+done | LC_ALL=C sort | tr '\n' ' ')"
+picks "an engine change" "$render_loops" 'echo "// planted" >> crates/engine/src/render.rs'
 owns() { line="# Owns: $2" awk 'NR == 2 { print; print ENVIRON["line"]; next } 1' "scripts/verify/$1" > owns.new && cat owns.new > "scripts/verify/$1" && rm owns.new; }
 cli_layouts='^crates/cli/src/layouts\.rs$'
 render_rs='^crates/engine/src/render\.rs$'
 picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.sh layout-draw.sh layouts.sh themes.sh " 'owns themes.sh "$cli_layouts" && echo "// planted" >> crates/cli/src/layouts.rs'
-picks "an engine file newly owned by one loop beside its change" "$engine_wide" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
+picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
 picks "a helper two loops read" "app-import.sh media-pptx.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$(tr ' ' '\n' <<<"$engine_wide $layouts_only" | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
