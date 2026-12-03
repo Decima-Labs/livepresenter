@@ -1,0 +1,115 @@
+#!/bin/bash
+# Proves: A big, long-lived church's library works within its time budgets: on a scratch home holding 3,000
+# made-up songs, 200 playlists (a year of Sunday services) and their usage log, the engine opens within 3 s,
+# `song list` holds all 3,000 and a word search answers within 1 s, a 3,001st song adds and an edit saves each
+# within 1 s and both survive a restart; and on a home holding the most songs a library can, 10,000, the engine
+# still opens within 5 s and the next song is refused with a fix
+# Paths: ^crates/engine/src/(shelf|songs|tokens|home)\.rs$
+# Paths: ^crates/engine/src/songs/
+# Paths: ^crates/cli/
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/library-scale.sh [--bin <dir>]: launches the built engine on scratch homes holding 3,000 and then 10,000 made-up songs with a year of services, and proves it opens, lists, searches, adds and edits within its time budgets, and refuses a song past the most a library holds"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "library-scale: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "library-scale: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/library-scale/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/scale-home.XXXXXX"
+setup_into full mktemp -d "${TMPDIR:-/tmp}/scale-full.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$engine_pid"
+  rm -rf "${home:?}" "${full:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
+# within <budget ms> <what> <command...>: runs the command, keeping its output, and passes when it exits 0
+# inside the budget; $took holds how long it ran.
+within() {
+  local budget="$1" what="$2" start code
+  shift 2
+  start="$(ms)"
+  "$@" > "$evidence/out.json" 2> "$evidence/out.err"
+  code=$?
+  took=$(( $(ms) - start ))
+  if [ "$code" = 0 ] && [ "$took" -le "$budget" ]; then
+    ok "$what in $took ms (budget $budget ms)"
+  else
+    fail "$what: exit $code in $took ms (budget $budget ms); $(head -c 300 "$evidence/out.err")"
+  fi
+}
+# open <home> <budget ms> <name>: starts the engine on the home and passes when it answers within the budget.
+open() {
+  local at="$1" budget="$2" name="$3" start
+  start="$(ms)"
+  "$engine" --home "$at" > "$evidence/engine-$name.log" 2>&1 &
+  engine_pid=$!
+  if ! wait_engine "$engine_pid" "$at"; then
+    fail "the engine never opened the $name library: $(tail -c 300 "$evidence/engine-$name.log")"
+    exit 1
+  fi
+  took=$(( $(ms) - start ))
+  [ "$took" -le "$budget" ] && ok "the engine opens the $name library in $took ms (budget $budget ms)" \
+    || fail "the engine opened the $name library in $took ms, over its $budget ms budget"
+  export LIVEPRESENTER_HOME="$at"
+}
+count() { python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))[sys.argv[2]]))' "$evidence/out.json" "$1" 2>> "$log"; }
+
+setup python3 -I "$root/scripts/verify/make_library.py" "$home" 3000
+note "made a library of 3,000 songs: songs.json is $(( $(wc -c < "$home/songs.json") / 1024 )) KiB"
+setup_to "$evidence/new-song.json" python3 -I -c 'import json; print(json.dumps({"id": "new-song", "title": "Lantern Shore", "ccli": 7654321, "author": "A. Example", "copyright": "Made up for testing", "sections": [{"id": "verse-1", "text": "Light upon the harbour wall"}], "arrangement": ["verse-1"]}))'
+setup_to "$evidence/edited-song.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["title"]="Lantern Shore Again"; print(json.dumps(s))' "$evidence/new-song.json"
+
+open "$home" 3000 3,000-song
+within 1000 "song list answers" "$cli" song list
+[ "$(count songs)" = 3000 ] && ok "song list holds all 3,000 songs" || fail "song list holds $(count songs) songs, not 3,000"
+within 1000 "a word search across 3,000 songs answers" "$cli" song find "lantern shore"
+[ "$(count hits)" -gt 0 ] && ok "the search finds $(count hits) songs" || fail "the search found nothing: $(head -c 300 "$evidence/out.json")"
+within 1000 "a 3,001st song adds" "$cli" song add "$evidence/new-song.json"
+within 1000 "an edit to it saves" "$cli" song update "$evidence/edited-song.json"
+stop_pid "$engine_pid"
+open "$home" 3000 3,001-song
+within 1000 "song list answers after a restart" "$cli" song list
+[ "$(count songs)" = 3001 ] && grep -qF '"Lantern Shore Again"' "$evidence/out.json" && ok "the added and edited song survive a restart" \
+  || fail "after a restart: $(count songs) songs, $(grep -c 'Lantern Shore Again' "$evidence/out.json") edited"
+stop_pid "$engine_pid"
+
+setup python3 -I "$root/scripts/verify/make_library.py" "$full" 10000
+note "made a library of 10,000 songs: songs.json is $(( $(wc -c < "$full/songs.json") / 1024 )) KiB"
+open "$full" 5000 10,000-song
+"$cli" song add "$evidence/new-song.json" > "$evidence/over.out" 2> "$evidence/over.err"
+code=$?
+[ "$code" != 0 ] && grep -qF "already holds 10000 songs" "$evidence/over.err" && grep -qF "delete one first" "$evidence/over.err" \
+  && ok "a song past the most a library holds is refused with a fix: $(head -c 200 "$evidence/over.err")" \
+  || fail "a 10,001st song: exit $code; $(head -c 300 "$evidence/over.out") $(head -c 300 "$evidence/over.err")"
+
+note "evidence in $evidence"
+exit "$failures"

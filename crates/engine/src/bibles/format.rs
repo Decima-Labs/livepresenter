@@ -28,6 +28,8 @@ pub const VERSE_MAX_CHARS: usize = 1500;
 /// The most verses, counting the ones a translation leaves out, that one translation holds: a
 /// whole canon is about 31,100, and every verse is kept in memory.
 pub const VERSES_MAX: usize = 40_000;
+/// The most one translation's file holds, compressed.
+pub const TRANSLATION_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FormatError {
@@ -249,7 +251,7 @@ pub fn encode(summary: &BibleSummary, text: &Text) -> Result<Vec<u8>, FormatErro
     for stream in streams {
         out.extend_from_slice(&stream);
     }
-    if out.len() as u64 > crate::tokens::STORE_MAX_BYTES {
+    if out.len() as u64 > TRANSLATION_MAX_BYTES {
         return Err(FormatError::TooLarge);
     }
     Ok(out)

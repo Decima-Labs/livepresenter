@@ -11,7 +11,7 @@ use crate::SlideText;
 use crate::library::{Label, MediaId, SongId, SongSummary};
 use crate::theme::ThemeId;
 
-pub const SONGS_MAX: usize = 2000;
+pub const SONGS_MAX: usize = 10_000;
 pub const SECTIONS_MAX: usize = 40;
 pub const ARRANGEMENT_MAX: usize = 100;
 pub const SECTION_ID_MAX_CHARS: usize = 24;
