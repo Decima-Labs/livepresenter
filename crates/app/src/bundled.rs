@@ -9,6 +9,7 @@ use tauri::Manager;
 
 pub const INSTALL_CLI: &str = "install-cli";
 const SHORTCUTS: &str = "shortcuts";
+const PROPRESENTER: &str = "propresenter";
 
 /// The app's `Contents/MacOS` folder, when it runs from an app bundle.
 fn bundle_dir() -> Option<PathBuf> {
@@ -81,7 +82,8 @@ fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
         .ok()
 }
 
-/// Adds Install Command-Line Tool… to the app menu and Keyboard Shortcuts to the Help menu, when
+/// Adds Install Command-Line Tool… to the app menu, and Keyboard Shortcuts and Coming from
+/// ProPresenter to the Help menu, when
 /// the app runs from a bundle.
 pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     if bundle_dir().is_none() {
@@ -100,17 +102,27 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     }
     let shortcuts =
         tauri::menu::MenuItem::with_id(app, SHORTCUTS, "Keyboard Shortcuts", true, None::<&str>)?;
+    let propresenter = tauri::menu::MenuItem::with_id(
+        app,
+        PROPRESENTER,
+        "Coming from ProPresenter",
+        true,
+        None::<&str>,
+    )?;
     for submenu in menu.items()? {
         if let tauri::menu::MenuItemKind::Submenu(help) = submenu
             && help.text()? == "Help"
         {
             help.append(&shortcuts)?;
+            help.append(&propresenter)?;
         }
     }
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
         if event.id() == INSTALL_CLI {
             tauri::async_runtime::spawn(install_cli());
+        } else if event.id() == PROPRESENTER {
+            let _ = crate::engine::open_link(crate::engine::Link::Propresenter);
         } else if event.id() == SHORTCUTS
             && let Some(window) = app.get_webview_window("main")
         {

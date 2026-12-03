@@ -685,6 +685,7 @@ pub enum Link {
     Source,
     Ndi,
     NdiRuntime,
+    Propresenter,
 }
 
 impl Link {
@@ -693,6 +694,9 @@ impl Link {
             Self::Source => "https://github.com/Decima-Labs/livepresenter",
             Self::Ndi => "https://ndi.video",
             Self::NdiRuntime => "https://ndi.link/NDIRedistV6Apple",
+            Self::Propresenter => {
+                "https://github.com/Decima-Labs/livepresenter/blob/main/docs/coming-from-propresenter.md"
+            }
         }
     }
 }
