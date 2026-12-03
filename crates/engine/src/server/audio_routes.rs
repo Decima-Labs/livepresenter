@@ -10,7 +10,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use livepresenter_api::audio::{AudioOutputChoice, AudioPlay, AudioStop, TRACKS_MAX};
+use livepresenter_api::audio::{AudioOutputChoice, AudioPlay, AudioStatus, AudioStop, TRACKS_MAX};
+use livepresenter_api::library::MediaId;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem, unarmed_agent};
@@ -61,10 +62,28 @@ async fn play(
             &format!("play 1 to {TRACKS_MAX} sound items"),
         );
     }
-    let mut tracks = Vec::with_capacity(request.media.len());
-    for id in request.media {
+    let crossfade = Duration::from_millis(u32::from(request.crossfade_ms).into());
+    match start(&shared, request.media, crossfade, request.repeat).await {
+        Ok(status) => {
+            tracing::info!(by = caller.id, "walk-in music started");
+            (StatusCode::ACCEPTED, Json(status)).into_response()
+        }
+        Err(response) => *response,
+    }
+}
+
+/// Plays the sound items in turn in place of any playing, through the chosen output.
+pub(super) async fn start(
+    shared: &Shared,
+    media: Vec<MediaId>,
+    crossfade: Duration,
+    repeat: bool,
+) -> Result<AudioStatus, Box<Response>> {
+    let refuse = |code, detail: &str| Err(Box::new(problem(code, detail)));
+    let mut tracks = Vec::with_capacity(media.len());
+    for id in media {
         if shared.media.slides(&id).is_none() {
-            return problem(
+            return refuse(
                 ProblemCode::MediaNotFound,
                 &format!("{id} isn't in the media library"),
             );
@@ -78,16 +97,15 @@ async fn play(
                 video: false,
                 hush: None,
             }),
-            Err(error) => return problem(ProblemCode::MediaUnreadable, &error.to_string()),
+            Err(error) => return refuse(ProblemCode::MediaUnreadable, &error.to_string()),
         }
     }
     let Ok(tools) = shared.media.tools() else {
-        return problem(
+        return refuse(
             ProblemCode::MediaToolsMissing,
             "this engine has no LGPL FFmpeg to play sound with",
         );
     };
-    let crossfade = Duration::from_millis(u32::from(request.crossfade_ms).into());
     let audio = shared.audio.clone();
     let kept = shared.sound.get();
     let levels = shared.media.levels();
@@ -98,7 +116,7 @@ async fn play(
             &tools,
             tracks,
             crossfade,
-            request.repeat,
+            repeat,
             crate::audio::Destination {
                 device,
                 bus: Some(bus),
@@ -108,15 +126,12 @@ async fn play(
     })
     .await;
     match started {
-        Ok(Ok(status)) => {
-            tracing::info!(by = caller.id, "walk-in music started");
-            (StatusCode::ACCEPTED, Json(status)).into_response()
-        }
+        Ok(Ok(status)) => Ok(status),
         Ok(Err(error)) => {
-            tracing::warn!("walk-in music didn't start: {error:#}");
-            problem(ProblemCode::AudioFailed, &format!("{error:#}"))
+            tracing::warn!("the sound didn't start: {error:#}");
+            refuse(ProblemCode::AudioFailed, &format!("{error:#}"))
         }
-        Err(_) => problem(ProblemCode::AudioFailed, "the music player stopped"),
+        Err(_) => refuse(ProblemCode::AudioFailed, "the music player stopped"),
     }
 }
 

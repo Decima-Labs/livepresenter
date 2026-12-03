@@ -49,6 +49,7 @@ use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
 mod audio_routes;
+mod backing;
 mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
@@ -157,6 +158,7 @@ struct Shared {
     planning_center: Arc<crate::planning_center::PlanningCenter>,
     player: Arc<Player>,
     audio: Arc<crate::audio::Audio>,
+    backing: Arc<backing::Backing>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
     importing: Arc<tokio::sync::Mutex<()>>,
@@ -189,6 +191,7 @@ pub fn spawn(
         .local_addr()
         .context("reading the API port")?
         .port();
+    let (backing, follows) = backing::Backing::new();
     let shared = Shared {
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
@@ -217,6 +220,7 @@ pub fn spawn(
         planning_center: Arc::new(config.planning_center),
         player: config.player,
         audio: Arc::default(),
+        backing: Arc::new(backing),
         live: Arc::default(),
         importing: Arc::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
@@ -232,6 +236,7 @@ pub fn spawn(
     let thread = std::thread::Builder::new()
         .name("api".into())
         .spawn(move || {
+            runtime.spawn(backing::run(shared.clone(), follows));
             runtime.block_on(serve(
                 listener,
                 shared,
@@ -912,6 +917,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             song,
             theme,
             background,
+            track,
             ..
         } => match shared.songs.slides(
             song,
@@ -930,7 +936,13 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             |theme| shared.themes.find(theme).and_then(|theme| theme.copyright),
             shared.settings.get().ccli_licence,
         ) {
-            Some(slides) => return Ok(slides),
+            Some(slides) => match track
+                .as_ref()
+                .and_then(|track| backing::fault(shared, track, slides.len()))
+            {
+                Some(fault) => fault,
+                None => return Ok(slides),
+            },
             None => (
                 ProblemCode::SongNotFound,
                 format!("no song is called {song}; see livepresenter song list"),
@@ -1704,6 +1716,7 @@ async fn perform_now(
         } => Some(song.clone()),
         _ => None,
     };
+    let track = backing::wanted(&shared, &live).await;
     let backdrop = moving_background(&shared, &live);
     let carried = backdrop
         .as_ref()
@@ -1722,6 +1735,9 @@ async fn perform_now(
         Ok(state) => {
             if let Some(song) = song {
                 shared.songs.log_use(&song);
+            }
+            if let Some((cue, from)) = track {
+                backing::start(&shared, cue, from).await;
             }
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;

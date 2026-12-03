@@ -278,6 +278,9 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// A sound item the slides follow: it starts as the first slide goes up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<Box<BackingTrack>>,
     },
     Scripture {
         bible: BibleId,
@@ -338,11 +341,14 @@ impl Cue {
         }
     }
 
-    /// Whether the two are the same item, whatever transition each asks for.
+    /// Whether the two are the same item, whatever transition or slide times each asks for.
     #[must_use]
     pub fn same_item(&self, other: &Self) -> bool {
         let bare = |cue: &Self| {
             let mut cue = cue.clone();
+            if let Self::Song { track, .. } = &mut cue {
+                *track = None;
+            }
             match &mut cue {
                 Self::Song { transition, .. }
                 | Self::Scripture { transition, .. }
@@ -355,6 +361,18 @@ impl Cue {
         };
         bare(self) == bare(other)
     }
+}
+
+/// A backing track a song's slides follow, as a band's recording leads the congregation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackingTrack {
+    /// The sound item, which starts as the song's first slide goes up.
+    pub media: MediaId,
+    /// When each slide after the first goes up, in milliseconds into the track, earliest first;
+    /// slides past the last time wait for Next.
+    #[schemars(length(max = 1000))]
+    pub slides_ms: Vec<u32>,
 }
 
 /// A second translation shown with the first, and how the two share a slide.

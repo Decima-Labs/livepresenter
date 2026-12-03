@@ -285,6 +285,7 @@ fn playlist(
                     theme: None,
                     background: None,
                     transition: None,
+                    track: None,
                 }),
                 None => match placeholder(&name, &file) {
                     Some(title) => {
