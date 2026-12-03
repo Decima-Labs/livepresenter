@@ -17,7 +17,7 @@
 # steps to the next slide even with a slide focused; that stepping 4, 3, 4 while slide 4's pictures answer late still
 # shows slide 4 on the program monitor and the stream picture (a plant holds the pictures through the drive harness, and
 # the monitor was seen blank without the fix); that a Bible asks for a reference and says when one isn't a passage,
-# words typed in its place list the verses that have them, clicking one opens that passage and words no verse has say
+# Shift+Enter in the reference box puts its first slide live, words typed in its place list the verses that have them, clicking one opens that passage and words no verse has say
 # so, and Per slide 1 verse opens a slide per verse and puts that live, Theme Bible Large puts the passage live in
 # bible-large, and Lower Screen and Full Screen in their scripture looks, Second translation offers only the other Bible, sets it beside the first on each slide card and
 # live, and Stacked puts it under the first, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
@@ -351,6 +351,11 @@ ask spaced 'd.type("#ref","jn 3 16");await d.until(s=>s.meta.startsWith("John 3:
 ask cmd-enter 'd.$("#ref").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.plOpen)'
 ask cmd-enter-shut 'd.$("#sheetPlaylist").close();await d.until(s=>!s.plOpen)'
 [ "$(ui cmd-enter plOpen)" = True ] && ok "Cmd+Enter in the reference box opens Add to playlist for the passage" || fail "Cmd+Enter: the playlist sheet open is $(ui cmd-enter plOpen)"
+ask shift-enter 'd.$("#ref").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",shiftKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.live===0)'
+"$cli" live status > "$evidence/after-shift-enter.json" 2>> "$log"
+[ "$(field "$evidence/after-shift-enter.json" live cue)" = '{"bible": "loop", "kind": "scripture", "passage": {"book": "John", "chapter": 3, "verses": {"first": 16, "last": 16}}}' ] \
+  && ok "Shift+Enter in the reference box puts the passage's first slide live" \
+  || fail "Shift+Enter: the engine shows $(field "$evidence/after-shift-enter.json" live cue)"
 ask ref-again 'd.type("#ref","John 3:16-18");await d.until(s=>s.meta.startsWith("John 3:16-18 LOOP")&&s.slides.length>0)'
 [[ "$(ui ref slides)" == '["116 Made-up verse 16 of the third chapter'* ]] && [[ "$(ui ref meta)" == "John 3:16-18 LOOP · "* ]] \
   && ok "typing John 3:16-18 opens the passage's slides: $(ui ref meta)" || fail "John 3:16-18: $(ui ref meta) $(ui ref slides)"
