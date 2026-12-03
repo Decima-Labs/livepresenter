@@ -47,6 +47,7 @@
         <span class="row" id="plItemCtl" hidden><button class="btn sm" type="button" id="plUp" aria-label="Move up in the playlist">Move up</button><button class="btn sm" type="button" id="plDown" aria-label="Move down in the playlist">Move down</button><button class="btn sm" type="button" id="plRemove">Remove from playlist</button></span>
         <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
         <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
+        <button class="btn sm" type="button" id="propSet" hidden title="Props shows this picture above the slides">Use as prop</button>
         <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
       </div>
       <div class="arr" id="cueArr" aria-label="Arrangement" hidden></div>
@@ -76,6 +77,10 @@
           </div>
         </div>
         <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><input type="file" id="relinkFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
+        <div class="player" id="soundCue" hidden>
+          <div class="ploptions"><button class="btn primary" type="button" id="soundPlay">Play</button><button class="btn" type="button" id="soundFade">Fade out</button><span class="grow small" id="soundNow"></span></div>
+        </div>
+        <div class="volrow" id="volRow" hidden><label for="volume">Volume</label><input type="range" id="volume" min="0" max="100" step="1" value="100"><output for="volume" id="volOut">100%</output><span class="err" id="volErr" role="alert" hidden></span></div>
         <div class="hits" id="refHits" hidden></div>
       </div>
       <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="spacer"></span><span class="small">Click a slide to put it on every screen</span></div>
@@ -122,6 +127,7 @@
         <button class="mini" type="button" data-goto-screens title="What the stream screen shows: the words overlay. Opens Setup › Screens"><div id="miniWords"></div><span class="lbl"><span class="dot"></span>Words overlay · stream</span></button>
         <button class="mini" type="button" data-goto-screens title="What the stage screen shows. Opens Setup › Screens"><div id="miniStage"></div><span class="lbl"><span class="dot"></span>Stage</span></button>
       </div>
+      <div class="meter" id="meter" title="How loud the sound the engine plays is now: walk-in music and video sound together"><span class="small">Sound</span><div class="rail" role="meter" id="meterBar" aria-label="Sound level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="meterFill"></div></div><span class="small db" id="meterDb">Silent</span></div>
       <div class="nav">
         <button class="btn" type="button" id="backBtn" disabled aria-label="Back one slide">Back <kbd>←</kbd></button>
         <button class="btn primary" type="button" id="nextBtn" disabled aria-label="Next slide">Next <kbd>→</kbd> <kbd>Space</kbd></button>
@@ -135,6 +141,7 @@
       <div class="toggles">
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled><span class="tt">Freeze<span class="switch" aria-hidden="true"></span></span><span class="ts">Screens hold; click around safely</span></button>
         <button class="tog" type="button" id="allTog" aria-pressed="false" disabled><span class="tt">All screens<span class="switch" aria-hidden="true"></span></span><span class="ts">Stage shows the slide too</span></button>
+        <button class="tog" type="button" id="propTog" aria-pressed="false" disabled><span class="tt">Props<span class="switch" aria-hidden="true"></span></span><span class="ts" id="propWhat">Pick a picture and choose Use as prop</span></button>
       </div>
       <div class="banner" id="msgBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="msgText"></span><button class="btn sm" type="button" id="msgClear">Clear message <kbd>F6</kbd></button></div>
       <div class="tools">
@@ -401,6 +408,7 @@
     <div class="body">
       <div class="kvlist" id="plList"></div>
       <div class="field"><label for="plName" id="plNameLab">New playlist</label><div class="row"><input class="input grow" id="plName" autocomplete="off" spellcheck="false" placeholder="Sunday Morning"><button class="btn" type="button" id="plCreate" disabled>Make playlist</button></div></div>
+      <div class="field" id="plFolderField"><label for="plFolder">Folder</label><input class="input" id="plFolder" list="plFolders" autocomplete="off" spellcheck="false" placeholder="None, or a name like Sunday AM"><datalist id="plFolders"></datalist></div>
     </div>
     <footer><span class="err" id="plErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>

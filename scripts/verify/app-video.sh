@@ -5,7 +5,8 @@
 # plays; that Pause holds it and Play carries on from there; that the scrubber is live only while the video is on
 # screen and shows the time still to run; that dragging the scrubber, Back 10 seconds and the Left arrow move the
 # playing video; that Loop and Stop at end set whether the engine loops it; that after Clear all the player shows it
-# off screen, and that Undo puts the video back where it was, playing or held as it was
+# off screen, and that Undo puts the video back where it was, playing or held as it was; and that one click on the
+# video's slide in a playlist's running order puts it up playing
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -98,5 +99,11 @@ ask undone 'd.$("#toastUndo").click();await d.until(s=>!s.state.startsWith("Not 
 back=$(status 's.get("video")')
 python3 -I -c 'import json,sys; w,b=(json.loads(a) for a in sys.argv[1:]); sys.exit(0 if b and b["playing"]==w["playing"] and abs(b["position_ms"]-w["position_ms"])<=1000 else 1)' "$was" "$back" \
   && ok "Undo puts the cleared video back within a second of where it was, playing or held as it was" || fail "after Undo: was $was, now $back, app $(cat "$evidence/undone.json")"
+
+"$cli" live clear > /dev/null 2>> "$log"
+"$cli" playlist create sunday "Sunday" > /dev/null 2>> "$log" && "$cli" playlist add sunday '{"kind":"media","media":"clip"}' > /dev/null 2>> "$log" || fail "making a playlist with the video"
+ask clicked 'd.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$("#shelf .seg[data-playlist=sunday]"));d.$("#shelf .item").click();await d.until(()=>!d.$("#sheetBtn").hidden);d.$("#sheetBtn").click();await d.until(()=>d.$$("#cueSlides .card").length>0);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.whatson.includes("video playing"))'
+[ "$(status 's["live"].get("slide")')" = '{"kind": "video", "media": "clip"}' ] && [ "$(status 's.get("video",{}).get("playing")')" = true ] \
+  && ok "one click on the video's slide in the playlist's running order puts it up playing, as in ProPresenter" || fail "a click on the video's slide: engine $(status 's'), app $(cat "$evidence/clicked.json")"
 
 finish

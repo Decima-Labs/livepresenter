@@ -23,6 +23,7 @@ done
 evidence="$root/evidence/$loop/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into scratch mktemp -d "${TMPDIR:-/tmp}/$loop.XXXXXX"
+no_cameras "$scratch/no-cameras"
 home="$scratch/home"
 setup mkdir -p "$home"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN

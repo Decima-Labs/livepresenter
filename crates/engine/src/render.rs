@@ -96,6 +96,8 @@ pub struct Renderer {
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
+    /// The prop, fitted to the screen above the slides.
+    prop: Option<Page>,
     naming: TextRenderer,
     name: Buffer,
     name_band: Page,
@@ -247,6 +249,7 @@ impl Renderer {
             overlay,
             message,
             band: None,
+            prop: None,
             naming,
             name,
             name_band,
@@ -292,6 +295,11 @@ impl Renderer {
                 self.pages
                     .upload_at(&self.device, &self.queue, &band, [-1.0, edge, 1.0, -1.0]),
             );
+    }
+
+    /// Puts a picture above the slides, fitted to the screen; None takes it down.
+    pub fn set_prop(&mut self, picture: Option<&Picture>) {
+        self.prop = picture.map(|picture| self.pages.upload(&self.device, &self.queue, picture));
     }
 
     /// Lays out what is live in its theme and layout, or the scene's picture fitted to the screen
@@ -412,6 +420,7 @@ impl Renderer {
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let without_message = Layers {
                 message: false,
+                props: false,
                 ..layers
             };
             match self.draw(
@@ -693,6 +702,7 @@ impl Renderer {
             height,
             Layers {
                 message: false,
+                props: false,
                 ..layers
             },
             false,
@@ -734,7 +744,8 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pages.pipeline);
-            for page in [&next, &fade.from] {
+            let prop = self.prop.as_ref().filter(|_| layers.props);
+            for page in [Some(&next), Some(&fade.from), prop].into_iter().flatten() {
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
@@ -825,6 +836,11 @@ impl Renderer {
                 self.glyphs
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the slide text")?;
+            }
+            if let Some(prop) = self.prop.as_ref().filter(|_| layers.props && !keyed) {
+                pass.set_pipeline(&self.pages.pipeline);
+                pass.set_bind_group(0, &prop.bind, &[]);
+                pass.draw(0..4, 0..1);
             }
             if let Some(band) = self.band.as_ref().filter(|_| message) {
                 pass.set_pipeline(&self.pages.pipeline);

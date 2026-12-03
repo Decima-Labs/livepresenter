@@ -1,23 +1,26 @@
 //! The media that playlists, layouts and macros name but the library no longer holds, such as an
-//! item deleted after it was put in a playlist, and pointing them at an item it does hold.
+//! item deleted after it was put in a playlist, and pointing them at an item it does hold; and how
+//! loud a video or sound item plays.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{Extension, State};
+use axum::extract::rejection::{JsonRejection, PathRejection};
+use axum::extract::{Extension, Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::layouts::{Content, Items};
 use livepresenter_api::library::{
-    Cue, MediaId, MediaRelink, MediaRelinked, MediaUse, MissingMedia, MissingMediaList, Slide,
+    Cue, MediaId, MediaRelink, MediaRelinked, MediaUse, MediaVolume, MissingMedia,
+    MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
-use super::{Access, Shared, guarded, object_body, problem};
+use super::{Access, Shared, guarded, media_id, object_body, problem, unarmed_agent};
+use crate::media::VolumeError;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -32,6 +35,10 @@ pub(super) fn routes() -> Router<Shared> {
         .route(
             routes::MEDIA_RELINK,
             guarded(Access::Scope(Scope::LibraryWrite), post(relink)),
+        )
+        .route(
+            routes::MEDIA_VOLUME,
+            guarded(Access::Scope(Scope::LiveControl), post(volume)),
         )
 }
 
@@ -245,5 +252,43 @@ fn repoint(
             })
             .map(drop)
             .map_err(|error| (error, ProblemCode::MacroStoreFailed)),
+    }
+}
+
+async fn volume(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    body: Body,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+        return refusal;
+    }
+    let id = match media_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let MediaVolume { volume } = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
+    };
+    match shared.media.set_volume(&id, volume) {
+        Ok(item) => {
+            tracing::info!(by = caller.id, media = %id, volume = u8::from(volume), "set a volume");
+            Json(item).into_response()
+        }
+        Err(error @ VolumeError::Unknown(_)) => {
+            problem(ProblemCode::MediaNotFound, &error.to_string())
+        }
+        Err(error @ VolumeError::Silent(_)) => {
+            problem(ProblemCode::InvalidRequest, &error.to_string())
+        }
+        Err(VolumeError::Save(error)) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't save the media library"
+            );
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
     }
 }

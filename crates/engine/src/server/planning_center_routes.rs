@@ -134,6 +134,7 @@ async fn import(
             id,
             name,
             items: cues,
+            folder: None,
         })
     };
     match saved {
