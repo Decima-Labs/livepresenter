@@ -150,6 +150,7 @@ fn run() -> Result<()> {
             settings: settings::Store::open(home.dir().join(SETTINGS_FILE))?,
             sound: settings::Store::open(home.dir().join(livepresenter_api::home::SOUND_FILE))?,
             remote: remote::Remote::open(home.dir().join(livepresenter_api::home::REMOTE_FILE))?,
+            network: settings::Store::open(home.dir().join(livepresenter_api::home::NETWORK_FILE))?,
             engine_file: home.engine_file(),
             decklink,
             ndi: ndi.clone(),

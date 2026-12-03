@@ -8,6 +8,7 @@ mod install;
 mod layouts;
 mod macros;
 mod messages;
+mod network;
 mod planning_center;
 mod playlists;
 mod props;
@@ -125,6 +126,9 @@ enum Action {
     /// Pulling service plans from Planning Center into playlists
     #[command(subcommand)]
     PlanningCenter(planning_center::PlanningCenterAction),
+    /// The API on this Mac's network, for Companion or a second Mac, each with a token of its own
+    #[command(subcommand)]
+    Network(network::NetworkAction),
     /// Bringing a ProPresenter library over
     #[command(subcommand)]
     Propresenter(ProPresenterAction),
@@ -760,10 +764,7 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
                 ccli_licence: *ccli_licence,
                 stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
                 song_theme: song_theme.clone().map(ThemeId::try_from).transpose()?,
-                logo: logo
-                    .clone()
-                    .map(MediaId::try_from)
-                    .transpose()?,
+                logo: logo.clone().map(MediaId::try_from).transpose()?,
             },
         )?)?,
     })
@@ -830,6 +831,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::PlanningCenter(action) => planning_center::run(action, client)?,
         Action::Propresenter(ProPresenterAction::Bring { folder }) => bring(client, folder)?,
         Action::Remote(action) => remote::run(&action, client)?,
+        Action::Network(action) => network::run(&action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
             serde_json::to_string(&media_import(client, &file, id, name)?)?

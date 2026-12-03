@@ -1,6 +1,6 @@
 //! The phone remote: its switch on this Mac's API, and the page phones on the church's network
-//! sign in to. That page has its own small listener, so no token-bearing route is ever on the
-//! network: a phone can step the live cue on and back and clear the screens, and nothing else.
+//! sign in to. That page has its own small listener, apart from the API's, so a phone signed in
+//! with the password can step the live cue on and back and clear the screens, and nothing else.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -195,12 +195,8 @@ async fn bind(port: u16) -> Result<TcpListener, Response> {
 fn start(shared: &Shared, listener: TcpListener, port: u16) -> Lan {
     let (stop, stopped) = oneshot::channel::<()>();
     let app = lan_router(shared.clone()).into_make_service_with_connect_info::<SocketAddr>();
-    let listener = Capped {
-        listener,
-        open: Arc::new(Semaphore::new(CONNECTIONS_MAX)),
-    }
     // axum gives peer addresses only to its own listeners and to tapped ones.
-    .tap_io(|_| {});
+    let listener = capped(listener).tap_io(|_| {});
     tokio::spawn(async move {
         let served = axum::serve(listener, app)
             .with_graceful_shutdown(async move {
@@ -216,7 +212,7 @@ fn start(shared: &Shared, listener: TcpListener, port: u16) -> Lan {
 }
 
 /// This Mac's Bonjour name, which phones on the same network resolve.
-async fn mac_name() -> String {
+pub(super) async fn mac_name() -> String {
     static NAME: OnceLock<String> = OnceLock::new();
     if let Some(name) = NAME.get() {
         return name.clone();
@@ -370,7 +366,7 @@ fn lan_refusal(
 }
 
 /// A device on this Mac's own network: a private or link-local address, or this Mac itself.
-fn nearby(peer: IpAddr) -> bool {
+pub(super) fn nearby(peer: IpAddr) -> bool {
     match peer {
         IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
         IpAddr::V6(v6) => v6.is_loopback(),
@@ -379,7 +375,7 @@ fn nearby(peer: IpAddr) -> bool {
 
 /// A Host a phone sends when it opened this Mac by address or .local name. Any other name is a
 /// web page that pointed its own domain at this Mac, so it is refused.
-fn own_name(host: &str) -> bool {
+pub(super) fn own_name(host: &str) -> bool {
     let name = host
         .rsplit_once(':')
         .filter(|(_, port)| port.parse::<u16>().is_ok())
@@ -550,8 +546,15 @@ async fn answered(shared: &Shared, shown: Response) -> Response {
     now(State(shared.clone())).await
 }
 
-/// The LAN listener, holding at most [`CONNECTIONS_MAX`] connections open at once and closing any more.
-struct Capped {
+pub(super) fn capped(listener: TcpListener) -> Capped {
+    Capped {
+        listener,
+        open: Arc::new(Semaphore::new(CONNECTIONS_MAX)),
+    }
+}
+
+/// A LAN listener, holding at most [`CONNECTIONS_MAX`] connections open at once and closing any more.
+pub(super) struct Capped {
     listener: TcpListener,
     open: Arc<Semaphore>,
 }
@@ -582,7 +585,7 @@ impl axum::serve::Listener for Capped {
 }
 
 /// A connection that ends once its peer has sent nothing for [`IDLE_FOR`].
-struct Quiet {
+pub(super) struct Quiet {
     stream: TcpStream,
     deadline: Pin<Box<Sleep>>,
     _held: OwnedSemaphorePermit,

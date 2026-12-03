@@ -105,10 +105,14 @@ pub enum ProblemCode {
     PlanningCenterStoreFailed,
     RemotePortTaken,
     RemoteStoreFailed,
+    NetworkPortTaken,
+    NetworkStoreFailed,
+    FarDevice,
 }
 
 impl ProblemCode {
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn status(self) -> u16 {
         match self {
             Self::Unauthorized => 401,
@@ -116,7 +120,8 @@ impl ProblemCode {
             | Self::AiNotArmed
             | Self::PeopleOnly
             | Self::ForeignHost
-            | Self::BrowserRequest => 403,
+            | Self::BrowserRequest
+            | Self::FarDevice => 403,
             Self::NotFound
             | Self::ThemeNotFound
             | Self::SongNotFound
@@ -162,7 +167,8 @@ impl ProblemCode {
             | Self::BundleIncomplete
             | Self::PlaceholderCue
             | Self::PlanningCenterOff
-            | Self::RemotePortTaken => 409,
+            | Self::RemotePortTaken
+            | Self::NetworkPortTaken => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -194,7 +200,8 @@ impl ProblemCode {
             | Self::SyncStoreFailed
             | Self::NdiStoreFailed
             | Self::PlanningCenterStoreFailed
-            | Self::RemoteStoreFailed => 500,
+            | Self::RemoteStoreFailed
+            | Self::NetworkStoreFailed => 500,
             Self::ShuttingDown
             | Self::MediaToolsMissing
             | Self::MediaBusy
@@ -217,6 +224,13 @@ impl ProblemCode {
             Self::RemotePortTaken => {
                 "Another program holds that port; pick another for the phone remote"
             }
+            Self::NetworkPortTaken => {
+                "Another program holds that port; pick another for the API on this network"
+            }
+            Self::NetworkStoreFailed => {
+                "Whether the API is open to this network couldn't be saved; nothing was changed"
+            }
+            Self::FarDevice => "Only computers on this Mac's own network may reach the engine",
             _ => "The phone remote's password couldn't be kept; phones can't reach the screens",
         }
     }
@@ -232,6 +246,7 @@ impl ProblemCode {
     }
 
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn title(self) -> &'static str {
         match self {
             Self::Unauthorized => "A valid bearer token is required",
@@ -278,7 +293,11 @@ impl ProblemCode {
             }
             Self::BibleStoreFailed => "The translation couldn't be saved; nothing was changed",
             Self::MediaBusy | Self::BibleBusy | Self::PreviewBusy => self.busy_title(),
-            Self::RemotePortTaken | Self::RemoteStoreFailed => self.remote_title(),
+            Self::RemotePortTaken
+            | Self::RemoteStoreFailed
+            | Self::NetworkPortTaken
+            | Self::NetworkStoreFailed
+            | Self::FarDevice => self.remote_title(),
             Self::NoVideoLive => "No video is live; cue one first",
             Self::MessageNotFound => "No message has that id",
             Self::MessageExists => "A message already has that id; nothing was changed",
