@@ -1168,6 +1168,8 @@ function renderTimers() {
   emptyInto("timer", !list ? ["Loading", ""] : list.fault ? ["Can't read the timers", faultText(list.fault)]
     : !timers.length ? ["No timers yet", "Make one below, like a countdown from 5:00 before the service starts."] : null);
   renderTimerNew();
+  $("#timStarter").hidden = !list || !!list.fault || !!timers.length;
+  $("#timStarter").disabled = app.link !== "up";
   const reading = (id) => app.timers.find((t) => t.timer === id);
   const busy = app.link !== "up" || app.sending;
   const key = JSON.stringify([timers, timers.map((t) => reading(t.id)?.running ?? null), busy]);
@@ -1225,18 +1227,36 @@ function timerKindTyped() {
 
 async function addTimer() {
   if ($("#timAdd").disabled) return;
-  let made;
+  let kind;
   try {
-    made = await invoke("timer_add", { name: $("#timNewName").value.trim(), kind: timerKindTyped() });
+    kind = timerKindTyped();
   } catch (fault) {
     sheetError($("#timNewErr"), fault);
     return;
   }
+  if (await storeTimer($("#timNewName").value.trim(), kind)) {
+    $("#timNewName").value = "";
+    $("#timNewValue").value = "";
+  }
+}
+
+// The timer most churches run first, so an empty Timers sheet is one click from a sermon clock.
+function addSermonTimer() {
+  storeTimer("Sermon", { type: "countdown", seconds: 30 * 60 });
+}
+
+async function storeTimer(name, kind) {
+  let made;
+  try {
+    made = await invoke("timer_add", { name, kind });
+  } catch (fault) {
+    sheetError($("#timNewErr"), fault);
+    return false;
+  }
   sheetError($("#timNewErr"), null);
-  $("#timNewName").value = "";
-  $("#timNewValue").value = "";
   app.timerList = { list: [...(app.timerList?.list ?? []), made] };
   renderTimers();
+  return true;
 }
 
 async function timerSend(type, timer) {
@@ -2408,6 +2428,8 @@ function renderPage() {
   emptyInto("msg", !list ? ["Loading", ""] : list.fault ? ["Can't read the messages", faultText(list.fault)]
     : !messages.length ? ["No messages yet", "Write one below, like a nursery page: Parent of {Child}, please come to the nursery."] : null);
   $("#msgNew").hidden = !(app.msgNew || (list && !list.fault && !messages.length));
+  $("#msgStarter").hidden = !list || !!list.fault || !!messages.length;
+  $("#msgStarter").disabled = app.link !== "up";
   $("#msgNewBtn").hidden = !list || !!list.fault || !$("#msgNew").hidden;
   $("#msgSave").disabled = app.link !== "up" || !$("#msgNewName").value.trim() || !$("#msgNewText").value.trim();
   const msg = pickedMessage();
@@ -2471,22 +2493,33 @@ async function openPage() {
 
 async function saveMessage() {
   if ($("#msgSave").disabled) return;
+  if (await storeMessage($("#msgNewName").value.trim(), $("#msgNewText").value.trim())) {
+    $("#msgNewName").value = "";
+    $("#msgNewText").value = "";
+  }
+}
+
+// The page most churches send first, so an empty Messages sheet is one click from paging a parent.
+function addNurseryMessage() {
+  storeMessage("Nursery", "Parent of {Child}, please come to the nursery.");
+}
+
+async function storeMessage(name, text) {
   let made;
   try {
-    made = await invoke("message_add", { name: $("#msgNewName").value.trim(), text: $("#msgNewText").value.trim() });
+    made = await invoke("message_add", { name, text });
   } catch (fault) {
     sheetError($("#msgNewErr"), fault);
-    return;
+    return false;
   }
   sheetError($("#msgNewErr"), null);
-  $("#msgNewName").value = "";
-  $("#msgNewText").value = "";
   app.messages = { list: [...(app.messages?.list ?? []), made] };
   app.msgPick = made.id;
   app.msgValues = {};
   app.msgNew = false;
   renderPage();
   $("#msgFields input")?.focus();
+  return true;
 }
 
 async function showPage() {
@@ -4509,12 +4542,14 @@ $("#msgNewBtn").addEventListener("click", () => { app.msgNew = true; renderPage(
 for (const id of ["#msgNewName", "#msgNewText"]) $(id).addEventListener("input", renderPage);
 $("#msgNewText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveMessage(); } });
 $("#msgSave").addEventListener("click", saveMessage);
+$("#msgStarter").addEventListener("click", addNurseryMessage);
 for (const button of $$("#timKinds button")) button.addEventListener("click", () => { app.timKind = button.dataset.kind; renderTimerNew(); $("#timNewName").focus(); });
 for (const id of ["#timNewName", "#timNewValue"]) {
   $(id).addEventListener("input", renderTimerNew);
   $(id).addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addTimer(); } });
 }
 $("#timAdd").addEventListener("click", addTimer);
+$("#timStarter").addEventListener("click", addSermonTimer);
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
