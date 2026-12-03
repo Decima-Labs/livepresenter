@@ -106,6 +106,9 @@ leftovers="$(find "$home/media" -maxdepth 1 -name '.import-*' | wc -l | tr -d ' 
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; finish; }
 
+ask idle 'await d.until(s=>s.link==="up"&&s.importBtn)'
+[ "$(ui idle importBtn)" = True ] || { fail "the Import button: $(cat "$evidence/idle.json")"; finish; }
+
 # chosen <folder>: Import, then A folder of pictures, with the folder handed over as the picker would
 chosen() { printf 'd.pickFolder=async()=>%s;try{d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impFolder").click();' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
 ask app-sheet "$(chosen "$folder")"'await d.until(s=>s.pptx&&s.pptxSize.includes("pictures"))}finally{delete d.pickFolder}'

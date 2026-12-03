@@ -22,11 +22,11 @@ use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
-    MEDIA_PDF_MAX_BYTES, MediaId, MediaList, MediaSummary, MessageId, Playlist, PlaylistId,
-    PlaylistList, SlideList, SongId, SongList, TimerId,
+    MEDIA_PDF_MAX_BYTES, MacroId, MediaId, MediaList, MediaSummary, MessageId, Playlist,
+    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId,
 };
 use livepresenter_api::looks::looks;
-use livepresenter_api::macros::MacroList;
+use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
 use livepresenter_api::messages::{Message, MessageList, MessageText};
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
@@ -458,6 +458,55 @@ pub fn timers(engine: tauri::State<'_, Engine>) -> Result<TimerList, Fault> {
 #[tauri::command(async)]
 pub fn macros(engine: tauri::State<'_, Engine>) -> Result<MacroList, Fault> {
     Ok(engine.client()?.macros()?)
+}
+
+/// Stores a macro the operator built, under an id made from its name.
+#[tauri::command(async)]
+pub fn macro_add(
+    engine: tauri::State<'_, Engine>,
+    name: String,
+    commands: Vec<Command>,
+) -> Result<Macro, Fault> {
+    let name = label(name, "a macro's name")?;
+    let commands = MacroSteps::try_from(commands).map_err(|error| Fault::BadName {
+        detail: error.to_string(),
+    })?;
+    let client = engine.client()?;
+    let taken = client
+        .macros()?
+        .macros
+        .into_iter()
+        .map(|stored| stored.id.into())
+        .collect();
+    let id = MacroId::try_from(fresh_id(name.as_str(), &taken, "macro")).map_err(|error| {
+        Fault::BadName {
+            detail: error.to_string(),
+        }
+    })?;
+    Ok(client.macro_add(&Macro { id, name, commands })?)
+}
+
+/// Replaces a stored macro's name and commands.
+#[tauri::command(async)]
+pub fn macro_update(
+    engine: tauri::State<'_, Engine>,
+    id: MacroId,
+    name: String,
+    commands: Vec<Command>,
+) -> Result<Macro, Fault> {
+    let name = label(name, "a macro's name")?;
+    let commands = MacroSteps::try_from(commands).map_err(|error| Fault::BadName {
+        detail: error.to_string(),
+    })?;
+    Ok(engine
+        .client()?
+        .macro_update(&Macro { id, name, commands })?)
+}
+
+/// Deletes a stored macro.
+#[tauri::command(async)]
+pub fn macro_delete(engine: tauri::State<'_, Engine>, id: MacroId) -> Result<Macro, Fault> {
+    Ok(engine.client()?.macro_delete(&id)?)
 }
 
 #[tauri::command(async)]
