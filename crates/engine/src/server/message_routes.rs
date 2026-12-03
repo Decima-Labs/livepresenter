@@ -193,6 +193,7 @@ pub(super) async fn every_tick(shared: Shared) {
             let now = ShownMessage {
                 message: ticking.message,
                 text,
+                values: shown.values.clone(),
             };
             if shared
                 .proxy

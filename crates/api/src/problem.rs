@@ -108,6 +108,11 @@ pub enum ProblemCode {
     NetworkPortTaken,
     NetworkStoreFailed,
     FarDevice,
+    Following,
+    FollowOff,
+    FollowRefused,
+    FollowUnreachable,
+    FollowStoreFailed,
 }
 
 impl ProblemCode {
@@ -168,7 +173,9 @@ impl ProblemCode {
             | Self::PlaceholderCue
             | Self::PlanningCenterOff
             | Self::RemotePortTaken
-            | Self::NetworkPortTaken => 409,
+            | Self::NetworkPortTaken
+            | Self::Following
+            | Self::FollowOff => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -181,7 +188,8 @@ impl ProblemCode {
             | Self::BundleTooLarge
             | Self::BackupInvalid
             | Self::BundleInvalid
-            | Self::PlanningCenterRefused => 422,
+            | Self::PlanningCenterRefused
+            | Self::FollowRefused => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -201,7 +209,8 @@ impl ProblemCode {
             | Self::NdiStoreFailed
             | Self::PlanningCenterStoreFailed
             | Self::RemoteStoreFailed
-            | Self::NetworkStoreFailed => 500,
+            | Self::NetworkStoreFailed
+            | Self::FollowStoreFailed => 500,
             Self::ShuttingDown
             | Self::MediaToolsMissing
             | Self::MediaBusy
@@ -214,7 +223,8 @@ impl ProblemCode {
             | Self::AudioListFailed
             | Self::InputFailed
             | Self::InputListFailed
-            | Self::PlanningCenterUnreachable => 503,
+            | Self::PlanningCenterUnreachable
+            | Self::FollowUnreachable => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -232,6 +242,22 @@ impl ProblemCode {
             }
             Self::FarDevice => "Only computers on this Mac's own network may reach the engine",
             _ => "The phone remote's password couldn't be kept; phones can't reach the screens",
+        }
+    }
+
+    const fn follow_title(self) -> &'static str {
+        match self {
+            Self::Following => {
+                "This Mac is following its main Mac; take over first to run the screens here"
+            }
+            Self::FollowOff => "This Mac isn't a backup; follow a main Mac first",
+            Self::FollowRefused => {
+                "The main Mac didn't take that key, or the key can do more than watch; nothing was changed"
+            }
+            Self::FollowUnreachable => {
+                "The main Mac couldn't be reached or gave an answer this Mac can't read; nothing was changed"
+            }
+            _ => "The backup settings couldn't be saved; nothing was changed",
         }
     }
 
@@ -298,6 +324,11 @@ impl ProblemCode {
             | Self::NetworkPortTaken
             | Self::NetworkStoreFailed
             | Self::FarDevice => self.remote_title(),
+            Self::Following
+            | Self::FollowOff
+            | Self::FollowRefused
+            | Self::FollowUnreachable
+            | Self::FollowStoreFailed => self.follow_title(),
             Self::NoVideoLive => "No video is live; cue one first",
             Self::MessageNotFound => "No message has that id",
             Self::MessageExists => "A message already has that id; nothing was changed",

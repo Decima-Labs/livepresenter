@@ -8,6 +8,7 @@ mod bundles;
 mod decklink;
 mod displays;
 mod ffmpeg;
+mod follow;
 mod home;
 mod inputs;
 mod keychain;
