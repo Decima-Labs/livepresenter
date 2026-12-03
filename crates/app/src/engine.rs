@@ -15,7 +15,8 @@ use livepresenter_api::auth::{
     Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
 };
 use livepresenter_api::bible::{
-    BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported, BibleLookup, BibleVerses,
+    BIBLE_FILE_MAX_BYTES, BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch,
+    BibleVerses,
 };
 use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
@@ -815,6 +816,15 @@ pub fn bible_lookup(
 }
 
 #[tauri::command(async)]
+pub fn bible_search(
+    engine: tauri::State<'_, Engine>,
+    bible: BibleId,
+    search: BibleSearch,
+) -> Result<BibleHits, Fault> {
+    Ok(engine.client()?.bible_search(&bible, &search)?)
+}
+
+#[tauri::command(async)]
 pub fn media(engine: tauri::State<'_, Engine>) -> Result<MediaList, Fault> {
     Ok(engine.client()?.media()?)
 }
@@ -858,6 +868,17 @@ pub fn media_thumbnail(
 pub fn stage_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
         engine.client()?.stage_frame(None)?,
+    ))
+}
+
+/// The stage screen drawn for a slide that need not be live, as PNG bytes like `frame`.
+#[tauri::command(async)]
+pub fn stage_preview(
+    engine: tauri::State<'_, Engine>,
+    preview: livepresenter_api::stage::StagePreview,
+) -> Result<tauri::ipc::Response, Fault> {
+    Ok(tauri::ipc::Response::new(
+        engine.client()?.stage_preview(&preview)?,
     ))
 }
 

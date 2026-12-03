@@ -57,6 +57,7 @@ const app = {
   slidesTicket: 0,
   refTicket: 0,
   refFault: null,
+  refHits: null,
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
@@ -129,7 +130,7 @@ function slide(text, theme, emptyText, beside) {
   const cqw = (px) => `${px / CANVAS_PX_PER_CQW}cqw`;
   // The engine sets a second translation in the right column of three equal margins.
   const half = cqw((CANVAS_PX_PER_CQW * 100 + (style?.margin ?? 120)) / 2);
-  const column = (words, side) => el("div", {
+  const column = (words) => el("div", {
     className: "txt",
     style: style ? {
       color: style.color,
@@ -139,10 +140,13 @@ function slide(text, theme, emptyText, beside) {
       justifyContent: JUSTIFY[style.position] ?? "center",
       padding: cqw(style.margin),
       ...effectStyle(style.effects, cqw),
-      ...(side ? { [side === "left" ? "paddingRight" : "paddingLeft"]: half } : {}),
     } : { fontSize: cqw(88), textAlign: "center", justifyContent: "center", padding: cqw(120) },
-  }, words));
-  box.append(...(beside ? [column(text, "left"), column(beside, "right")] : [column(text)]));
+  }, words);
+  if (beside) {
+    const [left, right] = [column(text), column(beside)];
+    left.style.paddingRight = right.style.paddingLeft = half;
+    box.append(left, right);
+  } else box.append(column(text));
   return box;
 }
 
@@ -605,6 +609,7 @@ function pickBible(bible) {
   fillSecond();
   app.refTicket += 1;
   app.refFault = null;
+  showHits(null);
   $("#ref").value = "";
   renderShelf();
   loadSlides(null);
@@ -1059,6 +1064,7 @@ function groupChip(id, className = "") {
 const EDIT_SCREENS = {
   audience: "The slide as the room sees it. Click the words to type.",
   words: "Words only, for the stream's key and fill, shown over a checkerboard where it's clear.",
+  stage: "What the people on stage see on this slide, with the next one, drawn by the engine. Switch to Audience to type.",
 };
 const CHECKERBOARD = "repeating-conic-gradient(#3a3d45 0 25%, #24262d 0 50%) 0 0 / 24px 24px";
 
@@ -1170,6 +1176,26 @@ function savedLive(e, sung) {
   send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index });
 }
 
+// The engine draws the stage screen, so its view is a picture and not typed on. The engine draws one
+// preview at a time, so a click while one is drawing waits for it, and only the latest is kept.
+let stageTicket = 0;
+function stageView(here, next) {
+  const picture = el("img", { className: "stageview", alt: "The stage screen for this slide" });
+  const preview = { current: here?.text || undefined, next: next?.text || undefined };
+  const ticket = ++stageTicket;
+  const draw = async () => {
+    try {
+      const url = await pngUrl("stage_preview", { preview });
+      if (ticket === stageTicket) picture.src = url;
+    } catch (fault) {
+      if (fault?.code === "preview_busy" && ticket === stageTicket) return void setTimeout(draw, 150);
+      if (ticket === stageTicket) showError(faultText(fault));
+    }
+  };
+  draw();
+  return picture;
+}
+
 function renderEditLive() {
   const e = app.edit;
   const at = e ? editLiveAt() : null;
@@ -1205,7 +1231,7 @@ function renderEditor() {
     row.querySelector(".slide").replaceWith(slide(text, theme));
     saveEdit(400);
   });
-  $("#canvas").replaceChildren(face);
+  $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : face);
   $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
     button.style.setProperty("--gc", groupChip(id).style.getPropertyValue("--gc"));
@@ -2233,6 +2259,7 @@ function linkFrom(fault) {
 }
 
 function refEmpty(fault) {
+  if (app.refHits) return ["Verses with those words", "Click one to open its passage."];
   if (fault?.kind === "refused" && fault.status === 404) return ["Not in this translation", faultText(fault)];
   if (fault && fault.kind !== "refused" && typeof fault !== "string") return ["Can't open it", faultText(fault)];
   return ["Not a passage", fault ? faultText(fault) : "Try a book, chapter and verses, like John 3:16-18."];
@@ -3285,15 +3312,29 @@ async function pickPassage() {
   const reference = $("#ref").value.trim();
   let passage = null;
   let fault = null;
+  let hits = null;
   if (reference) {
     try {
       passage = (await invoke("bible_lookup", { bible: app.pick.bible, lookup: { reference } })).passage;
     } catch (error) {
       fault = error;
     }
+    // Words with no number aren't a reference, so they're looked for in the verses instead.
+    if (!passage && fault?.status === 422 && !/\d/.test(reference)) {
+      try {
+        const found = await invoke("bible_search", { bible: app.pick.bible, search: { words: reference } });
+        if (found.hits.length) {
+          hits = found;
+          fault = null;
+        } else fault = `No verse in this translation has all of “${reference}”.`;
+      } catch (error) {
+        fault = error;
+      }
+    }
   }
   if (ticket !== app.refTicket) return;
   app.refFault = fault;
+  showHits(hits);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
   const second = $("#bibleWith").value;
@@ -3303,6 +3344,19 @@ async function pickPassage() {
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
+
+function showHits(found) {
+  app.refHits = found;
+  $("#refHits").hidden = !found;
+  $("#refHits").replaceChildren(...(found?.hits ?? []).map((hit) => {
+    const row = el("button", { className: "item", type: "button" }, el("span", { className: "t" }, hit.reference), el("span", { className: "m" }, hit.text));
+    row.addEventListener("click", () => {
+      $("#ref").value = hit.reference;
+      pickPassage();
+    });
+    return row;
+  }), ...(found?.more ? [el("span", { className: "small" }, "More verses have those words; add a word to narrow it.")] : []));
+}
 $("#bibleWith").addEventListener("change", () => { $("#bibleLayout").hidden = !$("#bibleWith").value; pickPassage(); });
 for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
