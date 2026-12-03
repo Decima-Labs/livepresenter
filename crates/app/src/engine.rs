@@ -1429,6 +1429,15 @@ pub async fn pick_propresenter_folder() -> Result<Option<String>, Fault> {
     }
 }
 
+/// ProPresenter's library folders found where it usually keeps them, for the welcome to offer.
+#[tauri::command]
+pub fn propresenter_folders() -> Vec<String> {
+    propresenter::bring::usual_folders()
+        .into_iter()
+        .filter_map(|folder| folder.to_str().map(str::to_owned))
+        .collect()
+}
+
 /// Every song and playlist in a ProPresenter folder that the library lacks, each with what
 /// happened to it and what it left out.
 #[tauri::command(async)]

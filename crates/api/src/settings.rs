@@ -38,6 +38,10 @@ pub struct Settings {
     /// The people kept for a quick lower third, in the operator's order, at most 100.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<crate::lower_thirds::Person>,
+    /// The operator has been through the first-launch welcome or skipped it, so the app doesn't
+    /// offer it on its own again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub welcomed: bool,
 }
 
 pub const LICENCE_NUMBER_MAX: u32 = 99_999_999;

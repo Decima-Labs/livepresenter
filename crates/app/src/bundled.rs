@@ -11,6 +11,7 @@ pub const INSTALL_CLI: &str = "install-cli";
 const SHORTCUTS: &str = "shortcuts";
 const PROPRESENTER: &str = "propresenter";
 const DUPLICATES: &str = "duplicates";
+const WELCOME: &str = "welcome";
 
 /// The app's `Contents/MacOS` folder, when it runs from an app bundle.
 fn bundle_dir() -> Option<PathBuf> {
@@ -84,7 +85,8 @@ fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
 }
 
 /// Adds Install Command-Line Tool… to the app menu, a Library menu with Find Duplicate Songs…, and
-/// Keyboard Shortcuts and Coming from ProPresenter to the Help menu, when the app runs from a bundle.
+/// Welcome and Screen Setup, Keyboard Shortcuts and Coming from ProPresenter to the Help menu, when
+/// the app runs from a bundle.
 pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     if bundle_dir().is_none() {
         return Ok(());
@@ -100,6 +102,13 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     if let Some(tauri::menu::MenuItemKind::Submenu(first)) = menu.items()?.first() {
         first.insert(&item, 1)?;
     }
+    let welcome = tauri::menu::MenuItem::with_id(
+        app,
+        WELCOME,
+        "Welcome and Screen Setup…",
+        true,
+        None::<&str>,
+    )?;
     let shortcuts =
         tauri::menu::MenuItem::with_id(app, SHORTCUTS, "Keyboard Shortcuts", true, None::<&str>)?;
     let propresenter = tauri::menu::MenuItem::with_id(
@@ -133,6 +142,7 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
         if let tauri::menu::MenuItemKind::Submenu(help) = submenu
             && help.text()? == "Help"
         {
+            help.append(&welcome)?;
             help.append(&shortcuts)?;
             help.append(&propresenter)?;
         }
@@ -144,7 +154,9 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
         } else if event.id() == PROPRESENTER {
             let _ = crate::engine::open_link(crate::engine::Link::Propresenter);
         } else if let Some(window) = app.get_webview_window("main") {
-            if event.id() == SHORTCUTS {
+            if event.id() == WELCOME {
+                let _ = window.eval("openWelcome()");
+            } else if event.id() == SHORTCUTS {
                 let _ = window.eval("openShortcuts()");
             } else if event.id() == DUPLICATES {
                 let _ = window.eval("openDuplicates()");

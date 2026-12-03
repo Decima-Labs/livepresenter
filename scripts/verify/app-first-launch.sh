@@ -1,0 +1,124 @@
+#!/bin/bash
+# Proves: Opens the operator app headless on an empty scratch engine home, through `app_drive.sh`, and checks the first
+# launch's welcome card. It offers three ways in: Bring over from ProPresenter, Connect Planning Center and Start empty
+# with a sample service. It is a card, not a sheet, so the keys still work while it's up. Skip for now keeps it from
+# coming back on its own, even on a library still empty after a restart, and Help's Welcome and screen setup brings it
+# back. Start makes Sample service and goes on to the screens step, which with only the Mac's own display says to plug
+# in the projector and changes nothing. Connect goes through the screens step to Setup › Planning Center with the
+# application ID box ready to type in. Then, on a second empty home with a made-up ProPresenter library in the app's
+# Documents › ProPresenter and two displays beside the Mac's own, the card finds that folder on its own, one click
+# brings its song over, the screens step suggests the projector for the audience and the second display for the
+# stage, and Use these puts each full screen there in the engine; `settings set` afterwards keeps the welcome seen.
+# Paths: ^crates/app/
+# Paths: ^crates/api/src/(settings|propresenter/bring)\.rs$
+# Paths: ^crates/cli/src/main\.rs$
+loop=app-first-launch
+usage="usage: scripts/verify/app-first-launch.sh [--bin <dir>]: starts the engine on an empty scratch home and the operator app headless against it, then drives the first launch's welcome card: its three ways in, Skip for now staying skipped across a restart, Help bringing it back, the sample service, Planning Center, then a found ProPresenter library brought over in one click and the screens step's suggested audience and stage displays applied. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",welcome:!$("#welcome").hidden,title:text("#welcomeH"),ways:$$("#welcomeWays > div").map(r=>[r.querySelector(".k").textContent,r.querySelector(".v").textContent,r.querySelector("button").textContent,r.querySelector("button").disabled]),why:text("#welcomeScreensWhy"),picks:$$("[data-welcome-screen]").map(s=>[s.dataset.welcomeScreen,s.value]),use:!$("#welcomeUse").hidden&&!$("#welcomeUse").disabled,skip:text("#welcomeSkip"),err:$("#welcomeErr").hidden?"":text("#welcomeErr"),sheet:!!document.querySelector("dialog[open]"),keys:$("#sheetKeys").open,active:(document.activeElement||{}).id||"",setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",groups:$$("#shelf .seg").map(e=>e.textContent),offer:!!$("#sampleOffer"),batch:$("#sheetBatch").open,batchDone:!$("#batchDone").disabled}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
+setup mkdir -p "$home/bibles" "$scratch/mac/Documents"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup_to "$scratch/displays.json" printf '[%s]\n' "$mac"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" LIVEPRESENTER_DISPLAYS="$scratch/displays.json"
+start_app main HOME="$scratch/mac" && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+ways='["Bring over from ProPresenter", "Connect Planning Center", "Start empty with a sample service"]'
+heads() { ui "$1" ways | python3 -I -c 'import json,sys; print(json.dumps([w[0] for w in json.load(sys.stdin)]))'; }
+ask first 'await d.until(s=>s.link==="up"&&s.welcome&&s.ways.length===3&&!s.ways[0][3])'
+[ "$(heads first)" = "$ways" ] && [[ "$(ui first ways)" == *'"Choose folder…", false]'* ]] && [ "$(ui first sheet)" = False ] \
+  && ok "a first launch shows the welcome card with its three ways in, and with no ProPresenter library in Documents offers to choose its folder" \
+  || fail "the welcome card: $(cat "$evidence/first.json")"
+
+ask keys 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"?",bubbles:true,cancelable:true}));await d.until(s=>s.keys)'
+[ "$(ui keys welcome)" = True ] && [ "$(ui keys keys)" = True ] \
+  && ok "with the welcome card up, ? still opens Keyboard shortcuts: the card holds up no keys" || fail "a key with the card up: $(cat "$evidence/keys.json")"
+
+ask skipped 'd.$("#sheetKeys").close();d.$("#welcomeSkip").click();await d.until(s=>!s.welcome)'
+"$cli" settings show > "$evidence/skipped-settings.json" 2>> "$log"
+[ "$(field "$evidence/skipped-settings.json" welcomed)" = True ] \
+  && ok "Skip for now closes the card and the engine keeps that it was seen" || fail "Skip for now: $(cat "$evidence/skipped.json") settings $(cat "$evidence/skipped-settings.json")"
+
+start_app again HOME="$scratch/mac" || { fail "the app never started again: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask again 'await d.until(s=>s.link==="up"&&s.offer);await d.hold(2000)'
+[ "$(ui again welcome)" = False ] && [ "$(ui again offer)" = True ] \
+  && ok "after a restart on a library still empty, a skipped welcome stays away" || fail "the restarted app: $(cat "$evidence/again.json")"
+
+ask help 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"?",bubbles:true,cancelable:true}));await d.until(s=>s.keys);d.$("#keysWelcome").click();await d.until(s=>s.welcome&&!s.keys&&s.ways.length===3&&!s.ways[0][3])'
+[ "$(heads help)" = "$ways" ] \
+  && ok "Help's Welcome and screen setup brings the card back" || fail "the card from Help: $(cat "$evidence/help.json")"
+
+"$cli" screens displays > "$evidence/before-sample.json" 2>> "$log"
+ask sample 'd.$("[data-way=sample]").click();await d.until(s=>s.groups.includes("Sample service")&&s.title==="Your screens"&&s.use)'
+[[ "$(ui sample why)" == "Only this Mac's screen is connected"* ]] \
+  && ok "Start makes Sample service and goes on to the screens step, which says: $(ui sample why)" || fail "Start: $(cat "$evidence/sample.json")"
+ask sampled 'd.$("#welcomeUse").click();await d.until(s=>!s.welcome)'
+"$cli" screens displays > "$evidence/after-sample.json" 2>> "$log"
+cmp -s "$evidence/before-sample.json" "$evidence/after-sample.json" \
+  && ok "with only the Mac's own display, Use these leaves every screen where it was" || fail "the screens changed: $(cat "$evidence/before-sample.json") then $(cat "$evidence/after-sample.json")"
+
+ask pco 'openWelcome();await d.until(s=>s.welcome&&s.ways.length===3);d.$("[data-way=pco]").click();await d.until(s=>s.title==="Your screens"&&s.use);d.$("#welcomeSkip").click();await d.until(s=>!s.welcome&&s.setup&&s.pane==="pco"&&s.active==="pcoAppId")'
+[ "$(ui pco pane)" = pco ] && [ "$(ui pco active)" = pcoAppId ] \
+  && ok "Connect Planning Center goes through the screens step to Setup › Planning Center, the application ID box ready" || fail "Connect: $(cat "$evidence/pco.json")"
+
+exec 3>&-
+stop "$app_pid"
+stop "$engine_pid"
+home="$scratch/home2"
+export LIVEPRESENTER_HOME="$home"
+projector='{"id":"2","name":"EPSON PJ","width":1920,"height":1080,"x":3024,"y":0,"main":false}'
+stage='{"id":"3","name":"Stage TV","width":1920,"height":1080,"x":4944,"y":0,"main":false}'
+setup_to "$scratch/displays.json" printf '[%s,%s,%s]\n' "$mac" "$projector" "$stage"
+library="$scratch/mac2/Documents/ProPresenter"
+setup mkdir -p "$home" "$library/Libraries/Default"
+setup python3 -I - "$library/Libraries/Default/Harbour Morning.pro" <<'PY'
+import sys
+def varint(n):
+    out = b""
+    while True:
+        byte, n = n & 0x7F, n >> 7
+        if not n:
+            return out + bytes([byte])
+        out += bytes([byte | 0x80])
+def ld(field, value):
+    value = value if isinstance(value, bytes) else value.encode()
+    return varint(field << 3 | 2) + varint(len(value)) + value
+def uuid(field, u):
+    return ld(field, ld(1, u))
+words = b"{\\rtf1\\ansi\\ansicpg1252\n\\pard\\qc\\f0\\fs120 \\cf1 A made-up morning line}"
+slide = ld(1, ld(1, ld(1, ld(2, "Box") + varint(9 << 3 | 1) + bytes(8) + ld(13, ld(5, words)))))
+cue = ld(13, uuid(1, "C-1") + ld(2, "") + varint(13 << 3 | 1) + bytes(8) + ld(10, uuid(1, "C-1-a") + ld(23, ld(2, slide))))
+group = ld(12, ld(1, uuid(1, "G-1") + ld(2, "Verse 1") + ld(3, varint(1 << 3 | 5) + bytes(4))) + uuid(2, "C-1"))
+open(sys.argv[1], "wb").write(ld(3, "Harbour Morning") + group + cue)
+PY
+start_engine LIVEPRESENTER_DISPLAYS="$scratch/displays.json"
+start_app found HOME="$scratch/mac2" || { fail "the app never started on the second home: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+ask found 'await d.until(s=>s.link==="up"&&s.welcome&&s.ways.length===3&&!s.ways[0][3])'
+[[ "$(ui found ways)" == *"\"Every song and playlist in $library\", \"Bring over\", false]"* ]] \
+  && ok "with a ProPresenter library in Documents › ProPresenter, the card finds it and offers to bring it over in one click" \
+  || fail "the found library: $(cat "$evidence/found.json")"
+
+ask bring 'd.$("[data-way=pro]").click();await d.until(s=>s.batch&&s.batchDone&&s.title==="Your screens"&&s.picks.length===2);d.$("#batchDone").click()'
+"$cli" song list > "$evidence/songs.json" 2>> "$log"
+grep -q '"Harbour Morning"' "$evidence/songs.json" \
+  && ok "Bring over brought the library's song into the engine" || fail "after Bring over the engine has $(head -c 400 "$evidence/songs.json")"
+[ "$(ui bring picks)" = '[["audience", "display:2"], ["stage", "display:3"]]' ] && [[ "$(ui bring why)" == "Found EPSON PJ and Stage TV."* ]] \
+  && ok "the screens step suggests EPSON PJ for the audience and Stage TV for the stage" || fail "the suggestions: $(cat "$evidence/bring.json")"
+
+ask used 'd.$("#welcomeUse").click();await d.until(s=>!s.welcome)'
+"$cli" screens displays > "$evidence/used.json" 2>> "$log"
+python3 -I - "$evidence/used.json" <<'PY' && ok "Use these puts the audience screen full screen on EPSON PJ and the stage on Stage TV in the engine" || fail "the engine's screens: $(cat "$evidence/used.json")"
+import json, sys
+screens = {s["screen"]: s for s in json.load(open(sys.argv[1]))["screens"]}
+assert screens["audience"]["on"] == "2" and screens["audience"]["full_screen"], screens
+assert screens["stage"]["on"] == "3" and screens["stage"]["full_screen"], screens
+PY
+"$cli" settings show > "$evidence/used-settings.json" 2>> "$log"
+[ "$(field "$evidence/used-settings.json" welcomed)" = True ] && ok "finishing the welcome keeps that it was seen" || fail "settings after Use these: $(cat "$evidence/used-settings.json")"
+"$cli" settings set --verses-per-slide 2 > "$evidence/set-settings.json" 2>> "$log"
+[ "$(field "$evidence/set-settings.json" welcomed)" = True ] && ok "settings set from the command line keeps that the welcome was seen" || fail "after settings set: $(cat "$evidence/set-settings.json")"
+
+finish

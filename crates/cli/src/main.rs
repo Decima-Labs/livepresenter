@@ -780,20 +780,24 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
             song_theme,
             logo,
             lower_third_theme,
-        } => serde_json::to_string(
-            &client.settings_set(&livepresenter_api::settings::Settings {
-                verses_per_slide: *verses_per_slide,
-                ccli_licence: *ccli_licence,
-                stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
-                song_theme: song_theme.clone().map(ThemeId::try_from).transpose()?,
-                logo: logo.clone().map(MediaId::try_from).transpose()?,
-                lower_third_theme: lower_third_theme
-                    .clone()
-                    .map(ThemeId::try_from)
-                    .transpose()?,
-                people: client.settings()?.people,
-            })?,
-        )?,
+        } => {
+            let kept = client.settings()?;
+            serde_json::to_string(
+                &client.settings_set(&livepresenter_api::settings::Settings {
+                    verses_per_slide: *verses_per_slide,
+                    ccli_licence: *ccli_licence,
+                    stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
+                    song_theme: song_theme.clone().map(ThemeId::try_from).transpose()?,
+                    logo: logo.clone().map(MediaId::try_from).transpose()?,
+                    lower_third_theme: lower_third_theme
+                        .clone()
+                        .map(ThemeId::try_from)
+                        .transpose()?,
+                    people: kept.people,
+                    welcomed: kept.welcomed,
+                })?,
+            )?
+        }
     })
 }
 

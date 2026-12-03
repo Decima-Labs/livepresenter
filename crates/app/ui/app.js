@@ -916,6 +916,150 @@ async function loadLibrary() {
   renderPick();
   renderLive();
   renderBiblePane();
+  if (settings) offerWelcome();
+}
+
+// The first launch offers three ways in, then where each screen goes. It's a card, not a sheet,
+// so the keys and the live controls work while it's up, and Help brings it back.
+function offerWelcome() {
+  if (app.welcomeOffered || app.settings.welcomed || locked() || !firstRun()) return;
+  app.welcomeOffered = true;
+  openWelcome();
+}
+
+async function openWelcome() {
+  if ($("#sheetKeys").open) $("#sheetKeys").close();
+  const welcome = { step: "start", folders: null, then: null, picks: null, busy: false };
+  app.welcome = welcome;
+  $("#welcome").hidden = false;
+  renderWelcome();
+  welcome.folders = await invoke("propresenter_folders").catch(() => []);
+  renderWelcome();
+}
+
+function welcomeWay(id, head, why, label, run, primary = false) {
+  const button = el("button", { className: `btn sm${primary ? " primary" : ""}`, type: "button", textContent: label });
+  button.dataset.way = id;
+  button.addEventListener("click", run);
+  return el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, head), el("br", {}), el("span", { className: "v" }, why)), button);
+}
+
+function welcomeWays(folders) {
+  const pro = !folders ? [welcomeWay("pro", "Bring over from ProPresenter", "Looking for its library…", "Bring over", () => {})]
+    : folders.length ? folders.map((folder) => welcomeWay("pro", "Bring over from ProPresenter", `Every song and playlist in ${folder}`, "Bring over", () => welcomeBring(folder), true))
+      : [welcomeWay("pro", "Bring over from ProPresenter", "Its library isn't in Documents › ProPresenter on this Mac. Choose the folder it's in.", "Choose folder…", welcomeChoose)];
+  if (!folders) pro[0].querySelector("button").disabled = true;
+  return [...pro,
+    welcomeWay("pco", "Connect Planning Center", "Pull each week's service plan into a playlist, its songs matched to the library.", "Connect…", () => welcomeScreens("pco")),
+    welcomeWay("sample", "Start empty with a sample service", "A song, a Bible passage and an announcement to try. Click a slide and it goes live.", "Start", () => { welcomeScreens(); buildSample(); })];
+}
+
+function welcomeBring(folder) {
+  welcomeScreens();
+  bringFolder(folder, null);
+}
+
+async function welcomeChoose() {
+  const [folder, fault] = await pickProFolder();
+  if (!folder && !fault) return;
+  welcomeScreens();
+  bringFolder(folder, fault);
+}
+
+function placeOf(screen) {
+  const chosen = app.displays?.screens?.find((s) => s.screen === screen)?.chosen;
+  return !chosen ? null : chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
+}
+
+// This Mac's own display is the operator's, so the first other display gets the room's slides
+// and a second the stage; a screen with no display to suggest stays where it is.
+function suggestScreens() {
+  const others = (app.displays?.displays ?? []).filter((d) => !d.main);
+  return {
+    audience: others[0] ? `display:${others[0].id}` : placeOf("audience"),
+    stage: others[1] ? `display:${others[1].id}` : placeOf("stage"),
+  };
+}
+
+async function welcomeScreens(then = null) {
+  const welcome = app.welcome;
+  if (!welcome) return;
+  Object.assign(welcome, { step: "screens", then });
+  renderWelcome();
+  await loadDisplays();
+  if (app.welcome !== welcome) return;
+  welcome.picks = suggestScreens();
+  renderWelcome();
+}
+
+function welcomeScreenRow(screen, label) {
+  const displays = app.displays.displays ?? [];
+  const select = el("select", { className: "input sm", ariaLabel: `The ${screen} screen shows on` },
+    ...displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
+    el("option", { value: "window" }, "A window"),
+    el("option", { value: "off" }, "Not shown"));
+  select.dataset.welcomeScreen = screen;
+  select.value = app.welcome.picks[screen] ?? "off";
+  select.addEventListener("change", () => { app.welcome.picks[screen] = select.value; });
+  return el("div", {}, el("span", { className: "k grow" }, label), select);
+}
+
+function renderWelcome() {
+  const welcome = app.welcome;
+  if (!welcome) return;
+  const screens = welcome.step === "screens";
+  $("#welcomeH").textContent = screens ? "Your screens" : "Welcome to LivePresenter";
+  $("#welcomeStart").hidden = screens;
+  $("#welcomeScreens").hidden = !screens;
+  $("#welcomeUse").hidden = !screens;
+  $("#welcomeUse").disabled = welcome.busy || !welcome.picks;
+  $("#welcomeSkip").textContent = screens ? "Skip" : "Skip for now";
+  if (!screens) $("#welcomeWays").replaceChildren(...welcomeWays(welcome.folders));
+  const fault = screens ? app.displays?.fault : null;
+  $("#welcomeErr").hidden = !fault;
+  $("#welcomeErr").textContent = fault ? faultText(fault) : "";
+  if (!screens) return;
+  const others = (app.displays?.displays ?? []).filter((d) => !d.main);
+  $("#welcomeScreensWhy").textContent = !welcome.picks ? "Looking for screens…"
+    : !others.length ? "Only this Mac's screen is connected. Plug in the projector, then open this again from Help."
+      : `Found ${others.map((d) => d.name).join(" and ")}. Change any before you use them.`;
+  const rows = welcome.picks ? [["audience", "Audience screen"], ["stage", "Stage screen"]].filter(([screen]) => placeOf(screen) !== null) : [];
+  $("#welcomeScreenList").replaceChildren(...rows.map(([screen, label]) => welcomeScreenRow(screen, label)));
+}
+
+async function welcomeUse() {
+  const welcome = app.welcome;
+  if (!welcome?.picks || welcome.busy) return;
+  welcome.busy = true;
+  renderWelcome();
+  for (const [screen, value] of Object.entries(welcome.picks)) {
+    if (!value || value === placeOf(screen)) continue;
+    await displayChoose(screen, value.startsWith("display:") ? { to: "display", display: value.slice("display:".length), full_screen: true } : { to: value });
+    if (app.displays?.fault) {
+      welcome.busy = false;
+      renderWelcome();
+      return;
+    }
+  }
+  closeWelcome();
+}
+
+// Skipping counts as having seen it, so it doesn't come back on its own.
+async function closeWelcome() {
+  const then = app.welcome?.step === "screens" ? app.welcome.then : null;
+  app.welcome = null;
+  $("#welcome").hidden = true;
+  if (then === "pco") {
+    setMode("setup");
+    app.pcoFocus = true;
+    showPane("pco");
+  }
+  if (!app.settings || app.settings.welcomed) return;
+  try {
+    app.settings = await invoke("settings_set", { settings: { ...app.settings, welcomed: true } });
+  } catch (fault) {
+    showError(faultText(fault));
+  }
 }
 
 function renderLink() {
@@ -2581,13 +2725,18 @@ async function importBatch(files) {
 // what it left out. A loop drives the app headless, so the drive harness may stand in for the picker.
 async function bringOver() {
   $("#sheetImportPick").close();
-  let folder = null;
-  let fault = null;
+  await bringFolder(...await pickProFolder());
+}
+
+async function pickProFolder() {
   try {
-    folder = await (window.__drive?.pickFolder ?? (() => invoke("pick_propresenter_folder")))();
+    return [await (window.__drive?.pickFolder ?? (() => invoke("pick_propresenter_folder")))(), null];
   } catch (error) {
-    fault = error;
+    return [null, error];
   }
+}
+
+async function bringFolder(folder, fault) {
   if (!folder && !fault) return;
   app.batch = { rows: [], running: !fault, bringing: true };
   if (fault) app.batch.rows = [{ name: "ProPresenter", said: faultText(fault), ok: false }];
@@ -4503,6 +4652,10 @@ function renderPco() {
   $("#pcoAskYes").disabled = !!pco?.busy;
   $("#pcoForm").hidden = !status || on;
   $("#pcoConnect").disabled = !!pco?.busy;
+  if (app.pcoFocus && status) {
+    app.pcoFocus = false;
+    if (!on) $("#pcoAppId").focus();
+  }
   const error = pco?.error;
   $("#pcoErr").hidden = !error;
   $("#pcoErr").textContent = error ? faultText(error) : "";
@@ -5528,6 +5681,10 @@ for (const button of document.querySelectorAll("#impKinds [data-import]")) {
 }
 $("#impFolder").addEventListener("click", importFolder);
 $("#impProLibrary").addEventListener("click", bringOver);
+$("#welcomeClose").addEventListener("click", closeWelcome);
+$("#welcomeSkip").addEventListener("click", closeWelcome);
+$("#welcomeUse").addEventListener("click", welcomeUse);
+$("#keysWelcome").addEventListener("click", openWelcome);
 // Files picked, or dragged in from the Finder, come in the same way.
 function importFiles(files) {
   if (files.length > 1) importBatch(files);

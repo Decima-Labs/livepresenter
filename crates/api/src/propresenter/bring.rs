@@ -44,6 +44,19 @@ pub fn default_folder() -> Option<PathBuf> {
     dirs::document_dir().map(|documents| documents.join("ProPresenter"))
 }
 
+/// The folders `ProPresenter` 7 and 6 keep their libraries in on this Mac, those that are there.
+#[must_use]
+pub fn usual_folders() -> Vec<PathBuf> {
+    let Some(documents) = dirs::document_dir() else {
+        return Vec::new();
+    };
+    ["ProPresenter", "ProPresenter6"]
+        .into_iter()
+        .map(|name| documents.join(name))
+        .filter(|folder| folder.is_dir())
+        .collect()
+}
+
 /// Imports every `.pro` song under `folder` that isn't already stored, then each playlist in
 /// its `Playlists` documents that isn't, and says what happened to each.
 ///
