@@ -1,0 +1,188 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home and a scratch keychain, pointed at a stand-in Planning Center on
+# loopback, and checks that `planning-center status` starts off, that a token Planning Center refuses or a malformed
+# one is never kept (`planning_center_refused`), that an assistant's or a device's admin token can't connect, that a
+# good token connects with the church's name, its secret going into the Keychain and into no file, log or answer,
+# that every request sends a User-Agent and the API version, that `disconnect` takes the token out of the Keychain,
+# and that the engine won't start pointed at a Planning Center that isn't loopback
+# Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_routes\.rs)$
+# Owns: ^crates/cli/src/planning_center\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/planning-center.sh [--bin <dir>]: launches the built engine against a stand-in Planning Center and drives connecting a token and disconnecting"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "planning-center: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "planning-center: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/planning-center/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/pco-home.XXXXXX"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/pco-scratch.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_PLANNING_CENTER_URL LIVEPRESENTER_KEYCHAIN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+server_pid=""
+keychain="$scratch/scratch.keychain-db"
+service="LivePresenter Planning Center"
+app_id="app0123456789abcdef"
+secret="pco_pat_$(python3 -I -c "import secrets; print(secrets.token_hex(16))")"
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+stop_engine() {
+  stop_pid "$engine_pid"
+  engine_pid=""
+}
+cleanup() {
+  stop_engine
+  stop_pid "$server_pid"
+  security delete-keychain "$keychain" 2>/dev/null
+  rm -rf "${home:?}" "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+# Reads stdin's JSON and prints the expression $1 of it, called v.
+jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+# Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed; stdin is $stdin.
+expect() {
+  local name="$1" want="$2" grep_for="$3" what="$4"
+  shift 4
+  "$cli" "$@" > "$evidence/$name.out" 2> "$evidence/$name.err" < "${stdin:-/dev/null}"
+  local code=$?
+  if [ "$code" = "$want" ] && { [ -z "$grep_for" ] || grep -qF -- "$grep_for" "$evidence/$name.out" "$evidence/$name.err"; }; then
+    ok "$what"
+  else
+    fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
+  fi
+}
+in_keychain() { security find-generic-password -s "$service" "$keychain" > /dev/null 2>&1; }
+
+setup security create-keychain -p scratch "$keychain"
+setup security unlock-keychain -p scratch "$keychain"
+setup security set-keychain-settings "$keychain"
+setup_to "$scratch/secret" printf '%s\n' "$secret"
+setup_to "$scratch/wrong" printf 'not-the-secret\n'
+
+# The stand-in Planning Center: answers only the token above, and notes each request's headers but never its token.
+setup_to "$scratch/pco.py" cat <<'PY'
+import base64, http.server, json, os, sys, urllib.parse
+scratch, app_id, secret = sys.argv[1:4]
+good = "Basic " + base64.b64encode(f"{app_id}:{secret}".encode()).decode()
+
+def res(kind, id, **attributes):
+    return {"type": kind, "id": id, "attributes": attributes}
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        with open(f"{scratch}/requests.log", "a") as log:
+            log.write(json.dumps({
+                "path": url.path,
+                "query": url.query,
+                "token": self.headers.get("Authorization") == good,
+                "agent": self.headers.get("User-Agent", ""),
+                "version": self.headers.get("X-PCO-API-Version", ""),
+            }) + "\n")
+        if self.headers.get("Authorization") != good:
+            return self.answer(401, {"errors": [{"status": "401", "title": "Unauthorized"}]})
+        path = url.path
+        if path == "/services/v2":
+            return self.answer(200, {"data": res("Organization", "1", name="Grace Church")})
+        return self.answer(404, {"errors": [{"status": "404", "title": "Not Found"}]})
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(f"{scratch}/port.tmp", "w") as port:
+    port.write(str(server.server_address[1]))
+os.rename(f"{scratch}/port.tmp", f"{scratch}/port")
+server.serve_forever()
+PY
+
+python3 -I "$scratch/pco.py" "$scratch" "$app_id" "$secret" 2>> "$log" &
+server_pid=$!
+wait_for "the stand-in Planning Center to listen" '[ -s "$scratch/port" ]' 'ls "$scratch"'
+pco="http://127.0.0.1:$(cat "$scratch/port")"
+
+LIVEPRESENTER_PLANNING_CENTER_URL="https://evil.example" "$engine" --home "$scratch" > "$evidence/engine-foreign.log" 2>&1 &
+foreign_pid=$!
+wait_for "the engine pointed at a foreign Planning Center to exit" '! kill -0 "$foreign_pid" 2> /dev/null' 'ps -p "$foreign_pid"'
+grep -qF "takes only http://127.0.0.1" "$evidence/engine-foreign.log" \
+  && ok "the engine won't start pointed at a Planning Center that isn't loopback" \
+  || fail "a foreign Planning Center URL: $(tail -c 300 "$evidence/engine-foreign.log")"
+
+LIVEPRESENTER_PLANNING_CENTER_URL="$pco" LIVEPRESENTER_KEYCHAIN="$keychain" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+
+expect status-off 0 '{"state":"off"}' "planning-center status starts off" planning-center status
+
+stdin="$scratch/wrong" expect wrong 1 "(planning_center_refused)" "a token Planning Center refuses isn't kept" planning-center connect --app-id "$app_id"
+stdin="$scratch/secret" expect malformed 1 "(planning_center_refused)" "an application id with a space is refused" planning-center connect --app-id "bad id"
+"$cli" tokens new "Booth iPad" --kind device --scope admin > "$scratch/device.json" 2>> "$log" < /dev/null
+"$cli" mcp install --name "Booth assistant" > "$scratch/install.json" 2>> "$log" < /dev/null
+device="$(field "$scratch/device.json" token 2>/dev/null)"
+agent="$(field "$scratch/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
+stdin="$scratch/secret" expect device 5 "(people_only)" "a device's admin token can't connect (exit 5)" --token "$device" planning-center connect --app-id "$app_id"
+stdin="$scratch/secret" expect agent 5 "" "an assistant's token can't connect (exit 5)" --token "$agent" planning-center connect --app-id "$app_id"
+in_keychain || [ -e "$home/planning-center.json" ] \
+  && fail "a refused connect left a token behind" \
+  || { expect still-off 0 '{"state":"off"}' "after every refusal it is still off, with nothing in the Keychain" planning-center status; }
+
+stdin="$scratch/secret" expect connect 0 '"organization":"Grace Church"' "a good token connects, naming the church" planning-center connect --app-id "$app_id"
+expect status-on 0 '"state":"on"' "planning-center status says it's on" planning-center status
+in_keychain && ok "the token is in the Keychain" || fail "no Keychain item after connecting"
+[ "$(stat -f %Lp "$home/planning-center.json")" = 600 ] && ok "planning-center.json is private" || fail "planning-center.json: $(stat -f '%Lp' "$home/planning-center.json")"
+
+[ "$(python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print(len(r) > 1 and all(x["agent"].startswith("LivePresenter/") and x["version"] == "2018-11-01" for x in r))' "$scratch/requests.log")" = True ] \
+  && ok "every request sent a LivePresenter User-Agent and the API version" \
+  || fail "requests: $(cat "$scratch/requests.log")"
+
+expect disconnect 0 '{"state":"off"}' "disconnect turns it off" planning-center disconnect
+in_keychain && fail "the token is still in the Keychain after disconnecting" || ok "and takes the token out of the Keychain"
+[ -e "$home/planning-center.json" ] && fail "planning-center.json is still there" || ok "and removes planning-center.json"
+
+stop_engine
+leaks="$(grep -rlF -- "$secret" "$home" "$evidence" 2>/dev/null)"
+[ -z "$leaks" ] && ok "the secret is in no file, log or answer" || fail "the secret is in $leaks"
+
+note "evidence in $evidence"
+if [ "$failures" -gt 0 ]; then
+  note "$failures step(s) failed"
+  exit 1
+fi
+note "every step passed"

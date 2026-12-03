@@ -19,6 +19,7 @@ mod ndi;
 mod openlyrics;
 mod pdf;
 mod pictures;
+mod planning_center;
 mod pptx;
 mod remote;
 mod render;
@@ -42,6 +43,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use livepresenter_api::home::DISPLAYS_FILE;
 use winit::event_loop::EventLoop;
 
 #[derive(Debug, Parser)]
@@ -142,6 +144,10 @@ fn run() -> Result<()> {
                 home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
             )?,
             backups: backups::Backups::open(home.dir().join(livepresenter_api::home::BACKUPS_DIR))?,
+            planning_center: planning_center::PlanningCenter::open(
+                home.dir()
+                    .join(livepresenter_api::home::PLANNING_CENTER_FILE),
+            )?,
             settings: settings::Store::open(
                 home.dir().join(livepresenter_api::home::SETTINGS_FILE),
             )?,
@@ -164,9 +170,7 @@ fn run() -> Result<()> {
         looping,
         args.cut,
     )
-    .placing(settings::Store::open(
-        home.dir().join(livepresenter_api::home::DISPLAYS_FILE),
-    )?)
+    .placing(settings::Store::open(home.dir().join(DISPLAYS_FILE))?)
     .metering(levels);
     let run = event_loop.run_app(&mut app);
     server.stop();

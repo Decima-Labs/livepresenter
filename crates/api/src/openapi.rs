@@ -277,6 +277,7 @@ fn add_resources(
     add_library(paths, generator, problems);
     add_songs(paths, generator, problems);
     crate::playlists::add_paths(paths, generator, problems);
+    crate::planning_center::add_paths(paths, generator, problems);
     crate::bible::add_paths(paths, generator, problems);
     crate::songselect::add_paths(paths, generator, problems);
     crate::propresenter::add_paths(paths, generator, problems);
