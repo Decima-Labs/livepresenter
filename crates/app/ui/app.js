@@ -2686,10 +2686,13 @@ function followLive() {
   }
 }
 
-// Puts a slide live, remembering the playlist place it came from, if any.
-function showSlide(cue, slide, from) {
+// Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
+// up, as a click on one does in ProPresenter.
+async function showSlide(cue, slide, from) {
   app.liveFrom = from ? { ...from, key: cueKey(cue) } : null;
-  return send({ area: "live", type: "show_cue", cue, slide });
+  const refused = await send({ area: "live", type: "show_cue", cue, slide });
+  if (refused || liveCue()?.slide.kind !== "video" || app.video?.playing) return refused;
+  return send({ area: "live", type: "play" });
 }
 
 // The playlist item before or after the live one, when the live cue went up from a playlist and
