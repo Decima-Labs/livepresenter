@@ -1,4 +1,5 @@
 //! The stored timers, kept in their own file in the home, and the clocks of the ones started.
+#![deny(clippy::arithmetic_side_effects)]
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -64,7 +65,9 @@ impl Clocks {
             return Outcome::CantHold;
         }
         if let Some(since) = clock.since.take() {
-            clock.banked += now.saturating_duration_since(since);
+            clock.banked = clock
+                .banked
+                .saturating_add(now.saturating_duration_since(since));
         }
         Outcome::Done
     }
@@ -91,9 +94,9 @@ impl Clocks {
     /// Sets a timer's clock to read `seconds`, running or held, as the main Mac's reads.
     pub fn set(&mut self, timer: Timer, seconds: i64, running: bool, now: Instant) {
         let elapsed_ms = match timer.kind {
-            TimerKind::Countdown { seconds: length } => {
-                (i64::from(u32::from(length)) - seconds).saturating_mul(1000)
-            }
+            TimerKind::Countdown { seconds: length } => i64::from(u32::from(length))
+                .saturating_sub(seconds)
+                .saturating_mul(1000),
             TimerKind::CountUp {} => seconds.saturating_mul(1000),
             TimerKind::TimeOfDay { .. } => 0,
         };
@@ -119,15 +122,18 @@ impl Clocks {
         self.0
             .values()
             .map(|clock| {
-                let elapsed = clock.banked
-                    + clock
+                let elapsed = clock.banked.saturating_add(
+                    clock
                         .since
-                        .map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
+                        .map_or(Duration::ZERO, |since| now.saturating_duration_since(since)),
+                );
                 let elapsed = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
                 let seconds = match clock.timer.kind {
-                    TimerKind::Countdown { seconds } => {
-                        ceil_seconds(i64::from(u32::from(seconds)) * 1000 - elapsed)
-                    }
+                    TimerKind::Countdown { seconds } => ceil_seconds(
+                        i64::from(u32::from(seconds))
+                            .saturating_mul(1000)
+                            .saturating_sub(elapsed),
+                    ),
                     TimerKind::CountUp {} => elapsed.div_euclid(1000),
                     TimerKind::TimeOfDay { at } => ceil_seconds(until(wall, at)),
                 };
@@ -144,7 +150,8 @@ impl Clocks {
 }
 
 fn ceil_seconds(ms: i64) -> i64 {
-    ms.div_euclid(1000) + i64::from(ms.rem_euclid(1000) > 0)
+    ms.div_euclid(1000)
+        .saturating_add(i64::from(ms.rem_euclid(1000) > 0))
 }
 
 /// Milliseconds from `wall` to the nearest `hour:minute`, negative once it has passed, so a
@@ -161,7 +168,7 @@ fn until(wall: &jiff::ZonedDateTime, at: ClockTime) -> i64 {
             let target = day.at(at.hour, at.minute, 0, 0);
             target.to_zoned_datetime(wall.time_zone().clone()).ok()
         })
-        .map(|target| target.timestamp().as_millisecond() - now)
+        .map(|target| target.timestamp().as_millisecond().saturating_sub(now))
         .min_by_key(|ms| ms.unsigned_abs())
         .unwrap_or(0)
 }

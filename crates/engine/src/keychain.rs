@@ -47,7 +47,9 @@ impl Item {
 #[cfg(target_os = "macos")]
 mod imp {
     use anyhow::{Context, Result};
-    use security_framework::os::macos::keychain::SecKeychain;
+    use std::sync::OnceLock;
+
+    use security_framework::os::macos::keychain::{KeychainUserInteractionLock, SecKeychain};
     use security_framework::os::macos::passwords::find_generic_password;
 
     use super::Item;
@@ -55,6 +57,16 @@ mod imp {
     const NOT_FOUND: i32 = -25300;
 
     fn open(item: &Item) -> Result<SecKeychain> {
+        // The engine runs headless, so a Keychain dialog would wait on whoever sits at this Mac;
+        // with interaction off, a locked or untrusting keychain fails at once instead. The setting
+        // is process-wide, so the lock is kept for the engine's life rather than per call, where
+        // one call's drop would turn dialogs back on under another.
+        static NO_DIALOGS: OnceLock<KeychainUserInteractionLock> = OnceLock::new();
+        if NO_DIALOGS.get().is_none() {
+            let _ = NO_DIALOGS.set(
+                SecKeychain::disable_user_interaction().context("turning off Keychain dialogs")?,
+            );
+        }
         match &item.keychain {
             Some(path) => SecKeychain::open(path)
                 .with_context(|| format!("opening the keychain at {}", path.display())),

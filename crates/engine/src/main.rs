@@ -80,17 +80,21 @@ fn main() -> Result<ExitCode> {
     run().map(|()| ExitCode::SUCCESS)
 }
 
+fn log_filter() -> Result<tracing_subscriber::EnvFilter> {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")
+    });
+    // ureq's trace dumps each request's bytes, the follow key's header among them.
+    Ok(filter.add_directive("ureq_proto=info".parse()?))
+}
+
 fn run() -> Result<()> {
     if let Some(shim) = livepresenter_decklink_sys::requested() {
         return livepresenter_decklink_sys::serve(&shim)
             .map_err(|why| anyhow::anyhow!("{} {why}", livepresenter_decklink_sys::HOST_FLAG));
     }
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                tracing_subscriber::EnvFilter::new("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")
-            }),
-        )
+        .with_env_filter(log_filter()?)
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal())
         .init();

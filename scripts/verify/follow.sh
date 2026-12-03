@@ -10,8 +10,9 @@
 # follows again. A device's token can't set, stop or take over (exit 5); a person's `follow take-over` keeps the main's slide, takes
 # nothing more from the main, and Back there runs on from that slide; taken over survives a restart, and `follow
 # resume` shows the main's screens again. Its countdown shows the main's time left and holds with it; taken over
-# mid-countdown it keeps that time, and at zero puts the timer's playlist item up itself. `follow stop` forgets the main and its key. No log or evidence holds a key,
-# and no keychain dialog opens during the run
+# mid-countdown it keeps that time, and at zero puts the timer's playlist item up itself. While following, the backup
+# logs no CCLI use of the main's songs. `follow stop` forgets the main and its key. No log or evidence holds a key, even
+# with the backup's HTTP client logging at trace, and no keychain dialog opens during the run
 # Owns: ^crates/engine/src/follow\.rs$
 # Owns: ^crates/engine/src/server/follow_routes\.rs$
 # Owns: ^crates/cli/src/follow\.rs$
@@ -112,7 +113,7 @@ start_main() {
   wait_engine "$pid_main" "$main"
 }
 start_backup() {
-  LIVEPRESENTER_KEYCHAIN="$keychain" "$engine" --home "$backup" >> "$evidence/engine-backup.log" 2>&1 &
+  LIVEPRESENTER_KEYCHAIN="$keychain" RUST_LOG="info,ureq=trace,ureq_proto=trace" "$engine" --home "$backup" >> "$evidence/engine-backup.log" 2>&1 &
   pid_backup=$!
   wait_engine "$pid_backup" "$backup"
 }
@@ -220,6 +221,7 @@ start_backup && ok "the backup restarts" || fail "the backup never restarted; $(
 [ "$(status state)" = following ] && ok "and still follows after a restart" || fail "after a restart: $(status)"
 on "$main" live next > /dev/null
 wait_for "the restarted backup to follow the main's Next" '[ "$(slide "$backup")" = harbour-lights/2 ]' 'slide "$backup"' && ok "and follows the main's Next" || fail "the restarted backup's slide"
+[ ! -e "$backup/usage.json" ] && ok "the backup logs no CCLI use of the main's songs while following" || fail "the backup logged the main's songs: $(cat "$backup/usage.json")"
 
 stdin="$scratch/watcher" expect "$backup" deck-set 5 "(people_only)" "a device's token can't set the main (exit 5)" --token "$deck" follow set "$address"
 expect "$backup" deck-stop 5 "(people_only)" "nor stop following (exit 5)" --token "$deck" follow stop
@@ -256,6 +258,7 @@ expect "$backup" stop 0 '"state":"off"' "follow stop stops following" follow sto
 security find-generic-password -s "LivePresenter backup" -a "main key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" || ok "and forgets the key"
 expect "$backup" own-show-after 0 "" "the backup runs its own screens after stopping" live show "From the backup"
 
+if grep -qE "ureq_proto|Bearer|[0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4}" "$evidence/engine-backup.log"; then fail "the backup's log dumps its requests to the main: $(grep -m1 -E "ureq_proto|Bearer" "$evidence/engine-backup.log" | cut -c1-200)"; else ok "the backup's log never dumps its requests to the main"; fi
 if grep -rqF -e "$watcher" -e "$too_much" "$evidence"; then fail "a key reached the evidence or an engine log"; else ok "no log or evidence holds a key"; fi
 
 no_dialog
