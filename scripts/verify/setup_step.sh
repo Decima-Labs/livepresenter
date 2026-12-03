@@ -25,11 +25,15 @@ setup_failed() {
   exit 2
 }
 
+# wrote <exit code> <what it printed>: Python exits 0 when the write that fails is the one it makes while
+# closing a file nobody closed, and only says "Exception ignored".
+wrote() { [ "$1" = 0 ] && [[ "$2" != *"Exception ignored"* ]]; }
+
 setup() {
   local error code
   { error="$( { "$@" 2>&1 1>&3 3>&-; } )"; } 3>&1
   code=$?
-  [ "$code" = 0 ] || setup_failed "$code" "$error" "$*"
+  wrote "$code" "$error" || setup_failed "$code" "$error" "$*"
 }
 
 setup_to() {
@@ -37,7 +41,7 @@ setup_to() {
   shift
   error="$( { "$@" > "$file"; } 2>&1 )"
   code=$?
-  [ "$code" = 0 ] || setup_failed "$code" "$error" "$* > $file"
+  wrote "$code" "$error" || setup_failed "$code" "$error" "$* > $file"
 }
 
 setup_append() {
@@ -45,7 +49,7 @@ setup_append() {
   shift
   error="$( { "$@" >> "$file"; } 2>&1 )"
   code=$?
-  [ "$code" = 0 ] || setup_failed "$code" "$error" "$* >> $file"
+  wrote "$code" "$error" || setup_failed "$code" "$error" "$* >> $file"
 }
 
 setup_into() {
@@ -53,7 +57,7 @@ setup_into() {
   shift
   output="$("$@" 2>&1)"
   code=$?
-  [ "$code" = 0 ] || setup_failed "$code" "$output" "$*"
+  wrote "$code" "$output" || setup_failed "$code" "$output" "$*"
   printf -v "$name" '%s' "$output"
 }
 

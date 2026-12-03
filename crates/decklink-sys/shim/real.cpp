@@ -23,8 +23,6 @@ extern "C" {
 
 #define LP_EXPORT extern "C" __attribute__((visibility("default")))
 
-bool IsDeckLinkAPIPresent(void);
-
 namespace {
 
 template <class T> class Ref {
@@ -137,7 +135,6 @@ uint32_t duplex(int64_t mode) {
 
 int32_t enumerate() {
     devices.clear();
-    if (!IsDeckLinkAPIPresent()) return LP_DL_ERR_NO_DRIVER;
     Ref<IDeckLinkIterator> iterator(CreateDeckLinkIteratorInstance());
     if (!iterator) return LP_DL_ERR_NO_DRIVER;
     Ref<IDeckLink> link;
