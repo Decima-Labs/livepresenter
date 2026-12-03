@@ -401,6 +401,9 @@ pub struct Playlist {
     pub id: PlaylistId,
     pub name: Label,
     pub items: Vec<Cue>,
+    /// The folder the Playlists shelf groups it under; left out, it stands on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Label>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

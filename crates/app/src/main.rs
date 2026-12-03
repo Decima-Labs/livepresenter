@@ -78,6 +78,7 @@ macro_rules! handler {
             engine::playlist_add,
             engine::playlist_remove,
             engine::playlist_move,
+            engine::playlist_folder,
             engine::bibles,
             engine::bible_lookup,
             engine::bible_search,

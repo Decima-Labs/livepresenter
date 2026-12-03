@@ -388,6 +388,7 @@
     <div class="body">
       <div class="kvlist" id="plList"></div>
       <div class="field"><label for="plName" id="plNameLab">New playlist</label><div class="row"><input class="input grow" id="plName" autocomplete="off" spellcheck="false" placeholder="Sunday Morning"><button class="btn" type="button" id="plCreate" disabled>Make playlist</button></div></div>
+      <div class="field" id="plFolderField"><label for="plFolder">Folder</label><input class="input" id="plFolder" list="plFolders" autocomplete="off" spellcheck="false" placeholder="None, or a name like Sunday AM"><datalist id="plFolders"></datalist></div>
     </div>
     <footer><span class="err" id="plErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>

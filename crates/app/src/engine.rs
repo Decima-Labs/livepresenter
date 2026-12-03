@@ -28,7 +28,7 @@ use livepresenter_api::library::{
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
 use livepresenter_api::messages::{Message, MessageList, MessageText};
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::settings::Settings;
 use livepresenter_api::song_find::{SongFind, SongHits};
@@ -747,14 +747,19 @@ fn id_stem(name: &str, fallback: &str) -> String {
     }
 }
 
-/// Makes a playlist from the name the operator typed, holding `items`, with an id made from the
-/// name that no playlist has yet, so the operator never sees or picks an id.
+/// Makes a playlist from the name the operator typed, holding `items`, in `folder` when given,
+/// with an id made from the name that no playlist has yet, so the operator never sees or picks an
+/// id.
 #[tauri::command(async)]
 pub fn playlist_create(
     engine: tauri::State<'_, Engine>,
     name: String,
     items: Vec<Cue>,
+    folder: Option<String>,
 ) -> Result<Playlist, Fault> {
+    let folder = folder
+        .map(|folder| label(folder, "a folder's name"))
+        .transpose()?;
     let name = label(name, "a playlist's name")?;
     let client = engine.client()?;
     let taken = client
@@ -769,7 +774,12 @@ pub fn playlist_create(
                 detail: error.to_string(),
             }
         })?;
-    Ok(client.playlist_create(&Playlist { id, name, items })?)
+    Ok(client.playlist_create(&Playlist {
+        id,
+        name,
+        items,
+        folder,
+    })?)
 }
 
 /// Stores a message the operator wrote, such as "Parent of {Child}, please come to the nursery",
@@ -842,6 +852,21 @@ pub fn playlist_remove(
     at: u32,
 ) -> Result<Playlist, Fault> {
     Ok(engine.client()?.playlist_remove(&id, at)?)
+}
+
+/// Puts a playlist in the folder the operator named, or takes it out of one when `folder` is null.
+#[tauri::command(async)]
+pub fn playlist_folder(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    folder: Option<String>,
+) -> Result<Playlist, Fault> {
+    let folder = folder
+        .map(|folder| label(folder, "a folder's name"))
+        .transpose()?;
+    Ok(engine
+        .client()?
+        .playlist_folder(&id, &PlaylistFolder { folder })?)
 }
 
 #[tauri::command(async)]

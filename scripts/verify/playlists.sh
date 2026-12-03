@@ -1,11 +1,13 @@
 #!/bin/bash
 # Proves: Creates a playlist through the CLI, puts a song, a passage and a media item in it, one at a chosen place,
-# moves cues down and up and takes one out, checking the running order after each, cues its first item live, then
-# checks that places past the end, a missing playlist, unknown or repeated keys, bad ids, bidi names, unknown cue
-# kinds, negative or non-numeric places and a 301st item are refused with the playlist untouched, that `library:read`
-# alone can read but not change one, that an assistant can build, reorder and delete one through MCP, that playlists
-# survive a restart, that a hand-edited playlists file is never overwritten, that a broken, symlinked or over-long
-# playlists file stops the engine quoting nothing from it, and that deleting a playlist keeps the songs it named
+# moves cues down and up and takes one out, files it in a folder and another out of one, checking the running order
+# after each, cues its first item live, then checks that places past the end, a missing playlist, unknown or
+# repeated keys, bad ids, bidi names, unknown cue kinds, negative or non-numeric places and a 301st item are refused
+# with the playlist untouched, that `library:read` alone can read but not change one, that an assistant can build,
+# reorder, file and delete one through MCP, that playlists survive a restart in their folders, that blank, bidi or
+# over-long folder names are refused, that a hand-edited playlists file is never overwritten, that a broken,
+# symlinked or over-long playlists file stops the engine quoting nothing from it, and that deleting a playlist keeps
+# the songs it named
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
@@ -116,6 +118,18 @@ expect remove 0 "" "playlist remove takes a cue out" playlist remove sunday-0900
 got="$(order "$evidence/remove.out")"
 [ "$got" = "song:harbour-lights scripture:kjv media:welcome-loop" ] && ok "the cue at place 1 is gone: $got" || fail "order after remove: $got"
 
+expect folder-in 0 '"folder":"Sunday AM"' "playlist folder puts a playlist in a folder" playlist folder sunday-0900 "Sunday AM"
+expect create-filed 0 '"folder":"Youth"' "playlist create --folder makes a playlist already in a folder" playlist create youth-fri "Youth Friday" --folder Youth
+expect list-filed 0 "" "playlist list names each playlist's folder" playlist list
+filed="$(python3 -I -c 'import json,sys; print(json.dumps({p["id"]: p.get("folder") for p in json.load(open(sys.argv[1]))["playlists"]}, sort_keys=True))' "$evidence/list-filed.out" 2>> "$log")"
+[ "$filed" = '{"sunday-0900": "Sunday AM", "youth-fri": "Youth"}' ] && ok "each playlist lists in its folder: $filed" || fail "folders in the list: $filed"
+expect folder-out 0 '"id":"youth-fri"' "playlist folder with no folder takes it out of the one it was in" playlist folder youth-fri
+grep -qF '"folder"' "$evidence/folder-out.out" && fail "the playlist still names a folder: $(head -c 300 "$evidence/folder-out.out")" || ok "the playlist taken out names no folder"
+[ "$(order "$evidence/folder-in.out")" = "song:harbour-lights scripture:kjv media:welcome-loop" ] && ok "filing a playlist keeps its running order" || fail "order after filing: $(order "$evidence/folder-in.out")"
+expect folder-missing 3 "(playlist_not_found)" "filing a playlist that doesn't exist exits 3" playlist folder evening Youth
+expect folder-blank 1 "a name is 1 to" "a blank folder name is refused" playlist folder youth-fri " "
+expect delete-youth 0 "" "the youth playlist is deleted" playlist delete youth-fri
+
 expect add-past 1 "(invalid_request)" "adding past the end is refused" playlist add sunday-0900 "$song" --at 4
 expect move-past 1 "(invalid_request)" "moving from a place the playlist lacks is refused" playlist move sunday-0900 3 0
 expect move-to-past 1 "(invalid_request)" "moving to a place the playlist lacks is refused" playlist move sunday-0900 0 3
@@ -150,6 +164,10 @@ many="$(python3 -I -c 'import json; print(json.dumps({"id": "big", "name": "Big"
 refused POST /v1/library/playlists "$many" "at most 300 items" "a playlist of 301 items is refused" 6
 refused POST /v1/library/playlists/sunday-0900/items '{"cue":{"kind":"song","song":"a"},"at":-1}' "invalid value" "a negative place is refused" 7
 refused POST /v1/library/playlists/sunday-0900/move '{"from":0}' "missing field" "a move without a destination is refused" 8
+refused POST /v1/library/playlists/sunday-0900/folder '{"folder":"Evil ‮"}' "no control or invisible characters" "a folder name with a bidi override is refused" 12
+refused POST /v1/library/playlists/sunday-0900/folder '{"folder":"Youth","extra":1}' "unknown field" "a folder change with an unknown field is refused" 13
+long="$(python3 -I -c 'import json; print(json.dumps({"folder": "F" * 5000}))')"
+refused POST /v1/library/playlists/sunday-0900/folder "$long" "a name is 1 to" "an over-long folder name is refused" 14
 code="$(api DELETE /v1/library/playlists/sunday-0900/items/one "" 9)"
 [ "$code" = 422 ] && ok "a place that isn't a number is refused: 422" || fail "a non-numeric place: $code $(head -c 300 "$evidence/api-9.json")"
 full="$(python3 -I -c 'import json; print(json.dumps({"id": "full", "name": "Full", "items": [{"kind": "song", "song": "a"}] * 300}))')"
@@ -166,6 +184,7 @@ expect reader-create 5 "(scope_missing)" "a library:read token can't create a pl
 expect reader-add 5 "(scope_missing)" "a library:read token can't add to a playlist (exit 5)" --token "$reader" playlist add sunday-0900 "$song"
 expect reader-move 5 "(scope_missing)" "a library:read token can't reorder a playlist (exit 5)" --token "$reader" playlist move sunday-0900 0 1
 expect reader-remove 5 "(scope_missing)" "a library:read token can't take a cue out (exit 5)" --token "$reader" playlist remove sunday-0900 0
+expect reader-folder 5 "(scope_missing)" "a library:read token can't file a playlist in a folder (exit 5)" --token "$reader" playlist folder sunday-0900 Youth
 expect reader-delete 5 "(scope_missing)" "a library:read token can't delete a playlist (exit 5)" --token "$reader" playlist delete sunday-0900
 "$cli" tokens new "Stage display" --kind device --scope live:view > "$evidence/mint-viewer.out" 2>&1
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
@@ -190,6 +209,8 @@ for message in [
     call(8, "playlists", {}),
     call(9, "playlist_add", {"id": "evening", "cue": song, "at": 9}),
     call(10, "playlist_add", {"id": "evening", "cue": song, "extra": 1}),
+    call(13, "playlist_folder", {"id": "evening", "folder": "Youth"}),
+    call(14, "playlist_folder", {"id": "evening"}),
     call(11, "playlist_delete", {"id": "evening"}),
     call(12, "playlist", {"id": "evening"}),
 ]:
@@ -203,7 +224,7 @@ tools = {t["name"]: t for t in r[1]["result"]["tools"]}
 text = lambda i: r[i]["result"]["content"][0]["text"]
 kinds = lambda i: [item["kind"] for item in json.loads(text(i))["items"]]
 error = lambda i: r[i]["result"].get("isError") is True
-names = {"playlists", "playlist", "playlist_create", "playlist_add", "playlist_remove", "playlist_move", "playlist_delete"}
+names = {"playlists", "playlist", "playlist_create", "playlist_add", "playlist_remove", "playlist_move", "playlist_folder", "playlist_delete"}
 checks = [
     names <= set(tools),
     "$ref" not in json.dumps([tools.get(n) for n in names]),
@@ -215,17 +236,19 @@ checks = [
     kinds(7) == ["media"],
     "evening" in [p["id"] for p in json.loads(text(8))["playlists"]],
     error(9), error(10),
+    json.loads(text(13))["folder"] == "Youth",
+    "folder" not in json.loads(text(14)),
     json.loads(text(11))["id"] == "evening",
     error(12),
 ]
 print("ok" if all(checks) else json.dumps(checks))
 PY
 )"
-[ "$mcp" = ok ] && ok "an assistant creates, fills, reorders, trims and deletes a playlist through MCP, and a bad place or key is an error" || fail "MCP playlists: $mcp $(head -c 300 "$evidence/mcp.err")"
+[ "$mcp" = ok ] && ok "an assistant creates, fills, reorders, trims, files and deletes a playlist through MCP, and a bad place or key is an error" || fail "MCP playlists: $mcp $(head -c 300 "$evidence/mcp.err")"
 
 stop_engine
 start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }
-expect after-restart 0 "" "the playlist survives a restart" playlist show sunday-0900
+expect after-restart 0 '"folder":"Sunday AM"' "the playlist survives a restart, still in its folder" playlist show sunday-0900
 [ "$(order "$evidence/after-restart.out")" = "song:harbour-lights scripture:kjv media:welcome-loop" ] && ok "in the same order" || fail "order after restart: $(order "$evidence/after-restart.out")"
 
 setup_append "$home/playlists.json" printf '\n'

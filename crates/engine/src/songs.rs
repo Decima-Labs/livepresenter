@@ -5,7 +5,9 @@ use std::path::Path;
 
 use anyhow::Result;
 use livepresenter_api::library::{Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList};
-use livepresenter_api::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistMove};
+use livepresenter_api::playlists::{
+    PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove,
+};
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
 use livepresenter_api::songs::{SONGS_MAX, Section, Song, transposed};
@@ -310,6 +312,17 @@ impl Songs {
                 return Err(no_item(playlist, at));
             }
             playlist.items.remove(at);
+            Ok(())
+        })
+    }
+
+    pub fn playlist_file(
+        &self,
+        id: &PlaylistId,
+        to: PlaylistFolder,
+    ) -> Result<Playlist, StoreError> {
+        self.playlists.change(id, |playlist| {
+            playlist.folder = to.folder;
             Ok(())
         })
     }
