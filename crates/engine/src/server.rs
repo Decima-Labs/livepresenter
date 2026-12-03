@@ -49,6 +49,7 @@ mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
 mod identify_routes;
+mod input_routes;
 mod layout_routes;
 mod macro_routes;
 mod media_routes;
@@ -353,6 +354,7 @@ fn router(shared: Shared) -> Router {
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
     router = router.merge(audio_routes::routes());
+    router = router.merge(input_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -851,6 +853,11 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 format!("{bible} has no such passage"),
             ),
         },
+        Cue::Input { input } => {
+            return Ok(vec![Slide::Input {
+                input: input.clone(),
+            }]);
+        }
         Cue::Media { media } => match shared.media.slides(media) {
             Some(slides) if slides.is_empty() => (
                 ProblemCode::InvalidRequest,
@@ -1300,6 +1307,10 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Ok(shown) => shown,
         Err(response) => return *response,
     };
+    let input = match input_routes::check(&shared, &live).await {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
     let picture = match picture(&shared, &live).await {
         Ok(picture) => picture,
         Err(response) => return *response,
@@ -1340,7 +1351,9 @@ async fn perform(shared: &Shared, command: Command) -> Response {
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
-            Json::<State>(state).into_response()
+            input_routes::start(&shared, input)
+                .await
+                .unwrap_or_else(|| Json::<State>(state).into_response())
         }
         Err(response) => response,
     }
@@ -1450,7 +1463,7 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
     };
     let look = match slide {
         Slide::Text { theme, .. } => Some(find_theme(shared, theme)?),
-        Slide::Page { .. } | Slide::Video { .. } => None,
+        Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
     };
     let live = Live::Cue {
         cue: show.cue,

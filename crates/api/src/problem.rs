@@ -91,6 +91,9 @@ pub enum ProblemCode {
     AudioFailed,
     AudioNoOutput,
     AudioListFailed,
+    InputNotConnected,
+    InputFailed,
+    InputListFailed,
     BundleIncomplete,
     BundleTooLarge,
 }
@@ -145,6 +148,7 @@ impl ProblemCode {
             | Self::SyncOn
             | Self::SyncOff
             | Self::MediaNotMissing
+            | Self::InputNotConnected
             | Self::BundleIncomplete => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
@@ -183,7 +187,9 @@ impl ProblemCode {
             | Self::DecklinkUnfinished
             | Self::NdiUnavailable
             | Self::AudioFailed
-            | Self::AudioListFailed => 503,
+            | Self::AudioListFailed
+            | Self::InputFailed
+            | Self::InputListFailed => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -262,12 +268,7 @@ impl ProblemCode {
             Self::TimerExists => "A timer already has that id; nothing was changed",
             Self::TimerLibraryFull => "There are as many timers as there can be; delete one first",
             Self::TimerStoreFailed => "The timers couldn't be saved; nothing was changed",
-            Self::TimerCantHold => {
-                "A time-of-day timer counts to its time and can't be held; reset it to take it away"
-            }
-            Self::BibleBundled => {
-                "That translation comes with LivePresenter and can't be replaced or deleted"
-            }
+            Self::TimerCantHold | Self::BibleBundled => self.refused_title(),
             Self::MacroNotFound => "No macro has that id",
             Self::MacroExists => "A macro already has that id; nothing was changed",
             Self::MacroLibraryFull => "There are as many macros as there can be; delete one first",
@@ -299,6 +300,28 @@ impl ProblemCode {
                 self.output_title()
             }
             Self::AudioFailed | Self::AudioNoOutput | Self::AudioListFailed => self.audio_title(),
+            Self::InputNotConnected | Self::InputFailed | Self::InputListFailed => {
+                self.input_title()
+            }
+        }
+    }
+
+    const fn refused_title(self) -> &'static str {
+        match self {
+            Self::TimerCantHold => {
+                "A time-of-day timer counts to its time and can't be held; reset it to take it away"
+            }
+            _ => "That translation comes with LivePresenter and can't be replaced or deleted",
+        }
+    }
+
+    const fn input_title(self) -> &'static str {
+        match self {
+            Self::InputNotConnected => {
+                "That camera or capture card isn't connected; nothing was changed"
+            }
+            Self::InputFailed => "The camera or capture card didn't start; the screens show black",
+            _ => "The Mac's cameras and capture cards couldn't be read",
         }
     }
 

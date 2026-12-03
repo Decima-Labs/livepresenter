@@ -18,6 +18,7 @@ macro_rules! sound_codecs {
 }
 
 pub const DIR_ENV: &str = "LIVEPRESENTER_FFMPEG_DIR";
+pub const VIDEO_DEVICES: &str = "AVFoundation video devices:";
 const FORMATS: &str =
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,tiff_pipe";
 /// A video's soundtrack is among them: FFmpeg won't open a file holding a stream it may not decode.
@@ -246,6 +247,57 @@ impl Tools {
             ))
             .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
             .stderr(Stdio::null());
+        command.spawn().context("starting FFmpeg")
+    }
+
+    /// FFmpeg's list of the Mac's cameras, capture cards and screens, one
+    /// `[index] name  [uid:id]` a line under `AVFoundation video devices:`. Nothing is captured.
+    pub fn video_devices(&self) -> Result<String> {
+        let mut command = quiet(&self.ffmpeg);
+        command.args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-f",
+            "avfoundation",
+            "-list_devices",
+            "true",
+            "-i",
+            "",
+        ]);
+        // Listing ends in an error by design, so the log, not the exit status, says it worked.
+        let (_, _, log) = finish(command, PROBE_WITHIN, 0)?;
+        let log = String::from_utf8_lossy(&log).into_owned();
+        if !log.contains(VIDEO_DEVICES) {
+            bail!("FFmpeg couldn't list the cameras and capture cards");
+        }
+        Ok(log)
+    }
+
+    /// Starts capturing the camera or capture card macOS knows as `unique_id` at `rate` frames a
+    /// second, as `width` x `height` RGBA frames on the child's standard output.
+    pub fn camera(&self, unique_id: &str, rate: &str, width: u32, height: u32) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-nostdin", "-loglevel", "error", "-f", "avfoundation"])
+            .arg("-video_device_id")
+            .arg(format!("uid:{unique_id}"))
+            .args(["-framerate", rate, "-i", "none"]);
+        live_output(&mut command, width, height);
+        command.spawn().context("starting FFmpeg")
+    }
+
+    /// Plays `file` over and over at its own speed as [`Self::camera`] sends a camera, standing in
+    /// for one where no camera may be opened.
+    pub fn feed(&self, file: &Path, width: u32, height: u32) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-nostdin", "-loglevel", "error"])
+            .args(input_options())
+            .args(["-re", "-stream_loop", "-1", "-i"])
+            .arg(file_url(file)?);
+        live_output(&mut command, width, height);
         command.spawn().context("starting FFmpeg")
     }
 
@@ -486,6 +538,18 @@ fn input_options() -> [&'static str; 8] {
         "-max_pixels",
         MAX_PIXELS,
     ]
+}
+
+/// A live picture fitted inside `width` x `height` and bordered in black to fill it, as RGBA
+/// frames on standard output.
+fn live_output(command: &mut Command, width: u32, height: u32) {
+    command
+        .args(["-map", "0:v:0", "-vf"])
+        .arg(format!(
+            "scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bilinear,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=rgba"
+        ))
+        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
+        .stderr(Stdio::null());
 }
 
 /// A `file:` URL, so a name is never read as another protocol or an option.

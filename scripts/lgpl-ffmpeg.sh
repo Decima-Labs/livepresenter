@@ -10,7 +10,13 @@ minimum_macos="13.0"
 
 fail() { echo "lgpl-ffmpeg: $*" >&2; exit 1; }
 
-cache="$HOME/Library/Caches/livepresenter/ffmpeg-$ffmpeg_version-${ffmpeg_sha256:0:12}-checked"
+# AVFoundation reads cameras and capture cards; it is part of LGPL libavdevice.
+configure_flags=(--disable-autodetect --disable-doc --disable-debug --disable-ffplay
+  --enable-videotoolbox --enable-audiotoolbox --enable-avfoundation --enable-zlib --enable-bzlib --enable-iconv --extra-libs=-liconv
+  --extra-cflags="-mmacosx-version-min=$minimum_macos" --extra-ldflags="-mmacosx-version-min=$minimum_macos")
+# A change to the flags builds into a new folder rather than reusing a build made without it.
+flags_sha="$(printf "%s\n" "${configure_flags[@]}" | shasum -a 256 | cut -c1-8)"
+cache="$HOME/Library/Caches/livepresenter/ffmpeg-$ffmpeg_version-${ffmpeg_sha256:0:12}-$flags_sha-checked"
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
 if [ ! -x "$cache/bin/ffmpeg" ] || [ ! -x "$cache/bin/ffprobe" ]; then
   echo "lgpl-ffmpeg: building FFmpeg $ffmpeg_version under the LGPL (once; cached in $cache)" >&2
@@ -23,9 +29,7 @@ if [ ! -x "$cache/bin/ffmpeg" ] || [ ! -x "$cache/bin/ffprobe" ]; then
   tar -xf "$source_tarball" -C "$work"
   (
     cd "$work/ffmpeg-$ffmpeg_version" &&
-    ./configure --prefix="$cache" --disable-autodetect --disable-doc --disable-debug --disable-ffplay \
-      --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-bzlib --enable-iconv --extra-libs=-liconv \
-      --extra-cflags="-mmacosx-version-min=$minimum_macos" --extra-ldflags="-mmacosx-version-min=$minimum_macos" > "$cache/configure.log" &&
+    ./configure --prefix="$cache" "${configure_flags[@]}" > "$cache/configure.log" &&
     make -j"$(sysctl -n hw.ncpu)" > "$cache/make.log" 2>&1 &&
     make install > "$cache/install.log" 2>&1
   ) || fail "FFmpeg didn't build; the last lines of $cache/make.log say why"
@@ -37,4 +41,6 @@ licence="$("$cache/bin/ffmpeg" -hide_banner -L 2>&1 | tr -s ' \n' '  ')"
 buildconf="$("$cache/bin/ffmpeg" -hide_banner -buildconf 2>&1)"
 [[ "$licence" == *"GNU Lesser General Public License"* ]] || fail "the cached FFmpeg isn't LGPL; delete $cache and run again"
 ! grep -qE -- "--enable-(gpl|nonfree|version3)" <<<"$buildconf" || fail "the cached FFmpeg was configured with GPL, LGPLv3 or non-free parts; delete $cache"
+devices="$("$cache/bin/ffmpeg" -hide_banner -devices 2>/dev/null)"
+grep -qE "^ D.* avfoundation " <<<"$devices" || fail "the cached FFmpeg can't read cameras; delete $cache and run again"
 echo "$ffmpeg_version $ffmpeg_sha256 $cache"

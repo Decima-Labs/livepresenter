@@ -230,6 +230,10 @@ impl Client {
         self.post_json(routes::AUDIO_STOP, stop)
     }
 
+    pub fn inputs(&self) -> Result<crate::inputs::VideoInputs, ClientError> {
+        self.get_json(routes::INPUTS)
+    }
+
     pub fn audio_outputs(&self) -> Result<crate::audio::AudioOutputs, ClientError> {
         self.get_json(routes::AUDIO_OUTPUT)
     }

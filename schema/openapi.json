@@ -1368,6 +1368,24 @@
               "media"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A camera or capture card, shown live from the moment its slide is.",
+            "properties": {
+              "input": {
+                "$ref": "#/components/schemas/InputId"
+              },
+              "kind": {
+                "const": "input",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "input"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -2054,6 +2072,11 @@
           "outputs"
         ],
         "type": "object"
+      },
+      "InputId": {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
       },
       "Item": {
         "additionalProperties": false,
@@ -3199,6 +3222,9 @@
           "audio_failed",
           "audio_no_output",
           "audio_list_failed",
+          "input_not_connected",
+          "input_failed",
+          "input_list_failed",
           "bundle_incomplete",
           "bundle_too_large"
         ],
@@ -3674,6 +3700,23 @@
             "required": [
               "kind",
               "media"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "input": {
+                "$ref": "#/components/schemas/InputId"
+              },
+              "kind": {
+                "const": "input",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "input"
             ],
             "type": "object"
           }
@@ -4787,6 +4830,39 @@
           "s_video"
         ],
         "type": "string"
+      },
+      "VideoInput": {
+        "additionalProperties": false,
+        "description": "A camera or capture card connected to this Mac.",
+        "properties": {
+          "input": {
+            "$ref": "#/components/schemas/InputId"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "input",
+          "name"
+        ],
+        "type": "object"
+      },
+      "VideoInputs": {
+        "additionalProperties": false,
+        "description": "The cameras and capture cards connected to this Mac.",
+        "properties": {
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/VideoInput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "inputs"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -5588,6 +5664,36 @@
         "security": [],
         "summary": "Say whether the engine is up; needs no token",
         "x-cli": "health"
+      }
+    },
+    "/v1/inputs": {
+      "get": {
+        "operationId": "inputs_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoInputs"
+                }
+              }
+            },
+            "description": "The inputs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the cameras and capture cards connected to this Mac, to show live with an input cue",
+        "x-cli": "input list",
+        "x-scope": "live:view"
       }
     },
     "/v1/library/bibles": {

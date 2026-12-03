@@ -457,7 +457,14 @@ impl App {
     }
 
     fn on_screen(&self, session: u64) -> bool {
-        (self.state.video.is_some() || background(&self.state.live).is_some())
+        let input = matches!(
+            self.state.live,
+            Live::Cue {
+                slide: Slide::Input { .. },
+                ..
+            }
+        );
+        (self.state.video.is_some() || input || background(&self.state.live).is_some())
             && self.video.load(Ordering::Acquire) == session
     }
 

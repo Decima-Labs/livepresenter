@@ -242,6 +242,7 @@ function cueLabel(cue) {
     case "song": return named("songs", cue.song)?.title ?? cue.song;
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
+    case "input": return "Camera";
     default: return "Cue";
   }
 }
@@ -249,7 +250,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
 }
 
 function liveCue() {
@@ -258,6 +259,7 @@ function liveCue() {
 
 function slideFace(s) {
   if (s.kind === "text") return { text: s.text, theme: s.theme };
+  if (s.kind === "input") return { text: "Camera · live", theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }

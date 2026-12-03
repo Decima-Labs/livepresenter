@@ -282,6 +282,10 @@ pub enum Cue {
     Media {
         media: MediaId,
     },
+    /// A camera or capture card, shown live from the moment its slide is.
+    Input {
+        input: crate::inputs::InputId,
+    },
 }
 
 /// One slide of a cue, as the audience screens show it.
@@ -306,6 +310,9 @@ pub enum Slide {
     },
     Video {
         media: MediaId,
+    },
+    Input {
+        input: crate::inputs::InputId,
     },
 }
 
