@@ -33,7 +33,7 @@
         <input class="input" id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Search this shelf" aria-label="Search this shelf" aria-keyshortcuts="Meta+F">
       </div>
       <div class="scroll"><div class="shelf" id="shelf"></div></div>
-      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="importBtn" title="Bring in songs from ProPresenter or SongSelect, a PowerPoint, pictures or video">Import</button><input type="file" id="importFile" multiple hidden></div>
+      <div class="colfoot"><button class="btn grow" type="button" id="wordsBtn" aria-pressed="true">Type words</button><button class="btn" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn" type="button" id="newSvcBtn" hidden title="Copy a playlist, with its items, under next Sunday's date">New service from…</button><button class="btn" type="button" id="importBtn" title="Bring in songs from ProPresenter or SongSelect, a PowerPoint, pictures or video">Import</button><input type="file" id="importFile" multiple hidden></div>
     </section>
 
     <section class="col center" aria-label="Item" id="cuePane" hidden>
@@ -383,6 +383,16 @@
       <div class="field"><label for="plName" id="plNameLab">New playlist</label><div class="row"><input class="input grow" id="plName" autocomplete="off" spellcheck="false" placeholder="Sunday Morning"><button class="btn" type="button" id="plCreate" disabled>Make playlist</button></div></div>
     </div>
     <footer><span class="err" id="plErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet" id="sheetService" aria-labelledby="svcH">
+    <header><h2 id="svcH">New service from…</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="field"><label for="svcName">Name</label><input class="input" id="svcName" autocomplete="off" spellcheck="false"></div>
+      <p class="small">Pick the playlist to copy. The new one keeps its items in order, each set as it was.</p>
+      <div class="kvlist" id="svcList"></div>
+    </div>
+    <footer><span class="err" id="svcErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetImportPick" aria-labelledby="impH">
