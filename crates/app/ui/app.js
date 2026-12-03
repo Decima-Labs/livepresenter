@@ -3215,6 +3215,7 @@ function showPane(pane) {
   if (pane === "remote") loadRemotes();
   else hideKey();
   if (pane === "backups") loadBackups();
+  if (pane === "pco") loadPco();
 }
 
 const BACKUP_REASONS = { start: "When LivePresenter started", daily: "Daily", asked: "Asked for", before_restore: "Just before a restore" };
@@ -3271,6 +3272,88 @@ function renderBackups() {
     } else {
       row.append(el("button", { className: "btn sm", type: "button", disabled: !!backups.busy, textContent: "Restore", onclick: () => { backups.asking = backup.id; renderBackups(); } }));
     }
+    return row;
+  }));
+}
+
+async function loadPco() {
+  try {
+    const status = await invoke("planning_center");
+    app.pco = { ...app.pco, status, fault: null, plans: status.state === "on" ? app.pco?.plans : null };
+    renderPco();
+    if (status.state === "on") app.pco.plans = (await invoke("planning_center_plans")).plans;
+  } catch (fault) {
+    app.pco = { ...app.pco, fault };
+  }
+  renderPco();
+}
+
+async function pcoDo(work) {
+  if (app.pco?.busy) return;
+  app.pco = { ...app.pco, busy: true, error: null, done: null };
+  renderPco();
+  try {
+    Object.assign(app.pco, await work());
+  } catch (fault) {
+    app.pco.error = fault;
+  }
+  app.pco.busy = false;
+  renderPco();
+}
+
+async function pcoConnect(event) {
+  event.preventDefault();
+  const appId = $("#pcoAppId").value;
+  const secret = $("#pcoSecret").value;
+  await pcoDo(async () => {
+    const status = await invoke("planning_center_connect", { appId, secret });
+    $("#pcoAppId").value = "";
+    $("#pcoSecret").value = "";
+    return { status, plans: null };
+  });
+  if (app.pco.status?.state === "on") loadPco();
+}
+
+function pcoDisconnect() {
+  pcoDo(async () => ({ status: await invoke("planning_center_disconnect"), plans: null, asking: false }));
+}
+
+function pcoImport(plan) {
+  pcoDo(async () => {
+    const imported = await invoke("planning_center_import", { import: { service_type: plan.service_type, plan: plan.plan } });
+    storePlaylist(imported.playlist);
+    const missing = imported.placeholders.length;
+    const songs = imported.matched.length;
+    const text = `${imported.replaced ? "Updated" : "Made"} the playlist ${imported.playlist.name} with ${songs} song${songs === 1 ? "" : "s"} from the library`
+      + (missing ? `; ${missing} item${missing === 1 ? " isn't" : "s aren't"} in the library yet.` : ".");
+    return { done: text };
+  });
+}
+
+function renderPco() {
+  const pco = app.pco;
+  const status = pco?.status;
+  const on = status?.state === "on";
+  emptyInto("pco", pco?.fault ? ["Can't reach Planning Center", faultText(pco.fault)] : !status ? ["Reading Planning Center", ""]
+    : on && pco.plans?.length === 0 ? ["No plans coming up", "Planning Center has no future plans in any service type."] : null);
+  $("#pcoOn").hidden = !on;
+  $("#pcoOrg").textContent = on ? status.organization : "";
+  $("#pcoAsk").hidden = !pco?.asking;
+  $("#pcoDisconnect").hidden = !!pco?.asking;
+  $("#pcoAskYes").disabled = !!pco?.busy;
+  $("#pcoForm").hidden = !status || on;
+  $("#pcoConnect").disabled = !!pco?.busy;
+  const error = pco?.error;
+  $("#pcoErr").hidden = !error;
+  $("#pcoErr").textContent = error ? faultText(error) : "";
+  $("#pcoDone").hidden = !pco?.done;
+  $("#pcoDone").textContent = pco?.done ?? "";
+  const plans = on ? pco.plans : null;
+  $("#pcoPlans").hidden = !plans?.length;
+  $("#pcoPlans").replaceChildren(...(plans ?? []).map((plan) => {
+    const row = el("div", {}, el("span", { className: "k grow" }, plan.name), el("span", { className: "v" }, plan.service_type_name),
+      el("button", { className: "btn sm", type: "button", disabled: !!pco.busy, textContent: "Pull into a playlist", onclick: () => pcoImport(plan) }));
+    row.dataset.plan = plan.plan;
     return row;
   }));
 }
@@ -3709,7 +3792,11 @@ $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#remoteKeyDone").addEventListener("click", hideKey);
-$("#backupUndo").addEventListener("click", () => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
+$("#pcoForm").addEventListener("submit", pcoConnect);
+$("#pcoDisconnect").addEventListener("click", () => { app.pco.asking = true; renderPco(); });
+$("#pcoAskNo").addEventListener("click", () => { app.pco.asking = false; renderPco(); });
+$("#pcoAskYes").addEventListener("click", pcoDisconnect);
+$("#backupUndo").addEventListener("click",() => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
 $$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });

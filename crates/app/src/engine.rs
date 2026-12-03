@@ -28,6 +28,10 @@ use livepresenter_api::library::{
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
 use livepresenter_api::messages::{Message, MessageList, MessageText};
+use livepresenter_api::planning_center::{
+    PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterPlans,
+    PlanningCenterStatus,
+};
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::settings::Settings;
@@ -535,6 +539,49 @@ pub fn backup_restore(
     restore: livepresenter_api::backups::BackupRestore,
 ) -> Result<livepresenter_api::backups::BackupRestored, Fault> {
     Ok(engine.client()?.backup_restore(&restore)?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center(engine: tauri::State<'_, Engine>) -> Result<PlanningCenterStatus, Fault> {
+    Ok(engine.client()?.planning_center_status()?)
+}
+
+/// Hands a personal access token to the engine, which checks it with Planning Center and keeps
+/// its secret in the Keychain; the app never stores it.
+#[tauri::command(async)]
+pub fn planning_center_connect(
+    engine: tauri::State<'_, Engine>,
+    app_id: String,
+    secret: String,
+) -> Result<PlanningCenterStatus, Fault> {
+    Ok(engine
+        .client()?
+        .planning_center_connect(&PlanningCenterConnect {
+            app_id: app_id.trim().to_owned(),
+            secret: secret.trim().to_owned(),
+        })?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center_disconnect(
+    engine: tauri::State<'_, Engine>,
+) -> Result<PlanningCenterStatus, Fault> {
+    Ok(engine.client()?.planning_center_disconnect()?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center_plans(
+    engine: tauri::State<'_, Engine>,
+) -> Result<PlanningCenterPlans, Fault> {
+    Ok(engine.client()?.planning_center_plans()?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center_import(
+    engine: tauri::State<'_, Engine>,
+    import: PlanningCenterImport,
+) -> Result<PlanningCenterImported, Fault> {
+    Ok(engine.client()?.planning_center_import(&import)?)
 }
 
 #[tauri::command(async)]

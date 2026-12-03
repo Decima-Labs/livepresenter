@@ -186,6 +186,7 @@
       <button type="button" data-pane="themes" aria-current="false">Themes</button>
       <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
       <button type="button" data-pane="ccli" aria-current="false">SongSelect &amp; CCLI</button>
+      <button type="button" data-pane="pco" aria-current="false">Planning Center</button>
       <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
       <button type="button" data-pane="backups" aria-current="false">Backups</button>
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
@@ -272,6 +273,23 @@
         <span class="err" id="licenceErr" role="alert" hidden></span>
         <div class="empty-state" id="usageEmpty" hidden><b id="usageEmptyHead"></b><span id="usageEmptyWhy"></span></div>
         <div class="kvlist boxed" id="usageList"></div>
+      </section>
+      <section class="spane" id="pane-pco" hidden>
+        <h1>Planning Center</h1>
+        <p class="lead">Pull a service plan from Planning Center Services into a playlist. Songs are matched to the library by CCLI number, then by title; anything else comes in as a placeholder to fill.</p>
+        <div class="empty-state" id="pcoEmpty" hidden><b id="pcoEmptyHead"></b><span id="pcoEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="pcoOn" hidden>
+          <div><span class="k grow">Connected to</span><span class="v" id="pcoOrg"></span><button class="btn sm danger" type="button" id="pcoDisconnect">Disconnect</button></div>
+          <div id="pcoAsk" hidden><span class="v grow">This Mac forgets the token and takes it out of the Keychain. Playlists already pulled stay.</span><button class="btn sm danger" type="button" id="pcoAskYes">Disconnect</button><button class="btn sm" type="button" id="pcoAskNo">Keep</button></div>
+        </div>
+        <div class="kvlist boxed" id="pcoPlans" hidden></div>
+        <form class="kvlist boxed" id="pcoForm" hidden>
+          <div><span class="v grow">Make a personal access token at api.planningcenteronline.com, under Personal Access Tokens, and paste both parts here. The secret goes into this Mac's Keychain and isn't shown again.</span></div>
+          <div><input class="input grow" id="pcoAppId" autocomplete="off" spellcheck="false" placeholder="Application ID" aria-label="The token's application ID"></div>
+          <div><input class="input grow" id="pcoSecret" type="password" autocomplete="off" spellcheck="false" placeholder="Secret" aria-label="The token's secret"><button class="btn sm primary" type="submit" id="pcoConnect">Connect</button></div>
+        </form>
+        <span class="v" id="pcoDone" role="status" hidden></span>
+        <span class="err" id="pcoErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-cloud" hidden>
         <h1>Cloud sync</h1>
