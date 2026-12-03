@@ -286,6 +286,7 @@ function cueLabel(cue) {
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
     case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Live input";
     case "placeholder": return cue.title;
+    case "layout": return lay.stored?.list?.find((l) => l.id === cue.layout)?.name ?? cue.layout;
     default: return "Cue";
   }
 }
@@ -293,7 +294,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
 }
 
 function liveCue() {
@@ -303,6 +304,7 @@ function liveCue() {
 function slideFace(s) {
   if (s.kind === "text") return { text: s.text, theme: s.theme, beside: s.beside };
   if (s.kind === "input") return { text: `${cueLabel(s)} · live`, theme: null };
+  if (s.kind === "layout") return { text: cueLabel(s), theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }
@@ -495,7 +497,7 @@ function playlistRows(playlist, find, folderFound) {
 }
 
 function itemRow(playlist, cue, at) {
-  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : "Media", { playlist: playlist.id, at });
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : cue.kind === "layout" ? "Layout" : "Media", { playlist: playlist.id, at });
   Object.assign(item, { draggable: true, title: "Drag to move it in the playlist" });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);

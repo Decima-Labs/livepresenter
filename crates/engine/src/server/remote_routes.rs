@@ -507,6 +507,7 @@ fn words(slide: &Slide) -> String {
         Slide::Page { page, .. } => format!("Page {}", page.saturating_add(1)),
         Slide::Video { .. } => "A video".to_owned(),
         Slide::Input { .. } => "A camera or capture input".to_owned(),
+        Slide::Layout { layout } => format!("The layout {layout}"),
     }
 }
 

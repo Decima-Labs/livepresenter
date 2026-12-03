@@ -1586,6 +1586,24 @@
               "title"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A stored layout's pictures, shapes and text, such as an announcement, as one slide.",
+            "properties": {
+              "kind": {
+                "const": "layout",
+                "type": "string"
+              },
+              "layout": {
+                "$ref": "#/components/schemas/LayoutId"
+              }
+            },
+            "required": [
+              "kind",
+              "layout"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -4554,6 +4572,24 @@
             "required": [
               "kind",
               "input"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A stored layout shown as it is, with no slide words in its words box.",
+            "properties": {
+              "kind": {
+                "const": "layout",
+                "type": "string"
+              },
+              "layout": {
+                "$ref": "#/components/schemas/LayoutId"
+              }
+            },
+            "required": [
+              "kind",
+              "layout"
             ],
             "type": "object"
           }

@@ -294,6 +294,10 @@ pub enum Cue {
     Placeholder {
         title: Label,
     },
+    /// A stored layout's pictures, shapes and text, such as an announcement, as one slide.
+    Layout {
+        layout: LayoutId,
+    },
 }
 
 /// A second translation shown with the first, and how the two share a slide.
@@ -346,6 +350,10 @@ pub enum Slide {
     },
     Input {
         input: crate::inputs::InputId,
+    },
+    /// A stored layout shown as it is, with no slide words in its words box.
+    Layout {
+        layout: LayoutId,
     },
 }
 
