@@ -41,7 +41,6 @@ fi
 plant() {
   local label="$1" expect="$2" file="$3" content="$4"
   mkdir -p "$(dirname "$scratch/$file")"
-  if [ -f "$scratch/$file" ]; then cp "$scratch/$file" "$scratch/.saved"; fi
   printf '%s\n' "$content" >> "$scratch/$file"
   git -C "$scratch" add -A
   local out="$evidence/${label// /-}.log"
@@ -73,12 +72,15 @@ plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_
 plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#!/bin/bash\nengine=target/debug/livepresenterd\n"$engine" --home "$home" &'
 plant "loop with no build named" "say which packages it runs" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenterd" --home "$home" &'
 plant "app loop that lists the Mac's cameras" "call \`no_cameras" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenter-app" &'
+plant "quarantined launch" "anything on this Mac's desktop" "scripts/verify/bundle.sh" '  setup xattr -r -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$apps/LivePresenter.app"'
+plant "bundled app run" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app.log" 2>&1 &'
+plant "app opened on the desktop" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'open -a "$apps/LivePresenter.app"'
 plant "audience window in a loop" "never opens a window" "scripts/verify/text-slide.sh" '"$engine" --home "$home" --audience-window &'
 
 plant "echoed rejection" "quotes what the caller sent" "crates/engine/src/server/song_routes.rs" 'fn planted(r: &axum::extract::rejection::JsonRejection) -> String { r.body_text() }'
 plant "quoted serde error in MCP" "quotes what the caller sent" "crates/mcp/src/lib.rs" 'fn planted(failure: serde_json::Error) -> String { format!("bad line: {failure}") }'
-plant "XML parsed around the helper" "only through crate::xml::parse" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { roxmltree::Document::parse(t).is_ok() }'
-plant "XML tree through an alias" "only through crate::xml::parse" "crates/engine/src/pptx.rs" $'use roxmltree::Document as Tree;\nfn planted(t: &str) -> bool { Tree::parse(t).is_ok() }'
+plant "XML parsed around the helper" "only through livepresenter_api::xml::parse" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { roxmltree::Document::parse(t).is_ok() }'
+plant "XML tree through an alias" "only through livepresenter_api::xml::parse" "crates/engine/src/pptx.rs" $'use roxmltree::Document as Tree;\nfn planted(t: &str) -> bool { Tree::parse(t).is_ok() }'
 plant "XML read with quick-xml" "stream XML only through" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { quick_xml::Reader::from_str(t).read_event().is_ok() }'
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
 plant "old brand in the README" "is from Decima Labs" "README.md" "Free presentation software from UP""2LIVE."
@@ -253,13 +255,13 @@ picks "a change to the CLI's layouts commands" "app-layouts.sh layout-draw.sh la
 picks "a docs-only change" "" 'echo planted >> README.md'
 picks "a path nothing names" every 'mkdir -p planted && echo planted > planted/notes.txt'
 picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
-engine_wide="$(cd "$scratch" && grep -lx '# Paths: ^crates/engine/' scripts/verify/*.sh | sed 's#^scripts/verify/##' | LC_ALL=C sort | tr '\n' ' ')"
-# Every loop whose `# Paths:` match render.rs: the engine-wide ones, and any that names the file itself.
-render_loops="$(cd "$scratch" && for loop in scripts/verify/*.sh; do
+# Every loop whose `# Paths:` match a file: the engine-wide ones, and any that names the file itself.
+loops_for() { (cd "$scratch" && for loop in scripts/verify/*.sh; do
   while IFS= read -r pattern; do
-    if grep -qE -- "$pattern" <<<crates/engine/src/render.rs; then printf '%s\n' "${loop##*/}"; break; fi
+    if grep -qE -- "$pattern" <<<"$1"; then printf '%s\n' "${loop##*/}"; break; fi
   done < <(sed -n 's/^# Paths: //p' "$loop")
-done | LC_ALL=C sort | tr '\n' ' ')"
+done); }
+render_loops="$(loops_for crates/engine/src/render.rs | LC_ALL=C sort | tr '\n' ' ')"
 picks "an engine change" "$render_loops" 'echo "// planted" >> crates/engine/src/render.rs'
 owns() { line="# Owns: $2" awk 'NR == 2 { print; print ENVIRON["line"]; next } 1' "scripts/verify/$1" > owns.new && cat owns.new > "scripts/verify/$1" && rm owns.new; }
 cli_layouts='^crates/cli/src/layouts\.rs$'
@@ -267,7 +269,7 @@ render_rs='^crates/engine/src/render\.rs$'
 picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.sh layout-draw.sh layouts.sh themes.sh " 'owns themes.sh "$cli_layouts" && echo "// planted" >> crates/cli/src/layouts.rs'
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
 picks "a helper two loops read" "app-import.sh media-pptx.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
-picks "an engine file renamed onto the layouts files" "$(tr ' ' '\n' <<<"$engine_wide $layouts_only" | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
+picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 
