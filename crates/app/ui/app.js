@@ -53,6 +53,10 @@ const app = {
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
   nextAtEnd: new Set(),
+  // Seconds between slides for each item set to advance on its own, by cue key.
+  advance: {},
+  advanceTimer: null,
+  advanceAt: null,
   // The playlist being dragged to a folder, or null.
   dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
@@ -650,6 +654,8 @@ function renderPick() {
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
   $("#addToBtn").hidden = !cue;
+  $("#advSel").hidden = !cue || !list || list.length < 2;
+  $("#advSel").value = String(app.advance[cueKey(cue)] ?? "");
   const picture = cue?.kind === "media" && named("media", cue.media)?.kind === "image";
   $("#logoSet").hidden = !picture;
   $("#logoSet").disabled = picture && cue.media === app.logo;
@@ -2761,6 +2767,41 @@ function renderStage() {
   $("#miniStage").dataset.state = url ? "shown" : "none";
 }
 
+// An item set to advance on its own moves to its next slide every so many seconds while it is on
+// screen, going back to its first after its last, as an announcement loop does in ProPresenter.
+// Any change to what's on screen starts the wait again.
+function scheduleAdvance() {
+  clearTimeout(app.advanceTimer);
+  const live = liveCue();
+  const seconds = live ? app.advance[cueKey(live.cue)] : null;
+  if (!seconds) return;
+  const at = liveKey();
+  app.advanceTimer = setTimeout(() => {
+    const now = liveCue();
+    const count = app.liveSlides?.length;
+    if (liveKey() !== at || !now || !count || app.sending) return scheduleAdvance();
+    send({ area: "live", type: "show_cue", cue: now.cue, slide: (now.index + 1) % count });
+  }, seconds * 1000);
+}
+
+function setAdvance() {
+  const key = cueKey(app.pick.cue);
+  const seconds = Number($("#advSel").value);
+  if (seconds) app.advance[key] = seconds;
+  else delete app.advance[key];
+  localStorage.setItem("advance", JSON.stringify(app.advance));
+  scheduleAdvance();
+}
+
+function storedAdvance(saved) {
+  try {
+    const kept = JSON.parse(saved ?? "{}");
+    return Object.fromEntries(Object.entries(kept ?? {}).filter(([, seconds]) => Number.isInteger(seconds) && seconds > 0));
+  } catch {
+    return {};
+  }
+}
+
 async function loadLiveSlides(cue, key) {
   app.liveSlides = null;
   if (!cue) return;
@@ -2945,6 +2986,10 @@ function took(state) {
   if (app.cleared && app.live?.type !== "nothing") {
     app.cleared = null;
     hideToast();
+  }
+  if (liveKey() !== app.advanceAt) {
+    app.advanceAt = liveKey();
+    scheduleAdvance();
   }
   renderEditLive();
 }
@@ -4411,6 +4456,8 @@ $("#ccliExport").addEventListener("click", exportUsage);
 setAppearance(localStorage.getItem("appearance"));
 app.logo = localStorage.getItem("logo");
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
+app.advance = storedAdvance(localStorage.getItem("advance"));
+$("#advSel").addEventListener("change", setAdvance);
 app.nextAtEnd = new Set(storedNames(localStorage.getItem("nextAtEnd")));
 app.propPick = localStorage.getItem("prop");
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
