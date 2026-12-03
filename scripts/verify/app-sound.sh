@@ -19,11 +19,7 @@ files="$scratch/files"
 setup mkdir -p "$files"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=6,volume=4" -ac 2 -c:a aac -b:a 192k "$files/walk-in.m4a"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -f lavfi -i "sine=frequency=440:duration=2" -c:v mpeg4 -c:a aac -shortest "$files/welcome.mp4"
-# No cameras, so the engine never lists or opens the Mac's own.
-inputs="$scratch/inputs"
-setup mkdir -p "$inputs"
-setup_to "$inputs/ffmpeg.txt" printf '%s\n' '[AVFoundation indev @ 0x1] AVFoundation video devices:' '[AVFoundation indev @ 0x1] AVFoundation audio devices:'
-start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_VIDEO_INPUTS=$inputs" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
 for item in walk-in welcome; do
   setup "$cli" media import "$files/$item".* --id "$item"
 done
