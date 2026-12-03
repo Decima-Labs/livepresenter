@@ -15,7 +15,7 @@ use livepresenter_api::bundles::{
 use livepresenter_api::library::{Cue, MEDIA_PAGES_MAX, MediaId, MediaKind, Playlist, PlaylistId};
 use livepresenter_api::theme::ThemeId;
 
-use crate::media::Media;
+use crate::media::{Media, PAGE_FILE_MAX_BYTES};
 use crate::songs::Songs;
 use crate::themes::Themes;
 
@@ -579,6 +579,17 @@ fn check(
     }
     if let Some(name) = wanted.iter().find(|name| !parts.contains_key(*name)) {
         return Err(invalid(format!("{name} is missing")));
+    }
+    if let Some(name) = parts.iter().find_map(|(name, part)| {
+        let page = Path::new(name)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        (page && part.size > PAGE_FILE_MAX_BYTES).then_some(name)
+    }) {
+        return Err(invalid(format!(
+            "{name} is larger than a page can be, {} MiB",
+            PAGE_FILE_MAX_BYTES >> 20
+        )));
     }
     let plan = Plan {
         songs: lacking(&manifest.songs, |s| songs.find(&s.id).is_none()),
