@@ -5587,6 +5587,10 @@
               "integer",
               "null"
             ]
+          },
+          "welcomed": {
+            "description": "The operator has been through the first-launch welcome or skipped it, so the app doesn't\noffer it on its own again.",
+            "type": "boolean"
           }
         },
         "type": "object"

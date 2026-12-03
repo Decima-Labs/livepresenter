@@ -533,7 +533,7 @@
   <dialog class="sheet" id="sheetKeys" aria-labelledby="keysH">
     <header><h2 id="keysH">Keyboard shortcuts</h2></header>
     <div class="body"><div class="kvlist" id="keysList"></div></div>
-    <footer><button class="btn" type="button" data-link="propresenter" id="keysPro">Coming from ProPresenter</button><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
+    <footer><button class="btn" type="button" data-link="propresenter" id="keysPro">Coming from ProPresenter</button><button class="btn" type="button" id="keysWelcome">Welcome and screen setup</button><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
   </dialog>
 
   <dialog class="sheet" id="sheetBatch" aria-labelledby="batchH">
@@ -670,6 +670,19 @@
     <form class="body" id="unlockForm"><label class="field"><span class="lab">Password</span><input class="input" type="password" id="unlockPass" autocomplete="current-password" maxlength="200"></label></form>
     <footer><span class="err" id="unlockErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" form="unlockForm" id="unlockBtn">Unlock</button></footer>
   </dialog>
+
+  <aside class="sheet welcome" id="welcome" aria-labelledby="welcomeH" hidden>
+    <header><h2 id="welcomeH">Welcome to LivePresenter</h2><button class="iconbtn" type="button" id="welcomeClose" aria-label="Skip for now"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body" id="welcomeStart">
+      <p class="small">The library is empty. Pick a way in; the others are there later.</p>
+      <div class="kvlist" id="welcomeWays"></div>
+    </div>
+    <div class="body" id="welcomeScreens" hidden>
+      <p class="small" id="welcomeScreensWhy" role="status"></p>
+      <div class="kvlist" id="welcomeScreenList"></div>
+    </div>
+    <footer><span class="err" id="welcomeErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="welcomeSkip">Skip for now</button><button class="btn primary" type="button" id="welcomeUse" hidden>Use these</button></footer>
+  </aside>
 
   <div class="pop" id="syncPop" role="dialog" aria-label="Library sync" hidden>
     <div class="poptitle"><span class="dot" id="popDot"></span><span id="popTitle"></span></div>

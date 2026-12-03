@@ -87,6 +87,7 @@ macro_rules! handler {
             engine::pick_folder,
             engine::pick_picture_folder,
             engine::pick_propresenter_folder,
+            engine::propresenter_folders,
             engine::propresenter_bring,
             engine::picture_folder,
             engine::media_folder_import,
