@@ -22,9 +22,7 @@ server_pid=""
 trap 'stop_pid "$server_pid"; security delete-keychain "$keychain" 2>/dev/null; cleanup' EXIT
 in_keychain() { security find-generic-password -s "$service" "$keychain" > /dev/null 2>&1; }
 
-setup security create-keychain -p scratch "$keychain"
-setup security unlock-keychain -p scratch "$keychain"
-setup security set-keychain-settings "$keychain"
+scratch_keychain "$keychain"
 
 # The stand-in Planning Center: one service type, two plans, and Easter's items: a song the library knows by CCLI
 # number and one it hasn't got.

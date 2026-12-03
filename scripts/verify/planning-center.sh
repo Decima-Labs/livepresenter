@@ -95,9 +95,7 @@ in_keychain() { security find-generic-password -s "$service" -a "personal-access
 # Times a CLI call in tenths of a second.
 tenths() { python3 -I -c 'import subprocess,sys,time; t=time.monotonic(); subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, capture_output=True); print(round((time.monotonic()-t)*10))' "$@"; }
 
-setup security create-keychain -p scratch "$keychain"
-setup security unlock-keychain -p scratch "$keychain"
-setup security set-keychain-settings "$keychain"
+scratch_keychain "$keychain"
 setup_to "$scratch/secret" printf '%s\n' "$secret"
 setup_to "$scratch/wrong" printf 'not-the-secret\n'
 

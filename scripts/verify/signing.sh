@@ -43,6 +43,7 @@ keychain="$scratch/scratch.keychain-db"
 password_file="$scratch/keychain-password"
 LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24 > "$password_file"
 chmod 600 "$password_file"
+no_keychain_dialogs
 security create-keychain -p "$(cat "$password_file")" "$keychain"
 security lock-keychain "$keychain"
 (cd "$repo" && env -u ASC_KEY_ID -u ASC_ISSUER_ID LIVEPRESENTER_SIGN_KEYCHAIN="$keychain" \

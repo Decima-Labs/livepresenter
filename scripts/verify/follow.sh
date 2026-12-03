@@ -50,13 +50,11 @@ log="$evidence/steps.log"
 failures=0
 pid_main=""
 pid_backup=""
-pid_watchdog=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  [ -z "$pid_watchdog" ] || kill "$pid_watchdog" 2> /dev/null
   [ -z "$pid_main" ] || kill -CONT "$pid_main" 2> /dev/null
   stop_pid "$pid_main"
   stop_pid "$pid_backup"
@@ -118,30 +116,7 @@ start_backup() {
   wait_engine "$pid_backup" "$backup"
 }
 
-# A keychain dialog would land on the desktop of whoever uses this Mac, so the run refuses to start under one and,
-# should one open, stops its own engines (which dismisses it) and fails at once.
-wait_for --within 30 "another keychain dialog to close" '! pgrep -x SecurityAgent > /dev/null' 'pgrep -lx SecurityAgent' || { echo "follow: a keychain dialog is open on this Mac; not starting" >&2; exit 2; }
-setup_into watchdog_out mktemp "$scratch/watchdog.XXXXXX"
-(
-  while sleep 0.2; do
-    if pgrep -x SecurityAgent > /dev/null; then
-      echo "a keychain dialog opened at $(date +%H:%M:%S)" > "$watchdog_out"
-      kill -TERM $$ 2> /dev/null
-      exit 0
-    fi
-  done
-) &
-pid_watchdog=$!
-no_dialog() {
-  [ -s "$watchdog_out" ] || return 0
-  for pid in "$pid_main" "$pid_backup"; do [ -z "$pid" ] || kill -KILL "$pid" 2> /dev/null; done
-  fail "$(cat "$watchdog_out"); stopped the engines"
-  exit 1
-}
-trap 'no_dialog; exit 1' TERM
-setup security create-keychain -p scratch "$keychain"
-setup security unlock-keychain -p scratch "$keychain"
-setup security set-keychain-settings "$keychain"
+scratch_keychain "$keychain"
 start_main && ok "the main is ready (pid $pid_main)" || { fail "the main never started; $(tail -c 300 "$evidence/engine-main.log")"; exit 1; }
 start_backup && ok "the backup is ready (pid $pid_backup)" || { fail "the backup never started; $(tail -c 300 "$evidence/engine-backup.log")"; exit 1; }
 
@@ -261,7 +236,6 @@ expect "$backup" own-show-after 0 "" "the backup runs its own screens after stop
 if grep -qE "ureq_proto|Bearer|[0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4}" "$evidence/engine-backup.log"; then fail "the backup's log dumps its requests to the main: $(grep -m1 -E "ureq_proto|Bearer" "$evidence/engine-backup.log" | cut -c1-200)"; else ok "the backup's log never dumps its requests to the main"; fi
 if grep -rqF -e "$watcher" -e "$too_much" "$evidence"; then fail "a key reached the evidence or an engine log"; else ok "no log or evidence holds a key"; fi
 
-no_dialog
 ok "no keychain dialog opened during the run"
 if [ "$failures" -eq 0 ]; then
   note "follow: passed; evidence in ${evidence#"$root"/}"

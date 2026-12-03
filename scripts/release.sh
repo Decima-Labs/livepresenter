@@ -32,6 +32,10 @@ if ! "$dry_run"; then
   [ "$(awk -v sha="$sha" '$2 == sha { last = $3 } END { print last }' "$(git rev-parse --path-format=absolute --git-common-dir)/../evidence/main-run/history.log" 2>/dev/null)" = green ] || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
 fi
 
+# Signing reads the Developer ID key from the keychain, and a key or keychain that refuses asks in a dialog on this
+# Mac's screen; the release stops instead
+source "$root/scripts/verify/setup_step.sh"
+no_keychain_dialogs
 keychain="${LIVEPRESENTER_SIGN_KEYCHAIN:-$HOME/Library/Keychains/livepresenter-signing.keychain-db}"
 [ -f "$keychain" ] || fail "no keychain at $keychain; set LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds the Developer ID Application certificate"
 password_file="${LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE:-$HOME/.config/livepresenter-signing/keychain-password}"

@@ -39,9 +39,7 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 cc -dynamiclib -Wall -Werror -I "$root/crates/decklink-sys/shim" "$root/crates/decklink-sys/shim/fake.c" -o "$scratch/fake.dylib" 2>> "$log" || { fail "the fake DeckLink shim doesn't compile"; exit 1; }
 keychain="$scratch/setup.keychain-db"
-setup security create-keychain -p scratch "$keychain"
-setup security unlock-keychain -p scratch "$keychain"
-setup security set-keychain-settings "$keychain"
+scratch_keychain "$keychain"
 start_engine LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_NDI_LIBRARY="$scratch/no-ndi/libndi.dylib" LIVEPRESENTER_DECKLINK_SHIM="$scratch/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
 "$cli" live show "Grace upon grace" > /dev/null 2>> "$log" < /dev/null
 setup_to "$scratch/harbour.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"sections":[{"id":"verse-1","text":"Lanterns on the water"}]}'

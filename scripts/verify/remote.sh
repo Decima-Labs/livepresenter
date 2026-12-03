@@ -138,9 +138,7 @@ live_slide() { "$cli" live status < /dev/null | jq_ 'v["live"].get("index")'; }
 phone_ids() { status | jq_ '",".join(p["label"] + ":" + p["role"] for p in v.get("phones", []))'; }
 id_of() { status | python3 -I -c 'import json,sys; print([p["id"] for p in json.load(sys.stdin)["phones"] if p["label"] == sys.argv[1]][0])' "$1"; }
 
-setup security create-keychain -p scratch "$keychain"
-setup security unlock-keychain -p scratch "$keychain"
-setup security set-keychain-settings "$keychain"
+scratch_keychain "$keychain"
 setup python3 -I - "$scratch" <<'PY'
 import json, sys
 json.dump({"pin": "1" * 2000}, open(f"{sys.argv[1]}/huge.json", "w"))
@@ -381,7 +379,7 @@ setup_append "$home/remote.json" printf '\n'
 
 pin_for dropped --label "Dropped" > /dev/null
 stop_engine
-setup security add-generic-password -s "$old_service" -a password -w "an-old-password" -T "$engine" "$keychain"
+keychain_item "$keychain" "$engine" "$old_service" password "an-old-password"
 start_engine 2 || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 expect restarted 0 "\"port\":$port" "the remote is still on after a restart" remote status
 wait_for "the remote to listen again" listening || fail "nothing listens on $port after a restart"

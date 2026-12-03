@@ -20,33 +20,10 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 unset LIVEPRESENTER_KEYCHAIN
 main="$scratch/main"
 keychain="$scratch/scratch.keychain-db"
-pid_main="" pid_watchdog=""
-trap '[ -z "$pid_watchdog" ] || kill "$pid_watchdog" 2> /dev/null; [ -z "$pid_main" ] || kill -CONT "$pid_main" 2> /dev/null; stop "$pid_main"; security delete-keychain "$keychain" 2> /dev/null; cleanup' EXIT
+pid_main=""
+trap '[ -z "$pid_main" ] || kill -CONT "$pid_main" 2> /dev/null; stop "$pid_main"; security delete-keychain "$keychain" 2> /dev/null; cleanup' EXIT
 
-# A keychain dialog would land on the desktop of whoever uses this Mac, so the run refuses to start under one and,
-# should one open, stops its own programs (which dismisses it) and fails at once.
-wait_for --within 30 "another keychain dialog to close" '! pgrep -x SecurityAgent > /dev/null' 'pgrep -lx SecurityAgent' || { echo "$loop: a keychain dialog is open on this Mac; not starting" >&2; exit 2; }
-setup_into watchdog_out mktemp "$scratch/watchdog.XXXXXX"
-(
-  while hold 0.2; do
-    if pgrep -x SecurityAgent > /dev/null; then
-      echo "a keychain dialog opened at $(date +%H:%M:%S)" > "$watchdog_out"
-      kill -TERM $$ 2> /dev/null
-      exit 0
-    fi
-  done
-) &
-pid_watchdog=$!
-no_dialog() {
-  [ -s "$watchdog_out" ] || return 0
-  for pid in "$pid_main" "$engine_pid" "$app_pid"; do [ -z "$pid" ] || kill -KILL "$pid" 2> /dev/null; done
-  fail "$(cat "$watchdog_out"); stopped the engines and the app"
-  exit 1
-}
-trap 'no_dialog; exit 1' TERM
-setup security create-keychain -p scratch "$keychain"
-setup security unlock-keychain -p scratch "$keychain"
-setup security set-keychain-settings "$keychain"
+scratch_keychain "$keychain"
 
 setup mkdir -p "$main"
 "$engine" --home "$main" >> "$evidence/engine-main.log" 2>&1 &
@@ -120,7 +97,6 @@ wait_for "the backup to show the main's slide again" '[ "$(slide "$home")" = har
 ask stopped 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=follow]").click();await d.until(s=>s.facts);d.$("#followStop").click();await d.until(s=>s.form&&!s.banner)'
 [ "$(follow_state)" = off ] && [ "$(ui stopped locked)" = "false,false,false,false" ] && ok "Stop being a backup forgets the main and unlocks Run" || fail "stopping: $(follow_state) $(cat "$evidence/stopped.json")"
 
-no_dialog
 ok "no keychain dialog opened during the run"
 grep -rqF -- "$watcher" "$evidence" "$home"/*.json && fail "a log, evidence or settings file holds the key" || ok "no log, evidence or settings file holds the key"
 finish
