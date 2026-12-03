@@ -1,31 +1,39 @@
-//! The phone remote's password, the phones signed in with it, and the limit on wrong guesses.
-//! The password lives only in the Keychain; the engine holds a salted hash of it while it runs.
+//! The phone remote's paired phones, the PIN that pairs the next one, and the limit on wrong
+//! guesses. A phone's cookie is kept in remote.json only as its SHA-256, so the file can't sign
+//! anyone in; the PIN lives only in memory.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use livepresenter_api::remote::{
+    LABEL_MAX_CHARS, PAIRED_FOR_DAYS, PIN_DIGITS, PIN_LASTS_S, PIN_TRIES, PairedPhone, PairingOpen,
+    PairingPin, PhoneRole,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::keychain::Item;
 use crate::settings::Store;
-use crate::tokens::random_hex;
+use crate::tokens::{hex, random_hex};
 
-const SERVICE: &str = "LivePresenter phone remote";
-const ACCOUNT: &str = "password";
-const SESSION_FOR: Duration = Duration::from_hours(12);
-const SESSIONS_AT_MOST: usize = 32;
+/// Where the password this remote used to sign in with was kept; it is taken out on start.
+const OLD_SERVICE: &str = "LivePresenter phone remote";
+const OLD_ACCOUNT: &str = "password";
+/// The verify loops shorten a PIN's life with this, never lengthen it.
+const PIN_SECONDS_ENV: &str = "LIVEPRESENTER_REMOTE_PIN_SECONDS";
+const PAIRED_FOR_S: u64 = PAIRED_FOR_DAYS as u64 * 24 * 60 * 60;
+const PHONES_AT_MOST: usize = 32;
 const TRIES_PER_PEER: u32 = 5;
 const FIRST_LOCKOUT: Duration = Duration::from_secs(60);
 const LONGEST_LOCKOUT: Duration = Duration::from_mins(15);
 const WRONG_PER_MINUTE: usize = 20;
 const PEERS_AT_MOST: usize = 4096;
 
-/// Kept in remote.json so the remote comes back on after a restart; the password isn't in it.
+/// Kept in remote.json so the remote and its phones come back after a restart.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
@@ -33,23 +41,45 @@ pub struct Kept {
     on: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    phones: Vec<Phone>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Phone {
+    id: String,
+    label: String,
+    role: PhoneRole,
+    paired_at: u64,
+    /// The SHA-256 of the phone's cookie, in hex.
+    key: String,
 }
 
 #[derive(Debug)]
 pub struct Remote {
-    password: Item,
+    pin_lasts_s: u32,
     kept: Store<Kept>,
     state: Mutex<Signins>,
 }
 
 #[derive(Debug, Default)]
 struct Signins {
-    salt: [u8; 32],
-    hash: Option<[u8; 32]>,
-    /// Each signed-in phone's cookie, hashed, and when it ends.
-    sessions: HashMap<[u8; 32], Instant>,
+    /// Turned off on this run even though remote.json couldn't say so.
+    stopped: bool,
+    pending: Option<Pending>,
+    seen: HashMap<String, Instant>,
     peers: HashMap<IpAddr, Strikes>,
     wrong: VecDeque<Instant>,
+}
+
+#[derive(Debug)]
+struct Pending {
+    pin: String,
+    label: String,
+    role: PhoneRole,
+    until: Instant,
+    wrong: u32,
 }
 
 #[derive(Debug, Default)]
@@ -60,99 +90,135 @@ struct Strikes {
 }
 
 pub enum Login {
-    /// The new session's cookie.
-    In(String),
+    /// The new phone's cookie.
+    In {
+        cookie: String,
+        label: String,
+    },
     Wrong,
     Locked(Duration),
 }
 
 impl Remote {
     /// # Errors
-    /// remote.json can't be read, or the Keychain can't be read while the remote is on.
+    /// remote.json can't be read.
     pub fn open(path: PathBuf) -> Result<Self> {
+        let pin_lasts_s = std::env::var(PIN_SECONDS_ENV)
+            .ok()
+            .and_then(|seconds| seconds.parse::<u32>().ok())
+            .filter(|seconds| (1..PIN_LASTS_S).contains(seconds))
+            .unwrap_or(PIN_LASTS_S);
         let remote = Self {
-            password: Item::new(SERVICE, ACCOUNT),
+            pin_lasts_s,
             kept: Store::open(path)?,
             state: Mutex::default(),
         };
-        let mut state = remote.lock();
-        getrandom::fill(&mut state.salt)
-            .map_err(|error| anyhow::anyhow!("no system randomness: {error}"))?;
-        if remote.kept.get().on {
-            if let Some(password) = remote.password.find()? {
-                state.hash = Some(hash(&state.salt, &password));
-            } else {
-                tracing::warn!(
-                    "the phone remote was on but its password is gone from the Keychain; it stays off"
-                );
-            }
+        if remote.kept.get().on
+            && let Err(error) = Item::new(OLD_SERVICE, OLD_ACCOUNT).forget()
+        {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "couldn't take the phone remote's old password out of the Keychain"
+            );
         }
-        drop(state);
         Ok(remote)
     }
 
     /// The port phones reach, when the remote is on.
     pub fn port(&self) -> Option<u16> {
-        self.lock().hash.map(|_| {
-            self.kept
-                .get()
-                .port
-                .unwrap_or(livepresenter_api::remote::DEFAULT_PORT)
-        })
+        let kept = self.kept.get();
+        kept.on
+            .then(|| kept.port.unwrap_or(livepresenter_api::remote::DEFAULT_PORT))
     }
 
-    /// Keeps a new password, signing out every phone. If it fails, the old password and the
-    /// phones signed in with it stay as they were, on this run and after a restart.
+    /// Phones paired before stay paired.
     /// # Errors
-    /// The Keychain or remote.json couldn't be written.
-    pub fn turn_on(&self, password: &str, port: u16) -> Result<()> {
+    /// remote.json couldn't be written; nothing changes.
+    pub fn turn_on(&self, port: u16) -> Result<()> {
         let mut state = self.lock();
-        let before = self.password.find()?;
-        self.password.store(password.as_bytes())?;
-        let kept = self.kept.set(Kept {
-            on: true,
-            port: Some(port),
-        });
-        if let Err(error) = kept {
-            let restored = match before {
-                Some(old) => self.password.store(&old),
-                None => self.password.forget(),
-            };
-            if let Err(also) = restored {
-                tracing::error!(
-                    error = format!("{also:#}"),
-                    "couldn't put the phone remote's old password back in the Keychain"
-                );
-            }
-            return Err(error.context("saving remote.json"));
-        }
-        state.hash = Some(hash(&state.salt, password.as_bytes()));
-        state.sessions.clear();
+        let kept = self.kept.get();
+        self.kept
+            .set(Kept {
+                on: true,
+                port: Some(port),
+                ..kept
+            })
+            .context("saving remote.json")?;
+        state.stopped = false;
         Ok(())
     }
 
-    /// The password leaves the Keychain first, so the remote stays off after a restart even when
-    /// remote.json can't be written.
+    /// Every phone is unpaired and refused at once, even when remote.json can't be written.
     /// # Errors
-    /// The password couldn't be taken out of the Keychain, or remote.json couldn't be written;
-    /// every phone is signed out and refused either way.
+    /// remote.json couldn't be written, so the phones come back after a restart.
     pub fn turn_off(&self) -> Result<()> {
         let mut state = self.lock();
-        state.hash = None;
-        state.sessions.clear();
-        let forgot = self.password.forget();
-        let kept = self.kept.set(Kept::default()).context("saving remote.json");
-        forgot.and(kept).map(drop)
+        state.pending = None;
+        state.seen.clear();
+        state.stopped = true;
+        self.kept
+            .set(Kept::default())
+            .context("saving remote.json")
+            .map(drop)
+    }
+
+    fn reachable(&self, state: &Signins) -> bool {
+        !state.stopped && self.kept.get().on
+    }
+
+    /// A new PIN for one phone, replacing any waiting; None while the remote is off.
+    /// # Errors
+    /// No system randomness.
+    pub fn pair(&self, label: Option<&str>, role: PhoneRole) -> Result<Option<PairingPin>> {
+        let mut state = self.lock();
+        if !self.reachable(&state) {
+            return Ok(None);
+        }
+        let label = label
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .unwrap_or("Phone")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(LABEL_MAX_CHARS)
+            .collect::<String>();
+        let pin = random_pin()?;
+        state.pending = Some(Pending {
+            pin: pin.clone(),
+            label: label.clone(),
+            role,
+            until: Instant::now() + Duration::from_secs(self.pin_lasts_s.into()),
+            wrong: 0,
+        });
+        Ok(Some(PairingPin {
+            pin,
+            label,
+            role,
+            expires_in_s: self.pin_lasts_s,
+        }))
+    }
+
+    pub fn pairing(&self) -> Option<PairingOpen> {
+        let now = Instant::now();
+        let state = self.lock();
+        let pending = state
+            .pending
+            .as_ref()
+            .filter(|pending| pending.until > now)?;
+        Some(PairingOpen {
+            label: pending.label.clone(),
+            role: pending.role,
+            expires_in_s: u32::try_from((pending.until - now).as_secs())
+                .unwrap_or(self.pin_lasts_s),
+        })
     }
 
     /// # Errors
-    /// No randomness for the session's cookie.
-    pub fn login(&self, peer: IpAddr, password: &str) -> Result<Login> {
+    /// No randomness for the phone's cookie, or remote.json couldn't keep the phone; the PIN
+    /// stays waiting.
+    pub fn login(&self, peer: IpAddr, pin: &str) -> Result<Login> {
         let now = Instant::now();
         let mut state = self.lock();
-        let Some(want) = state.hash else {
-            return Ok(Login::Wrong);
-        };
         while state
             .wrong
             .front()
@@ -163,9 +229,33 @@ impl Remote {
         if let Some(wait) = locked(&state, peer, now) {
             return Ok(Login::Locked(wait));
         }
-        if fixed_time_eq(&hash(&state.salt, password.as_bytes()), &want) {
-            state.peers.remove(&peer);
-            return begin(&mut state, now).map(Login::In);
+        let open = self.reachable(&state);
+        let right = state.pending.as_ref().is_some_and(|pending| {
+            open && pending.until > now && fixed_time_eq(pending.pin.as_bytes(), pin.as_bytes())
+        });
+        if right && let Some(pending) = state.pending.take() {
+            return match self.add_phone(&mut state, &pending, now) {
+                Ok(cookie) => {
+                    state.peers.remove(&peer);
+                    Ok(Login::In {
+                        cookie,
+                        label: pending.label,
+                    })
+                }
+                Err(error) => {
+                    state.pending = Some(pending);
+                    Err(error)
+                }
+            };
+        }
+        if let Some(pending) = state.pending.as_mut() {
+            pending.wrong += 1;
+            if pending.wrong >= PIN_TRIES || pending.until <= now {
+                state.pending = None;
+                tracing::warn!(
+                    "the phone remote's PIN stopped working after wrong tries or running out"
+                );
+            }
         }
         state.wrong.push_back(now);
         if state.peers.len() >= PEERS_AT_MOST {
@@ -184,30 +274,95 @@ impl Remote {
         Ok(Login::Wrong)
     }
 
-    pub fn signed_in(&self, cookie: &str) -> bool {
-        let key: [u8; 32] = Sha256::digest(cookie.as_bytes()).into();
-        let state = self.lock();
-        state.hash.is_some()
-            && state
-                .sessions
-                .get(&key)
-                .is_some_and(|ends| *ends > Instant::now())
+    fn add_phone(&self, state: &mut Signins, pending: &Pending, now: Instant) -> Result<String> {
+        let cookie = random_hex(32)?;
+        let id = random_hex(4)?;
+        let mut kept = self.kept.get();
+        let today = unix_now();
+        kept.phones.retain(|phone| current(phone, today));
+        while kept.phones.len() >= PHONES_AT_MOST {
+            kept.phones.remove(0);
+        }
+        kept.phones.push(Phone {
+            id: id.clone(),
+            label: pending.label.clone(),
+            role: pending.role,
+            paired_at: today,
+            key: key_of(&cookie),
+        });
+        self.kept.set(kept).context("saving remote.json")?;
+        state.seen.insert(id, now);
+        Ok(cookie)
     }
 
-    pub fn sign_out(&self, cookie: &str) {
-        let key: [u8; 32] = Sha256::digest(cookie.as_bytes()).into();
-        self.lock().sessions.remove(&key);
+    /// What the phone holding this cookie may do, when it is paired.
+    pub fn phone(&self, cookie: &str) -> Option<PhoneRole> {
+        let key = key_of(cookie);
+        let mut state = self.lock();
+        let open = self.reachable(&state);
+        let kept = self.kept.get();
+        let today = unix_now();
+        let phone = kept
+            .phones
+            .iter()
+            .filter(|_| open)
+            .find(|phone| fixed_time_eq(phone.key.as_bytes(), key.as_bytes()))
+            .filter(|phone| current(phone, today))?;
+        state.seen.insert(phone.id.clone(), Instant::now());
+        Some(phone.role)
     }
 
-    pub fn phones(&self) -> u32 {
+    /// The phone holding this cookie unpairs itself.
+    /// # Errors
+    /// remote.json couldn't be written.
+    pub fn sign_out(&self, cookie: &str) -> Result<()> {
+        let key = key_of(cookie);
+        let id = self
+            .kept
+            .get()
+            .phones
+            .iter()
+            .find(|phone| fixed_time_eq(phone.key.as_bytes(), key.as_bytes()))
+            .map(|phone| phone.id.clone());
+        id.map_or(Ok(()), |id| self.revoke(&id).map(drop))
+    }
+
+    /// False when no phone has that id.
+    /// # Errors
+    /// remote.json couldn't be written; the phone stays paired.
+    pub fn revoke(&self, id: &str) -> Result<bool> {
+        let mut state = self.lock();
+        let mut kept = self.kept.get();
+        let before = kept.phones.len();
+        kept.phones.retain(|phone| phone.id != id);
+        if kept.phones.len() == before {
+            return Ok(false);
+        }
+        self.kept.set(kept).context("saving remote.json")?;
+        state.seen.remove(id);
+        Ok(true)
+    }
+
+    pub fn phones(&self) -> Vec<PairedPhone> {
         let now = Instant::now();
-        let count = self
-            .lock()
-            .sessions
-            .values()
-            .filter(|ends| **ends > now)
-            .count();
-        u32::try_from(count).unwrap_or(u32::MAX)
+        let today = unix_now();
+        let state = self.lock();
+        self.kept
+            .get()
+            .phones
+            .into_iter()
+            .filter(|phone| current(phone, today))
+            .map(|phone| PairedPhone {
+                seen_s_ago: state
+                    .seen
+                    .get(&phone.id)
+                    .map(|at| now.duration_since(*at).as_secs()),
+                id: phone.id,
+                label: phone.label,
+                role: phone.role,
+                paired_at: phone.paired_at,
+            })
+            .collect()
     }
 
     fn lock(&self) -> MutexGuard<'_, Signins> {
@@ -215,24 +370,33 @@ impl Remote {
     }
 }
 
-fn begin(state: &mut Signins, now: Instant) -> Result<String> {
-    state.sessions.retain(|_, ends| *ends > now);
-    while state.sessions.len() >= SESSIONS_AT_MOST {
-        let Some(oldest) = state
-            .sessions
-            .iter()
-            .min_by_key(|(_, ends)| **ends)
-            .map(|(key, _)| *key)
-        else {
-            break;
-        };
-        state.sessions.remove(&oldest);
+fn current(phone: &Phone, today: u64) -> bool {
+    phone.paired_at.saturating_add(PAIRED_FOR_S) > today
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+fn key_of(cookie: &str) -> String {
+    hex(&Sha256::digest(cookie.as_bytes()))
+}
+
+/// Six digits, each of the million equally likely.
+fn random_pin() -> Result<String> {
+    let range = 10_u32.pow(u32::try_from(PIN_DIGITS).unwrap_or(6));
+    let fair = u32::MAX - u32::MAX % range;
+    loop {
+        let mut bytes = [0_u8; 4];
+        getrandom::fill(&mut bytes)
+            .map_err(|error| anyhow::anyhow!("no system randomness: {error}"))?;
+        let n = u32::from_le_bytes(bytes);
+        if n < fair {
+            return Ok(format!("{:0width$}", n % range, width = PIN_DIGITS));
+        }
     }
-    let cookie = random_hex(32)?;
-    state
-        .sessions
-        .insert(Sha256::digest(cookie.as_bytes()).into(), now + SESSION_FOR);
-    Ok(cookie)
 }
 
 /// How long the peer must wait: its own lockout, or everyone's once too many wrong guesses came
@@ -252,14 +416,6 @@ fn locked(state: &Signins, peer: IpAddr, now: Instant) -> Option<Duration> {
         .map(|until| until - now)
 }
 
-fn hash(salt: &[u8; 32], password: &[u8]) -> [u8; 32] {
-    Sha256::new()
-        .chain_update(salt)
-        .chain_update(password)
-        .finalize()
-        .into()
-}
-
-fn fixed_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
+fn fixed_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
 }

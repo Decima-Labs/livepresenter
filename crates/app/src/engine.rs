@@ -35,7 +35,7 @@ use livepresenter_api::planning_center::{
 };
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
-use livepresenter_api::remote::{RemoteOn, RemoteStatus};
+use livepresenter_api::remote::{PairPhone, PairingPin, PhoneRole, RemoteOn, RemoteStatus};
 use livepresenter_api::settings::Settings;
 use livepresenter_api::song_find::{SongFind, SongHits};
 use livepresenter_api::songs::Song;
@@ -242,10 +242,34 @@ pub fn remotes(engine: tauri::State<'_, Engine>) -> Result<Remotes, Fault> {
 #[tauri::command(async)]
 pub fn phone_on(
     engine: tauri::State<'_, Engine>,
-    password: String,
     port: Option<u16>,
 ) -> Result<RemoteStatus, Fault> {
-    Ok(engine.client()?.remote_on(&RemoteOn { password, port })?)
+    Ok(engine.client()?.remote_on(&RemoteOn { port })?)
+}
+
+#[tauri::command(async)]
+pub fn phone_status(engine: tauri::State<'_, Engine>) -> Result<RemoteStatus, Fault> {
+    Ok(engine.client()?.remote()?)
+}
+
+/// A PIN that pairs one phone: one that runs the screens, or one that only watches them.
+#[tauri::command(async)]
+pub fn phone_pair(
+    engine: tauri::State<'_, Engine>,
+    label: Option<String>,
+    control: bool,
+) -> Result<PairingPin, Fault> {
+    let role = if control {
+        PhoneRole::Control
+    } else {
+        PhoneRole::View
+    };
+    Ok(engine.client()?.remote_pair(&PairPhone { label, role })?)
+}
+
+#[tauri::command(async)]
+pub fn phone_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<RemoteStatus, Fault> {
+    Ok(engine.client()?.remote_revoke(&id)?)
 }
 
 #[tauri::command(async)]

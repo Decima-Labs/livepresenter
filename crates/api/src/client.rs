@@ -364,6 +364,17 @@ impl Client {
         self.delete_json(routes::REMOTE)
     }
 
+    pub fn remote_pair(
+        &self,
+        pair: &crate::remote::PairPhone,
+    ) -> Result<crate::remote::PairingPin, ClientError> {
+        self.post_json(routes::REMOTE_PAIR, pair)
+    }
+
+    pub fn remote_revoke(&self, id: &str) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.delete_json(&routes::REMOTE_PHONE.replace("{id}", &path_segment(id)))
+    }
+
     pub fn network(&self) -> Result<crate::network::NetworkStatus, ClientError> {
         self.get_json(routes::NETWORK)
     }
@@ -996,17 +1007,7 @@ impl Client {
     }
 
     pub fn revoke(&self, id: &str) -> Result<TokenList, ClientError> {
-        let encoded: String = id
-            .bytes()
-            .map(|b| {
-                if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {
-                    char::from(b).to_string()
-                } else {
-                    format!("%{b:02X}")
-                }
-            })
-            .collect();
-        self.delete_json(&routes::TOKEN.replace("{id}", &encoded))
+        self.delete_json(&routes::TOKEN.replace("{id}", &path_segment(id)))
     }
 
     fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
@@ -1080,4 +1081,16 @@ fn read(path: &Path) -> Result<String, ClientError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+fn path_segment(id: &str) -> String {
+    id.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }

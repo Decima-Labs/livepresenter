@@ -1,6 +1,7 @@
-//! The phone remote: its switch on this Mac's API, and the page phones on the church's network
-//! sign in to. That page has its own small listener, apart from the API's, so a phone signed in
-//! with the password can step the live cue on and back and clear the screens, and nothing else.
+//! The phone remote: its switch and pairing on this Mac's API, and the page phones on the
+//! church's network pair with. That page has its own small listener, apart from the API's, so a
+//! paired phone can step the live cue on and back and clear the screens, or only watch, and
+//! nothing else.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -9,7 +10,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -18,7 +19,7 @@ use axum::serve::ListenerExt;
 use axum::{Json, Router};
 use livepresenter_api::library::Slide;
 use livepresenter_api::remote::{
-    DEFAULT_PORT, PASSWORD_MAX_CHARS, PASSWORD_MIN_CHARS, RemoteOn, RemoteStatus,
+    DEFAULT_PORT, LABEL_MAX_CHARS, PAIRED_FOR_DAYS, PairPhone, PhoneRole, RemoteOn, RemoteStatus,
 };
 use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, routes};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,7 @@ use crate::remote::Login;
 use crate::tokens::Caller;
 
 const COOKIE: &str = "lp_remote";
+const COOKIE_LASTS_S: u32 = PAIRED_FOR_DAYS * 24 * 60 * 60;
 /// Every open connection holds a file the engine shares with its own API, so a flood of idle
 /// connections from the network could otherwise leave this Mac's apps unable to reach it.
 const CONNECTIONS_MAX: usize = 32;
@@ -59,13 +61,22 @@ pub(super) struct Lan {
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
 pub(super) fn routes() -> Router<Shared> {
-    Router::new().route(
-        routes::REMOTE,
-        guarded(Access::Scope(Scope::Admin), get(status)).merge(guarded(
-            Access::Person(Scope::Admin),
-            post(turn_on).delete(turn_off),
-        )),
-    )
+    Router::new()
+        .route(
+            routes::REMOTE,
+            guarded(Access::Scope(Scope::Admin), get(status)).merge(guarded(
+                Access::Person(Scope::Admin),
+                post(turn_on).delete(turn_off),
+            )),
+        )
+        .route(
+            routes::REMOTE_PAIR,
+            guarded(Access::Person(Scope::Admin), post(pair)),
+        )
+        .route(
+            routes::REMOTE_PHONE,
+            guarded(Access::Person(Scope::Admin), axum::routing::delete(revoke)),
+        )
 }
 
 /// Opens the page to phones again after a restart, when the remote was left on.
@@ -94,7 +105,8 @@ async fn described(shared: &Shared) -> RemoteStatus {
     RemoteStatus::On {
         port,
         address: format!("http://{}:{port}", mac_name().await),
-        signed_in: shared.remote.phones(),
+        phones: shared.remote.phones(),
+        pairing: shared.remote.pairing(),
     }
 }
 
@@ -107,20 +119,6 @@ async fn turn_on(
         Ok(on) => on,
         Err(response) => return *response,
     };
-    if !(PASSWORD_MIN_CHARS..=PASSWORD_MAX_CHARS).contains(&on.password.chars().count()) {
-        return problem(
-            ProblemCode::InvalidRequest,
-            &format!(
-                "the password must be {PASSWORD_MIN_CHARS} to {PASSWORD_MAX_CHARS} characters"
-            ),
-        );
-    }
-    if on.password.chars().any(char::is_control) {
-        return problem(
-            ProblemCode::InvalidRequest,
-            "the password can't hold a line break, tab or other control character, which a phone can't type",
-        );
-    }
     let port = on.port.unwrap_or(DEFAULT_PORT);
     if port == 0 {
         return problem(ProblemCode::InvalidRequest, "the port must be 1 to 65535");
@@ -135,8 +133,7 @@ async fn turn_on(
         }
     };
     let remote = Arc::clone(&shared.remote);
-    let password = on.password;
-    match tokio::task::spawn_blocking(move || remote.turn_on(&password, port)).await {
+    match tokio::task::spawn_blocking(move || remote.turn_on(port)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => return store_failed(&error),
         Err(error) => return store_failed(&error.into()),
@@ -172,9 +169,67 @@ async fn turn_off(State(shared): State<Shared>, Extension(caller): Extension<Cal
 fn store_failed(error: &anyhow::Error) -> Response {
     tracing::error!(
         error = format!("{error:#}"),
-        "couldn't keep the phone remote's password"
+        "couldn't keep the phone remote's settings"
     );
     problem(ProblemCode::RemoteStoreFailed, "see the engine log")
+}
+
+async fn pair(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let ask = match object_body::<PairPhone>(body) {
+        Ok(ask) => ask,
+        Err(response) => return *response,
+    };
+    if ask
+        .label
+        .as_ref()
+        .is_some_and(|label| label.chars().count() > LABEL_MAX_CHARS)
+    {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!("the label must be {LABEL_MAX_CHARS} characters or fewer"),
+        );
+    }
+    match shared.remote.pair(ask.label.as_deref(), ask.role) {
+        Ok(Some(pin)) => {
+            tracing::info!(by = caller.id, role = ?pin.role, "showed a PIN to pair a phone");
+            Json(pin).into_response()
+        }
+        Ok(None) => problem(ProblemCode::RemoteOff, "turn the phone remote on first"),
+        Err(error) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't make a pairing PIN");
+            problem(ProblemCode::RemoteStoreFailed, "see the engine log")
+        }
+    }
+}
+
+async fn revoke(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<String>,
+) -> Response {
+    let remote = Arc::clone(&shared.remote);
+    let gone = {
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || remote.revoke(&id)).await
+    };
+    match gone {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => {
+            return problem(ProblemCode::PhoneNotFound, "it may already be unpaired");
+        }
+        Ok(Err(error)) => return store_failed(&error),
+        Err(error) => return store_failed(&error.into()),
+    }
+    tracing::info!(
+        by = caller.id,
+        phone = id,
+        "unpaired a phone from the remote"
+    );
+    Json(described(&shared).await).into_response()
 }
 
 async fn bind(port: u16) -> Result<TcpListener, Response> {
@@ -290,7 +345,7 @@ fn refused(status: StatusCode, why: &str) -> Response {
 async fn lan_guard(
     State(shared): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let refusal = lan_refusal(
@@ -301,8 +356,13 @@ async fn lan_guard(
         request.headers(),
     );
     let mut response = match refusal {
-        Some(response) => response,
-        None => next.run(request).await,
+        Err(response) => response,
+        Ok(role) => {
+            if let Some(role) = role {
+                request.extensions_mut().insert(role);
+            }
+            next.run(request).await
+        }
     };
     let headers = response.headers_mut();
     for (name, value) in [
@@ -317,16 +377,18 @@ async fn lan_guard(
     response
 }
 
+/// The paired phone's role once every guard passes, or None for the page and pairing, which
+/// need no phone.
 fn lan_refusal(
     shared: &Shared,
     peer: IpAddr,
     method: &Method,
     path: &str,
     headers: &HeaderMap,
-) -> Option<Response> {
+) -> Result<Option<PhoneRole>, Response> {
     if !nearby(peer) {
         tracing::warn!(%peer, "refused the phone remote to a device outside this network");
-        return Some(refused(
+        return Err(refused(
             StatusCode::FORBIDDEN,
             "only devices on this network may use the remote",
         ));
@@ -336,7 +398,7 @@ fn lan_refusal(
         .and_then(|host| host.to_str().ok())
         .filter(|host| own_name(host))
     else {
-        return Some(refused(
+        return Err(refused(
             StatusCode::MISDIRECTED_REQUEST,
             "open the remote by this Mac's .local name or its address",
         ));
@@ -345,7 +407,7 @@ fn lan_refusal(
         .get(header::ORIGIN)
         .is_some_and(|origin| origin.as_bytes() != format!("http://{host}").as_bytes())
     {
-        return Some(refused(
+        return Err(refused(
             StatusCode::FORBIDDEN,
             "another site can't use the remote",
         ));
@@ -356,16 +418,24 @@ fn lan_refusal(
         .and_then(|kind| kind.split(';').next())
         .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
     if method == Method::POST && !json {
-        return Some(refused(
+        return Err(refused(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "send the body as JSON",
         ));
     }
-    let open = matches!(path, "/" | "/remote.js" | "/remote.css" | "/login");
-    if !open && !cookie(headers).is_some_and(|cookie| shared.remote.signed_in(cookie)) {
-        return Some(refused(StatusCode::UNAUTHORIZED, "sign in first"));
+    if matches!(path, "/" | "/remote.js" | "/remote.css" | "/login") {
+        return Ok(None);
     }
-    None
+    let Some(role) = cookie(headers).and_then(|cookie| shared.remote.phone(cookie)) else {
+        return Err(refused(StatusCode::UNAUTHORIZED, "pair this phone first"));
+    };
+    if role == PhoneRole::View && method == Method::POST && path != "/logout" {
+        return Err(refused(
+            StatusCode::FORBIDDEN,
+            "this phone only watches; it can't change the screens",
+        ));
+    }
+    Ok(Some(role))
 }
 
 /// A device on this Mac's own network: a private or link-local address, or this Mac itself.
@@ -405,36 +475,40 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Password {
-    password: String,
+struct PinTyped {
+    pin: String,
 }
 
 async fn login(
     State(shared): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    body: Result<Json<Password>, JsonRejection>,
+    body: Result<Json<PinTyped>, JsonRejection>,
 ) -> Response {
-    let password = match body {
-        Ok(Json(Password { password })) => password,
-        Err(rejection) => return refused(rejection.status(), "send the password as JSON"),
+    let pin = match body {
+        Ok(Json(PinTyped { pin })) => pin,
+        Err(rejection) => return refused(rejection.status(), "send the PIN as JSON"),
     };
-    match shared.remote.login(peer.ip(), &password) {
-        Ok(Login::In(session)) => {
-            tracing::info!(peer = %peer.ip(), "a phone signed in to the remote");
-            let set =
-                format!("{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200");
+    match shared.remote.login(peer.ip(), pin.trim()) {
+        Ok(Login::In { cookie, label }) => {
+            tracing::info!(peer = %peer.ip(), label, "a phone paired with the remote");
+            let set = format!(
+                "{COOKIE}={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_LASTS_S}"
+            );
             (StatusCode::NO_CONTENT, [(header::SET_COOKIE, set)]).into_response()
         }
         Ok(Login::Wrong) => {
-            tracing::warn!(peer = %peer.ip(), "a wrong password for the phone remote");
-            refused(StatusCode::UNAUTHORIZED, "that isn't the password")
+            tracing::warn!(peer = %peer.ip(), "a wrong PIN for the phone remote");
+            refused(
+                StatusCode::UNAUTHORIZED,
+                "that isn't the PIN, or it has run out; ask for a new one in Setup",
+            )
         }
         Ok(Login::Locked(wait)) => {
             let seconds = wait.as_secs().max(1);
             tracing::warn!(peer = %peer.ip(), seconds, "refused a phone that guessed wrong too often");
             let mut response = refused(
                 StatusCode::TOO_MANY_REQUESTS,
-                &format!("too many wrong passwords; try again in {seconds} seconds"),
+                &format!("too many wrong PINs; try again in {seconds} seconds"),
             );
             response
                 .headers_mut()
@@ -442,35 +516,50 @@ async fn login(
             response
         }
         Err(error) => {
-            tracing::error!(error = format!("{error:#}"), "couldn't sign a phone in");
+            tracing::error!(error = format!("{error:#}"), "couldn't pair a phone");
             refused(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "the remote couldn't sign you in",
+                "the remote couldn't pair this phone",
             )
         }
     }
 }
 
 async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
-    if let Some(session) = cookie(&headers) {
-        shared.remote.sign_out(session);
+    if let Some(session) = cookie(&headers)
+        && let Err(error) = shared.remote.sign_out(session)
+    {
+        tracing::error!(
+            error = format!("{error:#}"),
+            "couldn't unpair a phone that asked to"
+        );
+        return refused(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the remote couldn't unpair this phone",
+        );
     }
     let gone = format!("{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
     (StatusCode::NO_CONTENT, [(header::SET_COOKIE, gone)]).into_response()
 }
 
-/// What the phone shows: the live slide's words, the next slide's, and where in the item it is.
+/// What the phone shows: what it may do, the live slide's words, the next slide's, and where in
+/// the item it is.
 #[derive(Debug, Default, Serialize)]
 struct Showing {
+    role: Option<PhoneRole>,
     live: Option<String>,
     next: Option<String>,
     slide: Option<u32>,
     slides: Option<u32>,
 }
 
-async fn now(State(shared): State<Shared>) -> Response {
+async fn now(State(shared): State<Shared>, Extension(role): Extension<PhoneRole>) -> Response {
     match showing(&shared).await {
-        Ok(showing) => Json(showing).into_response(),
+        Ok(showing) => Json(Showing {
+            role: Some(role),
+            ..showing
+        })
+        .into_response(),
         Err(response) => response,
     }
 }
@@ -500,6 +589,7 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
                 next,
                 slide: within.then_some(index),
                 slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
+                role: None,
             }
         }
     })
@@ -546,7 +636,7 @@ async fn answered(shared: &Shared, shown: Response) -> Response {
     if !shown.status().is_success() {
         return shown;
     }
-    now(State(shared.clone())).await
+    now(State(shared.clone()), Extension(PhoneRole::Control)).await
 }
 
 pub(super) fn capped(listener: TcpListener) -> Capped {

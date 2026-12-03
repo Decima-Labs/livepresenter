@@ -139,6 +139,8 @@ pub mod routes {
     pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
     pub const SETTINGS: &str = "/v1/settings";
     pub const REMOTE: &str = "/v1/remote";
+    pub const REMOTE_PAIR: &str = "/v1/remote/pair";
+    pub const REMOTE_PHONE: &str = "/v1/remote/phones/{id}";
     pub const NETWORK: &str = "/v1/network";
     pub const MIDI: &str = "/v1/midi";
     pub const FOLLOW: &str = "/v1/follow";

@@ -11,9 +11,9 @@
 <body>
 <form id="signin" hidden>
   <h1>LivePresenter</h1>
-  <label for="password">Password</label>
-  <input id="password" type="password" autocomplete="current-password" required>
-  <button type="submit">Sign in</button>
+  <label for="pin">The six-digit PIN in Setup › Remote &amp; Companion on the booth Mac</label>
+  <input id="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+  <button type="submit">Pair this phone</button>
   <p id="signinErr" role="alert"></p>
 </form>
 <main id="remote" hidden>
@@ -24,7 +24,7 @@
     <p id="next" class="words dim"></p>
   </section>
   <p id="err" role="alert"></p>
-  <nav>
+  <nav id="controls" hidden>
     <button id="back" type="button">Back</button>
     <button id="clear" type="button">Clear</button>
     <button id="forward" type="button" class="primary">Next</button>

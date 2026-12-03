@@ -4055,6 +4055,114 @@
         ],
         "type": "object"
       },
+      "PairPhone": {
+        "additionalProperties": false,
+        "description": "Asks for a PIN that pairs one phone.",
+        "properties": {
+          "label": {
+            "description": "Who the phone is for, up to 64 characters; \"Phone\" when not given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/PhoneRole"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "type": "object"
+      },
+      "PairedPhone": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Names the phone to revoke it.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Who the phone is for, such as \"Pastor's phone\".",
+            "type": "string"
+          },
+          "paired_at": {
+            "description": "When it paired, in seconds since 1970.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/components/schemas/PhoneRole"
+          },
+          "seen_s_ago": {
+            "description": "Seconds since it last asked the engine anything, when it has since the engine started.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "role",
+          "paired_at"
+        ],
+        "type": "object"
+      },
+      "PairingOpen": {
+        "additionalProperties": false,
+        "description": "A PIN waiting for a phone; the PIN itself is shown only to whoever asked for it.",
+        "properties": {
+          "expires_in_s": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/PhoneRole"
+          }
+        },
+        "required": [
+          "label",
+          "role",
+          "expires_in_s"
+        ],
+        "type": "object"
+      },
+      "PairingPin": {
+        "additionalProperties": false,
+        "description": "The PIN to type on the phone. It pairs one phone, lasts five minutes and stops working after\nfive wrong tries; asking again replaces it.",
+        "properties": {
+          "expires_in_s": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "pin": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/PhoneRole"
+          }
+        },
+        "required": [
+          "pin",
+          "label",
+          "role",
+          "expires_in_s"
+        ],
+        "type": "object"
+      },
       "Parallel": {
         "additionalProperties": false,
         "description": "A second translation shown with the first, and how the two share a slide.",
@@ -4175,6 +4283,21 @@
         "additionalProperties": false,
         "description": "Holds the live video on the frame it has reached.",
         "type": "object"
+      },
+      "PhoneRole": {
+        "description": "What a paired phone may do.",
+        "oneOf": [
+          {
+            "const": "control",
+            "description": "Steps the live cue on and back and clears the screens.",
+            "type": "string"
+          },
+          {
+            "const": "view",
+            "description": "Sees what is live, the next slide and the clock, and can't change the screens.",
+            "type": "string"
+          }
+        ]
       },
       "PixelFormat": {
         "description": "How a card encodes pixels on the wire; LivePresenter draws 8-bit RGB and the card converts.",
@@ -4738,6 +4861,8 @@
           "planning_center_store_failed",
           "remote_port_taken",
           "remote_store_failed",
+          "remote_off",
+          "phone_not_found",
           "network_port_taken",
           "network_store_failed",
           "far_device",
@@ -4811,12 +4936,8 @@
       },
       "RemoteOn": {
         "additionalProperties": false,
-        "description": "Turns the phone remote on, or changes its password; either way every phone signed in before\nmust sign in again.",
+        "description": "Turns the phone remote on, or moves it to another port; phones paired before stay paired.",
         "properties": {
-          "password": {
-            "description": "What a phone signs in with, 8 to 128 characters and no control characters. It is kept in\nthe Keychain.",
-            "type": "string"
-          },
           "port": {
             "description": "1025 when not given.",
             "format": "uint16",
@@ -4828,9 +4949,6 @@
             ]
           }
         },
-        "required": [
-          "password"
-        ],
         "type": "object"
       },
       "RemoteStatus": {
@@ -4856,16 +4974,28 @@
                 "description": "The address to open on a phone on the same network, such as `http://booth-mac.local:1025`.",
                 "type": "string"
               },
+              "pairing": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PairingOpen"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The PIN waiting for a phone, when there is one."
+              },
+              "phones": {
+                "description": "The phones paired now.",
+                "items": {
+                  "$ref": "#/components/schemas/PairedPhone"
+                },
+                "type": "array"
+              },
               "port": {
                 "description": "The port phones reach the page on.",
                 "format": "uint16",
                 "maximum": 65535,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "signed_in": {
-                "description": "Phones signed in now.",
-                "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -4878,7 +5008,7 @@
               "state",
               "port",
               "address",
-              "signed_in"
+              "phones"
             ],
             "type": "object"
           }
@@ -11622,7 +11752,7 @@
                 }
               }
             },
-            "description": "Whether phones can reach it"
+            "description": "Whether phones can reach it, and the phones paired"
           },
           "default": {
             "content": {
@@ -11635,7 +11765,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Stop phones reaching the screens, sign every one out and forget the password",
+        "summary": "Stop phones reaching the screens and unpair every one",
         "x-cli": "remote off",
         "x-people-only": true,
         "x-scope": "admin"
@@ -11651,7 +11781,7 @@
                 }
               }
             },
-            "description": "Whether phones can reach it"
+            "description": "Whether phones can reach it, and the phones paired"
           },
           "default": {
             "content": {
@@ -11664,7 +11794,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Say whether phones on this network can run the screens, and where they reach them",
+        "summary": "Say whether phones on this network can reach the screens, where they open them, and which phones are paired",
         "x-cli": "remote status",
         "x-scope": "admin"
       },
@@ -11690,7 +11820,7 @@
                 }
               }
             },
-            "description": "Whether phones can reach it"
+            "description": "Whether phones can reach it, and the phones paired"
           },
           "default": {
             "content": {
@@ -11703,8 +11833,92 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Let phones on this network sign in with a password and step the live cue; every phone signed in before signs in again",
+        "summary": "Open the phone remote's page to this network; phones pair with a PIN asked for at /v1/remote/pair",
         "x-cli": "remote on",
+        "x-people-only": true,
+        "x-scope": "admin"
+      }
+    },
+    "/v1/remote/pair": {
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "remote_pair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairPhone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingPin"
+                }
+              }
+            },
+            "description": "The PIN to type on the phone"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Show a six-digit PIN that pairs one phone, for five minutes and five tries",
+        "x-cli": "remote pair",
+        "x-people-only": true,
+        "x-scope": "admin"
+      }
+    },
+    "/v1/remote/phones/{id}": {
+      "delete": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "remote_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteStatus"
+                }
+              }
+            },
+            "description": "Whether phones can reach it, and the phones paired"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Unpair a phone at once",
+        "x-cli": "remote revoke",
         "x-people-only": true,
         "x-scope": "admin"
       }

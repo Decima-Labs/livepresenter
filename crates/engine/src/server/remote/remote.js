@@ -16,7 +16,7 @@ function signedOut() {
   polling = null;
   $("remote").hidden = true;
   $("signin").hidden = false;
-  $("password").focus();
+  $("pin").focus();
 }
 
 function show(now) {
@@ -26,6 +26,7 @@ function show(now) {
   $("next").textContent = now.next ?? "—";
   const known = now.slide != null && now.slides != null && now.slide < now.slides;
   $("where").textContent = known ? `· ${now.slide + 1} of ${now.slides}` : "";
+  $("controls").hidden = now.role !== "control";
   if (!polling) polling = setInterval(refresh, 1500);
 }
 
@@ -56,15 +57,15 @@ $("signin").addEventListener("submit", async (event) => {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password: $("password").value }),
+    body: JSON.stringify({ pin: $("pin").value }),
   });
   if (response.ok) {
-    $("password").value = "";
+    $("pin").value = "";
     $("signinErr").textContent = "";
     return refresh();
   }
   const body = await response.json().catch(() => ({}));
-  $("signinErr").textContent = body.error ?? "Couldn't sign in";
+  $("signinErr").textContent = body.error ?? "Couldn't pair this phone";
 });
 
 for (const [id, path] of [["back", "/back"], ["forward", "/next"], ["clear", "/clear"]]) {
