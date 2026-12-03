@@ -114,6 +114,8 @@ fn run() -> Result<()> {
     let decklink_feed = decklink.feed();
     let ndi = ndi::Ndi::start(home.dir().join(livepresenter_api::home::NDI_FILE))?;
     let looping = player.looping();
+    let media = media::Media::open(home.dir())?;
+    let levels = media.levels();
     let server = server::spawn(
         server::Config {
             port: args.port,
@@ -127,7 +129,7 @@ fn run() -> Result<()> {
                 &home.dir().join(bibles::DIR),
                 bibles::bundled_dir().as_deref(),
             )?,
-            media: media::Media::open(home.dir())?,
+            media,
             messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
@@ -157,7 +159,8 @@ fn run() -> Result<()> {
         ndi.clone(),
         looping,
         args.cut,
-    );
+    )
+    .metering(levels);
     let run = event_loop.run_app(&mut app);
     server.stop();
     ndi.stop();

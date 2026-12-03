@@ -2563,6 +2563,17 @@
           },
           "name": {
             "$ref": "#/components/schemas/Label"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Volume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How loud a video or sound item plays; absent for pictures and presentations."
           }
         },
         "required": [
@@ -2648,6 +2659,19 @@
             "type": "object"
           }
         ]
+      },
+      "MediaVolume": {
+        "additionalProperties": false,
+        "description": "A video or sound item's new volume, which anything playing it takes at once.",
+        "properties": {
+          "volume": {
+            "$ref": "#/components/schemas/Volume"
+          }
+        },
+        "required": [
+          "volume"
+        ],
+        "type": "object"
       },
       "Message": {
         "additionalProperties": false,
@@ -4128,6 +4152,23 @@
         ],
         "type": "object"
       },
+      "SoundLevel": {
+        "additionalProperties": false,
+        "description": "The sound going out, for a level meter.",
+        "properties": {
+          "peak_db": {
+            "description": "Its loudest sample in the last tenth of a second or so, in dBFS: -60 to 0.",
+            "format": "int8",
+            "maximum": 127,
+            "minimum": -128,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "peak_db"
+        ],
+        "type": "object"
+      },
       "StageNote": {
         "additionalProperties": false,
         "description": "Puts a note on the stage screen for the people on stage, such as \"wrap up in 5\".",
@@ -4316,6 +4357,17 @@
           "screens": {
             "$ref": "#/components/schemas/Screens",
             "description": "What each screen shows, whether they are frozen and the note for the stage; absent while\nevery screen shows everything, unfrozen, with no note."
+          },
+          "sound": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SoundLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How loud the sound going out is, walk-in music and video sound together; absent while\nnothing louder than -60 dBFS has gone out in the last quarter second."
           },
           "timers": {
             "description": "The timers that have been started, as the stage shows them; present only while one is.",
@@ -5046,6 +5098,11 @@
           "inputs"
         ],
         "type": "object"
+      },
+      "Volume": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
       }
     },
     "securitySchemes": {
@@ -6854,6 +6911,57 @@
         "summary": "A picture's or presentation's first page, or a video's picture about a second in, fitted inside 640 by 360 with its shape kept",
         "x-cli": "media thumbnail",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/library/media/{id}/volume": {
+      "post": {
+        "operationId": "media_volume",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaVolume"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item with its volume"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Set how loud a video or sound item plays, kept with the item; anything playing it now takes it at once",
+        "x-cli": "media volume",
+        "x-scope": "live:control"
       }
     },
     "/v1/library/messages": {

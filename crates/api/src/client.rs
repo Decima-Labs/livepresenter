@@ -783,6 +783,17 @@ impl Client {
         self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
     }
 
+    pub fn media_volume(
+        &self,
+        id: &MediaId,
+        volume: &crate::library::MediaVolume,
+    ) -> Result<MediaSummary, ClientError> {
+        self.post_json(
+            &routes::MEDIA_VOLUME.replace("{id}", &id.to_string()),
+            volume,
+        )
+    }
+
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
         self.get_json(routes::MISSING_MEDIA)
     }

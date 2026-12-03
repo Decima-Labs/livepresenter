@@ -1244,3 +1244,35 @@ pub fn bible_file_import(
     };
     Ok(engine.client()?.bible_import(&about, body(&request)?)?)
 }
+
+#[tauri::command(async)]
+pub fn media_volume(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+    volume: livepresenter_api::library::MediaVolume,
+) -> Result<MediaSummary, Fault> {
+    Ok(engine.client()?.media_volume(&id, &volume)?)
+}
+
+#[tauri::command(async)]
+pub fn audio_play(
+    engine: tauri::State<'_, Engine>,
+    play: livepresenter_api::audio::AudioPlay,
+) -> Result<livepresenter_api::audio::AudioStatus, Fault> {
+    Ok(engine.client()?.audio_play(&play)?)
+}
+
+#[tauri::command(async)]
+pub fn audio_stop(
+    engine: tauri::State<'_, Engine>,
+    stop: livepresenter_api::audio::AudioStop,
+) -> Result<livepresenter_api::audio::AudioStatus, Fault> {
+    Ok(engine.client()?.audio_stop(&stop)?)
+}
+
+#[tauri::command(async)]
+pub fn audio_status(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::audio::AudioStatus, Fault> {
+    Ok(engine.client()?.audio_status()?)
+}
