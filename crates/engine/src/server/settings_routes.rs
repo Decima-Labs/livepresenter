@@ -5,6 +5,7 @@ use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use livepresenter_api::lower_thirds::PEOPLE_MAX;
 use livepresenter_api::settings::Settings;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
@@ -37,10 +38,20 @@ async fn set(
         Ok(settings) => settings,
         Err(response) => return *response,
     };
-    if let Some(theme) = [&settings.stream_theme, &settings.song_theme]
-        .into_iter()
-        .flatten()
-        .find(|theme| shared.themes.find(theme).is_none())
+    if settings.people.len() > PEOPLE_MAX {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!("the quick list keeps at most {PEOPLE_MAX} people"),
+        );
+    }
+    if let Some(theme) = [
+        &settings.stream_theme,
+        &settings.song_theme,
+        &settings.lower_third_theme,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|theme| shared.themes.find(theme).is_none())
     {
         return problem(
             ProblemCode::ThemeNotFound,

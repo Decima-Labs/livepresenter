@@ -25,6 +25,9 @@ pub struct Layers {
     /// The prop, above the slides and under the message; shown when left out, as before props.
     #[serde(default = "shown")]
     pub props: bool,
+    /// The lower third, where it was put; shown when left out, as before lower thirds.
+    #[serde(default = "shown")]
+    pub lower_third: bool,
 }
 
 fn shown() -> bool {
@@ -38,6 +41,7 @@ impl Default for Layers {
             media: true,
             message: true,
             props: true,
+            lower_third: true,
         }
     }
 }

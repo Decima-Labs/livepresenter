@@ -31,6 +31,13 @@ pub struct Settings {
     /// The church's logo, a picture from Media that F12 puts on every screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<crate::library::MediaId>,
+    /// The theme lower thirds are set in: its font and text colour for the name, its translation
+    /// style for the second line, and its background for the band. Without it the starter lower third.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lower_third_theme: Option<crate::theme::ThemeId>,
+    /// The people kept for a quick lower third, in the operator's order, at most 100.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<crate::lower_thirds::Person>,
 }
 
 pub const LICENCE_NUMBER_MAX: u32 = 99_999_999;

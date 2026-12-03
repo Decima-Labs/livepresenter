@@ -1,4 +1,5 @@
 mod fade;
+mod lower;
 mod pattern;
 mod placed;
 
@@ -114,6 +115,9 @@ pub struct Renderer {
     band: Option<Page>,
     /// The prop, fitted to the screen above the slides.
     prop: Option<Page>,
+    lower: Option<lower::Lower>,
+    lowering: TextRenderer,
+    lower_text: Buffer,
     naming: TextRenderer,
     name: Buffer,
     name_band: Page,
@@ -271,6 +275,9 @@ impl Renderer {
         let overlay =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let message = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+        let lowering =
+            TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
+        let lower_text = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
         let keyed = TextBox::new(&mut font_system);
         let lower_third = livepresenter_api::theme::starter_pack()
             .into_iter()
@@ -320,6 +327,9 @@ impl Renderer {
             keyed_text: None,
             overlay,
             message,
+            lower: None,
+            lowering,
+            lower_text,
             band: None,
             prop: None,
             naming,
@@ -587,6 +597,7 @@ impl Renderer {
             let without_message = Layers {
                 message: layers.message && whole,
                 props: layers.props && whole,
+                lower_third: layers.lower_third && whole,
                 ..layers
             };
             match self.draw(
@@ -732,6 +743,10 @@ impl Renderer {
             Draw::Stage(stage) => self.draw_stage(view, stage, name),
             Draw::Feed(layers, screen) => self.draw(view, width, height, layers, screen, name),
             Draw::Keyed(layers) => {
+                let layers = Layers {
+                    lower_third: layers.lower_third && self.lower_shows(Some(MovingScreen::Stream)),
+                    ..layers
+                };
                 self.draw_layers(view, width, height, layers, Words::Keyed, name)
             }
         }
@@ -890,6 +905,10 @@ impl Renderer {
         screen: Option<MovingScreen>,
         name: Option<&str>,
     ) -> Result<()> {
+        let layers = Layers {
+            lower_third: layers.lower_third && self.lower_shows(screen),
+            ..layers
+        };
         let now = Instant::now();
         let moving = screen.and_then(|screen| {
             let at = self.fades.iter().position(|fade| fade.screen == screen)?;
@@ -909,15 +928,20 @@ impl Renderer {
             Layers {
                 message: layers.message && whole,
                 props: layers.props && whole,
+                lower_third: layers.lower_third && whole,
                 ..layers
             },
             words,
             None,
         )?;
         let message = layers.message && self.band.is_some() && !whole;
+        let lower = layers.lower_third && !whole;
         let scale = f32_from(width) / canvas_width();
         if message {
             self.prepare_message(scale, width, height)?;
+        }
+        if lower {
+            self.prepare_lower(scale, width, height)?;
         }
         if let Some(name) = name {
             self.prepare_name(name, scale, width, height)?;
@@ -954,6 +978,9 @@ impl Renderer {
             for page in [Some(&next), Some(&fade.from), prop].into_iter().flatten() {
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
+            }
+            if lower {
+                self.draw_lower(&mut pass)?;
             }
             if let Some(band) = self.band.as_ref().filter(|_| message) {
                 pass.set_bind_group(0, &band.bind, &[]);
@@ -1001,6 +1028,10 @@ impl Renderer {
         let message = layers.message && !keyed;
         if message {
             self.prepare_message(scale, width, height)?;
+        }
+        let lower = layers.lower_third && self.lower.is_some();
+        if lower {
+            self.prepare_lower(scale, width, height)?;
         }
         if let Some(name) = name {
             self.prepare_name(name, scale, width, height)?;
@@ -1050,6 +1081,9 @@ impl Renderer {
                 pass.set_pipeline(&self.pages.pipeline);
                 pass.set_bind_group(0, &prop.bind, &[]);
                 pass.draw(0..4, 0..1);
+            }
+            if lower {
+                self.draw_lower(&mut pass)?;
             }
             if let Some(band) = self.band.as_ref().filter(|_| message) {
                 pass.set_pipeline(&self.pages.pipeline);

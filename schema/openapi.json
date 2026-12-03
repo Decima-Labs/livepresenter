@@ -1018,7 +1018,7 @@
       },
       "Clear": {
         "additionalProperties": false,
-        "description": "Takes things off the screens. Left without `layers`, the live slide or media goes and a message\nor prop stays up.",
+        "description": "Takes things off the screens. Left without `layers`, the live slide or media goes and a message,\nprop or lower third stays up.",
         "properties": {
           "layers": {
             "anyOf": [
@@ -1040,7 +1040,8 @@
           "slide",
           "media",
           "message",
-          "props"
+          "props",
+          "lower_third"
         ],
         "type": "string"
       },
@@ -1056,6 +1057,11 @@
             "type": "array"
           }
         ]
+      },
+      "ClearLowerThird": {
+        "additionalProperties": false,
+        "description": "Takes the lower third down.",
+        "type": "object"
       },
       "ClearMessage": {
         "additionalProperties": false,
@@ -1180,7 +1186,7 @@
                 "type": "object"
               },
               {
-                "description": "Takes things off the screens. Left without `layers`, the live slide or media goes and a message\nor prop stays up.",
+                "description": "Takes things off the screens. Left without `layers`, the live slide or media goes and a message,\nprop or lower third stays up.",
                 "properties": {
                   "layers": {
                     "anyOf": [
@@ -1350,6 +1356,61 @@
                 "properties": {
                   "type": {
                     "const": "clear_prop",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts a lower third up, in place of any already up; the state carries the one up the same way.",
+                "properties": {
+                  "hide_after_s": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HideAfter"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Left out, it stays up until cleared."
+                  },
+                  "name": {
+                    "$ref": "#/components/schemas/Label"
+                  },
+                  "on": {
+                    "$ref": "#/components/schemas/LowerThirdOn"
+                  },
+                  "second": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Label"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The line under the name, such as a role, a sermon point's detail or a reference."
+                  },
+                  "type": {
+                    "const": "show_lower_third",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Takes the lower third down.",
+                "properties": {
+                  "type": {
+                    "const": "clear_lower_third",
                     "type": "string"
                   }
                 },
@@ -2985,6 +3046,12 @@
         ],
         "type": "object"
       },
+      "HideAfter": {
+        "description": "Seconds the lower third stays up before it hides itself",
+        "maximum": 300,
+        "minimum": 1,
+        "type": "integer"
+      },
       "Identified": {
         "additionalProperties": false,
         "description": "The outputs now showing their own names, and when the names come off.",
@@ -3069,6 +3136,11 @@
         "additionalProperties": false,
         "description": "Which parts of what is live a screen draws.",
         "properties": {
+          "lower_third": {
+            "default": true,
+            "description": "The lower third, where it was put; shown when left out, as before lower thirds.",
+            "type": "boolean"
+          },
           "media": {
             "description": "Pictures and video.",
             "type": "boolean"
@@ -3301,6 +3373,21 @@
           "stage"
         ],
         "type": "object"
+      },
+      "LowerThirdOn": {
+        "description": "Which screens a lower third goes on.",
+        "oneOf": [
+          {
+            "const": "stream",
+            "description": "The stream screen and the Words Overlay; the room's screen stays clean.",
+            "type": "string"
+          },
+          {
+            "const": "stream_and_audience",
+            "description": "The stream and the room's screen.",
+            "type": "string"
+          }
+        ]
       },
       "Macro": {
         "additionalProperties": false,
@@ -4404,6 +4491,30 @@
         "description": "Holds the live video on the frame it has reached.",
         "type": "object"
       },
+      "Person": {
+        "additionalProperties": false,
+        "description": "Someone kept on the quick list, such as a pastor and their role.",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "second": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The line under the name, such as \"Lead Pastor\"."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "PhoneRole": {
         "description": "What a paired phone may do.",
         "oneOf": [
@@ -5427,6 +5538,24 @@
             ],
             "description": "The church's logo, a picture from Media that F12 puts on every screen."
           },
+          "lower_third_theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme lower thirds are set in: its font and text colour for the name, its translation\nstyle for the second line, and its background for the band. Without it the starter lower third."
+          },
+          "people": {
+            "description": "The people kept for a quick lower third, in the operator's order, at most 100.",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "type": "array"
+          },
           "song_theme": {
             "anyOf": [
               {
@@ -5518,6 +5647,44 @@
         },
         "required": [
           "cue"
+        ],
+        "type": "object"
+      },
+      "ShowLowerThird": {
+        "additionalProperties": false,
+        "description": "Puts a lower third up, in place of any already up; the state carries the one up the same way.",
+        "properties": {
+          "hide_after_s": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HideAfter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Left out, it stays up until cleared."
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "on": {
+            "$ref": "#/components/schemas/LowerThirdOn"
+          },
+          "second": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The line under the name, such as a role, a sermon point's detail or a reference."
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -6425,6 +6592,17 @@
         "properties": {
           "live": {
             "$ref": "#/components/schemas/Live"
+          },
+          "lower_third": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShowLowerThird"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lower third on the stream, and the audience screen if asked; present only while one is up."
           },
           "message": {
             "anyOf": [
@@ -10849,6 +11027,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/clear-lower-third": {
+      "post": {
+        "operationId": "live_clear_lower_third",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearLowerThird"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the lower third down",
+        "x-cli": "lower-third clear",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/clear-message": {
       "post": {
         "operationId": "live_clear_message",
@@ -11406,6 +11624,46 @@
         },
         "summary": "Put one slide of a song, Bible passage or media item on every audience screen",
         "x-cli": "live cue",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/show-lower-third": {
+      "post": {
+        "operationId": "live_show_lower_third",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowLowerThird"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a name over a second line low on the stream, or on the stream and the audience screen, for a while or until cleared",
+        "x-cli": "lower-third show",
         "x-scope": "live:control"
       }
     },

@@ -28,7 +28,7 @@ const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuterono
   + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
   .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
 
-const ALL_LAYERS = { slide: true, media: true, message: true, props: true };
+const ALL_LAYERS = { slide: true, media: true, message: true, props: true, lower_third: true };
 const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage: "slides" }, frozen: false };
 
 const app = {
@@ -1145,6 +1145,10 @@ function renderMessage() {
   $("#msgText").textContent = app.message?.text ?? "";
   $("#msgClear").disabled = app.link !== "up" || app.sending;
   $("#pageBtn").disabled = app.link !== "up";
+  $("#lowerBanner").hidden = !app.lowerThird;
+  $("#lowerText").textContent = app.lowerThird ? [app.lowerThird.name, app.lowerThird.second].filter(Boolean).join(", ") : "";
+  $("#lowerClear").disabled = app.link !== "up" || app.sending;
+  $("#lowerBtn").disabled = app.link !== "up";
   $("#timersBtn").disabled = app.link !== "up";
   $("#macrosBtn").disabled = app.link !== "up";
   $("#importBtn").disabled = app.link !== "up";
@@ -3031,6 +3035,76 @@ function renderPageFill() {
   }
 }
 
+function clearLower() {
+  if (app.lowerThird && app.link === "up" && !app.sending) send({ area: "live", type: "clear_lower_third" });
+}
+
+async function openLower() {
+  if (app.link !== "up") return;
+  sheetError($("#lowerErr"), null);
+  $("#sheetLower").showModal();
+  renderLower();
+  // Another operator or the CLI may have changed the quick list or added a theme since the app read them.
+  const [settings] = await Promise.all([invoke("settings").catch(() => null), loadThemes()]);
+  if (settings) app.settings = settings;
+  renderLower();
+}
+
+function renderLower() {
+  const people = app.settings?.people ?? [];
+  $("#lowerPeople").replaceChildren(...(people.length ? people.map((person) => {
+    const pick = el("button", { className: "btn sm grow", type: "button" }, [person.name, person.second].filter(Boolean).join(", "));
+    pick.dataset.person = person.name;
+    pick.addEventListener("click", () => {
+      $("#lowerName").value = person.name;
+      $("#lowerSecond").value = person.second ?? "";
+      renderLower();
+    });
+    const forget = el("button", { className: "iconbtn", type: "button", "aria-label": `Take ${person.name} off the quick list` }, "×");
+    forget.dataset.forget = person.name;
+    forget.addEventListener("click", () => keepPeople(people.filter((kept) => kept !== person)));
+    return el("div", { className: "row" }, pick, forget);
+  }) : [el("span", { className: "small" }, "Save someone you show often, such as the pastor, to pick them here")]));
+  const theme = app.settings?.lower_third_theme ?? "";
+  $("#lowerTheme").replaceChildren(el("option", { value: "" }, "Stream lower third (the starter)"),
+    ...app.themes.filter((t) => t.id !== "lower-third").map((t) => el("option", { value: t.id }, t.name)));
+  $("#lowerTheme").value = theme;
+  const typed = $("#lowerName").value.trim() !== "";
+  $("#lowerShow").disabled = !typed || app.link !== "up";
+  $("#lowerSave").disabled = !typed;
+}
+
+function typedPerson() {
+  const second = $("#lowerSecond").value.trim();
+  return { name: $("#lowerName").value.trim(), ...(second ? { second } : {}) };
+}
+
+async function showLower() {
+  const hide = Number($("#lowerHide").value);
+  const on = $("#lowerOn").value;
+  const fault = await send({ area: "live", type: "show_lower_third", ...typedPerson(), ...(on === "stream" ? {} : { on }), ...(hide ? { hide_after_s: hide } : {}) });
+  sheetError($("#lowerErr"), fault);
+  if (!fault) $("#sheetLower").close();
+}
+
+function savePerson() {
+  const person = typedPerson();
+  keepPeople([...(app.settings?.people ?? []).filter((kept) => kept.name !== person.name), person]);
+}
+
+function keepPeople(people) {
+  keepSettings({ people }, "The quick list");
+}
+
+async function keepSettings(change, what) {
+  try {
+    app.settings = await invoke("settings_set", { settings: { ...app.settings, ...change } });
+  } catch (fault) {
+    toast(`${what} wasn't changed: ${faultText(fault)}`);
+  }
+  renderLower();
+}
+
 async function openPage() {
   if (app.link !== "up") return;
   app.msgNew = false;
@@ -3104,7 +3178,7 @@ async function showPage() {
 function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
-  $("#clearAll").disabled = !up || app.sending || (!describeLive(app.live) && !app.message && !app.prop);
+  $("#clearAll").disabled = !up || app.sending || (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird);
   const logo = app.logo && named("media", app.logo);
   $("#logoBtn").disabled = !up || app.sending || !logo;
   $("#logoBtn").setAttribute("aria-pressed", String(logoLive()));
@@ -3622,6 +3696,7 @@ function took(state) {
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
+  app.lowerThird = state?.lower_third ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
   app.level = state?.sound ?? null;
@@ -4897,7 +4972,7 @@ function renderSync() {
   ]));
 }
 
-const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props" };
+const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props", lower_third: "Lower thirds" };
 const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
 const LANGUAGES = { both: "Both languages", first: "First language only", second: "Second language only" };
 const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
@@ -5183,6 +5258,7 @@ const KEYS = [
   { group: "Clear", keys: ["F5"], label: "Clear audio", run: fadeSound, anywhere: true, live: ["F5"] },
   { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },
   { group: "Clear", keys: ["F7"], label: "Clear announcements", run: clearAnnouncements, anywhere: true, live: ["F7"] },
+  { group: "Clear", keys: ["F8"], label: "Clear lower third", run: clearLower, anywhere: true, live: ["F8"] },
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
   { group: "Clear", keys: ["z"], label: "Undo the last clear", run: undoClear },
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
@@ -5294,6 +5370,12 @@ $("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
 $$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
 $("#pageBtn").addEventListener("click", openPage);
+$("#lowerBtn").addEventListener("click", openLower);
+$("#lowerShow").addEventListener("click", showLower);
+$("#lowerSave").addEventListener("click", savePerson);
+$("#lowerClear").addEventListener("click", clearLower);
+$("#lowerTheme").addEventListener("change", () => keepSettings({ lower_third_theme: $("#lowerTheme").value || undefined }, "The lower thirds' theme"));
+for (const id of ["#lowerName", "#lowerSecond"]) $(id).addEventListener("input", renderLower);
 $("#pageShow").addEventListener("click", showPage);
 $("#timersBtn").addEventListener("click", openTimers);
 $("#timerChip").addEventListener("click", openTimers);

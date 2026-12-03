@@ -22,6 +22,7 @@ pub mod inputs;
 pub mod layouts;
 pub mod library;
 pub mod looks;
+pub mod lower_thirds;
 pub mod macros;
 pub mod messages;
 pub mod midi;
@@ -371,6 +372,9 @@ pub struct State {
     /// The prop above the slides; present only while one is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prop: Option<props::ShownProp>,
+    /// The lower third on the stream, and the audience screen if asked; present only while one is up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lower_third: Option<lower_thirds::ShowLowerThird>,
     /// The timers that have been started, as the stage shows them; present only while one is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timers: Vec<timers::TimerReading>,

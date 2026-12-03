@@ -4,6 +4,7 @@ use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
 use crate::library::{Cue, LayoutId, PlaylistPlace};
+use crate::lower_thirds::{self, ClearLowerThird, ShowLowerThird};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::props::{self, ClearProp, ShowProp};
@@ -70,6 +71,8 @@ pub enum LiveCmd {
     ClearMessage(ClearMessage),
     ShowProp(ShowProp),
     ClearProp(ClearProp),
+    ShowLowerThird(ShowLowerThird),
+    ClearLowerThird(ClearLowerThird),
     StartTimer(TimerRef),
     StopTimer(TimerRef),
     ResetTimer(TimerRef),
@@ -118,8 +121,8 @@ pub struct Next {}
 #[serde(deny_unknown_fields)]
 pub struct Back {}
 
-/// Takes things off the screens. Left without `layers`, the live slide or media goes and a message
-/// or prop stays up.
+/// Takes things off the screens. Left without `layers`, the live slide or media goes and a message,
+/// prop or lower third stays up.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Clear {
@@ -149,6 +152,7 @@ pub enum ClearLayer {
     Media,
     Message,
     Props,
+    LowerThird,
 }
 
 impl ClearLayers {
@@ -270,6 +274,8 @@ impl Kind {
             Self::Live(LiveKind::Freeze) => screens::FREEZE,
             Self::Live(LiveKind::ShowProp) => props::SHOW_PROP,
             Self::Live(LiveKind::ClearProp) => props::CLEAR_PROP,
+            Self::Live(LiveKind::ShowLowerThird) => lower_thirds::SHOW_LOWER_THIRD,
+            Self::Live(LiveKind::ClearLowerThird) => lower_thirds::CLEAR_LOWER_THIRD,
             Self::Live(LiveKind::Unfreeze) => screens::UNFREEZE,
             Self::Live(LiveKind::SetLook) => screens::SET_LOOK,
             Self::Live(LiveKind::SetTransition) => screens::SET_TRANSITION,
@@ -388,6 +394,8 @@ impl Kind {
                 LiveKind::ClearMessage => LiveCmd::ClearMessage(serde_json::from_str(body)?),
                 LiveKind::ShowProp => LiveCmd::ShowProp(serde_json::from_str(body)?),
                 LiveKind::ClearProp => LiveCmd::ClearProp(serde_json::from_str(body)?),
+                LiveKind::ShowLowerThird => LiveCmd::ShowLowerThird(serde_json::from_str(body)?),
+                LiveKind::ClearLowerThird => LiveCmd::ClearLowerThird(serde_json::from_str(body)?),
                 LiveKind::StartTimer => LiveCmd::StartTimer(serde_json::from_str(body)?),
                 LiveKind::StopTimer => LiveCmd::StopTimer(serde_json::from_str(body)?),
                 LiveKind::ResetTimer => LiveCmd::ResetTimer(serde_json::from_str(body)?),
@@ -419,6 +427,8 @@ impl Kind {
             Self::Live(LiveKind::ClearMessage) => generator.subschema_for::<ClearMessage>(),
             Self::Live(LiveKind::ShowProp) => generator.subschema_for::<ShowProp>(),
             Self::Live(LiveKind::ClearProp) => generator.subschema_for::<ClearProp>(),
+            Self::Live(LiveKind::ShowLowerThird) => generator.subschema_for::<ShowLowerThird>(),
+            Self::Live(LiveKind::ClearLowerThird) => generator.subschema_for::<ClearLowerThird>(),
             Self::Live(LiveKind::StartTimer | LiveKind::StopTimer | LiveKind::ResetTimer) => {
                 generator.subschema_for::<TimerRef>()
             }

@@ -7,6 +7,7 @@ mod follow;
 mod inputs;
 mod install;
 mod layouts;
+mod lower_thirds;
 mod macros;
 mod messages;
 mod midi;
@@ -98,6 +99,9 @@ enum Action {
     /// Props: a picture, such as the church's logo, shown above the slides until taken down
     #[command(subcommand)]
     Prop(props::PropAction),
+    /// Lower thirds: a name over a second line low on the stream, and a quick list of people
+    #[command(subcommand)]
+    LowerThird(lower_thirds::LowerThirdAction),
     /// Timers for the stage: countdowns, count-ups and countdowns to a time of day
     #[command(subcommand)]
     Timer(timers::TimerAction),
@@ -225,7 +229,8 @@ enum BackupAction {
 enum SettingsAction {
     /// Print them as JSON
     Show,
-    /// Replace them; a setting left out goes back to its default
+    /// Replace them; a setting left out goes back to its default, and the quick list of people
+    /// stays as it is
     Set {
         /// At most this many verses on a Bible slide; left out, as many as fit
         #[arg(long)]
@@ -244,6 +249,9 @@ enum SettingsAction {
         /// The church's logo, a picture from Media that F12 puts on every screen
         #[arg(long)]
         logo: Option<String>,
+        /// The theme lower thirds are set in; left out, the starter lower third
+        #[arg(long)]
+        lower_third_theme: Option<String>,
     },
 }
 
@@ -291,8 +299,11 @@ enum LiveAction {
         /// Take the prop off
         #[arg(long)]
         props: bool,
+        /// Take the lower third off
+        #[arg(long)]
+        lower_third: bool,
         /// Take everything off, as ProPresenter's Clear All
-        #[arg(long, conflicts_with_all = ["slide", "media", "message", "props"])]
+        #[arg(long, conflicts_with_all = ["slide", "media", "message", "props", "lower_third"])]
         all: bool,
     },
     /// Play the video on the audience screens, from where it is
@@ -684,6 +695,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             media,
             message,
             props,
+            lower_third,
             all,
         } => {
             let named = [
@@ -691,6 +703,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
                 (media, ClearLayer::Media),
                 (message, ClearLayer::Message),
                 (props, ClearLayer::Props),
+                (lower_third, ClearLayer::LowerThird),
             ];
             let layers: Vec<ClearLayer> = named
                 .into_iter()
@@ -766,15 +779,21 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
             stream_theme,
             song_theme,
             logo,
-        } => serde_json::to_string(&client.settings_set(
-            &livepresenter_api::settings::Settings {
+            lower_third_theme,
+        } => serde_json::to_string(
+            &client.settings_set(&livepresenter_api::settings::Settings {
                 verses_per_slide: *verses_per_slide,
                 ccli_licence: *ccli_licence,
                 stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
                 song_theme: song_theme.clone().map(ThemeId::try_from).transpose()?,
                 logo: logo.clone().map(MediaId::try_from).transpose()?,
-            },
-        )?)?,
+                lower_third_theme: lower_third_theme
+                    .clone()
+                    .map(ThemeId::try_from)
+                    .transpose()?,
+                people: client.settings()?.people,
+            })?,
+        )?,
     })
 }
 
@@ -826,6 +845,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Playlist(action) => playlists::run(action, client)?,
         Action::Message(action) => messages::run(action, client)?,
         Action::Prop(action) => props::run(action, client)?,
+        Action::LowerThird(action) => lower_thirds::run(action, client)?,
         Action::Timer(action) => timers::run(action, client)?,
         Action::Macro(action) => macros::run(action, client)?,
         Action::Layout(action) => layouts::run(action, client)?,
