@@ -4436,6 +4436,17 @@
             ],
             "description": "The church's CCLI copyright licence number, shown on song slides whose theme carries the\ncopyright line."
           },
+          "logo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The church's logo, a picture from Media that F12 puts on every screen."
+          },
           "song_theme": {
             "anyOf": [
               {

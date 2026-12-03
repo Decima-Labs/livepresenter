@@ -337,13 +337,14 @@ ask logo-none "$(key F12)"'await d.hold(800)'
 no_logo="$(live_is)"
 ask logo-pick "$(shelf media)$(pick "Red card")"'await d.until(s=>s.logoSet==="Use as logo")'
 ask logo-set 'd.$("#logoSet").click();await d.until(s=>s.logoSet==="This is the logo"&&!s.logoOff)'
+logo_kept="$("$cli" settings show 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("logo",""))')"
 ask logo-on "$(key F12)"'await d.until(s=>s.logoOn==="true")'
 logo_up="$(live_is) $("$cli" live status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("cue",{}).get("media",""))')"
 ask logo-off "$(key F12)"'await d.until(s=>s.onair==="CLEAR"&&s.logoOn==="false");'"$(shelf playlists)"
 [ "$no_logo" = "song 4" ] && [ "$(ui logo-none logoOff)" = True ] && [ "$(ui logo-none logoSet)" = "" ] && [ "$(ui logo-pick logoSet)" = "Use as logo" ] && [ "$(ui logo-set logoSetOff)" = True ] \
-  && [ "$logo_up" = "media 0 red" ] && [ "$(live_is)" = "nothing " ] \
-  && ok "Use as logo makes a picture the logo; F12 puts it on every screen and F12 again takes it off, and with none chosen F12 does nothing" \
-  || fail "Logo: with none $no_logo, up $logo_up, after F12 again $(live_is); app $(cat "$evidence/logo-none.json") $(cat "$evidence/logo-set.json") $(cat "$evidence/logo-off.json")"
+  && [ "$logo_kept" = red ] && [ "$logo_up" = "media 0 red" ] && [ "$(live_is)" = "nothing " ] \
+  && ok "Use as logo makes a picture the logo, kept in the engine's settings; F12 puts it on every screen and F12 again takes it off, and with none chosen F12 does nothing" \
+  || fail "Logo: kept as ${logo_kept:-nothing}, with none $no_logo, up $logo_up, after F12 again $(live_is); app $(cat "$evidence/logo-none.json") $(cat "$evidence/logo-set.json") $(cat "$evidence/logo-off.json")"
 
 ask media "$(pick "Red card")"'d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
 "$cli" live status > "$evidence/after-media.json" 2>> "$log"
@@ -563,9 +564,9 @@ print("same" if len(old) == 1 and len(new) == 1 and new[0]["id"] != "last-week" 
 start_app per-kept
 ask per-kept 'await d.until(s=>s.link==="up"&&s.per==="1")'
 ask per-fit 'd.$("#perSlide [data-per=\"\"]").click();await d.until(s=>s.per==="")'
-wait_for 'the engine to clear Per slide' '[ "$("$cli" settings show 2>> "$log")" = "{}" ]'
-[ "$(cat "$evidence/settings-one.json")" = '{"verses_per_slide":1}' ] && [ "$(ui per-kept per)" = 1 ] && [ "$("$cli" settings show 2>> "$log")" = '{}' ] \
-  && ok "Per slide is kept in the engine's settings: 1 verse comes back pressed after a restart, and As many as fit clears it" \
+wait_for 'the engine to clear Per slide' '[ "$("$cli" settings show 2>> "$log")" = "{\"logo\":\"red\"}" ]'
+[ "$(cat "$evidence/settings-one.json")" = '{"verses_per_slide":1,"logo":"red"}' ] && [ "$(ui per-kept per)" = 1 ] && [ "$("$cli" settings show 2>> "$log")" = '{"logo":"red"}' ] \
+  && ok "Per slide is kept in the engine's settings: 1 verse comes back pressed after a restart, and As many as fit clears it, leaving the logo" \
   || fail "Per slide setting: the engine kept $(cat "$evidence/settings-one.json"), after a restart the app pressed $(ui per-kept per), then $("$cli" settings show 2>&1)"
 
 token_for() { "$cli" tokens new "$1" --kind human "${@:2}" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }

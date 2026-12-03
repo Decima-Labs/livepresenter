@@ -50,6 +50,14 @@ async fn set(
             ),
         );
     }
+    if let Some(logo) = &settings.logo
+        && !shared.media.holds(logo)
+    {
+        return problem(
+            ProblemCode::MediaNotFound,
+            &format!("{logo} isn't in the media library; see livepresenter media list"),
+        );
+    }
     match shared.settings.set(settings) {
         Ok(settings) => {
             tracing::info!(by = caller.id, ?settings, "changed the settings");
