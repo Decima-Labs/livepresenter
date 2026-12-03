@@ -1208,6 +1208,17 @@
                     "$ref": "#/components/schemas/MediaId",
                     "description": "A picture in Media; see `GET /v1/library/media`."
                   },
+                  "place": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/PropPlace"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A corner to set the picture in, such as a logo bug; without it the picture fills the screen."
+                  },
                   "type": {
                     "const": "show_prop",
                     "type": "string"
@@ -1538,6 +1549,15 @@
           "first",
           "last",
           "every"
+        ],
+        "type": "string"
+      },
+      "Corner": {
+        "enum": [
+          "top_left",
+          "top_right",
+          "bottom_left",
+          "bottom_right"
         ],
         "type": "string"
       },
@@ -4084,6 +4104,29 @@
         ],
         "type": "string"
       },
+      "PropPlace": {
+        "additionalProperties": false,
+        "description": "Where a prop smaller than the screen sits: in a corner, inset from its edges.",
+        "properties": {
+          "corner": {
+            "$ref": "#/components/schemas/Corner"
+          },
+          "width": {
+            "$ref": "#/components/schemas/PropWidth",
+            "default": 12
+          }
+        },
+        "required": [
+          "corner"
+        ],
+        "type": "object"
+      },
+      "PropWidth": {
+        "default": 12,
+        "maximum": 50,
+        "minimum": 5,
+        "type": "integer"
+      },
       "Reference": {
         "description": "Whether the card's reference input (genlock) has a signal and the output is locked to it.",
         "oneOf": [
@@ -4567,6 +4610,17 @@
           "media": {
             "$ref": "#/components/schemas/MediaId",
             "description": "A picture in Media; see `GET /v1/library/media`."
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropPlace"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A corner to set the picture in, such as a logo bug; without it the picture fills the screen."
           }
         },
         "required": [
@@ -4631,6 +4685,16 @@
         "properties": {
           "media": {
             "$ref": "#/components/schemas/MediaId"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

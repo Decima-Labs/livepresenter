@@ -484,7 +484,9 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
             live: Some(text.as_str().to_owned()),
             ..Showing::default()
         },
-        Live::Cue { cue, index, slide, .. } => {
+        Live::Cue {
+            cue, index, slide, ..
+        } => {
             let slides = cue_slides(shared, &cue).ok();
             let count = slides.as_ref().map(Vec::len);
             let within =

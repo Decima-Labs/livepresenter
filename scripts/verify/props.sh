@@ -2,8 +2,10 @@
 # Proves: A picture with clear parts, a red box in its top-right corner, goes up as a prop with `prop show` over live
 # words and shows above them on the audience and stream frames while the words show through its clear parts; a look
 # whose stream leaves out props keeps it off the stream alone; `live clear` leaves it up and `prop clear` takes it down;
-# a video or an unknown item is refused as a prop; and in the app, Use as prop on a picture in Media and the Props
-# switch put it up and take it down
+# a video or an unknown item is refused as a prop; a small opaque logo shown with `--corner top-right` sits small in
+# that corner, inset from the edges, leaving the middle of the slide uncovered, and with `--width 20` sits wider, while
+# a width past 50 or one without a corner is refused; and in the app, Use as prop on a picture in Media and the Props
+# switch put it up and take it down, and the prop's place picker moves the prop that is up into a corner
 # Paths: ^crates/engine/src/(render|app)\.rs$
 # Paths: ^crates/api/src/(props|screens|command)\.rs$
 # Paths: ^crates/cli/src/(props|screens)\.rs$
@@ -18,6 +20,7 @@ ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 files="$scratch/files"
 setup mkdir -p "$files"
 setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=black:s=1920x1080,format=rgba,geq=r=255:g=0:b=0:a='255*between(X,1600,1879)*between(Y,40,199)'" -frames:v 1 "$files/logo.png"
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=yellow:s=200x100" -frames:v 1 "$files/bug.png"
 setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=320x180:r=30:d=1" -c:v mpeg4 "$files/clip.mp4"
 
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
@@ -68,6 +71,25 @@ grep -qF '"prop"' "$evidence/prop-clear.out" && fail "the prop is still in the l
 frame gone
 ! red gone && ok "the corner is empty once the prop is cleared" || fail "the corner after prop clear: $(at "$evidence/gone.png" 1740 120)"
 
+# A 12% wide bug inset 48 px from the top right runs from x 1642 to 1872 and y 48 to 163 of the 1920 by 1080 frame.
+yellow() { near "$(at "$evidence/$1.png" "$2" "$3")" ffff00; }
+expect import-bug 0 '"kind":"image"' "a small logo with no clear parts imports" media import "$files/bug.png" --id bug
+expect bug-words 0 "" "words go live under the bug" live show "Silent night"
+frame bug-words
+expect bug 0 '"place":{"corner":"top_right","width":12}' "prop show --corner top-right puts it in that corner and the live state says where" prop show bug --corner top-right
+frame bug
+yellow bug 1757 105 && ! yellow bug 1600 105 && ! yellow bug 1890 105 && ! yellow bug 1757 20 && ! yellow bug 1757 190 \
+  && ok "the bug sits small in the top right corner, inset from the edges" \
+  || fail "the bug's corner: $(at "$evidence/bug.png" 1757 105) inside, $(at "$evidence/bug.png" 1600 105) left of it, $(at "$evidence/bug.png" 1890 105) right of it, $(at "$evidence/bug.png" 1757 20) above, $(at "$evidence/bug.png" 1757 190) below"
+[ "$(at "$evidence/bug.png" 960 540)" = "$(at "$evidence/bug-words.png" 960 540)" ] && [ "$(at "$evidence/bug.png" 200 900)" = "$(at "$evidence/bug-words.png" 200 900)" ] \
+  && ok "the slide shows uncovered around the bug" || fail "the bug covers the slide: $(at "$evidence/bug.png" 960 540) vs $(at "$evidence/bug-words.png" 960 540)"
+expect bug-wide 0 '"width":20' "prop show --width 20 makes it wider" prop show bug --corner bottom-left --width 20
+frame bug-wide
+yellow bug-wide 300 950 && ! yellow bug-wide 1757 105 && ok "the wider bug moves to the bottom left" || fail "the wide bug: $(at "$evidence/bug-wide.png" 300 950) bottom left, $(at "$evidence/bug-wide.png" 1757 105) top right"
+expect bug-too-wide 1 "5 to 50 percent" "a corner prop over half the screen's width is refused" prop show bug --corner top-left --width 60
+expect bug-no-corner 2 "--corner" "a width without a corner is refused" prop show bug --width 20
+expect bug-clear 0 "" "prop clear takes the bug down" prop clear
+
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; finish; }
 ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Church logo"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Church logo").click();await d.until(s=>s.propSet!=="")'
 [ "$(ui picked propSet)" = "Use as prop" ] && [ "$(ui picked togOff)" = True ] && ok "a picked picture offers Use as prop, and Props waits for one" || fail "the picked picture: $(cat "$evidence/picked.json")"
@@ -80,5 +102,10 @@ grep -qF '"prop":{"media":"church-logo"}' "$evidence/app-on.out" && red app-on &
 ask off 'd.$("#propTog").click();await d.until(s=>s.tog==="false")'
 frame app-off
 ! red app-off && ok "the Props switch takes it down" || fail "the Props switch off: $(at "$evidence/app-off.png" 1740 120)"
+ask cornered 'const c=d.$("#propCorner");c.value="top_left";c.dispatchEvent(new Event("change"));d.$("#propTog").click();await d.until(s=>s.tog==="true")'
+"$cli" live status > "$evidence/app-corner.out" 2>> "$log"
+grep -qF '"place":{"corner":"top_left","width":12}' "$evidence/app-corner.out" && ok "with the place picker on the top left, Props puts the prop there" || fail "the app's corner prop: $(head -c 300 "$evidence/app-corner.out")"
+ask moved 'const c=d.$("#propCorner");c.value="bottom_right";c.dispatchEvent(new Event("change"));await d.until(s=>s.tog==="true")'
+wait_for "the prop that is up to move to the bottom right" '"$cli" live status 2>/dev/null | grep -qF "\"corner\":\"bottom_right\""' '"$cli" live status' && ok "picking another place moves the prop that is up" || fail "the prop didn't move"
 
 finish

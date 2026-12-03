@@ -1762,7 +1762,10 @@ async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
         .and_then(|read| read);
     match read {
         Ok(picture) => {
-            let shown = ShownProp { media: show.media };
+            let shown = ShownProp {
+                media: show.media,
+                place: show.place,
+            };
             screens(shared, ScreenOp::Prop(Some((shown, picture)))).await
         }
         Err(error) => {
