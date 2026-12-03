@@ -3,7 +3,9 @@
 # connection would, with a device key that runs the screens: POST /v1/live/next and /v1/live/back with an empty body
 # step the live song's slides as `live status` reads them; past either end, or with nothing live, they are refused
 # (slide_not_found) and the live slide stays; a key that only watches is refused (scope_missing); a macro's Next steps
-# too; `live next` and `live back` do the same from the command line; and a restart puts back the slide Next reached
+# too; `live next` and `live back` do the same from the command line; a restart puts back the slide Next reached; and
+# a song put up from a playlist runs on: Next past its last slide puts the playlist's next item's first slide live, even
+# after the playlist was reordered, Back from there the last slide before it, and Next at the playlist's end is refused
 # Paths: ^crates/api/src/command\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -55,7 +57,8 @@ jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.a
 start_engine() {
   "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  wait_engine "$engine_pid" "$home"
+  wait_engine "$engine_pid" "$home" \
+    && port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
 }
 live_slide() { "$cli" live status < /dev/null | jq_ 'v["live"].get("index")'; }
 
@@ -89,10 +92,19 @@ song = {
     "arrangement": ["verse-1", "chorus", "verse-2"],
 }
 json.dump(song, open(f"{sys.argv[1]}/song.json", "w"))
+still = {
+    "id": "still-waters", "title": "Still Waters", "ccli": 7654321,
+    "author": "B. Example", "copyright": "Public domain (made up for testing)",
+    "sections": [
+        {"id": "verse-1", "text": "Beside the still waters\nMy soul is at rest"},
+        {"id": "chorus", "text": "Lead me on, lead me on\nThrough the green and the blessed"},
+    ],
+    "arrangement": ["verse-1", "chorus"],
+}
+json.dump(still, open(f"{sys.argv[1]}/still.json", "w"))
 PY
 
 start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
 "$cli" song add "$scratch/song.json" > /dev/null 2>> "$log" < /dev/null
 "$cli" tokens new "Companion on the booth Mac" --kind device --scope live:control > "$scratch/deck.json" 2>> "$log" < /dev/null
 deck="$(jq_ 'v["token"]' < "$scratch/deck.json")"
@@ -129,6 +141,38 @@ stop_pid -KILL "$engine_pid"
 start_engine && wait_for "the live slide to come back" '[ "$(live_slide)" = 2 ]' 'live_slide' \
   && ok "after the engine stops without meaning to, the slide Next reached comes back" \
   || fail "after a restart the live slide is $(live_slide), not 2"
+
+harbour='{"kind":"song","song":"harbour-lights"}'
+still='{"kind":"song","song":"still-waters"}'
+"$cli" song add "$scratch/still.json" > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist create sunday "Sunday 9am" > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist add sunday "$harbour" > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist add sunday "$still" > /dev/null 2>> "$log" < /dev/null
+still_last="$(( $("$cli" library slides "$still" < /dev/null | jq_ 'len(v["slides"])') - 1 ))"
+live_where() { "$cli" live status < /dev/null | jq_ '"%s %s %s" % (v["live"]["cue"]["song"], v["live"]["index"], v["live"].get("from", {}).get("at"))'; }
+expect_where() {
+  local name="$1" path="$2" want="$3" where="$4" text="$5" what="$6" code seen
+  code="$(press "$name" "$path" "$deck")"
+  seen="$(live_where)"
+  if [ "$code" = "$want" ] && [ "$seen" = "$where" ] && { [ -z "$text" ] || grep -qF -- "$text" "$evidence/$name.json"; }; then
+    ok "$what"
+  else
+    fail "$what: status $code, want $want; live $seen, want $where; $(head -c 300 "$evidence/$name.json")"
+  fi
+}
+code="$(curl -s -o "$evidence/from-playlist.json" -w '%{http_code}' --max-time 10 -X POST -H "Authorization: Bearer $deck" \
+  -H 'Content-Type: application/json' --data-binary "{\"cue\":$harbour,\"slide\":$last,\"from\":{\"playlist\":\"sunday\",\"at\":0}}" \
+  "http://127.0.0.1:$port/v1/live/show-cue")"
+[ "$code" = 200 ] && [ "$(live_where)" = "harbour-lights $last 0" ] && ok "the song's last slide goes up from the playlist's first place" \
+  || fail "show_cue from a playlist: $code, live $(live_where); $(head -c 300 "$evidence/from-playlist.json")"
+"$cli" playlist add sunday "$still" --at 0 > /dev/null 2>> "$log" < /dev/null
+expect_where run-on /v1/live/next 200 "still-waters 0 2" "" \
+  "Next on the song's last slide puts the playlist's next item's first slide live, found again after the playlist was reordered"
+expect_where run-back /v1/live/back 200 "harbour-lights $last 1" "" "Back from there puts the last slide before it live"
+press run-again /v1/live/next "$deck" > /dev/null
+for _ in $(seq 1 "$still_last"); do press still-on /v1/live/next "$deck" > /dev/null; done
+expect_where playlist-end /v1/live/next 404 "still-waters $still_last 2" "playlist's last slide" \
+  "Next on the playlist's last slide is refused and that slide stays"
 
 [ "$failures" = 0 ] && note "all steps passed; evidence in $evidence" || note "$failures step(s) failed; evidence in $evidence"
 [ "$failures" = 0 ]

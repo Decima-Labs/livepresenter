@@ -109,7 +109,7 @@ async fn view(
     let (current, next, chords) = match (instead, &state.live) {
         (Some(given), _) => given,
         (None, Live::Text { text, .. }) => (Some(text.clone()), None, None),
-        (None, Live::Cue { cue, index, slide }) => {
+        (None, Live::Cue { cue, index, slide, .. }) => {
             let next = cue_slides(shared, cue).ok().and_then(|slides| {
                 let at = usize::try_from(*index).ok()?.checked_add(1)?;
                 words(slides.get(at)?)

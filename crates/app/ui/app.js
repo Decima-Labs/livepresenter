@@ -1844,7 +1844,7 @@ function savedLive(e, sung) {
     return;
   }
   const live = liveCue();
-  send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index });
+  send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index, ...fromPart(live.from) });
 }
 
 // The engine draws the stage screen, so its view is a picture and not typed on. The engine draws one
@@ -3037,7 +3037,7 @@ function scheduleAdvance() {
     const now = liveCue();
     const count = app.liveSlides?.length;
     if (liveKey() !== at || !now || !count || app.sending) return scheduleAdvance();
-    send({ area: "live", type: "show_cue", cue: now.cue, slide: (now.index + 1) % count });
+    send({ area: "live", type: "show_cue", cue: now.cue, slide: (now.index + 1) % count, ...fromPart(now.from) });
   }, seconds * 1000);
 }
 
@@ -3110,7 +3110,7 @@ function endedForNext(ran) {
 // up, as a click on one does in ProPresenter.
 async function showSlide(cue, slide, from) {
   keepLiveFrom(from ? { ...from, key: cueKey(cue) } : null);
-  const refused = await send({ area: "live", type: "show_cue", cue, slide });
+  const refused = await send({ area: "live", type: "show_cue", cue, slide, ...fromPart(from) });
   if (refused || liveCue()?.slide.kind !== "video" || app.video?.playing) return refused;
   return send({ area: "live", type: "play" });
 }
@@ -3120,6 +3120,20 @@ async function showSlide(cue, slide, from) {
 function keepLiveFrom(place) {
   app.liveFrom = place;
   invoke("place_set", { place }).catch(() => {});
+}
+
+// The engine is told the playlist place too, so a Stream Deck's or the phone's Next runs on
+// through the playlist; a show_cue left without it would forget the place.
+function fromPart(place) {
+  return place ? { from: { playlist: place.playlist, at: place.at } } : {};
+}
+
+// A Stream Deck or the phone stepped into another playlist item, so the place the engine reached
+// becomes this Mac's too.
+function adoptLiveFrom() {
+  const live = liveCue();
+  if (!live?.from || app.liveFrom?.key === cueKey(live.cue)) return;
+  keepLiveFrom({ ...live.from, key: cueKey(live.cue) });
 }
 
 // The place kept when the app last ran, unless something has gone live from a playlist since.
@@ -3148,7 +3162,7 @@ async function step(delta) {
   if (!cue || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
   const to = cue.index + delta;
   if (to >= 0 && (app.liveSlides === null || to < app.liveSlides.length)) {
-    send({ area: "live", type: "show_cue", cue: cue.cue, slide: to });
+    send({ area: "live", type: "show_cue", cue: cue.cue, slide: to, ...fromPart(cue.from) });
     return;
   }
   const item = neighbour(delta);
@@ -3255,6 +3269,7 @@ function took(state) {
   app.level = state?.sound ?? null;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
+  adoptLiveFrom();
   if (app.cleared && app.live?.type !== "nothing") {
     app.cleared = null;
     hideToast();
@@ -3410,7 +3425,7 @@ async function undoClear() {
   const live = was.live;
   const shown = live.type === "text"
     ? { area: "live", type: "show_text", text: live.text, theme: live.theme, ...(live.layout ? { layout: live.layout } : {}) }
-    : { area: "live", type: "show_cue", cue: live.cue, slide: live.index };
+    : { area: "live", type: "show_cue", cue: live.cue, slide: live.index, ...fromPart(live.from) };
   if (await send(shown) || !was.video) return;
   if (await send({ area: "live", type: "seek", position_ms: was.video.position_ms })) return;
   send({ area: "live", type: was.video.playing ? "play" : "pause" });

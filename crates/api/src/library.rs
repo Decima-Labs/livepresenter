@@ -450,6 +450,16 @@ pub struct Playlist {
     pub folder: Option<Label>,
 }
 
+/// Where in a playlist the live item went up from, so Next past its last slide goes on to the
+/// playlist's next item, and Back before its first to the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistPlace {
+    pub playlist: PlaylistId,
+    /// The item's position in the playlist, counting from 0.
+    pub at: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlaylistList {

@@ -30,7 +30,8 @@
 # copies its items whole, a passage's Per slide and theme included; that Run sheet shows a playlist's items' slides in
 # one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up runs back
 # through the playlist on it, and an item's name opens that item; that the app quit and opened again mid-playlist
-# still runs on, from the place it keeps in the engine's home, to the next item with Page Down; that adding to a playlist from the sheet puts the item
+# still runs on, from the place it keeps in the engine's home, to the next item with Page Down; that a Stream Deck's
+# Next on an item's last slide puts the playlist's next item live and the app follows, so its Page Up comes back; that adding to a playlist from the sheet puts the item
 # in after the playlist item last opened, and Replace puts it in that item's place, as a last-minute song swap does;
 # that dragging a playlist item onto another moves it there; that the Playlists shelf lists each folder by name above
 # the loose playlists, clicking a folder folds it away and stays folded, and dragging a playlist onto a folder or onto
@@ -206,6 +207,13 @@ live_is() { "$cli" live status | python3 -I -c 'import json,sys; l=json.load(sys
 ask run-last "$(pick "Harbour Lights")"'d.$$("#cueSlides .card")[4].click();await d.until(s=>s.live===4&&s.nextUp.startsWith("Next: John"))'
 [ "$(ui run-last nextDisabled)" = False ] && [ "$(ui run-last nextUp)" = "Next: John 3:16 LOOP, the next item in Sunday Morning" ] \
   && ok "on a playlist item's last slide, Next stays on and names the playlist's next item" || fail "last slide of a playlist item: $(cat "$evidence/run-last.json")"
+# A Stream Deck's Next runs on through the playlist the app put the song up from, and the app follows.
+"$cli" live next > "$evidence/deck-on.out" 2>&1
+deck_on="$(live_is)"
+ask deck-back 'await d.hold(1500);'"$(key PageUp)"'await d.until(s=>s.live===4)'
+[ "$deck_on" = "scripture 0" ] && [ "$(live_is)" = "song 4" ] \
+  && ok "a Stream Deck's Next past the song's last slide puts the playlist's next item live, and the app's Page Up comes back" \
+  || fail "a Stream Deck's Next from a playlist: engine $deck_on, want scripture 0; after Page Up $(live_is); $(cat "$evidence/deck-on.out" "$evidence/deck-back.json")"
 ask run-on "$(key PageDown)"'await d.until(s=>s.title==="John 3:16 LOOP"&&s.live===0)'
 at_john="$(live_is)"
 ask run-media "$(key PageDown)"'await d.until(s=>s.title==="Red card"&&s.live===0)'

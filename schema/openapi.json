@@ -1021,6 +1021,17 @@
                   "cue": {
                     "$ref": "#/components/schemas/Cue"
                   },
+                  "from": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/PlaylistPlace"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The playlist place it went up from, if any; Next and Back then run on through that playlist."
+                  },
                   "slide": {
                     "default": 0,
                     "description": "Which of the cue's slides, counting from 0; see `POST /v1/library/slides`.",
@@ -2706,6 +2717,17 @@
               "cue": {
                 "$ref": "#/components/schemas/Cue"
               },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PlaylistPlace"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The playlist place it went up from; absent when it went up on its own."
+              },
               "index": {
                 "format": "uint32",
                 "minimum": 0,
@@ -3867,6 +3889,26 @@
         ],
         "type": "object"
       },
+      "PlaylistPlace": {
+        "additionalProperties": false,
+        "description": "Where in a playlist the live item went up from, so Next past its last slide goes on to the\nplaylist's next item, and Back before its first to the one before.",
+        "properties": {
+          "at": {
+            "description": "The item's position in the playlist, counting from 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/PlaylistId"
+          }
+        },
+        "required": [
+          "playlist",
+          "at"
+        ],
+        "type": "object"
+      },
       "Position": {
         "enum": [
           "top",
@@ -4440,6 +4482,17 @@
         "properties": {
           "cue": {
             "$ref": "#/components/schemas/Cue"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaylistPlace"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The playlist place it went up from, if any; Next and Back then run on through that playlist."
           },
           "slide": {
             "default": 0,
