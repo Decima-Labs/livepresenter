@@ -9,15 +9,16 @@ use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use livepresenter_api::library::{Cue, Playlist, PlaylistId, SongId};
+use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, SongId};
 use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterMatch,
     PlanningCenterMatched, PlanningCenterPlans,
 };
+use livepresenter_api::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, Song};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
-use crate::planning_center::{Item, Refusal, label_or, title_key};
+use crate::planning_center::{Item, PlanArrangement, Refusal, label_or, title_key};
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -156,16 +157,12 @@ async fn import(
     }
 }
 
-/// Turns a plan's items into cues: a song matches the library by CCLI number, then by title;
-/// headers are left out; everything else becomes a placeholder.
+/// Turns a plan's items into cues: a song matches the library by CCLI number, then by title, and
+/// sings in the plan's arrangement; headers are left out; everything else becomes a placeholder.
 fn match_items(
     shared: &Shared,
     items: Vec<Item>,
-) -> (
-    Vec<Cue>,
-    Vec<PlanningCenterMatched>,
-    Vec<livepresenter_api::library::Label>,
-) {
+) -> (Vec<Cue>, Vec<PlanningCenterMatched>, Vec<Label>) {
     let songs = shared.songs.list().songs;
     let mut by_ccli: HashMap<u32, SongId> = HashMap::new();
     let mut by_title: HashMap<String, SongId> = HashMap::new();
@@ -180,9 +177,13 @@ fn match_items(
     }
     let (mut cues, mut matched, mut placeholders) = (Vec::new(), Vec::new(), Vec::new());
     for item in items {
-        let (title, found) = match item {
+        let (title, found, planned) = match item {
             Item::Header => continue,
-            Item::Song { title, ccli } => {
+            Item::Song {
+                title,
+                ccli,
+                arrangement,
+            } => {
                 let found = ccli
                     .and_then(|ccli| by_ccli.get(&ccli))
                     .map(|song| (song.clone(), PlanningCenterMatch::Ccli))
@@ -192,19 +193,20 @@ fn match_items(
                             .and_then(|key| by_title.get(&key))
                             .map(|song| (song.clone(), PlanningCenterMatch::Title))
                     });
-                (title, found)
+                (title, found, arrangement)
             }
-            Item::Other { title } => (title, None),
+            Item::Other { title } => (title, None, None),
         };
         let Some(label) = label_or(&title, "Untitled item") else {
             continue;
         };
         if let Some((song, by)) = found {
+            let arrangement = planned.and_then(|planned| sung_in(shared, &song, &planned));
             cues.push(Cue::Song {
                 song: song.clone(),
                 theme: None,
                 background: None,
-                arrangement: None,
+                arrangement,
                 transition: None,
                 advance_s: None,
                 track: None,
@@ -222,6 +224,57 @@ fn match_items(
         }
     }
     (cues, matched, placeholders)
+}
+
+/// The name the song keeps the plan's arrangement under. One it already has by that name, ignoring
+/// case, is kept as the operator left it; otherwise the plan's is added, its sections matched by
+/// name ("Verse 1" sings `verse-1`, or `verse` when the song numbers none) and the rest left out.
+/// None when no section matches or the song can't take another arrangement.
+fn sung_in(shared: &Shared, id: &SongId, planned: &PlanArrangement) -> Option<Label> {
+    let name = label_or(&planned.name, "")?;
+    let mut song = shared.songs.find(id)?;
+    if let Some(kept) = song
+        .arrangements
+        .iter()
+        .find(|a| a.name.as_str().to_lowercase() == name.as_str().to_lowercase())
+    {
+        return Some(kept.name.clone());
+    }
+    let order: Vec<SectionId> = planned
+        .sequence
+        .iter()
+        .filter_map(|part| section_named(&song, part))
+        .take(ARRANGEMENT_MAX)
+        .collect();
+    if order.is_empty() {
+        return None;
+    }
+    song.arrangements.push(NamedArrangement {
+        name: name.clone(),
+        order,
+    });
+    match shared.songs.update(song) {
+        Ok(_) => Some(name),
+        Err(error) => {
+            tracing::info!(song = %id, %error, "left a plan's arrangement off a song");
+            None
+        }
+    }
+}
+
+fn section_named(song: &Song, part: &str) -> Option<SectionId> {
+    let wanted = title_key(part).replace(' ', "-");
+    let bare = wanted.strip_suffix("-1");
+    song.sections
+        .iter()
+        .find(|s| s.id.as_str() == wanted)
+        .or_else(|| song.sections.iter().find(|s| Some(s.id.as_str()) == bare))
+        .or_else(|| {
+            song.sections
+                .iter()
+                .find(|s| s.id.as_str() == format!("{wanted}-1"))
+        })
+        .map(|s| s.id.clone())
 }
 
 async fn off_thread<T: Send + 'static>(

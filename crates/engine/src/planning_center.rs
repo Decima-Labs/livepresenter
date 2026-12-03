@@ -62,12 +62,20 @@ pub enum Item {
     Song {
         title: String,
         ccli: Option<u32>,
+        arrangement: Option<PlanArrangement>,
     },
     /// A header, which only divides the plan.
     Header,
     Other {
         title: String,
     },
+}
+
+/// The arrangement a plan sings a song in: its name and its sections' names, as "Verse 1".
+#[derive(Debug)]
+pub struct PlanArrangement {
+    pub name: String,
+    pub sequence: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -242,7 +250,7 @@ impl PlanningCenter {
             let items: Items = self.get(
                 &credential,
                 &format!(
-                    "{base}/items?include=song&per_page={PAGE}&offset={}",
+                    "{base}/items?include=song,arrangement&per_page={PAGE}&offset={}",
                     page * PAGE
                 ),
                 deadline,
@@ -558,6 +566,7 @@ struct ItemAttributes {
 #[derive(Deserialize)]
 struct ItemRelationships {
     song: Option<Link>,
+    arrangement: Option<Link>,
 }
 
 #[derive(Deserialize)]
@@ -575,40 +584,52 @@ struct Included {
     #[serde(rename = "type")]
     kind: String,
     id: String,
-    attributes: SongAttributes,
+    attributes: IncludedAttributes,
 }
 
+/// A song's or an arrangement's attributes, as both come in the same `included` list.
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct SongAttributes {
+struct IncludedAttributes {
     title: Option<String>,
     ccli_number: Option<u64>,
+    name: Option<String>,
+    sequence: Option<Vec<String>>,
 }
 
 impl Items {
+    fn included(&self, link: Option<&Link>, kind: &str) -> Option<&IncludedAttributes> {
+        let linked = link?.data.as_ref()?;
+        self.included
+            .iter()
+            .find(|inc| inc.kind == kind && inc.id == linked.id)
+            .map(|inc| &inc.attributes)
+    }
+
     fn item(&self, item: &RawItem) -> Item {
         let title = item.attributes.title.clone().unwrap_or_default();
         match item.attributes.item_type.as_deref() {
             Some("header") => Item::Header,
             Some("song") => {
-                let song = item
-                    .relationships
-                    .as_ref()
-                    .and_then(|r| r.song.as_ref())
-                    .and_then(|link| link.data.as_ref())
-                    .and_then(|linked| {
-                        self.included
-                            .iter()
-                            .find(|inc| inc.kind == "Song" && inc.id == linked.id)
+                let links = item.relationships.as_ref();
+                let song = self.included(links.and_then(|r| r.song.as_ref()), "Song");
+                let arrangement = self
+                    .included(links.and_then(|r| r.arrangement.as_ref()), "Arrangement")
+                    .and_then(|a| {
+                        Some(PlanArrangement {
+                            name: a.name.clone()?,
+                            sequence: a.sequence.clone()?,
+                        })
                     });
                 Item::Song {
                     title: song
-                        .and_then(|s| s.attributes.title.clone())
+                        .and_then(|s| s.title.clone())
                         .filter(|t| !t.trim().is_empty())
                         .unwrap_or(title),
                     ccli: song
-                        .and_then(|s| s.attributes.ccli_number)
+                        .and_then(|s| s.ccli_number)
                         .and_then(|n| u32::try_from(n).ok()),
+                    arrangement,
                 }
             }
             _ => Item::Other { title },

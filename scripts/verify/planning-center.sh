@@ -1,26 +1,28 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and a scratch keychain, pointed at a stand-in Planning Center on
-# loopback, and checks that `planning-center status` starts off and `plans` is refused while off (`planning_center_off`),
-# that a token Planning Center refuses or a malformed one is never kept (`planning_center_refused`), that an assistant's
-# or a device's admin token can't connect, that a good token connects with the church's name, its secret going into the
-# Keychain and into no file, log or answer, that every request sends the token, a User-Agent and the API version, that
-# `plans` lists the next plans, that `import` makes a playlist matching songs by CCLI number and then by title, skipping
-# headers and adding the rest as placeholders in plan order, that cueing a placeholder is refused (`placeholder_cue`),
-# that importing again replaces that playlist, that a plan id that isn't digits exits 3, that `disconnect` takes the
-# token out of the Keychain and keeps the playlist, and that the engine won't start pointed at a Planning Center that
-# isn't loopback. Against a hostile or failing Planning Center it checks that a slow one never holds up status or
-# the rest of the engine and a call gives up inside the CLI's 10 seconds, that a long Retry-After isn't repeated,
-# that a service type or plan with a bad id or time is left out rather than failing the list, that a plan longer than
-# a playlist is refused rather than cut short, that a title of only symbols matches no song, that the token is kept
-# under this home's own Keychain account, that a token gone from the Keychain reads as off, and that a connect or
-# disconnect in a home that can't be written changes nothing
+# loopback, and checks that `planning-center status` starts off and `plans` is refused while off
+# (`planning_center_off`), that a token Planning Center refuses or a malformed one is never kept
+# (`planning_center_refused`), that an assistant's or a device's admin token can't connect, that a good token connects
+# with the church's name, its secret going into the Keychain and into no file, log or answer, that every request sends
+# the token, a User-Agent and the API version, that `plans` lists the next plans, that `import` makes a playlist
+# matching songs by CCLI number and then by title, each sung in the plan's arrangement, which the song gains with its
+# sections matched by name unless it keeps one of that name already, skipping headers and adding the rest as
+# placeholders in plan order, that cueing a placeholder is refused (`placeholder_cue`), that importing again replaces
+# that playlist, that a plan id that isn't digits exits 3, that `disconnect` takes the token out of the Keychain and
+# keeps the playlist, and that the engine won't start pointed at a Planning Center that isn't loopback. Against a
+# hostile or failing Planning Center it checks that a slow one never holds up status or the rest of the engine and a
+# call gives up inside the CLI's 10 seconds, that a long Retry-After isn't repeated, that a service type or plan with
+# a bad id or time is left out rather than failing the list, that a plan longer than a playlist is refused rather than
+# cut short, that a title of only symbols matches no song, that the token is kept under this home's own Keychain
+# account, that a token gone from the Keychain reads as off, and that a connect or disconnect in a home that can't be
+# written changes nothing
 # Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_routes\.rs)$
 # Owns: ^crates/cli/src/planning_center\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/planning-center.sh [--bin <dir>]: launches the built engine against a stand-in Planning Center and drives connecting a token, listing plans, importing one into a playlist with placeholders, and disconnecting"
+usage="usage: scripts/verify/planning-center.sh [--bin <dir>]: launches the built engine against a stand-in Planning Center and drives connecting a token, listing plans, importing one into a playlist with placeholders and the plan's arrangements, and disconnecting"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -174,32 +176,41 @@ os.rename(f"{scratch}/port.tmp", f"{scratch}/port")
 server.serve_forever()
 PY
 
-# A plan out of order by sequence: a header, a song known by CCLI under another title, a welcome, a song known by
-# title alone, and a song the library hasn't got.
+# A plan out of order by sequence: a header, a song known by CCLI under another title sung in a Sunday arrangement
+# with a Tag the song hasn't got, a welcome, a song known by title alone in an arrangement naming an unnumbered
+# Verse, and a song the library hasn't got. Pulled again, the plan's Sunday has changed.
 setup python3 -I - "$scratch" <<'PY'
 import json, sys
-def item(id, sequence, title, kind, song=None):
-    rel = {"song": {"data": {"type": "Song", "id": song} if song else None}}
+def item(id, sequence, title, kind, song=None, arrangement=None):
+    rel = {"song": {"data": {"type": "Song", "id": song} if song else None},
+           "arrangement": {"data": {"type": "Arrangement", "id": arrangement} if arrangement else None}}
     return {"type": "Item", "id": id, "attributes": {"title": title, "item_type": kind, "sequence": sequence}, "relationships": rel}
 def song(id, title, ccli):
     return {"type": "Song", "id": id, "attributes": {"title": title, "ccli_number": ccli}}
+def arrangement(id, name, sequence):
+    return {"type": "Arrangement", "id": id, "attributes": {"name": name, "sequence": sequence}}
 plan = {
     "data": [
         item("5", 5, "Unknown Hymn", "song", "s3"),
         item("1", 1, "Worship", "header"),
         item("3", 3, "Welcome & announcements", "item"),
-        item("2", 2, "Harbour Lights", "song", "s1"),
-        item("4", 4, "morning sails!", "song", "s2"),
+        item("2", 2, "Harbour Lights", "song", "s1", "a1"),
+        item("4", 4, "morning sails!", "song", "s2", "a2"),
         item("6", 6, "\u2605", "song"),
     ],
-    "included": [song("s1", "Harbour Lights", 1234567), song("s2", "Morning Sails!", 7777777), song("s3", "Unknown Hymn", 555)],
+    "included": [song("s1", "Harbour Lights", 1234567), song("s2", "Morning Sails!", 7777777), song("s3", "Unknown Hymn", 555),
+                 arrangement("a1", "Sunday", ["Verse 1", "Chorus", "Verse 2", "Chorus", "Tag"]),
+                 arrangement("a2", "Default", ["Verse", "Verse"])],
 }
 json.dump(plan, open(f"{sys.argv[1]}/items.json", "w"))
 plan["data"] = [i for i in plan["data"] if i["id"] != "3"]
+plan["included"][3] = arrangement("a1", "SUNDAY", ["Chorus"])
 json.dump(plan, open(f"{sys.argv[1]}/items-again.json", "w"))
 for id, title, ccli in [("lanterns", "Lanterns", 1234567), ("morning-sails", "Morning Sails", None), ("star", "\u2721", None)]:
     s = {"id": id, "title": title, "author": "A. Example", "copyright": "Public domain (made up for testing)",
          "sections": [{"id": "verse-1", "text": "Made-up words for testing"}], "arrangement": ["verse-1"]}
+    if id == "lanterns":
+        s["sections"] += [{"id": "chorus", "text": "A made-up chorus"}, {"id": "verse-2", "text": "More made-up words"}]
     if ccli:
         s["ccli"] = ccli
     json.dump(s, open(f"{sys.argv[1]}/{id}.json", "w"))
@@ -262,6 +273,17 @@ got="$(field "$evidence/import.out" playlist | jq_ "$items")"
 [ "$(jq_ 'v["playlist"]["name"]' < "$evidence/import.out")" = "April 5, 2026 · Easter" ] && [ "$(jq_ 'v["replaced"]' < "$evidence/import.out")" = False ] \
   && ok "the playlist is named for the plan" || fail "playlist name or replaced: $(head -c 300 "$evidence/import.out")"
 
+# arrangements: each matched item's arrangement, then each song's named arrangements as the engine keeps them.
+arrangements() {
+  printf '%s|' "$("$cli" playlist show planning-center-9001 < /dev/null 2>> "$log" | jq_ '[c.get("arrangement") for c in v["items"] if c["kind"] == "song"]')"
+  for id in lanterns morning-sails; do
+    "$cli" song show "$id" < /dev/null 2>> "$log" | jq_ '" ".join(a["name"] + "=" + ",".join(a["order"]) for a in v.get("arrangements", []))'
+  done | paste -sd '|' -
+}
+[ "$(arrangements)" = "['Sunday', 'Default']|Sunday=verse-1,chorus,verse-2,chorus|Default=verse-1,verse-1" ] \
+  && ok "each song sings in the plan's arrangement, added to the song with its sections matched by name and a Tag it hasn't got left out" \
+  || fail "arrangements after import: $(arrangements)"
+
 expect cue-placeholder 4 "(placeholder_cue)" "cueing a placeholder is refused, telling the operator to add the song (exit 4)" live cue '{"kind":"placeholder","title":"Unknown Hymn"}'
 grep -qF "isn't in the song library yet" "$evidence/cue-placeholder.err" && ok "and says how to fix it" || fail "placeholder detail: $(cat "$evidence/cue-placeholder.err")"
 
@@ -270,6 +292,9 @@ expect again 0 '"replaced":true' "importing the plan again replaces its playlist
 [ "$("$cli" playlist list < /dev/null | jq_ '[(p["id"], len(p["items"])) for p in v["playlists"] if p["id"].startswith("planning-center")]')" = "[('planning-center-9001', 4)]" ] \
   && ok "one playlist for the plan, now without the welcome" \
   || fail "playlists after a second import: $("$cli" playlist list 2>&1 | head -c 300)"
+[ "$(arrangements)" = "['Sunday', 'Default']|Sunday=verse-1,chorus,verse-2,chorus|Default=verse-1,verse-1" ] \
+  && ok "pulled again with a changed SUNDAY, the item sings the song's own Sunday, kept as it was" \
+  || fail "arrangements after a second import: $(arrangements)"
 expect not-digits 3 "isn't a Planning Center id" "a plan id that isn't digits exits 3" planning-center import --service-type 111 --plan ../9001
 expect no-plan 3 "" "a plan Planning Center hasn't got exits 3" planning-center import --service-type 111 --plan 404
 
