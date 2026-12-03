@@ -43,6 +43,10 @@ pub enum CopyrightOn {
 pub struct TextStyle {
     pub color: Rgb,
     pub font: FontFamily,
+    /// A font installed on the engine's computer, by family name, used in place of `font`; where
+    /// that computer lacks it, the words show in `font`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_name: Option<FontName>,
     pub size: FontSize,
     pub align: Align,
     pub position: Position,
@@ -107,6 +111,8 @@ pub const LINE_SPACING: f32 = 1.25;
 struct TextStyleFields {
     color: Rgb,
     font: FontFamily,
+    #[serde(default)]
+    font_name: Option<FontName>,
     size: FontSize,
     align: Align,
     position: Position,
@@ -128,6 +134,7 @@ impl TryFrom<TextStyleFields> for TextStyle {
         Ok(Self {
             color: fields.color,
             font: fields.font,
+            font_name: fields.font_name,
             size: fields.size,
             align: fields.align,
             position: fields.position,
@@ -199,6 +206,10 @@ pub enum ThemeError {
     Name,
     #[error("a theme name has at most {THEME_NAME_MAX_MARKS} accents or other marks on one letter")]
     Marks,
+    #[error(
+        "a font name is 1 to {FONT_NAME_MAX_CHARS} letters, digits, spaces and - _ . & ' ( ) + ,, with no space at either end"
+    )]
+    FontName,
     #[error("a colour is written #rrggbb, such as #0b1d3a")]
     Color,
     #[error("a font size is {FONT_SIZE_MIN} to {FONT_SIZE_MAX} pixels")]
@@ -327,6 +338,67 @@ impl TryFrom<String> for ThemeName {
         }
         Ok(Self(name))
     }
+}
+
+/// An installed font's family name, such as Avenir Next.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FontName(String);
+
+pub const FONT_NAME_MAX_CHARS: usize = 80;
+const FONT_NAME_PUNCTUATION: [char; 9] = [' ', '-', '_', '.', '&', '\'', '(', ')', '+'];
+
+impl FontName {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for FontName {
+    type Error = ThemeError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        let count = name.chars().count();
+        let readable = name.chars().all(|c| {
+            (c.is_alphanumeric() && !crate::auth::INVISIBLE_LETTERS.contains(&c))
+                || FONT_NAME_PUNCTUATION.contains(&c)
+                || c == ','
+        });
+        if !(1..=FONT_NAME_MAX_CHARS).contains(&count) || !readable || name.trim() != name {
+            return Err(ThemeError::FontName);
+        }
+        Ok(Self(name))
+    }
+}
+
+impl From<FontName> for String {
+    fn from(name: FontName) -> Self {
+        name.0
+    }
+}
+
+impl JsonSchema for FontName {
+    fn schema_name() -> Cow<'static, str> {
+        "FontName".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": FONT_NAME_MAX_CHARS,
+            "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N} _.&'()+,-]+(?<! )$",
+            "description": "An installed font's family name, such as Avenir Next",
+        })
+    }
+}
+
+/// The fonts installed on the engine's computer, by family name, that a theme can use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FontList {
+    pub fonts: Vec<FontName>,
 }
 
 impl From<ThemeName> for String {
@@ -604,6 +676,7 @@ pub fn starter_pack() -> Vec<Theme> {
                 text: TextStyle {
                     color: Rgb(color),
                     font,
+                    font_name: None,
                     size: FontSize(size),
                     align,
                     position,

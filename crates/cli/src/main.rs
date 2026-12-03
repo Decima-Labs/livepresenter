@@ -333,6 +333,8 @@ enum McpAction {
 enum ThemeAction {
     /// List the themes
     List,
+    /// List the fonts installed on the engine's computer that a theme can name
+    Fonts,
     /// Print one theme as JSON
     Show { id: String },
     /// Add a theme from a file `theme export` wrote
@@ -800,6 +802,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
             serde_json::to_string(&client.slides(&cue)?)?
         }
         Action::Theme(ThemeAction::List) => serde_json::to_string(&client.themes()?)?,
+        Action::Theme(ThemeAction::Fonts) => serde_json::to_string(&client.fonts()?)?,
         Action::Theme(ThemeAction::Show { id }) => {
             serde_json::to_string(&client.theme(&ThemeId::try_from(id)?)?)?
         }

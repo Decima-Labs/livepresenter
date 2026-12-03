@@ -429,6 +429,11 @@ pub fn themes(engine: tauri::State<'_, Engine>) -> Result<ThemeList, Fault> {
     Ok(engine.client()?.themes()?)
 }
 
+#[tauri::command(async)]
+pub fn fonts(engine: tauri::State<'_, Engine>) -> Result<livepresenter_api::FontList, Fault> {
+    Ok(engine.client()?.fonts()?)
+}
+
 /// The starter themes' ids: the engine never changes these, so the app offers a copy instead.
 #[tauri::command]
 pub fn theme_starters() -> Vec<ThemeId> {

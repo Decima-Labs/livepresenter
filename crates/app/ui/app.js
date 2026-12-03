@@ -8,6 +8,8 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
 const LIBRARY_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
+// The engine refuses a font name holding a quote, so wrapping it in quotes is safe.
+const fontFamily = (style) => (style.font_name ? `"${style.font_name}", ` : "") + (FONTS[style.font] ?? FONTS.sans);
 const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" };
 const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
@@ -152,7 +154,7 @@ function slide(text, theme, emptyText, beside) {
     className: "txt",
     style: style ? {
       color: style.color,
-      fontFamily: FONTS[style.font] ?? FONTS.sans,
+      fontFamily: fontFamily(style),
       fontSize: cqw(style.size),
       textAlign: style.align,
       justifyContent: JUSTIFY[style.position] ?? "center",
@@ -2418,6 +2420,10 @@ async function editTheme(theme) {
 
 function openTheme(edit) {
   app.themeEdit = { fault: null, busy: false, exists: false, ...edit };
+  if (!app.fonts) {
+    app.fonts = [];
+    invoke("fonts").then(({ fonts }) => { app.fonts = fonts; fillThemeForm(); }, () => { app.fonts = null; });
+  }
   sheetError($("#themeErr"), null);
   fillThemeForm();
   $("#sheetTheme").showModal();
@@ -2430,7 +2436,10 @@ function fillThemeForm() {
   $("#thName").value = theme.name;
   $("#thBg").value = theme.background;
   $("#thColor").value = theme.text.color;
-  $("#thFont").value = theme.text.font;
+  const installed = app.fonts ?? [];
+  const names = theme.text.font_name && !installed.includes(theme.text.font_name) ? [theme.text.font_name, ...installed] : installed;
+  $("#thFontInstalled").replaceChildren(...names.map((name) => el("option", { value: `installed:${name}` }, name)));
+  $("#thFont").value = theme.text.font_name ? `installed:${theme.text.font_name}` : theme.text.font;
   $("#thSize").value = theme.text.size;
   $("#thMargin").value = theme.text.margin;
   for (const [name, { key, start, size }] of Object.entries(EFFECTS)) {
@@ -2455,7 +2464,7 @@ function renderThemeSheet() {
   $("#themeForm").hidden = !theme || Boolean(e.fault);
   if (theme) {
     const preview = slide(THEME_SAMPLE, theme);
-    if (theme.copyright) preview.append(el("div", { className: "credit", style: { color: theme.text.color, fontFamily: FONTS[theme.text.font] ?? FONTS.sans } }, COPYRIGHT_SAMPLE));
+    if (theme.copyright) preview.append(el("div", { className: "credit", style: { color: theme.text.color, fontFamily: fontFamily(theme.text) } }, COPYRIGHT_SAMPLE));
     $("#themePrev").replaceChildren(preview);
     for (const [group, value] of [["#thAlign", theme.text.align], ["#thPosition", theme.text.position], ["#thCopyright", theme.copyright ?? ""]]) {
       for (const button of $$(`${group} [data-v]`)) button.setAttribute("aria-pressed", String(button.dataset.v === value));
@@ -4841,7 +4850,14 @@ for (const [id, by] of [["#edKeyDown", -1], ["#edKeyUp", 1]]) {
 }
 $("#thBg").addEventListener("input", () => themeInput((t) => { t.background = $("#thBg").value; }));
 $("#thColor").addEventListener("input", () => themeInput((t) => { t.text.color = $("#thColor").value; }));
-$("#thFont").addEventListener("change", () => themeInput((t) => { t.text.font = $("#thFont").value; }));
+$("#thFont").addEventListener("change", () => themeInput((t) => {
+  const value = $("#thFont").value;
+  if (value.startsWith("installed:")) t.text.font_name = value.slice("installed:".length);
+  else {
+    t.text.font = value;
+    delete t.text.font_name;
+  }
+}));
 $("#thSize").addEventListener("input", () => themeInput((t) => { t.text.size = $("#thSize").valueAsNumber; }));
 $("#thMargin").addEventListener("input", () => themeInput((t) => { t.text.margin = $("#thMargin").valueAsNumber; }));
 $$("#thAlign [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.align = button.dataset.v; })));

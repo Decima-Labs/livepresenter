@@ -63,7 +63,7 @@ pub use devices::{
 pub use problem::{Problem, ProblemCode};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
-pub use theme::{Theme, ThemeFile, ThemeFileFormat, ThemeId, ThemeList};
+pub use theme::{FontList, FontName, Theme, ThemeFile, ThemeFileFormat, ThemeId, ThemeList};
 
 pub const PRODUCT_NAME: &str = "LivePresenter";
 /// Set to 1 and no program of ours opens a window or a Dock icon: the verify loops set it.
@@ -98,6 +98,7 @@ pub mod routes {
     pub const DECKLINK_PROFILE: &str = "/v1/devices/decklink/profile";
     pub const NDI: &str = "/v1/devices/ndi";
     pub const THEMES: &str = "/v1/library/themes";
+    pub const FONTS: &str = "/v1/library/fonts";
     pub const THEME: &str = "/v1/library/themes/{id}";
     pub const SONGS: &str = "/v1/library/songs";
     pub const SONG: &str = "/v1/library/songs/{id}";
