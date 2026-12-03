@@ -786,6 +786,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "volume": {
+            "$ref": "#/components/schemas/Volume",
+            "description": "How loud a video or sound item plays; absent when it plays as recorded."
+          },
           "width": {
             "format": "uint32",
             "minimum": 0,

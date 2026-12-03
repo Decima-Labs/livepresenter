@@ -257,6 +257,7 @@ impl Media {
                 width: item.width,
                 height: item.height,
                 duration_ms: item.duration_ms,
+                volume: item.volume,
             },
             files,
         ))
@@ -618,6 +619,12 @@ impl Media {
             MediaKind::Image | MediaKind::Video => bundled.pages == 1,
             MediaKind::Presentation => (1..=MEDIA_PAGES_MAX).contains(&bundled.pages),
         };
+        if !bundled.volume.is_full() && !matches!(bundled.kind, MediaKind::Video | MediaKind::Audio)
+        {
+            return Err(unreadable(
+                "a picture or presentation makes no sound, so it has no volume".into(),
+            ));
+        }
         if !fits
             || !sound
                 && (!(1..=PAGE_MAX_WIDTH).contains(&bundled.width)
@@ -670,7 +677,7 @@ impl Media {
             &staging,
             Item {
                 id: bundled.id,
-                volume: Volume::FULL,
+                volume: bundled.volume,
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,
@@ -707,11 +714,13 @@ impl Media {
             .map_err(ImportError::Save)?;
         let mut next = store.clone();
         let kept = summary(&item);
+        let item_volume = item.volume;
         next.items.insert(item.id.clone(), item);
         if let Err(error) = self.save(&mut next) {
             remove_dir(&folder);
             return Err(ImportError::Save(error));
         }
+        self.levels.set(&kept.id, item_volume);
         *store = next;
         Ok(kept)
     }
