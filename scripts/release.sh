@@ -23,9 +23,12 @@ sha="$(git rev-parse HEAD)"
 cargo_version="$(cargo metadata --format-version 1 --no-deps --offline | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
 [ "$cargo_version" = "$base" ] || fail "Cargo.toml's workspace version is $cargo_version; set it to $base in a PR first"
 if ! "$dry_run"; then
-  git fetch -q origin main --tags
-  git merge-base --is-ancestor "$sha" origin/main || fail "release a commit on main: git switch --detach <a main commit scripts/main-run.sh passed>"
-  ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "v$version is already tagged; pick the next version"
+  # Main goes under a ref of its own, as a tag or branch called origin/main would win over the bare name
+  git fetch -q origin +refs/heads/main:refs/release/main || fail "couldn't fetch main from origin"
+  git merge-base --is-ancestor "$sha" refs/release/main || fail "release a commit on main: git switch --detach <a main commit scripts/main-run.sh passed>"
+  if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ] || git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+    fail "v$version is already tagged; pick the next version"
+  fi
   [ "$(awk -v sha="$sha" '$2 == sha { last = $3 } END { print last }' "$(git rev-parse --path-format=absolute --git-common-dir)/../evidence/main-run/history.log" 2>/dev/null)" = green ] || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
 fi
 
@@ -40,7 +43,12 @@ finish() {
   # bash 3.2 hands this trap a 0 after an unbound variable or a ${name:?} error
   if [ "$status" -eq 0 ] && ! "$released"; then status=1; fi
   if "$unlocked"; then security lock-keychain "$keychain" || echo "release: couldn't lock $keychain again; lock it with security lock-keychain" >&2; fi
-  if [ -n "$work" ]; then rm -rf "${work:?}"; fi
+  if [ -n "$work" ]; then
+    if [ -d "$work/src/evidence" ]; then mkdir -p "$root/evidence" && cp -R "$work/src/evidence/." "$root/evidence/"; fi
+    git -C "$root" worktree remove --force "$work/src" >/dev/null 2>&1 || true
+    rm -rf "${work:?}"
+    git -C "$root" worktree prune
+  fi
   exit "$status"
 }
 trap finish EXIT
@@ -69,6 +77,12 @@ out="$root/dist/$version"
 rm -rf "${out:?}"
 mkdir -p "$out"
 work="$(mktemp -d "${TMPDIR:-/tmp}/release.XXXXXX")"
+# Built from a fresh checkout of the commit, so nothing outside it (a skip-worktree edit, an ignored
+# .cargo/config.toml) reaches the build. Everything shipped stays in $work, which only this run can write.
+git worktree add -q --detach "$work/src" "$sha"
+cd "$work/src"
+ship="$work/ship"
+mkdir -p "$ship"
 
 step "building the engine, app and CLI for release"
 CARGO_TARGET_DIR="$root/target" cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p livepresenter-app --features livepresenter-app/custom-protocol
@@ -78,7 +92,7 @@ read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
 
 step "assembling LivePresenter.app"
-app="$(scripts/assemble-app.sh --bin target/release --version "$base" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
+app="$(scripts/assemble-app.sh --bin "$root/target/release" --version "$base" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
 
 step "signing with $identity"
@@ -110,20 +124,22 @@ notarize() {
 }
 notarize "$app"
 
-dmg="$out/LivePresenter-$version.dmg"
+dmg="$ship/LivePresenter-$version.dmg"
 mkdir -p "$work/image"
 ditto "$app" "$work/image/LivePresenter.app"
 ln -s /Applications "$work/image/Applications"
 hdiutil create -quiet -volname "LivePresenter $version" -srcfolder "$work/image" -format UDZO -fs APFS "$dmg"
 codesign --force --sign "$identity" --keychain "$keychain" --timestamp "$dmg"
 notarize "$dmg"
-cp "$source_tarball" "$out/"
+checked="$(shasum -a 256 "$dmg" | cut -d' ' -f1)"
+cp "$source_tarball" "$ship/"
+[ "$(shasum -a 256 "$ship/ffmpeg-$ffmpeg_version.tar.xz" | cut -d' ' -f1)" = "$ffmpeg_sha256" ] || fail "the FFmpeg source in $cache isn't the pinned tarball"
 
 step "checking the shipped disk image as a user's Mac would"
 scripts/verify/bundle.sh --dmg "$dmg" || fail "the shipped disk image failed scripts/verify/bundle.sh; its evidence says why"
 
-(cd "$out" && shasum -a 256 "LivePresenter-$version.dmg" "ffmpeg-$ffmpeg_version.tar.xz" > SHA256SUMS)
-cat > "$out/notes.md" <<NOTES
+(cd "$ship" && shasum -a 256 "LivePresenter-$version.dmg" "ffmpeg-$ffmpeg_version.tar.xz" > SHA256SUMS)
+cat > "$ship/notes.md" <<NOTES
 LivePresenter $version for Macs with Apple Silicon, macOS $minimum_macos or newer.
 
 Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg, the fonts, and nine Bible translations: KJV, WEB, WEB British Edition, ASV, YLT, BSB, LSV, the Spanish Reina-Valera 1909 and the Korean Bible of 1910. Each one's source and licence is beside it in \`LivePresenter.app/Contents/Resources/bibles\`.
@@ -139,6 +155,7 @@ Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Appli
 
 FFmpeg $ffmpeg_version is included under the LGPL; its source is attached as \`ffmpeg-$ffmpeg_version.tar.xz\`. Built from ${sha:0:9}.
 NOTES
+cp "$ship/"* "$out/"
 step "built, signed, notarized and stapled dist/$version: $(cd "$out" && ls | tr '\n' ' ')"
 
 if "$dry_run"; then
@@ -146,7 +163,8 @@ if "$dry_run"; then
   released=true
   exit 0
 fi
-gh release create "v$version" -R "$repo" ${prerelease[@]+"${prerelease[@]}"} --target "$sha" --title "LivePresenter $version" --notes-file "$out/notes.md" \
-  "$dmg" "$out/ffmpeg-$ffmpeg_version.tar.xz" "$out/SHA256SUMS"
+[ "$(shasum -a 256 "$dmg" | cut -d' ' -f1)" = "$checked" ] || fail "the disk image changed after Apple notarized it; publishing nothing"
+gh release create "v$version" -R "$repo" ${prerelease[@]+"${prerelease[@]}"} --target "$sha" --title "LivePresenter $version" --notes-file "$ship/notes.md" \
+  "$dmg" "$ship/ffmpeg-$ffmpeg_version.tar.xz" "$ship/SHA256SUMS"
 step "published https://github.com/$repo/releases/tag/v$version"
 released=true
