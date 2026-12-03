@@ -5,8 +5,12 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::library::{Label, SongId};
+use crate::library::{Label, MergeId, SongId};
 use crate::routes;
+use crate::songs::Song;
+
+/// Songs one merge folds into the song kept.
+pub const MERGE_MAX: usize = 20;
 
 /// The library's likely copies, answered by `GET /v1/library/song-duplicates`, in the order of
 /// each group's first song's title.
@@ -50,6 +54,50 @@ pub struct DuplicateSong {
     pub alike: u8,
 }
 
+/// Songs to fold into one, sent to `POST /v1/library/song-merge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SongMerge {
+    /// The song kept.
+    pub keep: SongId,
+    /// 1 to 20 other songs folded into it and taken out of the library. Their sections whose
+    /// words the kept song lacks are added to it, a translation the kept song lacks is copied
+    /// onto its section, and each order they're sung in that the kept song lacks becomes one of
+    /// its named arrangements. Every playlist item that cued them cues the kept song instead, in
+    /// the same order of sections.
+    #[schemars(length(min = 1, max = 20))]
+    pub merge: Vec<SongId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SongMerged {
+    /// The kept song as it now is.
+    pub song: Song,
+    /// How many playlist items now cue the kept song in place of a merged one.
+    pub moved: u32,
+    /// Sent to `POST /v1/library/song-merge/undo`, puts the songs and playlist items back.
+    pub undo: MergeId,
+}
+
+/// A merge to take back, sent to `POST /v1/library/song-merge/undo`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MergeUndo {
+    pub undo: MergeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MergeUndone {
+    /// The kept song as it was before the merge.
+    pub song: Song,
+    /// The merged songs, back in the library.
+    pub back: Vec<SongId>,
+    /// How many playlist items cue their old song again; an item changed since the merge stays.
+    pub moved: u32,
+}
+
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,
     generator: &mut SchemaGenerator,
@@ -65,6 +113,42 @@ pub(crate) fn add_paths(
             "responses": {
                 "200": { "description": "The likely copies", "content": { "application/json": {
                     "schema": generator.subschema_for::<SongDuplicates>().to_value(),
+                } } },
+                "default": problems,
+            },
+        } }),
+    );
+    paths.insert(
+        routes::SONG_MERGE.into(),
+        json!({ "post": {
+            "operationId": "song_merge",
+            "summary": "Fold copies of a song into the one kept, moving every playlist item over and keeping their other arrangements and translations",
+            "x-scope": "library:write",
+            "x-cli": "song merge",
+            "requestBody": { "required": true, "content": { "application/json": {
+                "schema": generator.subschema_for::<SongMerge>().to_value(),
+            } } },
+            "responses": {
+                "200": { "description": "The kept song and how to undo the merge", "content": { "application/json": {
+                    "schema": generator.subschema_for::<SongMerged>().to_value(),
+                } } },
+                "default": problems,
+            },
+        } }),
+    );
+    paths.insert(
+        routes::SONG_MERGE_UNDO.into(),
+        json!({ "post": {
+            "operationId": "song_merge_undo",
+            "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items cueing them again",
+            "x-scope": "library:write",
+            "x-cli": "song merge-undo",
+            "requestBody": { "required": true, "content": { "application/json": {
+                "schema": generator.subschema_for::<MergeUndo>().to_value(),
+            } } },
+            "responses": {
+                "200": { "description": "What was put back", "content": { "application/json": {
+                    "schema": generator.subschema_for::<MergeUndone>().to_value(),
                 } } },
                 "default": problems,
             },

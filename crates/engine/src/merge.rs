@@ -1,0 +1,374 @@
+//! Folding copies of a song into the one kept, and taking that back.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use livepresenter_api::duplicates::{MERGE_MAX, MergeUndone, SongMerge, SongMerged};
+use livepresenter_api::library::{Cue, Label, MergeId, PlaylistId, SongId};
+use livepresenter_api::songs::{NamedArrangement, Section, SectionId, Song};
+use serde::{Deserialize, Serialize};
+
+use crate::shelf::{Shelved, StoreError};
+use crate::songs::Songs;
+
+/// Merges kept to undo; the oldest goes when another is made.
+const MERGES_KEPT: usize = 100;
+
+/// What a merge changed, kept so it can be taken back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergeRecord {
+    id: MergeId,
+    keeper: Song,
+    merged: Vec<Song>,
+    moved: Vec<Moved>,
+}
+
+/// A playlist item as it was before the merge pointed it at the kept song.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Moved {
+    playlist: PlaylistId,
+    at: usize,
+    cue: Cue,
+}
+
+impl Shelved for MergeRecord {
+    type Id = MergeId;
+    const NOUN: &'static str = "song merge";
+    const KEY: &'static str = "merges";
+    const MAX: usize = MERGES_KEPT;
+
+    fn id(&self) -> MergeId {
+        self.id.clone()
+    }
+}
+
+#[derive(Debug)]
+pub enum MergeFault {
+    Asked(String),
+    Missing(SongId),
+    Back(SongId),
+    Store(StoreError),
+}
+
+impl From<StoreError> for MergeFault {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// Where a merged song's playlist items land on the kept song: the arrangement for its own order,
+/// and for each of its named arrangements; `None` is the kept song's own order.
+struct Landing {
+    own: Option<Label>,
+    named: HashMap<String, Option<Label>>,
+}
+
+impl Landing {
+    fn of(&self, asked: Option<&Label>) -> Option<Label> {
+        asked
+            .and_then(|name| self.named.get(name.as_str()))
+            .unwrap_or(&self.own)
+            .clone()
+    }
+}
+
+impl Songs {
+    pub fn merge(&self, asked: &SongMerge) -> Result<SongMerged, MergeFault> {
+        let unique: HashSet<&SongId> = asked.merge.iter().collect();
+        if !(1..=MERGE_MAX).contains(&asked.merge.len())
+            || unique.len() != asked.merge.len()
+            || unique.contains(&asked.keep)
+        {
+            return Err(MergeFault::Asked(format!(
+                "merge names 1 to {MERGE_MAX} different songs, none of them the song kept"
+            )));
+        }
+        let find = |id: &SongId| self.find(id).ok_or_else(|| MergeFault::Missing(id.clone()));
+        let keeper = find(&asked.keep)?;
+        let merged = asked
+            .merge
+            .iter()
+            .map(find)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut song = keeper.clone();
+        let landings: HashMap<SongId, Landing> = merged
+            .iter()
+            .map(|other| (other.id.clone(), fold(&mut song, other)))
+            .collect();
+        let song: Song = serde_json::to_value(&song)
+            .and_then(serde_json::from_value)
+            .map_err(|error| {
+                MergeFault::Asked(format!("the songs together would break a rule: {error}"))
+            })?;
+
+        let mut moved = Vec::new();
+        let mut changes: BTreeMap<PlaylistId, Vec<(usize, Cue)>> = BTreeMap::new();
+        for playlist in self.playlists().playlists {
+            for (at, cue) in playlist.items.iter().enumerate() {
+                let Cue::Song {
+                    song: id,
+                    arrangement,
+                    ..
+                } = cue
+                else {
+                    continue;
+                };
+                let Some(landing) = landings.get(id) else {
+                    continue;
+                };
+                let mut now = cue.clone();
+                if let Cue::Song {
+                    song: id,
+                    arrangement: picked,
+                    ..
+                } = &mut now
+                {
+                    id.clone_from(&asked.keep);
+                    *picked = landing.of(arrangement.as_ref());
+                }
+                moved.push(Moved {
+                    playlist: playlist.id.clone(),
+                    at,
+                    cue: cue.clone(),
+                });
+                changes
+                    .entry(playlist.id.clone())
+                    .or_default()
+                    .push((at, now));
+            }
+        }
+
+        let record = MergeRecord {
+            id: self.next_merge()?,
+            keeper,
+            merged,
+            moved,
+        };
+        let undo = record.id.clone();
+        let count = u32::try_from(record.moved.len()).unwrap_or(u32::MAX);
+        self.merges.add(record)?;
+        let song = self.update(song)?;
+        for (id, items) in changes {
+            self.playlist_change(&id, |playlist| {
+                for (at, cue) in items {
+                    if let Some(item) = playlist.items.get_mut(at) {
+                        *item = cue;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        for id in &asked.merge {
+            self.delete(id)?;
+        }
+        Ok(SongMerged {
+            song,
+            moved: count,
+            undo,
+        })
+    }
+
+    pub fn merge_undo(&self, id: &MergeId) -> Result<MergeUndone, MergeFault> {
+        let all = self.merges.all();
+        let record = all.iter().find(|record| &record.id == id).ok_or_else(|| {
+            MergeFault::Asked(
+                "no merge to undo has that id; it was undone already or is too old".to_owned(),
+            )
+        })?;
+        let keep = &record.keeper.id;
+        if all.iter().any(|later| {
+            later.id > record.id
+                && (&later.keeper.id == keep || later.merged.iter().any(|song| &song.id == keep))
+        }) {
+            return Err(MergeFault::Asked(
+                "a later merge changed the same song; undo that one first".to_owned(),
+            ));
+        }
+        if let Some(back) = record
+            .merged
+            .iter()
+            .find(|song| self.find(&song.id).is_some())
+        {
+            return Err(MergeFault::Back(back.id.clone()));
+        }
+        let song = match self.find(keep) {
+            Some(_) => self.update(record.keeper.clone())?,
+            None => self.add(record.keeper.clone())?,
+        };
+        for merged in &record.merged {
+            self.add(merged.clone())?;
+        }
+        let mut by_playlist: BTreeMap<&PlaylistId, Vec<&Moved>> = BTreeMap::new();
+        for moved in &record.moved {
+            by_playlist.entry(&moved.playlist).or_default().push(moved);
+        }
+        let mut count = 0u32;
+        for (playlist, items) in by_playlist {
+            if self.playlist(playlist).is_none() {
+                continue;
+            }
+            self.playlist_change(playlist, |list| {
+                for moved in items {
+                    let item = list.items.get_mut(moved.at);
+                    if let Some(item) =
+                        item.filter(|item| matches!(item, Cue::Song { song, .. } if song == keep))
+                    {
+                        item.clone_from(&moved.cue);
+                        count += 1;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        self.merges.delete(id)?;
+        Ok(MergeUndone {
+            song,
+            back: record.merged.iter().map(|song| song.id.clone()).collect(),
+            moved: count,
+        })
+    }
+
+    /// A merge id after every kept one, the oldest kept going first when there's no room.
+    fn next_merge(&self) -> Result<MergeId, MergeFault> {
+        let mut kept = self.merges.all();
+        kept.sort_by(|a, b| a.id.cmp(&b.id));
+        let last = kept
+            .last()
+            .and_then(|record| {
+                record
+                    .id
+                    .to_string()
+                    .strip_prefix("merge-")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .unwrap_or(0);
+        for old in kept
+            .iter()
+            .take((kept.len() + 1).saturating_sub(MERGES_KEPT))
+        {
+            let _ = self.merges.delete(&old.id);
+        }
+        MergeId::try_from(format!("merge-{:010}", last + 1))
+            .map_err(|error| MergeFault::Asked(error.to_string()))
+    }
+}
+
+/// Folds `other` into `keeper`: its sections whose words the keeper lacks, a translation the
+/// keeper's matching section lacks, and its orders as named arrangements.
+fn fold(keeper: &mut Song, other: &Song) -> Landing {
+    let own_before = sung(keeper);
+    let mut map: HashMap<&SectionId, SectionId> = HashMap::new();
+    for section in &other.sections {
+        let words = words(&section.text);
+        let fits = |kept: &&mut Section| {
+            self::words(&kept.text) == words
+                && (kept.translation.is_none()
+                    || section.translation.is_none()
+                    || kept.translation == section.translation)
+        };
+        if let Some(kept) = keeper.sections.iter_mut().find(fits) {
+            if kept.translation.is_none() {
+                kept.translation.clone_from(&section.translation);
+            }
+            if kept.chords.is_none() {
+                kept.chords.clone_from(&section.chords);
+            }
+            map.insert(&section.id, kept.id.clone());
+        } else {
+            if keeper.arrangement.is_empty() {
+                keeper.arrangement.clone_from(&own_before);
+            }
+            let id = fresh_id(keeper, &section.id);
+            keeper.sections.push(Section {
+                id: id.clone(),
+                ..section.clone()
+            });
+            map.insert(&section.id, id);
+        }
+    }
+    let mapped = |order: &[SectionId]| -> Vec<SectionId> {
+        order.iter().filter_map(|id| map.get(id).cloned()).collect()
+    };
+    let own = place(keeper, mapped(&sung(other)), &other.title);
+    let named = other
+        .arrangements
+        .iter()
+        .map(|named| {
+            (
+                named.name.as_str().to_owned(),
+                place(keeper, mapped(&named.order), &named.name),
+            )
+        })
+        .collect();
+    Landing { own, named }
+}
+
+/// The arrangement on `keeper` sung in `order`, added under `name` when it has none.
+fn place(keeper: &mut Song, order: Vec<SectionId>, name: &Label) -> Option<Label> {
+    if order.is_empty() || order == sung(keeper) {
+        return None;
+    }
+    if let Some(named) = keeper
+        .arrangements
+        .iter()
+        .find(|named| named.order == order)
+    {
+        return Some(named.name.clone());
+    }
+    let taken = |name: &str| {
+        keeper
+            .arrangements
+            .iter()
+            .any(|named| named.name.as_str().to_lowercase() == name.to_lowercase())
+    };
+    let base: String = name.as_str().chars().take(190).collect();
+    let name = (1..=keeper.arrangements.len() + 1)
+        .map(|n| {
+            if n == 1 {
+                base.clone()
+            } else {
+                format!("{base} ({n})")
+            }
+        })
+        .find(|name| !taken(name))
+        .and_then(|name| Label::try_from(name).ok())?;
+    keeper.arrangements.push(NamedArrangement {
+        name: name.clone(),
+        order,
+    });
+    Some(name)
+}
+
+fn sung(song: &Song) -> Vec<SectionId> {
+    if song.arrangement.is_empty() {
+        song.sections
+            .iter()
+            .map(|section| section.id.clone())
+            .collect()
+    } else {
+        song.arrangement.clone()
+    }
+}
+
+fn fresh_id(keeper: &Song, wanted: &SectionId) -> SectionId {
+    let taken = |id: &SectionId| keeper.sections.iter().any(|section| &section.id == id);
+    if !taken(wanted) {
+        return wanted.clone();
+    }
+    let base: String = wanted.as_str().chars().take(20).collect();
+    (2..=999)
+        .filter_map(|n| SectionId::try_from(format!("{base}-{n}")).ok())
+        .find(|id| !taken(id))
+        .unwrap_or_else(|| wanted.clone())
+}
+
+fn words(text: &livepresenter_api::SlideText) -> String {
+    text.as_str()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}

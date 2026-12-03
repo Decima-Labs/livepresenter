@@ -108,6 +108,8 @@ pub mod routes {
     pub const SONG: &str = "/v1/library/songs/{id}";
     pub const SONG_FIND: &str = "/v1/library/song-find";
     pub const SONG_DUPLICATES: &str = "/v1/library/song-duplicates";
+    pub const SONG_MERGE: &str = "/v1/library/song-merge";
+    pub const SONG_MERGE_UNDO: &str = "/v1/library/song-merge/undo";
     pub const SONGSELECT_IMPORT: &str = "/v1/library/imports/songselect";
     pub const PROPRESENTER_IMPORT: &str = "/v1/library/imports/propresenter";
     pub const PLAYLISTS: &str = "/v1/library/playlists";
@@ -169,6 +171,7 @@ pub mod home {
     pub const SONGS_FILE: &str = "songs.json";
     pub const PLAYLISTS_FILE: &str = "playlists.json";
     pub const USAGE_FILE: &str = "usage.json";
+    pub const SONG_MERGES_FILE: &str = "song-merges.json";
     pub const MEDIA_FILE: &str = "media.json";
     pub const MESSAGES_FILE: &str = "messages.json";
     pub const TIMERS_FILE: &str = "timers.json";

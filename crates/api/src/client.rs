@@ -606,6 +606,20 @@ impl Client {
         self.get_json(routes::SONG_DUPLICATES)
     }
 
+    pub fn song_merge(
+        &self,
+        merge: &crate::duplicates::SongMerge,
+    ) -> Result<crate::duplicates::SongMerged, ClientError> {
+        self.post_json(routes::SONG_MERGE, merge)
+    }
+
+    pub fn song_merge_undo(
+        &self,
+        undo: &crate::duplicates::MergeUndo,
+    ) -> Result<crate::duplicates::MergeUndone, ClientError> {
+        self.post_json(routes::SONG_MERGE_UNDO, undo)
+    }
+
     pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
         self.post_json(routes::SONGS, song)
     }

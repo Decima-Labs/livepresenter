@@ -16,6 +16,7 @@ mod keychain;
 mod layouts;
 mod macros;
 mod media;
+mod merge;
 mod messages;
 mod midi;
 mod ndi;

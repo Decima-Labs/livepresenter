@@ -1,0 +1,147 @@
+#!/bin/bash
+# Proves: Merges made-up copies of a song with `song merge` and takes it back with `song merge-undo`. The kept song
+# gains the copy's new section and a translation it lacked, keeps its own sung order, and gains the copy's other
+# orders as named arrangements, renamed on a clash. Every playlist item that cued a copy cues the kept song in the
+# same order of sections, the copies leave the library, and `song duplicates` no longer lists them. A merge naming
+# the kept song or a missing song is refused. After a restart, undo puts back the kept song, the copies and each
+# playlist item exactly; undoing twice is refused, and so is undoing while a copy's id is taken again
+# Paths: ^crates/engine/src/merge\.rs$
+# Paths: ^crates/engine/src/songs\.rs$
+# Paths: ^crates/engine/src/server/song_routes\.rs$
+# Paths: ^crates/cli/src/songs\.rs$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/song-merge.sh [--bin <dir>]: launches the built engine on a scratch home and proves song merge folds copies into the kept song with their new sections, translations and orders, moves every playlist item over in the same order, refuses a bad merge, and that song merge-undo after a restart puts the songs and playlist items back exactly, once, and not over a song that came back"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "usage: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "usage: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/song-merge/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/merge-home.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/merge-files.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+stop_engine() {
+  stop_pid "$engine_pid"
+  engine_pid=""
+}
+cleanup() {
+  stop_engine
+  rm -rf "${home:?}" "${files:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+start_engine() {
+  "$engine" --home "$home" > "$evidence/engine-$1.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home"
+}
+
+expect() {
+  local name="$1" want="$2" grep_for="$3" what="$4"
+  shift 4
+  "$cli" "$@" > "$evidence/$name.out" 2> "$evidence/$name.err"
+  local code=$?
+  if [ "$code" = "$want" ] && { [ -z "$grep_for" ] || grep -qF -- "$grep_for" "$evidence/$name.out" "$evidence/$name.err"; }; then
+    ok "$what"
+  else
+    fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
+  fi
+}
+
+# Runs a Python check on JSON files, passing when it exits 0.
+check() {
+  local what="$1" code="$2"
+  shift 2
+  python3 -I -c "import json, sys
+def load(n): return json.load(open(sys.argv[n]))
+$code" "$@" 2>> "$log" && ok "$what" || fail "$what: $(head -c 400 "$1")"
+}
+
+setup_to "$files/harbour-lights.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"verse-1","text":"Lanterns burning on the water"},{"id":"chorus","text":"Bring us in, bring us in"}],"arrangements":[{"name":"Short","order":["chorus"]}]}'
+setup_to "$files/harbour-lights-2.json" printf '%s' '{"id":"harbour-lights-2","title":"Harbour Lights (2)","sections":[{"id":"v1","text":"Lanterns burning on the water!","translation":"Faroles ardiendo en el agua"},{"id":"chorus","text":"Bring us in, bring us in"},{"id":"chorus-2","text":"Storms may rattle every timber"}],"arrangement":["v1","chorus","chorus-2","chorus"],"arrangements":[{"name":"short","order":["chorus","chorus"]},{"name":"Acoustic","order":["v1","chorus"]}]}'
+setup_to "$files/harbour-new.json" printf '%s' '{"id":"harbour-new","title":"HARBOUR LIGHTS - new","sections":[{"id":"verse-1","text":"Lanterns burning on the water"},{"id":"chorus","text":"Bring us in, bring us in"}]}'
+setup_to "$files/lone-pine.json" printf '%s' '{"id":"lone-pine","title":"Lone Pine","sections":[{"id":"verse-1","text":"One tree on the hill"}]}'
+
+start_engine first && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine-first.log")"; exit 1; }
+for name in harbour-lights harbour-lights-2 harbour-new lone-pine; do
+  expect "add-$name" 0 "" "made-up song $name is in the library" song add "$files/$name.json"
+  "$cli" song show "$name" > "$evidence/before-$name.json" 2>> "$log"
+done
+expect playlist 0 "" "a playlist is made" playlist create sunday "Sunday"
+for cue in '{"kind":"song","song":"harbour-lights-2"}' '{"kind":"song","song":"harbour-lights-2","arrangement":"Acoustic"}' \
+  '{"kind":"song","song":"harbour-lights-2","arrangement":"short"}' '{"kind":"song","song":"harbour-new","theme":"lyrics"}' '{"kind":"song","song":"lone-pine"}'; do
+  "$cli" playlist add sunday "$cue" >> "$log" 2>&1 || fail "a playlist item didn't go in: $cue"
+done
+"$cli" playlist show sunday > "$evidence/before-playlist.json" 2>> "$log"
+
+expect keep-twice 1 "(invalid_request)" "a merge naming the kept song among the copies is refused" song merge harbour-lights harbour-lights
+expect missing 3 "(song_not_found)" "a merge naming a missing song is refused" song merge harbour-lights no-such-song
+[ "$("$cli" song list 2>> "$log" | grep -o '"id"' | wc -l | tr -d ' ')" = 4 ] && ok "a refused merge changes nothing" || fail "a refused merge changed the library"
+
+expect merge 0 '"moved":4' "song merge folds both copies into the kept song and moves 4 playlist items" song merge harbour-lights harbour-lights-2 harbour-new
+check "the kept song gains the new section and the missing translation, keeps its own order, and gains the copy's orders, renamed on a clash" '
+s = load(1)["song"]
+got = ([(x["id"], x.get("translation")) for x in s["sections"]], s["arrangement"], [(a["name"], a["order"]) for a in s["arrangements"]])
+want = ([("verse-1", "Faroles ardiendo en el agua"), ("chorus", None), ("chorus-2", None)], ["verse-1", "chorus"],
+        [("Short", ["chorus"]), ("Harbour Lights (2)", ["verse-1", "chorus", "chorus-2", "chorus"]), ("short (2)", ["chorus", "chorus"])])
+sys.exit(0 if got == want else 1)' "$evidence/merge.out"
+"$cli" playlist show sunday > "$evidence/after-playlist.json" 2>> "$log"
+check "each playlist item cues the kept song in the same order of sections, keeping its own look" '
+items = load(1)["items"]
+got = [(i["song"], i.get("arrangement"), i.get("theme")) for i in items]
+want = [("harbour-lights", "Harbour Lights (2)", None), ("harbour-lights", None, None), ("harbour-lights", "short (2)", None),
+        ("harbour-lights", None, "lyrics"), ("lone-pine", None, None)]
+sys.exit(0 if got == want else 1)' "$evidence/after-playlist.json"
+expect gone 3 "(song_not_found)" "the copies are out of the library" song show harbour-lights-2
+expect no-dupes 0 '{"groups":[]}' "song duplicates lists nothing once they're merged" song duplicates
+undo="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["undo"])' "$evidence/merge.out" 2>> "$log")"
+
+stop_engine
+start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }
+expect undo 0 '"moved":4' "song merge-undo after a restart puts 4 playlist items back" song merge-undo "$undo"
+for name in harbour-lights harbour-lights-2 harbour-new; do
+  "$cli" song show "$name" > "$evidence/undone-$name.json" 2>> "$log"
+  cmp -s "$evidence/before-$name.json" "$evidence/undone-$name.json" && ok "$name is back exactly as it was" || fail "$name after undo: $(head -c 300 "$evidence/undone-$name.json")"
+done
+"$cli" playlist show sunday > "$evidence/undone-playlist.json" 2>> "$log"
+cmp -s "$evidence/before-playlist.json" "$evidence/undone-playlist.json" && ok "the playlist is back exactly as it was" || fail "playlist after undo: $(head -c 400 "$evidence/undone-playlist.json")"
+expect undo-twice 1 "(invalid_request)" "undoing the same merge twice is refused" song merge-undo "$undo"
+
+expect merge-again 0 "" "the copy is merged again" song merge harbour-lights harbour-lights-2
+again="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["undo"])' "$evidence/merge-again.out" 2>> "$log")"
+expect re-add 0 "" "a new song takes the merged copy's id" song add "$files/harbour-lights-2.json"
+expect undo-taken 4 "(song_exists)" "undo is refused while a copy's id is taken, saying so" song merge-undo "$again"
+
+if [ "$failures" -eq 0 ]; then
+  note "song-merge: passed; evidence in ${evidence#"$root"/}"
+else
+  note "song-merge: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi
