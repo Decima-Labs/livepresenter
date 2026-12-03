@@ -65,12 +65,18 @@ pub fn gather(
     let mut media_ids = BTreeSet::new();
     for cue in &playlist.items {
         match cue {
-            Cue::Song { song } => {
+            Cue::Song {
+                song,
+                theme,
+                background,
+            } => {
                 let found = songs
                     .find(song)
                     .ok_or_else(|| GatherError::Incomplete(format!("the song {song}")))?;
                 theme_ids.extend(found.theme.clone());
                 media_ids.extend(found.background.clone());
+                theme_ids.extend(theme.clone());
+                media_ids.extend(background.clone());
                 kept_songs.insert(song.clone(), found);
             }
             Cue::Scripture { theme, .. } => theme_ids.extend(theme.clone()),
@@ -542,9 +548,24 @@ fn check(
     let has_media = |id: &MediaId| media_ids.contains(&id.to_string()) || media.holds(id);
     for cue in &playlist.items {
         let missing = match cue {
-            Cue::Song { song } => (!song_ids.contains(&song.to_string())
-                && songs.find(song).is_none())
-            .then(|| format!("the song {song}")),
+            Cue::Song {
+                song,
+                theme,
+                background,
+            } => (!song_ids.contains(&song.to_string()) && songs.find(song).is_none())
+                .then(|| format!("the song {song}"))
+                .or_else(|| {
+                    theme
+                        .as_ref()
+                        .filter(|id| !has_theme(id))
+                        .map(|id| format!("the theme {}", id.as_str()))
+                })
+                .or_else(|| {
+                    background
+                        .as_ref()
+                        .filter(|id| !has_media(id))
+                        .map(|id| format!("the media item {id}"))
+                }),
             Cue::Scripture { theme, .. } => theme
                 .as_ref()
                 .filter(|id| !has_theme(id))

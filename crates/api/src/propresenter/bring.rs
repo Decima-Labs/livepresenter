@@ -280,7 +280,11 @@ fn playlist(
     for item in list.items {
         match item {
             ProItem::Presentation { name, file } => match by_file.get(&file.to_lowercase()) {
-                Some(song) => items.push(Cue::Song { song: song.clone() }),
+                Some(song) => items.push(Cue::Song {
+                    song: song.clone(),
+                    theme: None,
+                    background: None,
+                }),
                 None => match placeholder(&name, &file) {
                     Some(title) => {
                         missing += 1;

@@ -870,8 +870,19 @@ fn bible_theme(theme: Option<&ThemeId>) -> Result<ThemeId, Box<Response>> {
 
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
-        Cue::Song { song } => match shared.songs.slides(
+        Cue::Song {
             song,
+            theme,
+            background,
+        } => match shared.songs.slides(
+            song,
+            (
+                theme
+                    .as_ref()
+                    .map(|theme| find_theme(shared, theme).map(|_| theme))
+                    .transpose()?,
+                background.as_ref(),
+            ),
             |theme| shared.themes.find(theme).and_then(|theme| theme.copyright),
             shared.settings.get().ccli_licence,
         ) {
@@ -1443,7 +1454,7 @@ async fn perform_now(
     };
     let song = match &live {
         Live::Cue {
-            cue: Cue::Song { song },
+            cue: Cue::Song { song, .. },
             ..
         } => Some(song.clone()),
         _ => None,

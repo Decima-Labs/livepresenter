@@ -268,6 +268,12 @@ impl TryFrom<PassageFields> for Passage {
 pub enum Cue {
     Song {
         song: SongId,
+        /// The theme for this playlist item only, in place of the song's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        theme: Option<ThemeId>,
+        /// The background for this playlist item only, in place of the song's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<MediaId>,
     },
     Scripture {
         bible: BibleId,

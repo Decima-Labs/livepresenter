@@ -200,7 +200,11 @@ fn match_items(
             continue;
         };
         if let Some((song, by)) = found {
-            cues.push(Cue::Song { song: song.clone() });
+            cues.push(Cue::Song {
+                song: song.clone(),
+                theme: None,
+                background: None,
+            });
             matched.push(PlanningCenterMatched {
                 item: label,
                 song,
