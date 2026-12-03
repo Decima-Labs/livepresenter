@@ -2,6 +2,7 @@
 //! one file each in the home's bibles folder, and the passages they open as.
 
 mod books;
+pub(crate) use books::name as book_name;
 mod format;
 mod import;
 mod reference;
