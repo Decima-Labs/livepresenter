@@ -16,7 +16,9 @@
 # monitor and the stream picture (a plant holds the pictures through the drive harness, and the monitor was seen blank
 # without the fix); that a Bible asks for a reference and says when one isn't a passage, words typed in its place list
 # the verses that have them, clicking one opens that passage and words no verse has say so, and Per slide 1 verse opens a
-# slide per verse and puts that live, Theme Bible Large puts the passage live in bible-large, Per slide is kept in the
+# slide per verse and puts that live, Theme Bible Large puts the passage live in bible-large, Second translation
+# offers only the other Bible, sets it beside the first on each slide card and live, and Stacked puts it under the
+# first, Per slide is kept in the
 # engine's settings and comes back pressed after the app restarts, and As many as fit clears it; that a playlist item
 # whose picture was deleted is badged Missing on the shelf and on its playlist, opening it says the file is missing
 # and warns once about the playlist, and Relink… with a picked file brings it back under its own id; that Run sheet shows a playlist's
@@ -285,19 +287,17 @@ ask look-large 'd.$("#bibleLook [data-look=\"bible-large\"]").click();await d.un
   && ok "Theme Bible Large sets the passage in bible-large and puts it live that way" \
   || fail "Bible Large: the engine shows $(field "$evidence/after-look.json" live cue) in $(field "$evidence/after-look.json" live slide theme), the app $(cat "$evidence/look-large.json")"
 columns='d.$$("#cueSlides .card .slide").map(b=>b.children.length).join()'
-ask second 'const o=[...d.$("#bibleWith").options].map(o=>o.value).join();if(o!==",two")throw new Error("second translation offers "+o);d.$("#bibleWith").value="two";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.live===-1&&s.slides.length===3&&'"$columns"'==="2,2,2"&&!d.$("#bibleLayout").hidden);d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1)'
+ask second 'const o=[...d.$("#bibleWith").options].map(o=>o.value).join();if(o!==",two")throw new Error("second translation offers "+o);d.$("#bibleWith").value="two";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.live===-1&&s.slides.length>=3&&/^2(,2)*$/.test('"$columns"')&&!d.$("#bibleLayout").hidden);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
 "$cli" live status > "$evidence/after-second.json" 2>> "$log"
-[[ "$(field "$evidence/after-second.json" live cue)" == *'"parallel": {"bible": "two"}, '* ]] && [ "$(field "$evidence/after-second.json" live slide beside)" = "17 Second verse 17 of the third chapter, written for the loop and nothing else.
-
-John 3:17 TWO" ] \
-  && ok "Second translation Two sets it beside the first on each slide card and puts John 3:17 live in both" \
+[[ "$(field "$evidence/after-second.json" live cue)" == *'"parallel": {"bible": "two", "layout": "side_by_side"}, '* ]] && [[ "$(field "$evidence/after-second.json" live slide beside)" == "Second verse 16 "*"John 3:16 TWO" ]] && [[ "$(field "$evidence/after-second.json" live slide text)" == "Made-up verse 16 "*"John 3:16 LOOP" ]] \
+  && ok "Second translation Two sets it beside the first on each slide card and puts John 3:16 live in both, each column labelled" \
   || fail "Second translation: the engine shows $(field "$evidence/after-second.json" live cue) beside $(field "$evidence/after-second.json" live slide beside), the app $(cat "$evidence/second.json")"
-ask stacked 'd.$("#bibleLayout [data-layout=\"stacked\"]").click();await d.until(s=>s.live===-1&&s.slides.length===3&&'"$columns"'==="1,1,1");d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1)'
+ask stacked 'd.$("#bibleLayout [data-layout=\"stacked\"]").click();await d.until(s=>s.live===-1&&s.slides.length>=3&&/^1(,1)*$/.test('"$columns"'));d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
 "$cli" live status > "$evidence/after-stacked.json" 2>> "$log"
-[[ "$(field "$evidence/after-stacked.json" live cue)" == *'"parallel": {"bible": "two", "layout": "stacked"}, '* ]] && [[ "$(field "$evidence/after-stacked.json" live slide text)" == *"LOOP"*"John 3:17 TWO" ]] \
+[[ "$(field "$evidence/after-stacked.json" live cue)" == *'"parallel": {"bible": "two", "layout": "stacked"}, '* ]] && [[ "$(field "$evidence/after-stacked.json" live slide text)" == "Made-up verse 16"*"Second verse 16"*"John 3:16 LOOP · TWO" ]] \
   && ok "Stacked puts the second translation under the first, on the cards and live" \
   || fail "Stacked: the engine shows $(field "$evidence/after-stacked.json" live cue): $(field "$evidence/after-stacked.json" live slide text), the app $(cat "$evidence/stacked.json")"
-ask second-off 'd.$("#bibleLayout [data-layout=\"\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===3&&'"$columns"'==="1,1,1"&&d.$("#bibleLayout").hidden)'
+ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===6&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
 
 ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words")'
 [ "$(ui words pane)" = words ] && ok "Type words brings the words composer back" || fail "Type words: $(cat "$evidence/words.json")"

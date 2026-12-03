@@ -3338,8 +3338,8 @@ async function pickPassage() {
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
   const second = $("#bibleWith").value;
-  const layout = $("#bibleLayout [aria-pressed=true]")?.dataset.layout;
-  const parallel = second ? { parallel: { bible: second, ...(layout ? { layout } : {}) } } : {};
+  const layout = $("#bibleLayout [aria-pressed=true]")?.dataset.layout ?? "side_by_side";
+  const parallel = second ? { parallel: { bible: second, layout } } : {};
   app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}), ...parallel } : null;
   loadSlides(app.pick.cue);
 }
