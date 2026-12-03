@@ -5,7 +5,7 @@ mod placed;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
@@ -77,7 +77,11 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     window: Option<WindowTarget>,
+    /// The stage screen's window, while it's on one of the Mac's displays.
+    stage: Option<WindowTarget>,
     font_system: FontSystem,
     swash_cache: SwashCache,
     viewport: Viewport,
@@ -147,6 +151,13 @@ struct PageDrawing {
     sampler: wgpu::Sampler,
 }
 
+/// Which window a frame goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnWindow {
+    Audience,
+    Stage,
+}
+
 struct WindowTarget {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
@@ -194,6 +205,7 @@ impl Renderer {
             .await
             .context("opening the GPU device")?;
         let (format, window) = target(surface, &adapter, &device)?;
+        let stage = None;
 
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
@@ -232,7 +244,10 @@ impl Renderer {
             device,
             queue,
             format,
+            instance,
+            adapter,
             window,
+            stage,
             font_system,
             swash_cache: SwashCache::new(),
             viewport,
@@ -484,29 +499,61 @@ impl Renderer {
         let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
-    pub fn resize(&mut self, width: u32, height: u32) {
-        if let Some(target) = &mut self.window {
+    pub fn resize(&mut self, on: OnWindow, width: u32, height: u32) {
+        let device = self.device.clone();
+        if let Some(target) = self.target_of(on) {
             target.config.width = width.max(1);
             target.config.height = height.max(1);
-            target.surface.configure(&self.device, &target.config);
+            target.surface.configure(&device, &target.config);
         }
     }
 
-    /// Draws what is live in the window, or `pattern` in its place.
+    fn target_of(&mut self, on: OnWindow) -> Option<&mut WindowTarget> {
+        match on {
+            OnWindow::Audience => self.window.as_mut(),
+            OnWindow::Stage => self.stage.as_mut(),
+        }
+    }
+
+    /// Draws the stage screen into `window` from now on, or into nothing with None.
+    ///
+    /// # Errors
+    /// The window's surface couldn't be made, or can't take the audience screen's colours.
+    pub fn attach_stage(&mut self, window: Option<Arc<Window>>) -> Result<()> {
+        let Some(window) = window else {
+            self.stage = None;
+            return Ok(());
+        };
+        let size = window.inner_size();
+        let surface = self
+            .instance
+            .create_surface(window)
+            .context("creating the stage window's surface")?;
+        let (format, stage) = target(Some((surface, size)), &self.adapter, &self.device)?;
+        if format != self.format {
+            bail!("the stage window can't show {:?}", self.format);
+        }
+        self.stage = stage;
+        Ok(())
+    }
+
+    /// Draws `what` in a window, or `pattern` in its place.
     pub fn present(
         &mut self,
-        layers: Layers,
+        on: OnWindow,
+        what: Draw<'_>,
         pattern: Option<Pattern>,
         name: Option<&str>,
     ) -> Result<()> {
-        let Some(target) = &self.window else {
+        let device = self.device.clone();
+        let Some(target) = self.target_of(on) else {
             return Ok(());
         };
         let frame = match target.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             other => {
-                target.surface.configure(&self.device, &target.config);
+                target.surface.configure(&device, &target.config);
                 return Err(anyhow!("the window surface wasn't ready: {other:?}"));
             }
         };
@@ -516,17 +563,25 @@ impl Renderer {
         let (width, height) = (target.config.width, target.config.height);
         match pattern {
             Some(pattern) => self.draw_pattern(&view, pattern, width, height),
-            None => self.draw(
-                &view,
-                width,
-                height,
-                layers,
-                Some(MovingScreen::Audience),
-                name,
-            )?,
+            None => self.draw_what(&view, width, height, what, name)?,
         }
         self.queue.present(frame);
         Ok(())
+    }
+
+    fn draw_what(
+        &mut self,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        what: Draw<'_>,
+        name: Option<&str>,
+    ) -> Result<()> {
+        match what {
+            Draw::Stage(stage) => self.draw_stage(view, stage, name),
+            Draw::Feed(layers, screen) => self.draw(view, width, height, layers, screen, name),
+            Draw::Keyed(layers) => self.draw_layers(view, width, height, layers, true, name),
+        }
     }
 
     fn draw_pattern(&self, view: &wgpu::TextureView, pattern: Pattern, width: u32, height: u32) {
@@ -617,11 +672,7 @@ impl Renderer {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        match what {
-            Draw::Stage(stage) => self.draw_stage(&view, stage, name)?,
-            Draw::Feed(layers, screen) => self.draw(&view, width, height, layers, screen, name)?,
-            Draw::Keyed(layers) => self.draw_layers(&view, width, height, layers, true, name)?,
-        }
+        self.draw_what(&view, width, height, what, name)?;
 
         let row_bytes = width * 4;
         let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);

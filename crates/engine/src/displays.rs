@@ -18,12 +18,28 @@ use winit::monitor::MonitorHandle;
 pub const DISPLAYS_ENV: &str = "LIVEPRESENTER_DISPLAYS";
 const FAKE_MAX_BYTES: u64 = 64 << 10;
 
-/// Where each screen goes; a screen not chosen yet goes in a window.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Where each screen goes. The audience screen not chosen yet goes in a window; the stage
+/// screen goes nowhere until it's given a display, as most rooms show it on DeckLink or NDI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
     #[serde(default)]
     pub audience: KeptPlacement,
+    #[serde(default = "off")]
+    pub stage: KeptPlacement,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            audience: KeptPlacement::Window,
+            stage: off(),
+        }
+    }
+}
+
+fn off() -> KeptPlacement {
+    KeptPlacement::Off
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +83,7 @@ impl Kept {
     pub fn of(&self, screen: DisplayScreen) -> &KeptPlacement {
         match screen {
             DisplayScreen::Audience => &self.audience,
+            DisplayScreen::Stage => &self.stage,
         }
     }
 
@@ -87,6 +104,7 @@ impl Kept {
         let mut kept = self.clone();
         match choice.screen {
             DisplayScreen::Audience => kept.audience = placement,
+            DisplayScreen::Stage => kept.stage = placement,
         }
         Some(kept)
     }

@@ -10,6 +10,9 @@ use livepresenter_api::stage::{StagePreview, StageQuery, StageView};
 use livepresenter_api::{Live, ProblemCode, Scope, SlideText, routes};
 
 use super::{Access, Shared, ask, cue_slides, guarded, object_body, problem};
+
+/// How often the stage screen's view is looked at again while it's in a window.
+const STAGE_LOOK: std::time::Duration = std::time::Duration::from_millis(500);
 use crate::app::{Shot, UserEvent};
 
 /// Previews are drawn one at a time on the thread that drives the screens, so a flood of them
@@ -139,5 +142,32 @@ fn words(slide: &Slide) -> Option<SlideText> {
     match slide {
         Slide::Text { text, .. } => Some(text.clone()),
         Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
+    }
+}
+
+/// Sends the stage screen's view to be drawn each time it changes, while it's in a window.
+pub(super) async fn every_view(shared: Shared) {
+    let mut tick = tokio::time::interval(STAGE_LOOK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut sent: Option<StageView> = None;
+    loop {
+        tick.tick().await;
+        if !shared.staging.load(std::sync::atomic::Ordering::Relaxed) {
+            sent = None;
+            continue;
+        }
+        let Ok(view) = view(&shared, None, None).await else {
+            continue;
+        };
+        if sent.as_ref() != Some(&view) {
+            if shared
+                .proxy
+                .send_event(UserEvent::StageView(Box::new(view.clone())))
+                .is_err()
+            {
+                return;
+            }
+            sent = Some(view);
+        }
     }
 }
