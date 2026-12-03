@@ -80,6 +80,7 @@ library_id!(TimerId, "a timer shown on the stage", "main");
 library_id!(MacroId, "a macro", "sermon");
 library_id!(LayoutId, "a layout", "welcome-card");
 library_id!(BackupId, "a backup of the library", "20261202-093000");
+library_id!(MergeId, "a merge of songs that can be undone", "merge-0000000001");
 
 fn is_library_id(id: &str) -> bool {
     let mut chars = id.chars();

@@ -6,6 +6,7 @@ use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use livepresenter_api::duplicates::{MergeUndo, SongMerge};
 use livepresenter_api::library::SongId;
 use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SONG_HITS_MAX, SongFind};
@@ -14,6 +15,7 @@ use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
+use crate::merge::MergeFault;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 use crate::words::Wanted;
@@ -37,6 +39,8 @@ pub(super) fn routes() -> Router<Shared> {
             routes::SONG_DUPLICATES,
             guarded(Access::Scope(Scope::LibraryRead), get(duplicates)),
         )
+        .route(routes::SONG_MERGE, write(post(merge)))
+        .route(routes::SONG_MERGE_UNDO, write(post(merge_undo)))
         .route(
             routes::USAGE,
             guarded(Access::Scope(Scope::LibraryRead), get(usage)),
@@ -68,6 +72,65 @@ async fn find(State(shared): State<Shared>, body: Body) -> Response {
 
 async fn duplicates(State(shared): State<Shared>) -> Response {
     Json(shared.songs.duplicates()).into_response()
+}
+
+async fn merge(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let asked: SongMerge = match object_body(body) {
+        Ok(asked) => asked,
+        Err(response) => return *response,
+    };
+    match shared.songs.merge(&asked) {
+        Ok(merged) => {
+            tracing::info!(by = caller.id, song = %merged.song.id, undo = %merged.undo, "merged songs");
+            Json(merged).into_response()
+        }
+        Err(fault) => merge_refused(fault),
+    }
+}
+
+async fn merge_undo(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let asked: MergeUndo = match object_body(body) {
+        Ok(asked) => asked,
+        Err(response) => return *response,
+    };
+    match shared.songs.merge_undo(&asked.undo) {
+        Ok(undone) => {
+            tracing::info!(by = caller.id, song = %undone.song.id, undo = %asked.undo, "undid a song merge");
+            Json(undone).into_response()
+        }
+        Err(fault) => merge_refused(fault),
+    }
+}
+
+fn merge_refused(fault: MergeFault) -> Response {
+    match fault {
+        MergeFault::Asked(why) => problem(ProblemCode::InvalidRequest, &why),
+        MergeFault::Missing(id) => problem(
+            ProblemCode::SongNotFound,
+            &format!("no song is called {id}; see livepresenter song list"),
+        ),
+        MergeFault::Back(id) => problem(
+            ProblemCode::SongExists,
+            &format!("a song called {id} is in the library again; delete it to undo the merge"),
+        ),
+        MergeFault::Store(error) => refused(
+            &error,
+            [
+                ProblemCode::SongExists,
+                ProblemCode::SongNotFound,
+                ProblemCode::SongLibraryFull,
+                ProblemCode::SongStoreFailed,
+            ],
+        ),
+    }
 }
 
 async fn usage(State(shared): State<Shared>) -> Response {

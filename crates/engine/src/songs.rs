@@ -76,6 +76,7 @@ pub struct Songs {
     library: Shelf<Song>,
     playlists: Shelf<Playlist>,
     usage: Shelf<SongUse>,
+    pub(crate) merges: Shelf<crate::merge::MergeRecord>,
 }
 
 impl Shelved for Song {
@@ -139,6 +140,7 @@ impl Songs {
             library: Shelf::open(home.join(home::SONGS_FILE))?,
             playlists: Shelf::open(home.join(home::PLAYLISTS_FILE))?,
             usage: Shelf::open(home.join(home::USAGE_FILE))?,
+            merges: Shelf::open(home.join(home::SONG_MERGES_FILE))?,
         })
     }
 

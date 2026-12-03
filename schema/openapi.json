@@ -3595,6 +3595,52 @@
         ],
         "type": "object"
       },
+      "MergeId": {
+        "description": "The id of a merge of songs that can be undone, such as merge-0000000001",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "MergeUndo": {
+        "additionalProperties": false,
+        "description": "A merge to take back, sent to `POST /v1/library/song-merge/undo`.",
+        "properties": {
+          "undo": {
+            "$ref": "#/components/schemas/MergeId"
+          }
+        },
+        "required": [
+          "undo"
+        ],
+        "type": "object"
+      },
+      "MergeUndone": {
+        "additionalProperties": false,
+        "properties": {
+          "back": {
+            "description": "The merged songs, back in the library.",
+            "items": {
+              "$ref": "#/components/schemas/SongId"
+            },
+            "type": "array"
+          },
+          "moved": {
+            "description": "How many playlist items cue their old song again; an item changed since the merge stays.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "song": {
+            "$ref": "#/components/schemas/Song",
+            "description": "The kept song as it was before the merge."
+          }
+        },
+        "required": [
+          "song",
+          "back",
+          "moved"
+        ],
+        "type": "object"
+      },
       "Message": {
         "additionalProperties": false,
         "description": "A stored message, such as \"Parent of {Child}, please come to {Room}\".",
@@ -6051,6 +6097,55 @@
         },
         "required": [
           "songs"
+        ],
+        "type": "object"
+      },
+      "SongMerge": {
+        "additionalProperties": false,
+        "description": "Songs to fold into one, sent to `POST /v1/library/song-merge`.",
+        "properties": {
+          "keep": {
+            "$ref": "#/components/schemas/SongId",
+            "description": "The song kept."
+          },
+          "merge": {
+            "description": "1 to 20 other songs folded into it and taken out of the library. Their sections whose\nwords the kept song lacks are added to it, a translation the kept song lacks is copied\nonto its section, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item that cued them cues the kept song instead, in\nthe same order of sections.",
+            "items": {
+              "$ref": "#/components/schemas/SongId"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "keep",
+          "merge"
+        ],
+        "type": "object"
+      },
+      "SongMerged": {
+        "additionalProperties": false,
+        "properties": {
+          "moved": {
+            "description": "How many playlist items now cue the kept song in place of a merged one.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "song": {
+            "$ref": "#/components/schemas/Song",
+            "description": "The kept song as it now is."
+          },
+          "undo": {
+            "$ref": "#/components/schemas/MergeId",
+            "description": "Sent to `POST /v1/library/song-merge/undo`, puts the songs and playlist items back."
+          }
+        },
+        "required": [
+          "song",
+          "moved",
+          "undo"
         ],
         "type": "object"
       },
@@ -9888,6 +9983,86 @@
         "summary": "Find the songs whose words, title, author or CCLI number have every one of some words, with the first slide that has them",
         "x-cli": "song find",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/library/song-merge": {
+      "post": {
+        "operationId": "song_merge",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SongMerge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongMerged"
+                }
+              }
+            },
+            "description": "The kept song and how to undo the merge"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Fold copies of a song into the one kept, moving every playlist item over and keeping their other arrangements and translations",
+        "x-cli": "song merge",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/song-merge/undo": {
+      "post": {
+        "operationId": "song_merge_undo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeUndo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeUndone"
+                }
+              }
+            },
+            "description": "What was put back"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items cueing them again",
+        "x-cli": "song merge-undo",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/songs": {

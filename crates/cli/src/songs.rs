@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::library::{Label, SongId};
+use livepresenter_api::duplicates::{MergeUndo, SongMerge};
+use livepresenter_api::library::{Label, MergeId, SongId};
 use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SongFind};
 use livepresenter_api::songs::{Song, file_fault};
@@ -44,6 +45,15 @@ pub enum SongAction {
     /// Print, as JSON, the songs that look like copies of each other, grouped by CCLI number or
     /// by title and words, the one to keep first
     Duplicates,
+    /// Fold copies into the song kept, moving every playlist item over; prints the kept song and
+    /// the id `song merge-undo` takes
+    Merge {
+        keep: String,
+        #[arg(required = true)]
+        merge: Vec<String>,
+    },
+    /// Take back a merge: the kept song as it was, the merged songs and their playlist items back
+    MergeUndo { undo: String },
     /// Add a song from a CCLI lyrics .txt or .usr file, as CCLI gives them to download, a `ChordPro`
     /// song or an `OpenLyrics` .xml song
     Import {
@@ -87,6 +97,16 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
             })?)?
         }
         SongAction::Duplicates => serde_json::to_string(&client.song_duplicates()?)?,
+        SongAction::Merge { keep, merge } => serde_json::to_string(&client.song_merge(&SongMerge {
+            keep: SongId::try_from(keep)?,
+            merge: merge
+                .into_iter()
+                .map(SongId::try_from)
+                .collect::<Result<_, _>>()?,
+        })?)?,
+        SongAction::MergeUndo { undo } => serde_json::to_string(&client.song_merge_undo(&MergeUndo {
+            undo: MergeId::try_from(undo)?,
+        })?)?,
         SongAction::Import { file, id, preview } => {
             let import = SongImport {
                 file: read_songselect(&file)?,
