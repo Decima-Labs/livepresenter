@@ -21,9 +21,9 @@ use livepresenter_api::bible::{
 use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
-    BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
-    MediaSummary, MessageId, Playlist, PlaylistId, PlaylistList, SlideList, SongId, SongList,
-    TimerId,
+    BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
+    MEDIA_PDF_MAX_BYTES, MediaId, MediaList, MediaSummary, MessageId, Playlist, PlaylistId,
+    PlaylistList, SlideList, SongId, SongList, TimerId,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::MacroList;
@@ -1163,6 +1163,7 @@ pub struct ImportLimits {
     songselect: usize,
     propresenter: usize,
     pptx: u64,
+    pdf: u64,
     theme: u64,
     bible: usize,
     bundle: u64,
@@ -1174,6 +1175,7 @@ pub fn import_limits() -> ImportLimits {
         songselect: songselect::SONGSELECT_MAX_BYTES,
         propresenter: propresenter::PRO_FILE_MAX_BYTES,
         pptx: MEDIA_FILE_MAX_BYTES,
+        pdf: MEDIA_PDF_MAX_BYTES,
         theme: THEME_FILE_MAX_BYTES,
         bible: BIBLE_FILE_MAX_BYTES,
         bundle: BUNDLE_MAX_BYTES,
