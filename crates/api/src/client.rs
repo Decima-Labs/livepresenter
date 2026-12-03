@@ -556,6 +556,9 @@ impl Client {
         if let Some(id) = &about.id {
             request = request.query("id", id.to_string());
         }
+        if let Some(title) = &about.title {
+            request = request.query("title", title);
+        }
         Ok(accept(
             request
                 .content_type("application/octet-stream")

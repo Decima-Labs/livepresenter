@@ -34,9 +34,9 @@ mod timers;
 mod tokens;
 mod video;
 mod words;
-mod xml;
 mod zip;
 
+use livepresenter_api::xml;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;

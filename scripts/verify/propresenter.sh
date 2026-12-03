@@ -14,7 +14,9 @@
 # headers, footnotes, revision tables, `\bin`, objects, index entries) stays out of the words, 33 more invisible
 # format characters, U+FFFC and runs of variation selectors are refused in slides, titles and songs added as JSON
 # while one selector still imports, and a query field holding escape codes isn't quoted back. Last, a `library:read`
-# token can't import
+# token can't import. A ProPresenter 6 `.pro6`, written as XML, imports with its CCLI fields, groups, chosen
+# arrangement, plain-text and RTF slides and notes and the same left-out report, and one with an external entity,
+# text that isn't base64, 1001 slides or no title is refused without quoting it
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
@@ -208,6 +210,39 @@ put("format-chars.pro", ld(3, "Format") + group("G-1", "Verse 1", *[f"C-{c}" for
 put("format-title.pro", ccli(title="Bright\U0001BCA2 Harbour MARKER", author="Ann\U00013430") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line"))
 put("selectors.pro", ccli(title="Smuggle MARKER" + "".join(chr(0xE0100 + x) for x in b"hidden words")) + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line"))
 put("one-selector.pro", ld(3, "Heart Song") + group("G-1", "Verse 1", "C-1") + cue("C-1", esc("Love ❤️ and 葛\U000E0100 stay")))
+import base64
+def b64(data):
+    return base64.b64encode(data.encode() if isinstance(data, str) else data).decode()
+def box(plain=None, rtf=None):
+    inner = '<RVRect3D rvXMLIvarName="position">{0 0 0 1024 768}</RVRect3D>'
+    if plain is not None:
+        inner += f'<NSString rvXMLIvarName="PlainText">{b64(plain)}</NSString>'
+    attr = f' RTFData="{b64(rtf)}"' if rtf is not None else ""
+    return f'<RVTextElement displayName="Default" UUID="E-1" typeID="0"{attr}>{inner}</RVTextElement>'
+def slide(uid, *boxes, notes=""):
+    return (f'<RVDisplaySlide backgroundColor="0 0 0 1" UUID="{uid}" notes="{notes}" label="">'
+            '<array rvXMLIvarName="cues"/><array rvXMLIvarName="displayElements">' + "".join(boxes) + "</array></RVDisplaySlide>")
+def grouping(uid, name, *slides):
+    return f'<RVSlideGrouping name="{name}" uuid="{uid}" color="0 0 0 0"><array rvXMLIvarName="slides">' + "".join(slides) + "</array></RVSlideGrouping>"
+def pro6(attrs, groups, arrangements=""):
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<RVPresentationDocument height="768" width="1024" versionNumber="600" '
+            f'{attrs}><RVTimeline timeOffset="0"/><array rvXMLIvarName="groups">{groups}</array>'
+            f'<array rvXMLIvarName="arrangements">{arrangements}</array></RVPresentationDocument>').encode()
+put("tidewater.pro6", pro6(
+    'CCLIAuthor="Ada Example" CCLISongTitle="Tidewater Hymn" CCLIPublisher="Loop Test Music" CCLICopyrightYear="2026" '
+    'CCLISongNumber="7000031" notes="Key of D" selectedArrangementID="A-2"',
+    grouping("G-1", "Verse 1", slide("S-1", box("Low tide\r\nand the lamps are lit"), box("Second box line"), notes="Soft start"),
+             slide("S-2", box(rtf="{\\rtf1\\ansi{\\fonttbl\\f0 Helvetica;}\\f0 The made-up {\\v MARKER}shore}")))
+    + grouping("G-2", "Chorus", slide("S-3", box("Carry the tide home")))
+    + grouping("G-3", "Tag", slide("S-4", box("A made-up tag")), slide("S-5")),
+    '<RVSongArrangement name="Short" uuid="A-1" color=""><array rvXMLIvarName="groupIDs"><NSString>G-2</NSString></array></RVSongArrangement>'
+    '<RVSongArrangement name="Sunday" uuid="A-2" color=""><array rvXMLIvarName="groupIDs">'
+    '<NSString>G-1</NSString><NSString>G-2</NSString><NSString>G-1</NSString><NSString>G-2</NSString></array></RVSongArrangement>'))
+put("entity.pro6", b'<?xml version="1.0"?>\n<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/hosts">]>\n'
+    b'<RVPresentationDocument CCLISongTitle="&e; MARKER"><array rvXMLIvarName="groups"/></RVPresentationDocument>')
+put("bad-base64.pro6", pro6('CCLISongTitle="Bad Base"', grouping("G-1", "Verse 1", slide("S-1", '<RVTextElement UUID="E"><NSString rvXMLIvarName="PlainText">MARKER!!</NSString></RVTextElement>'))))
+put("pro6-many.pro6", pro6('CCLISongTitle="Many MARKER"', grouping("G-1", "Verse 1", *[slide(f"S-{n}", box("x")) for n in range(1001)])))
+put("pro6-untitled.pro6", pro6('CCLISongTitle=""', grouping("G-1", "Verse 1", slide("S-1", box("A line MARKER")))))
 os.mkdir(os.path.join(d, "folder.pro"))
 os.mkfifo(os.path.join(d, "fifo.pro"))
 PY
@@ -342,6 +377,42 @@ marker_free refuse-selectors "refusing a run of variation selectors"
 expect one-selector 0 '"title":"Heart Song"' "an emoji and an ideograph with one variation selector each still import" song import-pro "$files/one-selector.pro"
 code="$(api "$files/plain.pro" escape '?%1B%5B2J%1B%5B31mMARKER=1')"
 [ "$code" = 422 ] && ! grep -q -e MARKER -e 'u001b' "$evidence/api-escape.json" && ok "an unknown query field holding escape codes is refused without quoting it" || fail "a hostile query field: $code $(head -c 300 "$evidence/api-escape.json")"
+
+expect import-pro6 0 '"id":"tidewater-hymn"' "a ProPresenter 6 file imports under an id made from its CCLI title" song import-pro "$files/tidewater.pro6"
+python3 -I - "$evidence/import-pro6.out" > "$evidence/pro6-check.txt" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+text = {x["id"]: x["text"] for x in s["sections"]}
+checks = {
+    "ccli": (s["title"], s.get("ccli"), s.get("author"), s.get("copyright")) == ("Tidewater Hymn", 7000031, "Ada Example", "2026 Loop Test Music"),
+    "sections": [x["id"] for x in s["sections"]] == ["verse-1", "chorus"],
+    "arrangement": s.get("arrangement") == ["verse-1", "chorus", "verse-1", "chorus"],
+    "words": text.get("verse-1") == "Low tide\nand the lamps are lit\nSecond box line\n\nThe made-up shore",
+    "chorus": text.get("chorus") == "Carry the tide home",
+    "notes": s.get("notes") == "Key of D\n\nVerse 1: Soft start",
+    "hidden": not any(w in json.dumps(s) for w in ("MARKER", "Helvetica", "made-up tag")),
+}
+bad = [k for k, v in checks.items() if not v]
+print("ok" if not bad else "wrong: " + " ".join(bad) + " " + json.dumps(s))
+PY
+[ "$(head -c 2 "$evidence/pro6-check.txt")" = ok ] \
+  && ok "its CCLI fields, groups, chosen arrangement, plain text and RTF slides, text boxes and notes are read, and hidden RTF and fonts stay out" \
+  || fail "the .pro6 import: $(cat "$evidence/pro6-check.txt")"
+left="$(grep '^left out: ' "$evidence/import-pro6.err")"
+[ "$left" = "left out: the slides' design: fonts, colours, backgrounds and layout
+left out: 1 other arrangement: Short
+left out: 1 group the arrangement doesn't use: Tag
+left out: 1 slide with no words, such as a picture or video" ] \
+  && ok "the .pro6 import says what it left out: the design, the other arrangement, the unused group and the wordless slide" \
+  || fail "the .pro6 left-out report: $left"
+for case in "entity:ProPresenter 6 file:a .pro6 with a DOCTYPE naming an external entity" \
+  "bad-base64:ProPresenter 6 file:a .pro6 slide whose text isn't base64" \
+  "pro6-many:more than 1000 slides:a .pro6 of 1001 slides" \
+  "pro6-untitled:it has no title:a .pro6 with no title, imported alone"; do
+  name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; what="${rest#*:}"
+  expect "refuse-$name" 1 "$want" "$what is refused" song import-pro "$files/$name.pro6"
+  marker_free "refuse-$name" "refusing $what"
+done
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"

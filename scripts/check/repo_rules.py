@@ -175,7 +175,7 @@ def no_echoed_rejections(files: list[pathlib.Path], problems: list[str]) -> None
                                 "sent; pass it through livepresenter_api::problem::json_fault, or use fixed text")
 
 
-XML_HELPER = "crates/engine/src/xml.rs"
+XML_HELPER = "crates/api/src/xml.rs"
 XML_PARSE = re.compile(r"\b(ParsingOptions|parse_with_options)\b|\bDocument::parse\b|\bDocument\s+as\b"
                        r"|\broxmltree::Document\b|\broxmltree\s+as\b|\btype\s+\w+\b.*=.*\bDocument\b")
 XML_STREAM = "crates/engine/src/bibles/xml.rs"
@@ -189,11 +189,11 @@ def one_xml_parser(files: list[pathlib.Path], problems: list[str]) -> None:
             continue
         for number, line in enumerate(path.read_text().splitlines(), 1):
             if name != XML_HELPER and XML_PARSE.search(line):
-                problems.append(f"{name}:{number}: build XML trees only through crate::xml::parse in {XML_HELPER}, "
+                problems.append(f"{name}:{number}: build XML trees only through livepresenter_api::xml::parse in {XML_HELPER}, "
                                 "which refuses DTDs and every external entity")
             if name != XML_STREAM and XML_READ.search(line):
                 problems.append(f"{name}:{number}: stream XML only through {XML_STREAM}, which refuses any DOCTYPE; "
-                                f"build a tree with crate::xml::parse in {XML_HELPER} instead")
+                                f"build a tree with livepresenter_api::xml::parse in {XML_HELPER} instead")
 
 
 def every_path_mapped(files: list[pathlib.Path], problems: list[str]) -> None:

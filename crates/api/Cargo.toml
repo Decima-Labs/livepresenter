@@ -12,8 +12,10 @@ publish.workspace = true
 client = ["dep:ureq", "dep:crc32fast", "dep:rustix"]
 
 [dependencies]
+base64.workspace = true
 crc32fast = { workspace = true, optional = true }
 dirs.workspace = true
+roxmltree.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

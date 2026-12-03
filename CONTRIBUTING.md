@@ -28,7 +28,7 @@ scripts/setup.sh        # turns on the commit and push hooks
 - `unsafe` code outside `crates/decklink-sys`. Every other crate root starts with `#![forbid(unsafe_code)]` and sets `[lints] workspace = true`.
 - Unit tests and `tests/` folders. Behaviour is proven by verification loops (below).
 - `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`. How-to belongs here, enforced by a check.
-- An XML tree built anywhere but `crate::xml::parse` in `crates/engine/src/xml.rs`, which refuses DTDs and every external entity, and XML streamed through `quick_xml` anywhere but `crates/engine/src/bibles/xml.rs`, which refuses any DOCTYPE.
+- An XML tree built anywhere but `livepresenter_api::xml::parse` in `crates/api/src/xml.rs`, which refuses DTDs and every external entity, and XML streamed through `quick_xml` anywhere but `crates/engine/src/bibles/xml.rs`, which refuses any DOCTYPE.
 - Anything in `.github/workflows/`. The repo has no CI jobs and no runners: every check runs on a Mac, in `scripts/pre-pr.sh`.
 - Scripts and hooks that aren't executable.
 - Scratch and generated output: logs, `.orig` and `.rej` files, `.env` files, editor backups, `evidence/`, `target/`.

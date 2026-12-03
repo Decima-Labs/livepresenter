@@ -1153,7 +1153,7 @@ pub fn song_file_import(
             id: None,
             preview: false,
         })?,
-        SongFormat::ProPresenter => client.song_import_pro(&ProImport { id: None }, file)?,
+        SongFormat::ProPresenter => client.song_import_pro(&ProImport::default(), file)?,
     })
 }
 

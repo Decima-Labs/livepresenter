@@ -152,7 +152,7 @@ async fn import_pro(
     let Ok(Query(query)) = query else {
         return problem(
             ProblemCode::InvalidRequest,
-            "the query takes only id, the id to keep the song under",
+            "the query takes only id, the id to keep the song under, and title, its title when the file names none",
         );
     };
     let body = match body {
@@ -165,7 +165,10 @@ async fn import_pro(
         }
         Err(_) => return problem(ProblemCode::InvalidRequest, "the file didn't arrive whole"),
     };
-    let song = match tokio::task::spawn_blocking(move || propresenter::parse(&body, query.id)).await
+    let song = match tokio::task::spawn_blocking(move || {
+        propresenter::read_with(&body, &query).map(|read| read.song)
+    })
+    .await
     {
         Ok(Ok(song)) => song,
         Ok(Err(error)) => {
