@@ -23,7 +23,7 @@ If macOS says LivePresenter "can't be opened" or "is damaged", you've got a copy
 
 ## Your first Sunday
 
-If you've used ProPresenter, most of this will feel familiar.
+If you've used ProPresenter, most of this will feel familiar. [Coming from ProPresenter](docs/coming-from-propresenter.md) lists what is called something else, where it lives, and every key.
 
 1. **Screens.** Plug in the projector or TV before you open LivePresenter. The audience screen fills it straight away. To pick a different display, go to **Setup › Screens & outputs** and change **Shows on** on the audience card. A display you plug in later shows up there within a second. **Identify screens** puts each screen's name on it so you can tell which is which.
 2. **Songs.** Click **Import** to bring in your ProPresenter library (every song and playlist at once), SongSelect or ChordPro files, a PowerPoint, pictures or video. Or click **New song** on the Songs shelf and type or paste the whole song. Leave a blank line between slides; a line like *Verse 2* or *Chorus* starts a section and stays off the screen.

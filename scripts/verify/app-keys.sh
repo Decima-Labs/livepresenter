@@ -4,14 +4,16 @@
 # Clear all, F2 Clear slide, F3 Clear media, F4 Clear props, F5 Clear audio, F6 Clear message, F7 Clear
 # announcements, F12 Logo, the slide keys, the song group keys, and the keys that work only
 # in a box), read from the same table the key handlers use; that Done closes it; that ? opens it too, but types
-# a ? in the search box; that ⌘F puts the cursor in the
+# a ? in the search box; that docs/coming-from-propresenter.md lists the same keys as the sheet, row for row; that the
+# sheet's Coming from ProPresenter button asks the app to open that page; that ⌘F puts the cursor in the
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
 # and Esc closes a sheet without clearing them.
 # Paths: ^crates/app/
+# Paths: ^docs/coming-from-propresenter\.md$
 loop=app-keys
 usage="usage: scripts/verify/app-keys.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Keyboard shortcuts with ⌘/ and checks what it lists, and drives ⌘F and Esc in the search box. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='return {tag,link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled}'
+snap='return {tag,link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled,linkErr:$("#linkErr").hidden?"":$("#linkErr").textContent}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -41,6 +43,24 @@ if seen != want:
     print(f"want {want}\nsaw  {seen}", file=sys.stderr)
     sys.exit(1)
 PY
+
+python3 -I - "$evidence/sheet.json" "$root/docs/coming-from-propresenter.md" <<'PY' && ok "Coming from ProPresenter lists the same keys as the sheet" || fail "Coming from ProPresenter's keys differ from the sheet's"
+import json, re, sys
+rows = json.load(open(sys.argv[1]))["keys"]
+want = ["| What it does | Keys |", "| --- | --- |"]
+for row in rows:
+    label, _, keys = row.partition(" = ")
+    want.append(f"| {label} | {keys} |" if keys else f"| **{label}** | |")
+doc = open(sys.argv[2]).read()
+found = re.search(r"<!-- keys -->\n(.*?)\n<!-- /keys -->", doc, re.S)
+seen = found.group(1).split("\n") if found else []
+if seen != want:
+    print("Put this between <!-- keys --> and <!-- /keys --> in docs/coming-from-propresenter.md:\n" + "\n".join(want), file=sys.stderr)
+    sys.exit(1)
+PY
+
+ask pro-link 'd.$("#keysPro").click();await d.until(s=>s.linkErr!=="")'
+[ "$(ui pro-link linkErr)" = "links don't open in a headless run" ] && ok "the sheet's Coming from ProPresenter button asks the app to open the guide" || fail "the guide's link: $(cat "$evidence/pro-link.json")"
 
 ask done 'd.$("#sheetKeys [data-close]").click();await d.until(s=>!s.open)'
 [ "$(ui done open)" = False ] && ok "Done closes the sheet" || fail "the sheet stayed open: $(cat "$evidence/done.json")"
