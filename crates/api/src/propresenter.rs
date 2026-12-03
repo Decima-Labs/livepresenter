@@ -18,6 +18,10 @@ use crate::songs::{ARRANGEMENT_MAX, Song};
 use crate::songselect::{Draft, ImportError, windows_1252};
 use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 
+#[cfg(feature = "client")]
+pub mod bring;
+pub mod playlists;
+
 /// A song's `.pro` is tens of kilobytes; this leaves room for embedded album art.
 pub const PRO_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const CUES_MAX: usize = 1000;

@@ -27,6 +27,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{Label, MediaId};
+use livepresenter_api::propresenter;
 use livepresenter_api::screens::{Freeze, Unfreeze};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
@@ -123,6 +124,9 @@ enum Action {
     /// Pulling service plans from Planning Center into playlists
     #[command(subcommand)]
     PlanningCenter(planning_center::PlanningCenterAction),
+    /// Bringing a ProPresenter library over
+    #[command(subcommand)]
+    Propresenter(ProPresenterAction),
     /// The phone remote: a page phones on this network sign in to and step the live cue from
     #[command(subcommand)]
     Remote(remote::RemoteAction),
@@ -149,6 +153,15 @@ enum Action {
     Install {
         #[arg(long, default_value = install::DEFAULT_DIR)]
         dir: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProPresenterAction {
+    /// Import every song and playlist in a ProPresenter library folder, skipping what is already here, and print what happened to each file and what it left out
+    Bring {
+        /// The library folder; Documents/ProPresenter when left out
+        folder: Option<PathBuf>,
     },
 }
 
@@ -691,6 +704,18 @@ fn media_volume(id: String, volume: u8, client: &Client) -> Result<String> {
     )?)
 }
 
+fn bring(client: &Client, folder: Option<PathBuf>) -> Result<String> {
+    let folder = match folder {
+        Some(folder) => folder,
+        None => propresenter::bring::default_folder().ok_or_else(|| {
+            anyhow::anyhow!("this Mac has no Documents folder; name the ProPresenter folder")
+        })?,
+    };
+    Ok(serde_json::to_string(&propresenter::bring::bring(
+        client, &folder,
+    )?)?)
+}
+
 fn run(action: Action, client: &Client) -> Result<String> {
     Ok(match action {
         Action::Live(action) => live(action, client)?,
@@ -729,6 +754,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,
         Action::PlanningCenter(action) => planning_center::run(action, client)?,
+        Action::Propresenter(ProPresenterAction::Bring { folder }) => bring(client, folder)?,
         Action::Remote(action) => remote::run(&action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {
