@@ -1861,6 +1861,8 @@ function openEditor() {
     transpose: song.transpose ?? 0,
     sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
     arrangement: song.arrangement ?? null,
+    arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
+    arrEdit: null,
     at: [0, 0],
     saved: "",
     saving: null,
@@ -1908,6 +1910,8 @@ function editedSong() {
   const look = e.svc?.on ? e.own : e;
   const song = { ...e.song, sections, theme: look.theme ?? undefined, background: look.background ?? undefined, transpose: e.transpose || undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
+  const arrangements = e.arrangements.map((named) => ({ ...named, order: named.order.filter((id) => kept.has(id)) })).filter((named) => named.order.length);
+  song.arrangements = arrangements.length ? arrangements : undefined;
   return song;
 }
 
@@ -1969,14 +1973,79 @@ function saveEdit(delay = 0) {
   }, delay);
 }
 
-// Where each slide the engine shows for the song comes from, in sung order, as "section,slide".
+// Where each slide the engine shows for the song comes from, in sung order, as "section,slide", for
+// its own order under "" and for each named arrangement under its name, as a live item may sing either.
 function editSung() {
   const e = app.edit;
-  const order = e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id);
-  return order.flatMap((id) => {
+  const own = e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id);
+  const laid = (order) => order.flatMap((id) => {
     const si = e.sections.findIndex((s) => s.id === id);
     return si < 0 ? [] : e.sections[si].slides.flatMap((text, i) => (text.trim() ? [`${si},${i}`] : []));
   });
+  return Object.fromEntries([["", laid(own)], ...e.arrangements.map((named) => [named.name, laid(named.order)])]);
+}
+
+// The order the editor's chips show and change: the picked named arrangement, else the song's own.
+function editOrder(e) {
+  return e.arrangements.find((named) => named.name === e.arrEdit)?.order ?? (e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id));
+}
+
+function setEditOrder(e, order) {
+  const named = e.arrangements.find((one) => one.name === e.arrEdit);
+  if (named) named.order = order;
+  else e.arrangement = order;
+  renderEditor();
+  saveEdit();
+}
+
+let edDrag = null;
+function arrChip(e, id, at, order) {
+  const chip = groupChip(id, "", "button");
+  Object.assign(chip, { type: "button", draggable: true, title: "Drag to move it; Delete takes it out" });
+  chip.setAttribute("aria-label", `${sectionLabel(id)}, ${at + 1} of ${order.length}`);
+  chip.addEventListener("dragstart", (event) => { edDrag = at; event.dataTransfer?.setData("text/plain", sectionLabel(id)); });
+  chip.addEventListener("dragend", () => { edDrag = null; });
+  chip.addEventListener("dragover", (event) => { if (edDrag !== null) event.preventDefault(); });
+  chip.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const from = edDrag;
+    edDrag = null;
+    if (from !== null && from !== at) setEditOrder(e, reordered(order, from, at));
+  });
+  chip.addEventListener("keydown", (event) => {
+    const step = event.altKey ? { ArrowLeft: -1, ArrowRight: 1 }[event.key] : 0;
+    if (step && order[at + step]) {
+      event.preventDefault();
+      event.stopPropagation();
+      setEditOrder(e, reordered(order, at, at + step));
+      $$("#edArr button")[at + step]?.focus();
+    } else if ((event.key === "Delete" || event.key === "Backspace") && order.length > 1) {
+      event.preventDefault();
+      event.stopPropagation();
+      setEditOrder(e, order.filter((_, i) => i !== at));
+    }
+  });
+  return chip;
+}
+
+function reordered(list, from, to) {
+  const out = [...list];
+  out.splice(to, 0, ...out.splice(from, 1));
+  return out;
+}
+
+function newArrangement() {
+  const e = app.edit;
+  const name = $("#edArrName").value.trim();
+  const fault = !name ? "Type a name for the arrangement." : e.arrangements.some((named) => named.name.toLowerCase() === name.toLowerCase()) ? "This song already has an arrangement of that name." : e.arrangements.length >= 20 ? "A song keeps at most 20 named arrangements." : null;
+  $("#edArrErr").hidden = !fault;
+  $("#edArrErr").textContent = fault ?? "";
+  if (fault) return;
+  e.arrangements.push({ name, order: [...editOrder(e)] });
+  e.arrEdit = name;
+  $("#edArrName").value = "";
+  renderEditor();
+  saveEdit();
 }
 
 // The edited slide that is on screen, found once each time what's live changes, from the song as
@@ -1988,7 +2057,7 @@ function editLiveAt() {
   const key = `${cueKey(live.cue)}#${live.index}`;
   if (e.liveKey !== key) {
     e.liveKey = key;
-    e.liveAt = e.sung[live.index] ?? null;
+    e.liveAt = (e.sung[live.cue.arrangement] ?? e.sung[""])[live.index] ?? null;
   }
   return e.liveAt;
 }
@@ -1997,7 +2066,7 @@ function editLiveAt() {
 // the live slide again. A save that moved slides leaves the screen alone.
 function savedLive(e, sung) {
   const at = app.edit === e ? editLiveAt() : null;
-  const same = sung.join("|") === e.sung.join("|");
+  const same = JSON.stringify(sung) === JSON.stringify(e.sung);
   e.sung = sung;
   if (!at) return;
   if (!same) {
@@ -2104,7 +2173,17 @@ function renderEditor() {
   $("#edKey").textContent = e.transpose ? `${e.transpose > 0 ? "+" : "\u2212"}${Math.abs(e.transpose)} semitone${Math.abs(e.transpose) === 1 ? "" : "s"}` : "As written";
   $("#edKeyDown").disabled = e.transpose <= -11;
   $("#edKeyUp").disabled = e.transpose >= 11;
-  $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
+  if (!e.arrangements.some((named) => named.name === e.arrEdit)) e.arrEdit = null;
+  $("#edArrPick").replaceChildren(el("option", { value: "" }, "Song's order"), ...e.arrangements.map((named) => el("option", { value: named.name }, named.name)));
+  $("#edArrPick").value = e.arrEdit ?? "";
+  const order = editOrder(e);
+  $("#edArr").replaceChildren(...order.map((id, at) => arrChip(e, id, at, order)));
+  $("#edArrAdd").replaceChildren(...e.sections.map((s) => {
+    const button = el("button", { className: "gbtn", type: "button", title: "Sing this group next in the arrangement" }, `+ ${sectionLabel(s.id)}`);
+    button.style.setProperty("--gc", groupChip(s.id).style.getPropertyValue("--gc"));
+    button.addEventListener("click", () => { if (order.length < 100) setEditOrder(e, [...order, s.id]); });
+    return button;
+  }));
   if (e.asText && document.activeElement !== $("#edText")) $("#edText").value = songText(e);
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
@@ -5005,6 +5084,9 @@ $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if 
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
 $("#plTransition").addEventListener("change", setItemTransition);
 $("#plArr").addEventListener("change", setItemArrangement);
+$("#edArrPick").addEventListener("change", () => { app.edit.arrEdit = $("#edArrPick").value || null; renderEditor(); });
+$("#edArrNew").addEventListener("click", newArrangement);
+$("#edArrName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); newArrangement(); } });
 $("#plTrack").addEventListener("change", setItemTrack);
 $("#plRecord").addEventListener("click", recordTimes);
 $("#importBtn").addEventListener("click", () => $("#sheetImportPick").showModal());
