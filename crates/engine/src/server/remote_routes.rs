@@ -348,24 +348,12 @@ fn refused(status: StatusCode, why: &str) -> Response {
 async fn lan_guard(
     State(shared): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
-    let refusal = lan_refusal(
-        &shared,
-        peer.ip(),
-        request.method(),
-        request.uri().path(),
-        request.headers(),
-    );
-    let mut response = match refusal {
+    let mut response = match guarded_whole(&shared, peer.ip(), request).await {
         Err(response) => response,
-        Ok(role) => {
-            if let Some(role) = role {
-                request.extensions_mut().insert(role);
-            }
-            next.run(request).await
-        }
+        Ok(request) => next.run(request).await,
     };
     let headers = response.headers_mut();
     for (name, value) in [
@@ -378,6 +366,37 @@ async fn lan_guard(
         headers.insert(name, HeaderValue::from_static(value));
     }
     response
+}
+
+/// The request with its whole body read, checked before the body is read and again after, so a
+/// phone unpaired while its body trickles in is refused.
+async fn guarded_whole(
+    shared: &Shared,
+    peer: IpAddr,
+    request: Request,
+) -> Result<Request, Response> {
+    let check = |request: &Request| {
+        lan_refusal(
+            shared,
+            peer,
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+        )
+    };
+    check(&request)?;
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, BODY_MAX_BYTES).await else {
+        return Err(refused(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "that request is too big",
+        ));
+    };
+    let mut request = Request::from_parts(parts, axum::body::Body::from(bytes));
+    if let Some(role) = check(&request)? {
+        request.extensions_mut().insert(role);
+    }
+    Ok(request)
 }
 
 /// The paired phone's role once every guard passes, or None for the page and pairing, which
@@ -429,7 +448,7 @@ fn lan_refusal(
     if matches!(path, "/" | "/remote.js" | "/remote.css" | "/login") {
         return Ok(None);
     }
-    let Some(role) = cookie(headers).and_then(|cookie| shared.remote.phone(cookie)) else {
+    let Some(role) = cookies(headers).find_map(|cookie| shared.remote.phone(cookie)) else {
         return Err(refused(StatusCode::UNAUTHORIZED, "pair this phone first"));
     };
     if role == PhoneRole::View && method == Method::POST && path != "/logout" {
@@ -467,13 +486,15 @@ pub(super) fn own_name(host: &str) -> bool {
             })
 }
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+/// Every value the request sends under the remote's cookie name, since a page on another port of
+/// this Mac can set one of its own ahead of the phone's.
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = &str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+        .filter_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
 #[derive(Deserialize)]
@@ -529,8 +550,7 @@ async fn login(
 }
 
 async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
-    if let Some(session) = cookie(&headers)
-        && let Err(error) = shared.remote.sign_out(session)
+    if let Some(error) = cookies(&headers).find_map(|session| shared.remote.sign_out(session).err())
     {
         tracing::error!(
             error = format!("{error:#}"),

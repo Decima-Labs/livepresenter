@@ -131,17 +131,23 @@ impl Remote {
             .then(|| kept.port.unwrap_or(livepresenter_api::remote::DEFAULT_PORT))
     }
 
-    /// Phones paired before stay paired.
+    /// Phones paired before stay paired, unless this run turned the remote off and remote.json
+    /// couldn't say so.
     /// # Errors
     /// remote.json couldn't be written; nothing changes.
     pub fn turn_on(&self, port: u16) -> Result<()> {
         let mut state = self.lock();
         let kept = self.kept.get();
+        let phones = if state.stopped {
+            Vec::new()
+        } else {
+            kept.phones
+        };
         self.kept
             .set(Kept {
                 on: true,
                 port: Some(port),
-                ..kept
+                phones,
             })
             .context("saving remote.json")?;
         state.stopped = false;

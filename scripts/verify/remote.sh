@@ -10,9 +10,11 @@
 # screens; a phone lists the playlists and a playlist's items, and tapping one puts it live from its first slide, with /state
 # naming where it came from, its notes and the clock; an unknown playlist or item is refused (404); clearing one layer
 # leaves the rest; a phone paired to only watch reads the live slide but is refused Next, Back, Clear and Go (403); `remote
-# revoke` unpairs one phone at once and an unknown id is refused (exit 3); a phone signing out unpairs itself; five
+# revoke` unpairs one phone at once, even for a request whose body was still coming, and an unknown id is refused
+# (exit 3); a cookie another page sets ahead of the phone's doesn't lock it out; a phone signing out unpairs itself; five
 # wrong PINs stop the PIN and lock that phone out, even with a new PIN (429); a PIN past its time is refused; a restart
-# keeps the remote on and phones paired, and drops the PIN; the password the remote used to sign in with is taken out
+# keeps the remote on and phones paired, and drops the PIN; a `remote off` remote.json can't keep, then `remote on`,
+# leaves every phone unpaired; the password the remote used to sign in with is taken out
 # of the Keychain on start; a port another program holds is refused (`remote_port_taken`); `remote off` closes the
 # port and unpairs every phone, even when remote.json can't be written.
 # Against an attacker: a song shrunk under its live slide shows no position and Back reaches its last slide, and a
@@ -343,6 +345,29 @@ code="$(lan revoked GET /state -H "$(with "$pastor")")"
   && ok "at once, and leaves the other phone paired" || fail "after revoking: $code, phones $(phone_ids)"
 expect revoke-unknown 3 "(phone_not_found)" "an id no phone has is refused (exit 3)" remote revoke 00000000
 
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 1 > /dev/null 2>> "$log" < /dev/null
+parked="$(pair_with parked "$(pin_for parked --label "Parked")")"
+python3 -I -c '
+import os, socket, sys, time
+port, cookie, scratch = sys.argv[1:]
+s = socket.create_connection(("127.0.0.1", int(port)))
+s.sendall(f"POST /clear HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nCookie: lp_remote={cookie}\r\n\r\n{{".encode())
+open(f"{scratch}/parked-sent", "w").close()
+while not os.path.exists(f"{scratch}/parked-go"):
+    time.sleep(0.05)
+s.sendall(b"}")
+print(s.recv(4096).split(b"\r\n")[0].decode())' "$port" "$parked" "$scratch" > "$evidence/parked.out" 2>> "$log" &
+parked_pid=$!
+wait_for "the parked request to send its headers" '[ -e "$scratch/parked-sent" ]' > /dev/null
+"$cli" remote revoke "$(id_of Parked)" > /dev/null 2>> "$log" < /dev/null
+setup touch "$scratch/parked-go"
+wait "$parked_pid"
+grep -qF " 401 " "$evidence/parked.out" && [ "$(live_slide)" = 1 ] \
+  && ok "a request whose body was still coming when its phone was unpaired is refused (401), the screens unchanged" \
+  || fail "a request parked across revoke: $(cat "$evidence/parked.out"), live slide $(live_slide)"
+code="$(lan tossed GET /state -H "Cookie: lp_remote=0000; lp_remote=$first")"
+[ "$code" = 200 ] && ok "a cookie another page set ahead of the phone's doesn't lock the phone out" || fail "a tossed cookie: $code"
+
 leaver="$(pair_with leaver "$(pin_for leaver --label "Leaver")")"
 code="$(post logout /logout --data-binary '{}' -H "$(with "$leaver")")"
 [ -n "$leaver" ] && [ "$code" = 204 ] && [ "$(lan left GET /state -H "$(with "$leaver")")" = 401 ] && [ "$(phone_ids)" = "Booth volunteer:control" ] \
@@ -401,6 +426,16 @@ stop_pid "$holder_pid"; holder_pid=""
 stop_engine
 start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 wait_for "the remote to listen again" listening || fail "nothing listens on $port after a restart"
+setup chmod 500 "$home"
+"$cli" remote off > "$evidence/off-stuck.out" 2> "$evidence/off-stuck.err" < /dev/null
+off_code=$?
+setup chmod 700 "$home"
+"$cli" remote on --port "$port" > "$evidence/on-after-stuck.out" 2>> "$log" < /dev/null
+wait_for "the remote to listen again" listening > /dev/null
+[ "$off_code" = 1 ] && grep -qF '"phones":[]' "$evidence/on-after-stuck.out" && [ "$(lan after-stuck GET /state -H "$(with "$first")")" = 401 ] \
+  && ok "a remote off remote.json couldn't keep, then remote on, leaves every phone unpaired" \
+  || fail "remote on after an unsaved off: off exit $off_code, $(head -c 300 "$evidence/on-after-stuck.out"), old cookie $(cat "$evidence/after-stuck.body")"
+first="$(pair_with first-again "$(pin_for first-again --label "Booth volunteer")")"
 guessed="$(pin_for guessed --label "Guessed")"
 for n in 1 2 3 4 5; do post "guess-$n" /login --data-binary "$(pin_json 000000)" > /dev/null; done
 ! status | grep -qF '"pairing"' && ok "five wrong PINs stop the PIN" || fail "the PIN after five wrong tries: $(status)"
