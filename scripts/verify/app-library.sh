@@ -21,7 +21,7 @@
 # Shift+Enter in the reference box puts its first slide live, words typed in its place list the verses that have them, clicking one opens that passage and words no verse has say
 # so, and Per slide 1 verse opens a slide per verse and puts that live, Theme Bible Large puts the passage live in
 # bible-large, and Lower Screen and Full Screen in their scripture looks, Second translation offers only the other Bible, sets it beside the first on each slide card and
-# live, and Stacked puts it under the first, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
+# live, and Stacked puts it under the first, picking another translation keeps the typed passage and opens it there, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
 # fit clears it; that a playlist item whose picture was deleted is badged Missing on the shelf and on its playlist,
 # opening it says the file is missing and warns once about the playlist, and Relink… with a picked file brings it back
 # under its own id; that a Planning Center placeholder is badged Not in library and opening it says what it needs
@@ -400,6 +400,11 @@ ask stacked 'd.$("#bibleLayout [data-layout=\"stacked\"]").click();await d.until
   && ok "Stacked puts the second translation under the first, on the cards and live" \
   || fail "Stacked: the engine shows $(field "$evidence/after-stacked.json" live cue): $(field "$evidence/after-stacked.json" live slide text), the app $(cat "$evidence/stacked.json")"
 ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===6&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
+ask switch "$(pick "Second Made-Up Translation")"'await d.until(s=>s.meta.startsWith("John 3:16-18 TWO")&&s.slides.length>0)'
+[ "$(ui switch ref)" = "John 3:16-18" ] && [[ "$(ui switch meta)" == "John 3:16-18 TWO · "* ]] \
+  && ok "picking another translation keeps the typed passage and opens it in that translation" \
+  || fail "switching translation: the box reads $(ui switch ref) and the passage $(ui switch meta)"
+ask switch-back "$(pick "Loop Made-Up Translation")"'await d.until(s=>s.meta.startsWith("John 3:16-18 LOOP"))'
 
 ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words")'
 [ "$(ui words pane)" = words ] && ok "Type words brings the words composer back" || fail "Type words: $(cat "$evidence/words.json")"
