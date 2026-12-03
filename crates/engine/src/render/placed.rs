@@ -121,11 +121,16 @@ impl TextBox {
             .set_metrics(Metrics::new(size, size * LINE_SPACING));
         self.buffer
             .set_size(Some(width.max(size)), Some(height.max(size * LINE_SPACING)));
-        let family = Family::Name(match over.font.unwrap_or(theme.font) {
+        let installed = theme
+            .font_name
+            .as_ref()
+            .map(livepresenter_api::FontName::as_str)
+            .filter(|name| over.font.is_none() && has_family(fs, name));
+        let family = Family::Name(installed.unwrap_or(match over.font.unwrap_or(theme.font) {
             FontFamily::Sans => SANS,
             FontFamily::Serif => SERIF,
             FontFamily::Monospace => MONOSPACE,
-        });
+        }));
         let align = match over.align.unwrap_or(theme.align) {
             Align::Left => glyphon::cosmic_text::Align::Left,
             Align::Center => glyphon::cosmic_text::Align::Center,
@@ -372,4 +377,12 @@ fn channel(value: f32) -> u8 {
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn whole(value: f32) -> u32 {
     value.clamp(0.0, 65_536.0) as u32
+}
+
+/// Whether a font by this family name is loaded; a theme's installed font another computer lacks
+/// falls back to its bundled one rather than whatever the system picks.
+fn has_family(fs: &FontSystem, name: &str) -> bool {
+    fs.db()
+        .faces()
+        .any(|face| face.families.iter().any(|(family, _)| family == name))
 }

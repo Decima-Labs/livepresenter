@@ -363,6 +363,10 @@ fn router(shared: Shared) -> Router {
         )
         .route(routes::ME, guarded(Access::AnyToken, get(me)))
         .route(
+            routes::FONTS,
+            guarded(Access::Scope(Scope::LibraryRead), get(fonts)),
+        )
+        .route(
             routes::THEMES,
             guarded(Access::Scope(Scope::LibraryRead), get(themes)).merge(guarded(
                 Access::Scope(Scope::LibraryWrite),
@@ -716,6 +720,15 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
             next.run(request).await
         },
     ))
+}
+
+async fn fonts() -> Json<livepresenter_api::FontList> {
+    static FONTS: std::sync::OnceLock<livepresenter_api::FontList> = std::sync::OnceLock::new();
+    Json(
+        tokio::task::spawn_blocking(|| FONTS.get_or_init(crate::render::installed_fonts).clone())
+            .await
+            .unwrap_or_else(|_| livepresenter_api::FontList { fonts: Vec::new() }),
+    )
 }
 
 async fn themes(axum::extract::State(shared): axum::extract::State<Shared>) -> Json<ThemeList> {

@@ -498,6 +498,10 @@ impl Client {
         self.post_json(routes::PLANNING_CENTER_IMPORT, import)
     }
 
+    pub fn fonts(&self) -> Result<crate::FontList, ClientError> {
+        self.get_json(routes::FONTS)
+    }
+
     pub fn themes(&self) -> Result<crate::ThemeList, ClientError> {
         self.get_json(routes::THEMES)
     }

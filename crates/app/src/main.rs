@@ -50,6 +50,7 @@ macro_rules! handler {
             engine::screens_identify,
             engine::themes,
             engine::theme_starters,
+            engine::fonts,
             engine::theme_file,
             engine::theme_add,
             engine::theme_update,

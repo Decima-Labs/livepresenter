@@ -11,7 +11,9 @@ use crate::library::{
 };
 use crate::problem::Problem;
 use crate::songs::Song;
-use crate::{API_VERSION, Command, Health, PRODUCT_NAME, State, Theme, ThemeList, routes};
+use crate::{
+    API_VERSION, Command, FontList, Health, PRODUCT_NAME, State, Theme, ThemeList, routes,
+};
 
 #[must_use]
 pub fn document() -> Value {
@@ -224,6 +226,18 @@ fn add_resources(
             "default": problems,
         })
     };
+    paths.insert(
+        routes::FONTS.into(),
+        json!({
+            "get": {
+                "operationId": "fonts",
+                "summary": "List the fonts installed on the engine's computer that a theme can name",
+                "x-scope": "library:read",
+                "x-cli": "theme fonts",
+                "responses": ok("The installed fonts' family names", generator.subschema_for::<FontList>().to_value()),
+            },
+        }),
+    );
     paths.insert(
         routes::THEMES.into(),
         json!({

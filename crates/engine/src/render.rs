@@ -1549,6 +1549,22 @@ fn fitted(width: u32, height: u32) -> [f32; 4] {
     [-across, down, across, -down]
 }
 
+/// The family names of the fonts installed on this computer, each by its first (English) name,
+/// without the bundled ones or the system's hidden ones, whose names start with a dot.
+pub(crate) fn installed_fonts() -> livepresenter_api::FontList {
+    let mut db = glyphon::cosmic_text::fontdb::Database::new();
+    db.load_system_fonts();
+    let mut fonts: Vec<_> = db
+        .faces()
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .filter(|name| !name.starts_with('.') && ![SANS, SERIF, MONOSPACE].contains(&name.as_str()))
+        .filter_map(|name| livepresenter_api::FontName::try_from(name).ok())
+        .collect();
+    fonts.sort();
+    fonts.dedup();
+    livepresenter_api::FontList { fonts }
+}
+
 /// The system's fonts stay loaded so words in a script the bundled fonts lack still show.
 pub(crate) fn bundled_fonts() -> FontSystem {
     let mut fonts = FontSystem::new();

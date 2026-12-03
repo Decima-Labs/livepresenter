@@ -2322,6 +2322,29 @@
           }
         ]
       },
+      "FontList": {
+        "additionalProperties": false,
+        "description": "The fonts installed on the engine's computer, by family name, that a theme can use.",
+        "properties": {
+          "fonts": {
+            "items": {
+              "$ref": "#/components/schemas/FontName"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fonts"
+        ],
+        "type": "object"
+      },
+      "FontName": {
+        "description": "An installed font's family name, such as Avenir Next",
+        "maxLength": 80,
+        "minLength": 1,
+        "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])[\\p{Alphabetic}\\p{N} _.&'()+,-]+(?<! )$",
+        "type": "string"
+      },
       "FontSize": {
         "description": "Pixels on a 1920 by 1080 canvas",
         "maximum": 240,
@@ -5585,6 +5608,17 @@
           "font": {
             "$ref": "#/components/schemas/FontFamily"
           },
+          "font_name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FontName"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "margin": {
             "$ref": "#/components/schemas/Margin"
           },
@@ -7112,6 +7146,36 @@
         "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
         "x-cli": "playlist import",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/library/fonts": {
+      "get": {
+        "operationId": "fonts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FontList"
+                }
+              }
+            },
+            "description": "The installed fonts' family names"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the fonts installed on the engine's computer that a theme can name",
+        "x-cli": "theme fonts",
+        "x-scope": "library:read"
       }
     },
     "/v1/library/imports/propresenter": {
