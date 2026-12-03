@@ -27,9 +27,10 @@
 # one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up runs back
 # through the playlist on it, and an item's name opens that item; that adding to a playlist from the sheet puts the item
 # in after the playlist item last opened, and Replace puts it in that item's place, as a last-minute song swap does;
-# that the Playlists shelf lists each folder by name above the loose playlists, clicking a folder folds it away and
-# stays folded, and dragging a playlist onto a folder or onto the drop zone files it in or takes it out of its folder in
-# the engine; and that a token without `library:read` still connects with the shelf saying why it's empty
+# that dragging a playlist item onto another moves it there; that the Playlists shelf lists each folder by name above
+# the loose playlists, clicking a folder folds it away and stays folded, and dragging a playlist onto a folder or onto
+# the drop zone files it in or takes it out of its folder in the engine; and that a token without `library:read` still
+# connects with the shelf saying why it's empty
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -269,6 +270,14 @@ grep -m1 '"tag":"pl-swap-sheet"' "$report" > "$evidence/pl-swap-sheet.json"
   || fail "Replace: sheet $(ui pl-swap-sheet plSwap), engine $(pl_items youth-night), toast $(ui pl-swap toast)"
 "$cli" playlist remove youth-night 2 > /dev/null 2>> "$log"
 "$cli" playlist remove youth-night 1 > /dev/null 2>> "$log"
+"$cli" playlist add youth-night '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
+yn='at=>d.$(`#shelf .item[data-playlist="youth-night"][data-at="${at}"]`)'
+ask pl-drag-pick "$(shelf playlists)"'const yn='"$yn"';await d.until(()=>yn(1));yn(0).click();await d.until(s=>s.title==="Harbour Lights"&&s.plCtl&&s.plUpOff)'
+ask pl-drag "${drag}"'const yn='"$yn"';drag(yn(1),yn(0));await d.until(s=>!s.plUpOff&&s.plDownOff)'
+[ "$(pl_items youth-night)" = '["red", "harbour-lights"]' ] && [ "$(ui pl-drag title)" = "Harbour Lights" ] \
+  && ok "dragging a playlist item onto another moves it to that place, and the open item keeps up with its new place" \
+  || fail "dragging Red card onto Harbour Lights: engine $(pl_items youth-night), app $(cat "$evidence/pl-drag.json")"
+"$cli" playlist remove youth-night 0 > /dev/null 2>> "$log"
 ask pl-back "$(shelf playlists)"
 
 search() { printf 'd.type("#find",%s);' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
