@@ -4515,19 +4515,21 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", (
 }));
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key works while typing in a box; a
-// `field` key works only in that box.
+// `field` key works only in that box. The `live` keys of an entry are the ones a volunteer reaches
+// for mid-service: they work with a sheet open and with the cursor in a one-line box too, as the
+// clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first.
 const KEYS = [
   // ProPresenter's clear keys.
-  { group: "Clear", keys: ["Escape", "F1"], label: "Clear all", run: clearAll, anywhere: true },
-  { group: "Clear", keys: ["F2"], label: "Clear slide", run: toggleWords, anywhere: true },
-  { group: "Clear", keys: ["F3"], label: "Clear media", run: clearMedia, anywhere: true },
-  { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true },
-  { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true },
+  { group: "Clear", keys: ["Escape", "F1"], label: "Clear all", run: clearAll, anywhere: true, live: ["F1"] },
+  { group: "Clear", keys: ["F2"], label: "Clear slide", run: toggleWords, anywhere: true, live: ["F2"] },
+  { group: "Clear", keys: ["F3"], label: "Clear media", run: clearMedia, anywhere: true, live: ["F3"] },
+  { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },
+  { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
   { group: "Clear", keys: ["z"], label: "Undo the last clear", run: undoClear },
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
   // presentation clicker sends Page Down and Page Up.
-  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide", run: () => step(1) },
-  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1) },
+  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide", run: () => step(1), live: ["PageDown"] },
+  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"] },
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
@@ -4553,10 +4555,13 @@ function keyMatches(event, spec) {
   return key.length === 1 ? event.key.toLowerCase() === key : event.key === key;
 }
 
-function keyFor(event, field, typing) {
+// `typing` is where the cursor is: null, "line" for a one-line box, or "text" for any other box.
+function keyFor(event, field, typing, sheet = false) {
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
   const hit = (k) => (k.match ? plain && k.match(event) : k.keys.some((spec) => keyMatches(event, spec)));
-  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && (field || k.anywhere || !typing) && (!k.when || k.when()));
+  const live = (k) => !!k.live?.some((spec) => keyMatches(event, spec));
+  const reach = (k) => field || (sheet ? live(k) : !typing || k.anywhere || (typing === "line" && live(k)));
+  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && (!k.when || k.when()));
 }
 
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "Return" };
@@ -4581,7 +4586,7 @@ function openShortcuts() {
 
 for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
   $(field).addEventListener("keydown", (event) => {
-    const k = keyFor(event, field, true);
+    const k = keyFor(event, field, "line");
     if (!k) return;
     event.preventDefault();
     if (k.own) event.stopPropagation();
@@ -4589,11 +4594,13 @@ for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
   });
 }
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+  if (event.defaultPrevented) return;
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
-  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || event.target.isContentEditable;
-  const k = keyFor(event, null, typing);
+  const target = event.target;
+  const typing = target instanceof HTMLInputElement ? "line"
+    : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable ? "text" : null;
+  const k = keyFor(event, null, typing, !!document.querySelector("dialog[open]"));
   if (!k) return;
   event.preventDefault();
   k.run(event);
