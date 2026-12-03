@@ -73,6 +73,7 @@ plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#
 plant "loop with no build named" "say which packages it runs" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenterd" --home "$home" &'
 plant "app loop that lists the Mac's cameras" "call \`no_cameras" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenter-app" &'
 plant "quarantined launch" "anything on this Mac's desktop" "scripts/verify/bundle.sh" '  setup xattr -r -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$apps/LivePresenter.app"'
+plant "bundled app run" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app.log" 2>&1 &'
 plant "app opened on the desktop" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'open -a "$apps/LivePresenter.app"'
 plant "audience window in a loop" "never opens a window" "scripts/verify/text-slide.sh" '"$engine" --home "$home" --audience-window &'
 
