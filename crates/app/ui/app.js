@@ -3224,27 +3224,15 @@ function neighbour(delta) {
 
 // Next past an item's last slide goes on to the first slide of the playlist's next item, and Back
 // before its first slide to the last slide of the one before, as a playlist runs in ProPresenter.
+// The engine steps from what is live there, as a Stream Deck or the phone may have moved it since
+// the last poll.
 async function step(delta) {
-  const cue = liveCue();
-  if (!cue || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
-  const to = cue.index + delta;
-  if (to >= 0 && (app.liveSlides === null || to < app.liveSlides.length)) {
-    send({ area: "live", type: "show_cue", cue: cue.cue, slide: to, ...fromPart(cue.from) });
-    return;
-  }
-  const item = neighbour(delta);
-  if (!item) return;
-  let slide = 0;
-  if (delta < 0) {
-    try {
-      slide = Math.max(0, (await invoke("slides", { cue: item.cue })).slides.length - 1);
-    } catch (fault) {
-      showError(faultText(fault));
-      return;
-    }
-  }
-  const from = { playlist: item.playlist, at: item.at };
-  if (!(await showSlide(item.cue, slide, from)) && app.pick.kind === "cue") pickCue(item.cue, from);
+  const was = liveCue();
+  if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
+  if (await send({ area: "live", type: delta > 0 ? "next" : "back" })) return;
+  const live = liveCue();
+  if (live?.from && cueKey(live.cue) !== cueKey(was.cue) && app.pick.kind === "cue") pickCue(live.cue, live.from);
+  if (live?.slide.kind === "video" && !app.video?.playing) send({ area: "live", type: "play" });
 }
 
 // The church's logo: a picture from Media, chosen with Use as logo and kept in the engine's settings.
