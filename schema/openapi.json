@@ -3123,6 +3123,61 @@
         ],
         "type": "string"
       },
+      "PlanningCenterConnect": {
+        "additionalProperties": false,
+        "description": "A personal access token, made at api.planningcenteronline.com under Personal Access Tokens.",
+        "properties": {
+          "app_id": {
+            "description": "The token's application id.",
+            "type": "string"
+          },
+          "secret": {
+            "description": "The token's secret. It goes into the Keychain and is never shown again.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterStatus": {
+        "description": "Whether this engine can reach a church's Planning Center account.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "organization": {
+                "$ref": "#/components/schemas/Label",
+                "description": "The church's name, as Planning Center gave it when the token was checked."
+              },
+              "state": {
+                "const": "on",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "organization"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Play": {
         "additionalProperties": false,
         "description": "Plays the live video from where it is, or from its start once it has ended.",
@@ -3400,6 +3455,11 @@
           "bundle_incomplete",
           "bundle_too_large",
           "bundle_invalid",
+          "placeholder_cue",
+          "planning_center_off",
+          "planning_center_refused",
+          "planning_center_unreachable",
+          "planning_center_store_failed",
           "remote_port_taken",
           "remote_store_failed"
         ],
@@ -9427,6 +9487,108 @@
         },
         "summary": "This document",
         "x-cli": "openapi"
+      }
+    },
+    "/v1/planning-center": {
+      "delete": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "planning_center_disconnect",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterStatus"
+                }
+              }
+            },
+            "description": "Whether it's connected"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Forget the Planning Center token, taking its secret out of the Keychain; playlists already pulled stay",
+        "x-cli": "planning-center disconnect",
+        "x-people-only": true,
+        "x-scope": "admin"
+      },
+      "get": {
+        "operationId": "planning_center_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterStatus"
+                }
+              }
+            },
+            "description": "Whether it's connected"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether this engine can reach a Planning Center account, and whose",
+        "x-cli": "planning-center status",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/planning-center/connect": {
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "planning_center_connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanningCenterConnect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterStatus"
+                }
+              }
+            },
+            "description": "Whether it's connected"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Check a Planning Center personal access token and keep it, its secret in the macOS Keychain",
+        "x-cli": "planning-center connect",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     },
     "/v1/remote": {

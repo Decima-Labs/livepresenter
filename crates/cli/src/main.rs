@@ -8,6 +8,7 @@ mod install;
 mod layouts;
 mod macros;
 mod messages;
+mod planning_center;
 mod playlists;
 mod props;
 mod remote;
@@ -119,6 +120,9 @@ enum Action {
     /// Sharing the library with other engines through a folder this Mac syncs
     #[command(subcommand)]
     Sync(sync::SyncAction),
+    /// Pulling service plans from Planning Center into playlists
+    #[command(subcommand)]
+    PlanningCenter(planning_center::PlanningCenterAction),
     /// The phone remote: a page phones on this network sign in to and step the live cue from
     #[command(subcommand)]
     Remote(remote::RemoteAction),
@@ -724,6 +728,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,
+        Action::PlanningCenter(action) => planning_center::run(action, client)?,
         Action::Remote(action) => remote::run(&action, client)?,
         Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
         Action::Media(MediaAction::Import { file, id, name }) => {

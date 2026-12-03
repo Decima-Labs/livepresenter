@@ -24,6 +24,7 @@ pub mod messages;
 pub mod openapi;
 #[cfg(feature = "client")]
 pub mod picture_folder;
+pub mod planning_center;
 pub mod playlists;
 pub mod problem;
 pub mod propresenter;
@@ -137,6 +138,8 @@ pub mod routes {
     pub const SYNC_JOIN: &str = "/v1/sync/join";
     pub const SYNC_NOW: &str = "/v1/sync/now";
     pub const SYNC_CODE: &str = "/v1/sync/code";
+    pub const PLANNING_CENTER: &str = "/v1/planning-center";
+    pub const PLANNING_CENTER_CONNECT: &str = "/v1/planning-center/connect";
 }
 
 pub mod home {
@@ -162,6 +165,7 @@ pub mod home {
     pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";
+    pub const PLANNING_CENTER_FILE: &str = "planning-center.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
 
