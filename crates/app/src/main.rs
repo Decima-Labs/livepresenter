@@ -37,6 +37,8 @@ macro_rules! handler {
             engine::decklink_overlay,
             engine::app_version,
             engine::remotes,
+            engine::phone_on,
+            engine::phone_off,
             engine::remote_add,
             engine::remote_revoke,
             engine::send,
