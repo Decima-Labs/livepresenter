@@ -6,6 +6,7 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{Extension, State};
+use livepresenter_api::problem::json_fault;
 use livepresenter_api::{Command, Kind, routes};
 use tokio::net::UdpSocket;
 use tokio::task::AbortHandle;
@@ -69,14 +70,14 @@ async fn take(
 fn command(address: &str, body: Option<&str>) -> Result<Command, String> {
     if address == routes::COMMANDS {
         let body = body.ok_or("/v1/commands needs the command as its second argument")?;
-        return serde_json::from_str(body).map_err(|error| error.to_string());
+        return serde_json::from_str(body).map_err(|error| json_fault(&error));
     }
     let kind = Kind::all()
         .into_iter()
         .find(|kind| kind.operation().path == address)
         .ok_or("no command has this address")?;
     kind.parse(body.unwrap_or("{}"))
-        .map_err(|error| error.to_string())
+        .map_err(|error| json_fault(&error))
 }
 
 async fn run(

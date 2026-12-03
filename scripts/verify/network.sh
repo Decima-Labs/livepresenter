@@ -11,7 +11,8 @@
 # says the API opens again at restart; and a kept port another program holds at start, or a kept port 0, leaves the
 # API off, and off after the next restart too. A lighting desk's OSC on the same port, over UDP, runs a command with
 # Companion's token, by the command's route alone or with its JSON body; a message with no token, a made-up one or this
-# Mac's own changes nothing; and after `network off`, nothing does
+# Mac's own changes nothing; 30 bodies with 60 KB field names add little to the engine's log; and after `network off`,
+# nothing does
 # Owns: ^crates/engine/src/server/network_routes\.rs$
 # Owns: ^crates/engine/src/server/osc\.rs$
 # Owns: ^crates/cli/src/network\.rs$
@@ -107,7 +108,9 @@ def padded(text):
     return data + b"\0" * (-len(data) % 4)
 port, host, address, strings = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
 message = padded(address) + padded("," + "s" * len(strings)) + b"".join(padded(s) for s in strings)
-socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(message, (host, port))
+sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sender.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65535)
+sender.sendto(message, (host, port))
 PY
 }
 live_shows() { "$cli" live status 2> /dev/null < /dev/null | grep -qF "$1"; }
@@ -183,6 +186,13 @@ hold 2
 "$cli" live status > "$evidence/osc-refused.out" 2>&1 < /dev/null
 ! grep -qF "Desk Cue" "$evidence/osc-refused.out" && ok "OSC with no token, a made-up one or this Mac's own changes nothing" \
   || fail "a refused OSC message went live: $(head -c 300 "$evidence/osc-refused.out")"
+before="$(stat -f %z "$evidence/engine.log")"
+long_body="{\"$(printf 'A%.0s' $(seq 60000))\":1}"
+for _ in $(seq 30); do osc "$osc_host" /v1/live/show-text "$companion" "$long_body"; done
+hold 1
+grew=$(( $(stat -f %z "$evidence/engine.log") - before ))
+[ "$grew" -lt 20000 ] && ok "30 OSC bodies with 60 KB field names add $grew bytes to the engine's log" \
+  || fail "30 long OSC bodies: the log grew $grew bytes"
 
 refused far-on 403 far_device "a person's admin token can't open the network from the network" POST /v1/network -H "$(bearer "$person")" -H 'Content-Type: application/json' --data '{}'
 refused far-off 403 far_device "nor close it" DELETE /v1/network -H "$(bearer "$person")"
