@@ -120,7 +120,8 @@ no_cameras() {
 #       without a dialog: trusted for <binary> by -T, and by the partition list for its code signature.
 #   no_keychain_dialogs   waits up to 30 s for a dialog already up to close, else stops this shell, then
 #       watches for a dialog while this shell runs. One that comes up fails the run: it stops this shell's own
-#       children, such as the engine that asked, which closes the dialog, then this shell.
+#       children, such as the engine that asked, which closes the dialog (KILL for any still up after 2 s),
+#       then this shell with TERM, so its EXIT trap runs.
 scratch_keychain() {
   no_keychain_dialogs
   setup security create-keychain -p scratch "$1"
@@ -145,7 +146,11 @@ no_keychain_dialogs() {
         line="$(date +%H:%M:%S) FAIL a Keychain dialog came up on the screen; stopping the run so it closes"
         printf "%s\n" "$line" >&2
         [ -z "$2" ] || printf "%s\n" "$line" >> "$2" 2> /dev/null
-        for child in $(pgrep -P "$1"); do [ "$child" = $$ ] || kill -TERM "$child" 2> /dev/null; done
+        children="$(pgrep -P "$1" | grep -vx $$)"
+        [ -z "$children" ] || kill -TERM $children 2> /dev/null
+        for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(pgrep -P "$1" | grep -vx $$)" ] || break; sleep 0.2; done
+        children="$(pgrep -P "$1" | grep -vx $$)"
+        [ -z "$children" ] || kill -KILL $children 2> /dev/null
         kill -TERM "$1" 2> /dev/null
         exit 1
       fi
