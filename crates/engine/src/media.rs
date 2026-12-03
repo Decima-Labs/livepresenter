@@ -31,7 +31,7 @@ use crate::video::{Soundtrack, Stream};
 pub const PAGE_MAX_WIDTH: u32 = 3840;
 pub const PAGE_MAX_HEIGHT: u32 = 2160;
 /// A page's PNG is never larger than its pixels stored with no compression at all.
-const PAGE_FILE_MAX_BYTES: u64 = 40 * 1024 * 1024;
+pub(crate) const PAGE_FILE_MAX_BYTES: u64 = 40 * 1024 * 1024;
 const SOURCE: &str = "source";
 const POSTER_AT: Duration = Duration::from_secs(1);
 const STAGING_PREFIX: &str = ".import-";

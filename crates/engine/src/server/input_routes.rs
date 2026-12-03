@@ -1,7 +1,8 @@
 //! Cameras and capture cards: listed for a cue to name, checked before one goes live and started
 //! once it has.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
@@ -10,10 +11,13 @@ use axum::{Json, Router};
 use livepresenter_api::inputs::{InputId, VideoInputs};
 use livepresenter_api::library::Slide;
 use livepresenter_api::{Live, ProblemCode, Scope, routes};
+use tokio::sync::OwnedMutexGuard;
 
-use super::{Access, Shared, guarded, problem};
+use super::{Access, Shared, ask, guarded, problem};
+use crate::app::{Ticket, UserEvent};
 use crate::ffmpeg::Tools;
 use crate::inputs;
+use crate::render::Scene;
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new().route(
@@ -60,24 +64,48 @@ pub(super) async fn check(shared: &Shared, live: &Live) -> Result<Option<InputId
     }
 }
 
-/// Starts the live input on the screens, the problem if it didn't.
-pub(super) async fn start(shared: &Shared, input: Option<InputId>) -> Option<Response> {
+/// Starts the live input on the screens, the problem if it didn't. A camera may take a minute to
+/// refuse every rate, so the turn is let go once its start is under way: Clear or words go out at once and end the
+/// start. One that fails with nothing shown since takes the input off the screens.
+pub(super) async fn start(
+    shared: &Shared,
+    input: Option<InputId>,
+    turn: Option<OwnedMutexGuard<()>>,
+) -> Option<Response> {
     let input = input?;
     let tools = match tools(shared) {
         Ok(tools) => tools,
         Err(response) => return Some(*response),
     };
-    let player = Arc::clone(&shared.player);
+    let sessions = shared.player.sessions();
+    let mine = Arc::new(AtomicU64::new(0));
+    let session = Arc::clone(&mine);
+    let held_by_caller = turn.is_none();
+    let turn = Mutex::new(turn);
     let start: crate::video::Starter = Arc::new(move |_| {
-        inputs::start(&tools, &input)
+        let at = sessions.load(Ordering::Acquire);
+        session.store(at, Ordering::Release);
+        drop(turn.lock().map(|mut turn| turn.take()));
+        inputs::start(&tools, &input, &|| sessions.load(Ordering::Acquire) == at)
             .map_err(|error| crate::media::ImportError::Unreadable(format!("{error:#}")))
     });
+    let player = Arc::clone(&shared.player);
     let detail = match tokio::task::spawn_blocking(move || player.play_input(start)).await {
         Ok(Ok(_)) => return None,
         Ok(Err(error)) => error.to_string(),
         Err(_) => "starting the input stopped".to_owned(),
     };
     tracing::warn!(%detail, "the input didn't start");
+    let _turn = if held_by_caller {
+        None
+    } else {
+        Some(Arc::clone(&shared.live).lock_owned().await)
+    };
+    if shared.player.sessions().load(Ordering::Acquire) == mine.load(Ordering::Acquire) {
+        let ticket = Ticket::default();
+        let event = |reply| UserEvent::Show(Live::Nothing, Scene::default(), ticket.clone(), reply);
+        let _ = ask(&shared.proxy, Some(&ticket), event).await;
+    }
     Some(problem(ProblemCode::InputFailed, &detail))
 }
 

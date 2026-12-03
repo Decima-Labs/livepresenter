@@ -47,12 +47,17 @@ const app = {
   warnedPlaylist: null,
   libraryLoading: false,
   shelf: "playlists",
-  // What the middle column shows: typed words, a cue's slides, or a Bible to pick a passage from.
+  // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
+  // playlist's run sheet.
   pick: { kind: "words" },
   slides: null,
+  // The run sheet's items with their slides, and the items they were loaded for.
+  sheet: null,
+  sheetFor: null,
   slidesTicket: 0,
   refTicket: 0,
   refFault: null,
+  refHits: null,
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
@@ -473,11 +478,13 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
   if (words) return;
+  $("#sheetBtn").hidden = !app.pick.from;
+  if (app.pick.kind === "sheet") return renderSheet();
   const bible = app.pick.kind === "bible";
   const cue = app.pick.cue;
   $("#refField").hidden = $("#perField").hidden = !bible;
@@ -569,10 +576,74 @@ function warnPlaylist(id) {
   toast(`${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`);
 }
 
+// The run sheet: every item's slides in a playlist in one scroll, each under its item's name, so the
+// whole service can be run from one place.
+function pickSheet(playlist) {
+  app.pick = { kind: "sheet", playlist };
+  app.sheet = null;
+  app.sheetFor = null;
+  renderShelf();
+  renderPick();
+}
+
+// Answers for a playlist the operator has since moved on from, or one that has changed, are dropped.
+async function loadSheet(items) {
+  const ticket = ++app.slidesTicket;
+  const sheet = await Promise.all(items.map((cue) => invoke("slides", { cue })
+    .then((answer) => ({ cue, list: answer.slides }), (fault) => ({ cue, fault }))));
+  if (ticket !== app.slidesTicket) return;
+  app.sheet = sheet;
+  app.loaded += 1;
+  renderPick();
+}
+
+function renderSheet() {
+  const playlist = named("playlists", app.pick.playlist);
+  const items = playlist?.items ?? [];
+  const keys = JSON.stringify(items.map(cueKey));
+  if (playlist && app.sheetFor !== keys) {
+    app.sheetFor = keys;
+    app.sheet = null;
+    loadSheet(items);
+  }
+  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
+  const sheet = app.sheet;
+  const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
+  $("#cueTitle").textContent = playlist?.name ?? "Playlist";
+  $("#cueMeta").textContent = sheet ? `Run sheet · ${items.length} item${items.length === 1 ? "" : "s"} · ${slides} slide${slides === 1 ? "" : "s"}` : "Run sheet";
+  const live = liveCue();
+  const up = app.link === "up";
+  $("#cueSlides").replaceChildren(...(sheet ?? []).flatMap(({ cue, list, fault }, at) => {
+    const here = !!live && cueKey(live.cue) === cueKey(cue) && (!app.liveFrom || (app.liveFrom.playlist === playlist.id && app.liveFrom.at === at));
+    const head = el("button", { className: "sheethead", type: "button", title: "Open this item on its own" },
+      el("span", { className: "t" }, cueLabel(cue)),
+      el("span", { className: "m" }, fault ? faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
+    head.dataset.at = String(at);
+    head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
+    return [head, ...(list ?? []).map((s, i) => {
+      const face = slideFace(s);
+      const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
+      const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
+        slide(face.text, themeById(face.theme)),
+        el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
+      card.dataset.at = String(at);
+      card.dataset.index = String(i);
+      card.addEventListener("click", () => showSlide(cue, i, { playlist: playlist.id, at }));
+      return card;
+    })];
+  }));
+  const empty = !playlist ? ["Not found", "This playlist isn't in the library any more."]
+    : !items.length ? ["Nothing in it yet", "Add songs, passages or media to it from their own pages."]
+    : !sheet ? ["Opening", ""] : null;
+  $("#cueEmpty").hidden = !empty;
+  if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
+}
+
 function pickBible(bible) {
   app.pick = { kind: "bible", bible, cue: null };
   app.refTicket += 1;
   app.refFault = null;
+  showHits(null);
   $("#ref").value = "";
   renderShelf();
   loadSlides(null);
@@ -1028,6 +1099,7 @@ function groupChip(id, className = "") {
 const EDIT_SCREENS = {
   audience: "The slide as the room sees it. Click the words to type.",
   words: "Words only, for the stream's key and fill, shown over a checkerboard where it's clear.",
+  stage: "What the people on stage see on this slide, with the next one, drawn by the engine. Switch to Audience to type.",
 };
 const CHECKERBOARD = "repeating-conic-gradient(#3a3d45 0 25%, #24262d 0 50%) 0 0 / 24px 24px";
 
@@ -1139,6 +1211,26 @@ function savedLive(e, sung) {
   send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index });
 }
 
+// The engine draws the stage screen, so its view is a picture and not typed on. The engine draws one
+// preview at a time, so a click while one is drawing waits for it, and only the latest is kept.
+let stageTicket = 0;
+function stageView(here, next) {
+  const picture = el("img", { className: "stageview", alt: "The stage screen for this slide" });
+  const preview = { current: here?.text || undefined, next: next?.text || undefined };
+  const ticket = ++stageTicket;
+  const draw = async () => {
+    try {
+      const url = await pngUrl("stage_preview", { preview });
+      if (ticket === stageTicket) picture.src = url;
+    } catch (fault) {
+      if (fault?.code === "preview_busy" && ticket === stageTicket) return void setTimeout(draw, 150);
+      if (ticket === stageTicket) showError(faultText(fault));
+    }
+  };
+  draw();
+  return picture;
+}
+
 function renderEditLive() {
   const e = app.edit;
   const at = e ? editLiveAt() : null;
@@ -1174,7 +1266,7 @@ function renderEditor() {
     row.querySelector(".slide").replaceWith(slide(text, theme));
     saveEdit(400);
   });
-  $("#canvas").replaceChildren(face);
+  $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : face);
   $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
     button.style.setProperty("--gc", groupChip(id).style.getPropertyValue("--gc"));
@@ -2202,6 +2294,7 @@ function linkFrom(fault) {
 }
 
 function refEmpty(fault) {
+  if (app.refHits) return ["Verses with those words", "Click one to open its passage."];
   if (fault?.kind === "refused" && fault.status === 404) return ["Not in this translation", faultText(fault)];
   if (fault && fault.kind !== "refused" && typeof fault !== "string") return ["Can't open it", faultText(fault)];
   return ["Not a passage", fault ? faultText(fault) : "Try a book, chapter and verses, like John 3:16-18."];
@@ -3153,10 +3246,27 @@ async function showPattern(screen, pattern) {
   renderSetup();
 }
 
+// Identify puts each output's name on it, so the booth can tell which projector, card and sender
+// is which; the note lists them until the names come off.
+let identifyTimer;
+async function identifyScreens() {
+  showError(null);
+  try {
+    const { until, outputs } = await invoke("screens_identify");
+    $("#identifyNote").textContent = `Showing its name on each output: ${outputs.join(", ")}`;
+    $("#identifyNote").hidden = false;
+    clearTimeout(identifyTimer);
+    identifyTimer = setTimeout(() => { $("#identifyNote").hidden = true; }, Math.max(0, until - Date.now()));
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+}
+
 // What each of the engine's three screens shows, with the picture it sends now.
 function renderSetup() {
   if (app.mode !== "setup") return;
   const up = app.link === "up";
+  $("#identifyBtn").disabled = !up;
   const { look, patterns = {} } = app.screens;
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
@@ -3211,6 +3321,8 @@ function renderSetup() {
 
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
 $("#showBtn").addEventListener("click", showWords);
+$("#sheetBtn").addEventListener("click", () => pickSheet(app.pick.from.playlist));
+$("#identifyBtn").addEventListener("click", identifyScreens);
 $("#wordsBtn").addEventListener("click", pickWords);
 for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
   button.addEventListener("click", () => {
@@ -3227,21 +3339,48 @@ async function pickPassage() {
   const reference = $("#ref").value.trim();
   let passage = null;
   let fault = null;
+  let hits = null;
   if (reference) {
     try {
       passage = (await invoke("bible_lookup", { bible: app.pick.bible, lookup: { reference } })).passage;
     } catch (error) {
       fault = error;
     }
+    // Words with no number aren't a reference, so they're looked for in the verses instead.
+    if (!passage && fault?.status === 422 && !/\d/.test(reference)) {
+      try {
+        const found = await invoke("bible_search", { bible: app.pick.bible, search: { words: reference } });
+        if (found.hits.length) {
+          hits = found;
+          fault = null;
+        } else fault = `No verse in this translation has all of “${reference}”.`;
+      } catch (error) {
+        fault = error;
+      }
+    }
   }
   if (ticket !== app.refTicket) return;
   app.refFault = fault;
+  showHits(hits);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
   const look = $("#bibleLook [aria-pressed=true]")?.dataset.look;
   app.pick.cue = passage ? { kind: "scripture", bible: app.pick.bible, passage, ...(per ? { verses_per_slide: Number(per) } : {}), ...(look ? { theme: look } : {}) } : null;
   loadSlides(app.pick.cue);
 }
 $("#ref").addEventListener("input", pickPassage);
+
+function showHits(found) {
+  app.refHits = found;
+  $("#refHits").hidden = !found;
+  $("#refHits").replaceChildren(...(found?.hits ?? []).map((hit) => {
+    const row = el("button", { className: "item", type: "button" }, el("span", { className: "t" }, hit.reference), el("span", { className: "m" }, hit.text));
+    row.addEventListener("click", () => {
+      $("#ref").value = hit.reference;
+      pickPassage();
+    });
+    return row;
+  }), ...(found?.more ? [el("span", { className: "small" }, "More verses have those words; add a word to narrow it.")] : []));
+}
 for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
