@@ -1,0 +1,174 @@
+//! Pulling a service plan from Planning Center Services into a playlist. The engine signs in with
+//! a personal access token kept in the macOS Keychain; its secret is never written to a file or
+//! a log, and never answered back.
+
+use schemars::{JsonSchema, SchemaGenerator};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::library::{Label, Playlist, SongId};
+use crate::routes;
+
+/// Whether this engine can reach a church's Planning Center account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlanningCenterStatus {
+    Off,
+    On {
+        /// The church's name, as Planning Center gave it when the token was checked.
+        organization: Label,
+    },
+}
+
+/// A personal access token, made at api.planningcenteronline.com under Personal Access Tokens.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterConnect {
+    /// The token's application id.
+    pub app_id: String,
+    /// The token's secret. It goes into the Keychain and is never shown again.
+    pub secret: String,
+}
+
+impl std::fmt::Debug for PlanningCenterConnect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlanningCenterConnect")
+            .field("app_id", &self.app_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A service plan that hasn't happened yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterPlan {
+    /// The service type's id in Planning Center, such as 123456.
+    pub service_type: String,
+    /// The service type's name, such as "Sunday Morning".
+    pub service_type_name: Label,
+    /// The plan's id in Planning Center.
+    pub plan: String,
+    /// Its dates as Planning Center writes them, with its title when it has one.
+    pub name: Label,
+    /// When it starts, as an RFC 3339 time, for sorting.
+    pub sort_date: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterPlans {
+    /// Soonest first: the next few plans of each service type.
+    pub plans: Vec<PlanningCenterPlan>,
+}
+
+/// Which plan to pull into a playlist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterImport {
+    pub service_type: String,
+    pub plan: String,
+}
+
+/// How a plan item found its song in the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanningCenterMatch {
+    /// The song's CCLI number.
+    Ccli,
+    /// The song's title, ignoring case and punctuation.
+    Title,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterMatched {
+    /// The item's title in the plan.
+    pub item: Label,
+    pub song: SongId,
+    pub by: PlanningCenterMatch,
+}
+
+/// The playlist a plan became.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterImported {
+    pub playlist: Playlist,
+    /// True when the plan had been pulled before and its playlist was replaced.
+    pub replaced: bool,
+    /// The items that found their song in the library.
+    pub matched: Vec<PlanningCenterMatched>,
+    /// The items that are placeholders in the playlist: songs not in the library, and
+    /// everything else in the plan apart from headers.
+    pub placeholders: Vec<Label>,
+}
+
+pub(crate) fn add_paths(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    let ok = |description: &str, schema: Value| {
+        json!({
+            "200": { "description": description, "content": { "application/json": { "schema": schema } } },
+            "default": problems,
+        })
+    };
+    let body = |schema: Value| json!({ "required": true, "content": { "application/json": { "schema": schema } } });
+    let status = generator.subschema_for::<PlanningCenterStatus>().to_value();
+    let people_only = "Only a person's admin token may call this";
+    paths.insert(
+        routes::PLANNING_CENTER.into(),
+        json!({
+            "get": {
+                "operationId": "planning_center_status",
+                "summary": "Say whether this engine can reach a Planning Center account, and whose",
+                "x-scope": "library:read",
+                "x-cli": "planning-center status",
+                "responses": ok("Whether it's connected", status.clone()),
+            },
+            "delete": {
+                "operationId": "planning_center_disconnect",
+                "summary": "Forget the Planning Center token, taking its secret out of the Keychain; playlists already pulled stay",
+                "description": people_only,
+                "x-scope": "admin",
+                "x-people-only": true,
+                "x-cli": "planning-center disconnect",
+                "responses": ok("Whether it's connected", status.clone()),
+            },
+        }),
+    );
+    paths.insert(
+        routes::PLANNING_CENTER_CONNECT.into(),
+        json!({ "post": {
+            "operationId": "planning_center_connect",
+            "summary": "Check a Planning Center personal access token and keep it, its secret in the macOS Keychain",
+            "description": people_only,
+            "x-scope": "admin",
+            "x-people-only": true,
+            "x-cli": "planning-center connect",
+            "requestBody": body(generator.subschema_for::<PlanningCenterConnect>().to_value()),
+            "responses": ok("Whether it's connected", status),
+        }}),
+    );
+    paths.insert(
+        routes::PLANNING_CENTER_PLANS.into(),
+        json!({ "get": {
+            "operationId": "planning_center_plans",
+            "summary": "List the next plans of each service type in Planning Center",
+            "x-scope": "library:read",
+            "x-cli": "planning-center plans",
+            "responses": ok("The plans, soonest first", generator.subschema_for::<PlanningCenterPlans>().to_value()),
+        }}),
+    );
+    paths.insert(
+        routes::PLANNING_CENTER_IMPORT.into(),
+        json!({ "post": {
+            "operationId": "planning_center_import",
+            "summary": "Pull a plan into a playlist: songs match the library by CCLI number, then by title, and every other item but headers becomes a placeholder; pulling it again replaces that playlist",
+            "x-scope": "library:write",
+            "x-cli": "planning-center import",
+            "requestBody": body(generator.subschema_for::<PlanningCenterImport>().to_value()),
+            "responses": ok("The playlist, and how each item matched", generator.subschema_for::<PlanningCenterImported>().to_value()),
+        }}),
+    );
+}

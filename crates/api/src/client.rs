@@ -448,6 +448,36 @@ impl Client {
         self.delete_json(routes::SYNC)
     }
 
+    pub fn planning_center_status(
+        &self,
+    ) -> Result<crate::planning_center::PlanningCenterStatus, ClientError> {
+        self.get_json(routes::PLANNING_CENTER)
+    }
+
+    pub fn planning_center_connect(
+        &self,
+        connect: &crate::planning_center::PlanningCenterConnect,
+    ) -> Result<crate::planning_center::PlanningCenterStatus, ClientError> {
+        self.post_json(routes::PLANNING_CENTER_CONNECT, connect)
+    }
+
+    pub fn planning_center_disconnect(
+        &self,
+    ) -> Result<crate::planning_center::PlanningCenterStatus, ClientError> {
+        self.delete_json(routes::PLANNING_CENTER)
+    }
+    pub fn planning_center_plans(
+        &self,
+    ) -> Result<crate::planning_center::PlanningCenterPlans, ClientError> {
+        self.get_json(routes::PLANNING_CENTER_PLANS)
+    }
+    pub fn planning_center_import(
+        &self,
+        import: &crate::planning_center::PlanningCenterImport,
+    ) -> Result<crate::planning_center::PlanningCenterImported, ClientError> {
+        self.post_json(routes::PLANNING_CENTER_IMPORT, import)
+    }
+
     pub fn themes(&self) -> Result<crate::ThemeList, ClientError> {
         self.get_json(routes::THEMES)
     }

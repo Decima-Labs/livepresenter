@@ -56,6 +56,7 @@ mod macro_routes;
 mod media_routes;
 mod message_routes;
 mod pattern_routes;
+mod planning_center_routes;
 mod playlist_routes;
 mod remote_routes;
 mod settings_routes;
@@ -86,6 +87,7 @@ pub struct Config {
     pub sound: crate::settings::Store<crate::sound_outputs::Kept>,
     pub remote: crate::remote::Remote,
     pub backups: crate::backups::Backups,
+    pub planning_center: crate::planning_center::PlanningCenter,
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub ndi: Ndi,
@@ -135,6 +137,7 @@ struct Shared {
     /// The listener phones reach, while the remote is on.
     lan: Arc<tokio::sync::Mutex<Option<remote_routes::Lan>>>,
     backups: Arc<crate::backups::Backups>,
+    planning_center: Arc<crate::planning_center::PlanningCenter>,
     player: Arc<Player>,
     audio: Arc<crate::audio::Audio>,
     /// Held while a command changes the screens, so each sees the last one's result.
@@ -185,6 +188,7 @@ pub fn spawn(
         remote: Arc::new(config.remote),
         lan: Arc::default(),
         backups: Arc::new(config.backups),
+        planning_center: Arc::new(config.planning_center),
         player: config.player,
         audio: Arc::default(),
         live: Arc::default(),
@@ -362,7 +366,8 @@ fn router(shared: Shared) -> Router {
         .merge(settings_routes::routes())
         .merge(remote_routes::routes())
         .merge(backup_routes::routes())
-        .merge(bundle_routes::routes());
+        .merge(bundle_routes::routes())
+        .merge(planning_center_routes::routes());
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
     router = router.merge(audio_routes::routes());
@@ -887,6 +892,13 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 ),
             ),
         },
+        Cue::Placeholder { title } => (
+            ProblemCode::PlaceholderCue,
+            format!(
+                "{} isn't in the song library yet; add it, then pull the plan again",
+                title.as_str()
+            ),
+        ),
     };
     Err(Box::new(problem(code, &detail)))
 }
