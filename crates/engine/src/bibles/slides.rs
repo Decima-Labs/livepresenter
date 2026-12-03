@@ -4,7 +4,7 @@ use std::num::NonZeroU8;
 
 use livepresenter_api::SlideText;
 use livepresenter_api::library::{BibleId, ParallelLayout, Passage, Slide};
-use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Theme};
+use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Position, Theme};
 
 use super::books;
 
@@ -32,7 +32,11 @@ impl Fit {
         let size = f32::from(theme.text.size.get());
         let margin = 2.0 * f32::from(theme.text.margin.get());
         let width = CANVAS_WIDTH as f32 - margin;
-        let height = CANVAS_HEIGHT as f32 - margin;
+        // Words set at the bottom keep to the lower third, so a passage splits rather than climbing the screen.
+        let height = match theme.text.position {
+            Position::Bottom => CANVAS_HEIGHT as f32 / 3.0 - f32::from(theme.text.margin.get()),
+            Position::Top | Position::Middle => CANVAS_HEIGHT as f32 - margin,
+        };
         Self {
             line_chars: ((width / (size * CHAR_WIDTH)) as usize).max(1),
             lines: ((height / (size * LINE_SPACING)) as usize)

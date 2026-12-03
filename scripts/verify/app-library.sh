@@ -19,7 +19,7 @@
 # the monitor was seen blank without the fix); that a Bible asks for a reference and says when one isn't a passage,
 # words typed in its place list the verses that have them, clicking one opens that passage and words no verse has say
 # so, and Per slide 1 verse opens a slide per verse and puts that live, Theme Bible Large puts the passage live in
-# bible-large, Second translation offers only the other Bible, sets it beside the first on each slide card and
+# bible-large, and Lower Screen and Full Screen in their scripture looks, Second translation offers only the other Bible, sets it beside the first on each slide card and
 # live, and Stacked puts it under the first, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
 # fit clears it; that a playlist item whose picture was deleted is badged Missing on the shelf and on its playlist,
 # opening it says the file is missing and warns once about the playlist, and Relink… with a picked file brings it back
@@ -371,6 +371,14 @@ ask look-large 'd.$("#bibleLook [data-look=\"bible-large\"]").click();await d.un
 [[ "$(field "$evidence/after-look.json" live cue)" == *'"theme": "bible-large", "verses_per_slide": 1}' ]] && [ "$(field "$evidence/after-look.json" live slide theme)" = bible-large ] \
   && ok "Theme Bible Large sets the passage in bible-large and puts it live that way" \
   || fail "Bible Large: the engine shows $(field "$evidence/after-look.json" live cue) in $(field "$evidence/after-look.json" live slide theme), the app $(cat "$evidence/look-large.json")"
+for preset in "scripture-lower Lower Screen" "scripture-full Full Screen" "bible-large Bible Large"; do
+  look="${preset%% *}" label="${preset#* }"
+  ask "look-$look" 'const b=d.$("#bibleLook [data-look=\"'"$look"'\"]");if(b.textContent!=="'"$label"'")throw new Error("the button reads "+b.textContent);b.click();await d.until(s=>s.live===-1&&s.slides.length===3);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
+  "$cli" live status > "$evidence/after-$look.json" 2>> "$log"
+  [[ "$(field "$evidence/after-$look.json" live cue)" == *"\"theme\": \"$look\", \"verses_per_slide\": 1}" ]] && [ "$(field "$evidence/after-$look.json" live slide theme)" = "$look" ] \
+    && ok "Theme $label sets the passage in $look and puts it live that way" \
+    || fail "$label: the engine shows $(field "$evidence/after-$look.json" live cue) in $(field "$evidence/after-$look.json" live slide theme), the app $(cat "$evidence/look-$look.json")"
+done
 columns='d.$$("#cueSlides .card .slide").map(b=>b.children.length).join()'
 ask second 'const o=[...d.$("#bibleWith").options].map(o=>o.value).join();if(o!==",two")throw new Error("second translation offers "+o);d.$("#bibleWith").value="two";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.live===-1&&s.slides.length>=3&&/^2(,2)*$/.test('"$columns"')&&!d.$("#bibleLayout").hidden);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
 "$cli" live status > "$evidence/after-second.json" 2>> "$log"
