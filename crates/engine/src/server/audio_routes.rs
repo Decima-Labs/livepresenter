@@ -92,7 +92,14 @@ async fn play(
     let levels = shared.media.levels();
     let started = tokio::task::spawn_blocking(move || {
         let device = sound_outputs::route(&tools, kept.chosen.as_ref())?;
-        audio.play(&tools, tracks, crossfade, request.repeat, device, &levels)
+        audio.play(
+            &tools,
+            tracks,
+            crossfade,
+            request.repeat,
+            crate::audio::Destination { device, tap: None },
+            &levels,
+        )
     })
     .await;
     match started {

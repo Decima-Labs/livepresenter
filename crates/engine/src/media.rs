@@ -420,6 +420,7 @@ impl Media {
                 device: None,
                 levels: self.levels(),
                 looping: None,
+                ndi: None,
             }),
             first: None,
             live: false,

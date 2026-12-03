@@ -41,6 +41,7 @@ type VersionFn = unsafe extern "C" fn() -> *const c_char;
 type SendCreateFn = unsafe extern "C" fn(*const RawSendCreate) -> *mut c_void;
 type SendDestroyFn = unsafe extern "C" fn(*mut c_void);
 type SendVideoFn = unsafe extern "C" fn(*mut c_void, *const RawVideoFrame);
+type SendAudioFn = unsafe extern "C" fn(*mut c_void, *const RawAudioFrame);
 type ConnectionsFn = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type FindCreateFn = unsafe extern "C" fn(*const RawFindCreate) -> *mut c_void;
 type FindDestroyFn = unsafe extern "C" fn(*mut c_void);
@@ -102,6 +103,19 @@ struct RawVideoFrame {
     timestamp: i64,
 }
 
+/// `NDIlib_audio_frame_v2_t`: planar 32-bit float.
+#[repr(C)]
+struct RawAudioFrame {
+    sample_rate: i32,
+    no_channels: i32,
+    no_samples: i32,
+    timecode: i64,
+    data: *const f32,
+    channel_stride_in_bytes: i32,
+    metadata: *const c_char,
+    timestamp: i64,
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum NdiError {
     #[error("the NDI runtime isn't installed; get it from {RUNTIME_DOWNLOAD}")]
@@ -141,6 +155,7 @@ struct Runtime {
     send_create: SendCreateFn,
     send_destroy: SendDestroyFn,
     send_video: SendVideoFn,
+    send_audio: SendAudioFn,
     connections: ConnectionsFn,
     find_create: FindCreateFn,
     find_destroy: FindDestroyFn,
@@ -213,6 +228,7 @@ impl Ndi {
         let send_create: SendCreateFn = symbol(&library, &real, "NDIlib_send_create")?;
         let send_destroy: SendDestroyFn = symbol(&library, &real, "NDIlib_send_destroy")?;
         let send_video: SendVideoFn = symbol(&library, &real, "NDIlib_send_send_video_v2")?;
+        let send_audio: SendAudioFn = symbol(&library, &real, "NDIlib_send_send_audio_v2")?;
         let connections: ConnectionsFn = symbol(&library, &real, "NDIlib_send_get_no_connections")?;
         let find_create: FindCreateFn = symbol(&library, &real, "NDIlib_find_create_v2")?;
         let find_destroy: FindDestroyFn = symbol(&library, &real, "NDIlib_find_destroy")?;
@@ -233,6 +249,7 @@ impl Ndi {
                 send_create,
                 send_destroy,
                 send_video,
+                send_audio,
                 connections,
                 find_create,
                 find_destroy,
@@ -275,6 +292,7 @@ impl Ndi {
             .map(|instance| Sender {
                 runtime: Arc::clone(&self.runtime),
                 instance,
+                planar: Vec::new(),
             })
             .ok_or(NdiError::Sender)
     }
@@ -484,6 +502,7 @@ fn copy_picture(frame: &RawVideoFrame) -> Result<Picture, NdiError> {
 pub struct Sender {
     runtime: Arc<Runtime>,
     instance: NonNull<c_void>,
+    planar: Vec<f32>,
 }
 
 impl Sender {
@@ -537,6 +556,35 @@ impl Sender {
         };
         call_send_video(self.runtime.send_video, self.instance, &frame);
         Ok(())
+    }
+
+    /// Sends interleaved stereo `f32` sound at `rate`, a whole number of frames.
+    pub fn send_sound(&mut self, stereo: &[f32], rate: u32) {
+        let frames = stereo.len() / 2;
+        let (Ok(samples), Ok(rate), Ok(stride)) = (
+            i32::try_from(frames),
+            i32::try_from(rate),
+            i32::try_from(frames * 4),
+        ) else {
+            return;
+        };
+        if frames == 0 {
+            return;
+        }
+        self.planar.clear();
+        self.planar.extend(stereo.iter().step_by(2));
+        self.planar.extend(stereo.iter().skip(1).step_by(2));
+        let frame = RawAudioFrame {
+            sample_rate: rate,
+            no_channels: 2,
+            no_samples: samples,
+            timecode: SYNTHESIZE_TIMECODE,
+            data: self.planar.as_ptr(),
+            channel_stride_in_bytes: stride,
+            metadata: std::ptr::null(),
+            timestamp: 0,
+        };
+        call_send_audio(self.runtime.send_audio, self.instance, &frame);
     }
 
     /// How many receivers take this source now.
@@ -644,6 +692,13 @@ fn call_send_create(function: SendCreateFn, create: &RawSendCreate) -> *mut c_vo
 fn call_send_destroy(function: SendDestroyFn, instance: NonNull<c_void>) {
     // SAFETY: `instance` came from NDIlib_send_create and is destroyed once, by Sender's drop.
     unsafe { function(instance.as_ptr()) }
+}
+
+#[allow(unsafe_code)]
+fn call_send_audio(function: SendAudioFn, instance: NonNull<c_void>, frame: &RawAudioFrame) {
+    // SAFETY: Sender::send_sound filled `planar` with no_samples floats per channel, two channels
+    // channel_stride bytes apart, and NDIlib_send_send_audio_v2 is done with them when it returns.
+    unsafe { function(instance.as_ptr(), frame) }
 }
 
 #[allow(unsafe_code)]

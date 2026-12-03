@@ -6,7 +6,8 @@
 # to loop it falls silent under walk-in music and comes back when the music stops, while a video that doesn't loop
 # still plays over the music; `audio video-output` sends video sound to an output of its own while the music keeps its
 # own, and `--same-as-music` sends it back; `--pair 3` plays it on channels 3 and 4 with 1 and 2 silent, and a pair
-# starting on an even channel or past the output's channels is refused; a video without a soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
+# starting on an even channel or past the output's channels is refused; with a fake NDI runtime, the sound goes out
+# with the audience and stream screens as 48 kHz stereo and not with the words overlay; a video without a soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
 # engine says why
 # Owns: ^crates/engine/src/video\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|sound_outputs\.rs)$
@@ -101,8 +102,12 @@ make -f lavfi -i "testsrc2=s=320x180:r=30:d=6" -f lavfi -i "aevalsrc=0.5*sin(2*P
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -c:v mpeg4 "$files/quiet.mp4"
 make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=30,volume=2.5" -ac 2 -c:a flac "$files/walk.flac"
 devices yes
+setup mkdir -m 700 "$scratch/runtimes"
+setup cc -dynamiclib -Wall -Werror "$root/crates/decklink-sys/shim/fake_ndi.c" -o "$scratch/runtimes/libndi.dylib"
+ndi_log="$evidence/ndi.log"
 
-LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+LP_FAKE_NDI_LOG="$ndi_log" LIVEPRESENTER_NDI_LIBRARY="$scratch/runtimes/libndi.dylib" \
+  LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 for item in talk quiet; do
@@ -236,6 +241,31 @@ holds "$evidence/pair.json" "r['video']['pair'] == 3" \
   || fail "channels 3 and 4: $(cat "$evidence/pair.json" "$evidence/pair-peaks.json" | head -c 600)"
 "$cli" live stop > /dev/null 2>> "$log"
 "$cli" audio video-output --same-as-music > /dev/null 2>> "$log"
+wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
+
+# ndi_sound <name>: the loudest peak of the sound frames sent under that NDI name since line $mark, and their sample rate
+ndi_sound() {
+  tail -n "+$mark" "$ndi_log" | python3 -I -c 'import re,sys
+n=sys.argv[1]; f=[l for l in sys.stdin if l.startswith("sound "+n+" rate=")]
+p=[max(map(float,re.search(r"peak=([0-9.]+),([0-9.]+)",l).groups())) for l in f]
+r={re.search(r"rate=(\d+) channels=(\d+)",l).groups() for l in f}
+print(len(f), max(p, default=0), " ".join(sorted(":".join(x) for x in r)))' "$1"
+}
+"$cli" output ndi set --audience "Main Hall" --stream "Live Stream" --overlay "Lower Third" > /dev/null 2>> "$log" || fail "output ndi set: $(tail -n 2 "$log")"
+wait_for "the NDI senders" 'grep -q "create Live Stream" "$ndi_log"' 'tail -n 3 "$ndi_log"'
+mark="$(($(wc -l < "$ndi_log") + 1))"
+cue talk
+"$cli" live play > /dev/null 2>> "$log" || fail "playing with NDI on: $(tail -n 2 "$log")"
+wait_for "a second of video sound over NDI" '[ "$(ndi_sound "Live Stream" | cut -d" " -f1)" -ge 100 ]' 'ndi_sound "Live Stream"'
+read -r hall_frames hall_peak hall_format <<< "$(ndi_sound "Main Hall")"
+read -r stream_frames stream_peak stream_format <<< "$(ndi_sound "Live Stream")"
+read -r third_frames _ <<< "$(ndi_sound "Lower Third")"
+[ "$hall_frames" -ge 100 ] && [ "$hall_format" = "48000:2" ] && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0.3 and float(sys.argv[2]) > 0.3 else 1)' "$hall_peak" "$stream_peak" \
+  && [ "$stream_format" = "48000:2" ] && [ "$third_frames" = 0 ] \
+  && ok "video sound goes out with the audience and stream screens over NDI as 48 kHz stereo, and not with the words overlay" \
+  || fail "video sound over NDI: hall $hall_frames $hall_peak $hall_format, stream $stream_frames $stream_peak $stream_format, overlay $third_frames"
+"$cli" live stop > /dev/null 2>> "$log"
+"$cli" output ndi set > /dev/null 2>> "$log"
 wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
 
 cue quiet

@@ -62,6 +62,8 @@ pub struct Soundtrack {
     pub levels: Arc<Levels>,
     /// The live video's loop, which hushes its sound under walk-in music while it is on.
     pub looping: Option<Arc<Looping>>,
+    /// NDI output, which sends the sound with the audience and stream screens.
+    pub ndi: Option<crate::ndi::Ndi>,
 }
 
 impl Soundtrack {
@@ -82,7 +84,10 @@ impl Soundtrack {
             vec![track],
             Duration::ZERO,
             false,
-            self.device,
+            crate::audio::Destination {
+                device: self.device,
+                tap: self.ndi.clone(),
+            },
             &self.levels,
         ) {
             Ok(_) => Some(audio),

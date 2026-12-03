@@ -44,6 +44,17 @@ typedef struct {
 } NDIlib_video_frame_v2_t;
 
 typedef struct {
+    int sample_rate;
+    int no_channels;
+    int no_samples;
+    int64_t timecode;
+    const float *p_data;
+    int channel_stride_in_bytes;
+    const char *p_metadata;
+    int64_t timestamp;
+} NDIlib_audio_frame_v2_t;
+
+typedef struct {
     char name[256];
     unsigned long frames;
 } fake_sender;
@@ -106,6 +117,21 @@ void NDIlib_send_destroy(void *instance) {
     if (!sender) return;
     say("gone %s after %lu frames", sender->name, sender->frames);
     free(sender);
+}
+
+void NDIlib_send_send_audio_v2(void *instance, const NDIlib_audio_frame_v2_t *frame) {
+    fake_sender *sender = instance;
+    if (!sender || !frame || !frame->p_data || frame->no_channels < 1 || frame->no_samples < 1) return;
+    float peak[2] = {0, 0};
+    for (int c = 0; c < frame->no_channels && c < 2; c++) {
+        const float *channel = (const float *)((const uint8_t *)frame->p_data + (size_t)c * (size_t)frame->channel_stride_in_bytes);
+        for (int i = 0; i < frame->no_samples; i++) {
+            float v = channel[i] < 0 ? -channel[i] : channel[i];
+            if (v > peak[c]) peak[c] = v;
+        }
+    }
+    say("sound %s rate=%d channels=%d samples=%d peak=%.3f,%.3f", sender->name, frame->sample_rate,
+        frame->no_channels, frame->no_samples, peak[0], peak[1]);
 }
 
 #ifndef LP_FAKE_NDI_NO_SEND
