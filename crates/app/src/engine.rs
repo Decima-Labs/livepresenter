@@ -15,7 +15,8 @@ use livepresenter_api::auth::{
     Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
 };
 use livepresenter_api::bible::{
-    BIBLE_FILE_MAX_BYTES, BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch, BibleVerses,
+    BIBLE_FILE_MAX_BYTES, BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch,
+    BibleVerses,
 };
 use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
