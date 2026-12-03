@@ -3,7 +3,8 @@
 # home with a made-up Bible, through `app_drive.sh`. A reference typed in the Bible shelf's search box offers to open
 # it in each translation, and clicking that opens the passage's slides with Add to playlist beside them. New song takes
 # a whole pasted song: its "Verse 1", "[Chorus]" and "Bridge:" lines start sections and never reach a slide, and a
-# chorus pasted twice is stored once and sung twice. New playlist starts with the next Sunday's date as its name.
+# chorus pasted twice is stored once and sung twice. New playlist starts with the next Sunday's date as its name, written the way the Mac's
+# locale writes dates: "Sunday, December 6, 2026" in the US.
 # Paths: ^crates/app/ui/
 # Paths: ^README\.md$
 loop=app-first-sunday
@@ -14,7 +15,7 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 start_engine
-start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+start_app main -- -AppleLanguages "(en-US)" -AppleLocale en_US && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 ask search 'await d.until(s=>s.link==="up");d.$("[data-shelf=bibles]").click();await d.until(s=>s.rows.length===1);d.type("#find","John 3:16-17");await d.until(s=>s.find==="John 3:16-17")'
 [ "$(ui search rows)" = '[["John 3:16-17", "Open in Loop Made-Up Translation"]]' ] \
@@ -43,7 +44,7 @@ assert song["sections"][2]["text"] == "The moon comes out\n\nWe still sing", son
 CHECK
 
 ask playlist 'd.$("[data-shelf=playlists]").click();d.$("#newPlBtn").click();await d.until(s=>s.sheet.includes("New playlist"))'
-sunday="$(python3 -I -c 'import datetime as t; d=t.date.today(); d+=t.timedelta((6-d.weekday())%7); print(f"Sunday {d.day} {d:%B %Y}")')"
+sunday="$(python3 -I -c 'import datetime as t; d=t.date.today(); d+=t.timedelta((6-d.weekday())%7); print(f"Sunday, {d:%B} {d.day}, {d.year}")')"
 [ "$(ui playlist plName)" = "$sunday" ] && ok "New playlist starts named $sunday" || fail "New playlist starts named \"$(ui playlist plName)\", not $sunday"
 
 finish

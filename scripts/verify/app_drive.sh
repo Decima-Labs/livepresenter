@@ -74,18 +74,22 @@ ask() {
 }
 ui() { field "$evidence/$1.json" "${@:2}" 2>/dev/null; }
 
-# start_app <name> [VAR=value...]: (re)starts the app with that environment. It runs each line
+# start_app <name> [VAR=value...] [-- <app args>...]: (re)starts the app with that environment and
+# those arguments, such as -AppleLanguages "(en-GB)" to run it in another locale. It runs each line
 # written to its FIFO in the web view (debug builds only) and appends what the line reports to the
 # report file. The prelude is written once: the FIFO holds it until the app opens its end.
 apps=0
 start_app() {
-  local name="$1"; shift
+  local name="$1" vars=() args=()
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
+  [ $# -eq 0 ] || { shift; args=("$@"); }
   exec 3>&-
   stop "$app_pid"
   apps=$((apps + 1))
   fifo="$scratch/drive-$apps"
   mkfifo "$fifo"
-  env "$@" LIVEPRESENTER_APP_DRIVE="$fifo" LIVEPRESENTER_APP_DRIVE_OUT="$report" RUST_BACKTRACE=1 "$app" >> "$evidence/app.log" 2>&1 &
+  env ${vars[@]+"${vars[@]}"} LIVEPRESENTER_APP_DRIVE="$fifo" LIVEPRESENTER_APP_DRIVE_OUT="$report" RUST_BACKTRACE=1 "$app" ${args[@]+"${args[@]}"} >> "$evidence/app.log" 2>&1 &
   app_pid=$!
   exec 3<>"$fifo"
   printf '%s window.__drive.report({tag:"ready-%s"});\n' "$prelude" "$name" >&3

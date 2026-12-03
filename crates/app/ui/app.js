@@ -1212,12 +1212,11 @@ async function addNewSong(event) {
   toast(`Added ${made.title} to Songs`);
 }
 
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 // Today when it's Sunday, else the Sunday after.
 function nextSundayName(now = new Date()) {
   const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((7 - now.getDay()) % 7));
-  return `Sunday ${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`;
+  return day.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 }
 
 function openServiceSheet() {
