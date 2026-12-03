@@ -12,6 +12,10 @@ pub enum FollowAction {
         /// The main's address from its `network status`, such as `http://booth-mac.local:1026`
         address: String,
     },
+    /// Take over from the main: this Mac runs its own screens from the slide the main last showed
+    TakeOver,
+    /// Follow the main again after taking over
+    Resume,
     /// Stop being a backup, forgetting the main and its key
     Stop,
 }
@@ -26,6 +30,8 @@ pub fn run(action: FollowAction, client: &Client) -> Result<String> {
                 key: key.trim().to_owned(),
             })?)?
         }
+        FollowAction::TakeOver => serde_json::to_string(&client.follow_take_over()?)?,
+        FollowAction::Resume => serde_json::to_string(&client.follow_resume()?)?,
         FollowAction::Stop => serde_json::to_string(&client.follow_stop()?)?,
     })
 }
