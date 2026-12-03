@@ -8,6 +8,10 @@
 # hidden while sync is off; once synced it says Synced, and its popover says when and what the last pass did, closes
 # on Escape, opens Setup at Cloud sync from Sync settings, lists the song changed on two Macs, and when a pass stops
 # warns that the show is safe and says why
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
 export LIVEPRESENTER_HEADLESS=1
 loop=app-sync
 usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, says why a pass stopped, keeps the pairing code when a refresh lands while a library is being made, starts afresh after leaving and joining again, updates at once after sync now in the app, and says sync is unknown once the engine is gone; and that the header's sync chip is hidden while sync is off, says Synced with a popover naming the last pass, closes on Escape, opens Setup's Cloud sync from Sync settings, lists the conflict, and warns when a pass stopped while saying the show is safe"

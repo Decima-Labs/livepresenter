@@ -10,6 +10,10 @@
 # and a bad song is an error, that songs survive a restart, that a hand-edited songs file is never overwritten, that a
 # broken or symlinked songs file stops the engine with a fix that quotes nothing from it, and that delete returns the
 # song and a second delete exits 3
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/songs.sh [--bin <dir>]: launches the built engine on a scratch home, adds a made-up song through the CLI, shows it, cues it in its arrangement and reads the audience frame, with and without a background picture and over a looping background video, updates and deletes it, and proves malformed, hostile, duplicate and unscoped requests, a hand-edited or symlinked songs file, and an assistant reading, adding and deleting songs over MCP, are handled, and that songs survive a restart"

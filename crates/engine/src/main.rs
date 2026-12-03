@@ -1,23 +1,27 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod audio;
 mod backups;
 mod bibles;
 mod bundles;
 mod decklink;
 mod ffmpeg;
 mod home;
+mod inputs;
 mod layouts;
 mod macros;
 mod media;
 mod messages;
 mod ndi;
+mod openlyrics;
 mod pptx;
 mod render;
 mod server;
 mod settings;
 mod shelf;
 mod songs;
+mod sound_outputs;
 mod sync;
 mod themes;
 mod timers;
@@ -125,6 +129,7 @@ fn main() -> Result<()> {
             settings: settings::Store::open(
                 home.dir().join(livepresenter_api::home::SETTINGS_FILE),
             )?,
+            sound: settings::Store::open(home.dir().join(livepresenter_api::home::SOUND_FILE))?,
             engine_file: home.engine_file(),
             decklink,
             ndi: ndi.clone(),

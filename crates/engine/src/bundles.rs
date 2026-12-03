@@ -74,6 +74,7 @@ pub fn gather(
             Cue::Media { media } => {
                 media_ids.insert(media.clone());
             }
+            Cue::Input { .. } => {}
         }
     }
     let themes: Vec<_> = themes

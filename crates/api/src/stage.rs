@@ -21,6 +21,10 @@ pub struct StageView {
     /// The words of the live cue's next slide; absent at its last slide or when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<SlideText>,
+    /// The live words with their chords in square brackets, as in `[G]Amazing [C]grace`; absent
+    /// when the live slide has no chords.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chords: Option<SlideText>,
     /// The timer asked for, or else the first started one; absent when it isn't started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<TimerReading>,
@@ -53,6 +57,9 @@ pub struct StagePreview {
     /// The next slide's words; left out, there is no next slide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<SlideText>,
+    /// The slide's words with their chords in square brackets; left out, it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chords: Option<SlideText>,
     /// The timer to show; left out, the first started one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<TimerId>,

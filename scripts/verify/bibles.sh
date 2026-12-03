@@ -15,6 +15,11 @@
 # words over more slides inside its own margins and a missing theme exits 3 with `theme_not_found`, a garbage,
 # misnamed, inflating or control-character Bible file, or one with a bundled translation's id, stops the engine with a
 # move-it-aside message that quotes none of it, and a broken bundled file stops it with one to reinstall
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^scripts/bundled-bibles\.sh$
+# Paths: ^scripts/release\.sh$
+# Paths: ^scripts/assemble-app\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bibles.sh [--bin <dir>]: puts a made-up translation in a scratch home, launches the built engine and opens passages from it and from the bundled translations: the slides, their labels and splits, the frame of the fullest one, missing passages, and broken Bible files that must stop the engine"

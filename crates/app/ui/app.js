@@ -243,6 +243,7 @@ function cueLabel(cue) {
     case "song": return named("songs", cue.song)?.title ?? cue.song;
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
+    case "input": return "Camera";
     default: return "Cue";
   }
 }
@@ -250,7 +251,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
 }
 
 function liveCue() {
@@ -259,6 +260,7 @@ function liveCue() {
 
 function slideFace(s) {
   if (s.kind === "text") return { text: s.text, theme: s.theme };
+  if (s.kind === "input") return { text: "Camera · live", theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }
@@ -917,7 +919,7 @@ async function openMacros() {
 }
 
 const IMPORT_KINDS = {
-  usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect",
+  usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
   pro: "propresenter", pptx: "pptx",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video",
@@ -925,7 +927,7 @@ const IMPORT_KINDS = {
 // What each choice under Import lets the file picker show.
 const IMPORT_ACCEPT = {
   pro: ".pro",
-  songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd",
+  songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml",
   pptx: ".pptx",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
 };
@@ -992,6 +994,7 @@ function openEditor() {
     song,
     theme: song.theme ?? app.slides.list[0]?.theme ?? null,
     background: song.background ?? null,
+    transpose: song.transpose ?? 0,
     sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
     arrangement: song.arrangement ?? null,
     at: [0, 0],
@@ -1000,6 +1003,7 @@ function openEditor() {
     screen: "audience",
   };
   app.edit.sung = editSung();
+  editAsText(false);
   setMode("edit");
   renderEditor();
 }
@@ -1020,7 +1024,7 @@ function editedSong() {
       return was?.chords && was.text === s.text ? { ...s, chords: was.chords } : s;
     });
   const kept = new Set(sections.map((s) => s.id));
-  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined };
+  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined, transpose: e.transpose || undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
   return song;
 }
@@ -1142,7 +1146,12 @@ function renderEditor() {
     button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
     return button;
   }));
+  $("#edKeyBox").hidden = !e.song.sections.some((s) => s.chords);
+  $("#edKey").textContent = e.transpose ? `${e.transpose > 0 ? "+" : "\u2212"}${Math.abs(e.transpose)} semitone${Math.abs(e.transpose) === 1 ? "" : "s"}` : "As written";
+  $("#edKeyDown").disabled = e.transpose <= -11;
+  $("#edKeyUp").disabled = e.transpose >= 11;
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
+  if (e.asText && document.activeElement !== $("#edText")) $("#edText").value = songText(e);
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
   renderEditLive();
@@ -1155,7 +1164,7 @@ async function importIntoSong(file) {
   const kind = importKind(file.name);
   $("#edImportErr").hidden = true;
   try {
-    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro or ProPresenter song file" };
+    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro, OpenLyrics or ProPresenter song file" };
     app.importLimits ??= await invoke("import_limits");
     if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
     const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
@@ -1210,6 +1219,60 @@ function moveSlide(id) {
   e.at = [to, e.sections[to].slides.length - 1];
   renderEditor();
   saveEdit();
+}
+
+// The song as one text: each group under its [Label] line, a blank line between slides.
+function songText(e) {
+  return e.sections.map((s) => `[${sectionLabel(s.id)}]\n${s.slides.map((t) => t.trim()).filter(Boolean).join("\n\n")}`).join("\n\n");
+}
+
+// Reads the text back into groups. A line that is only [Label] starts a group, a repeated label
+// adds to its group, and words before any label join the first group.
+function textSections(text, first) {
+  const sections = [];
+  let current = null;
+  let slide = [];
+  const end = () => {
+    if (slide.length) {
+      current ??= sections.find((s) => s.id === first) ?? (sections.push({ id: first, slides: [] }), sections.at(-1));
+      current.slides.push(slide.join("\n"));
+    }
+    slide = [];
+  };
+  for (const line of text.split("\n")) {
+    const head = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    const id = head?.[1].trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+    if (id) {
+      end();
+      current = sections.find((s) => s.id === id) ?? (sections.push({ id, slides: [] }), sections.at(-1));
+    } else if (line.trim()) {
+      slide.push(line.trimEnd());
+    } else {
+      end();
+    }
+  }
+  end();
+  return sections.filter((s) => s.slides.length);
+}
+
+function editAsText(on) {
+  const e = app.edit;
+  e.asText = on;
+  $("#edAsText").setAttribute("aria-pressed", String(on));
+  $("#canvas").hidden = on;
+  $("#edText").hidden = !on;
+  if (on) $("#edText").value = songText(e);
+}
+
+function textTyped() {
+  const e = app.edit;
+  const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
+  const ids = sections.map((s) => s.id);
+  if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
+  e.sections = sections;
+  e.at = [0, 0];
+  renderEditor();
+  saveEdit(400);
 }
 
 function closeEditor() {
@@ -1335,10 +1398,11 @@ function renderImport() {
   if (!$("#sheetSong").open) return;
   const pro = imp.kind === "propresenter";
   const chordpro = !pro && /\.(cho|chordpro|chopro|crd)$/i.test(imp.name);
+  const openlyrics = !pro && /\.xml$/i.test(imp.name);
   const song = imp.preview?.song;
-  $("#songH").textContent = pro ? "Import a ProPresenter file" : chordpro ? "Import a ChordPro song" : "Import a SongSelect file";
+  $("#songH").textContent = pro ? "Import a ProPresenter file" : chordpro ? "Import a ChordPro song" : openlyrics ? "Import an OpenLyrics song" : "Import a SongSelect file";
   $("#songFileName").textContent = imp.name;
-  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords kept off the slides" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
+  $("#songFileKind").textContent = [pro ? "ProPresenter 7 presentation" : chordpro ? "ChordPro song, chords kept off the slides" : openlyrics ? "OpenLyrics song, chords kept off the slides" : "SongSelect lyrics file", song?.ccli ? `CCLI ${song.ccli}` : ""].filter(Boolean).join(" · ");
   emptyInto("song", imp.fault ? ["Can't import it", faultText(imp.fault)] : !song ? ["Reading the file", ""] : null);
   const fact = (k, ...v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, ...v));
   const order = song ? (song.arrangement?.length ? song.arrangement : song.sections.map((s) => s.id)) : [];
@@ -2967,7 +3031,7 @@ function renderSync() {
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
-const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
+const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
 
 // What each of the engine's three screens shows, with the picture it sends now.
 function renderSetup() {
@@ -3222,6 +3286,8 @@ $("#edScreens").addEventListener("click", (event) => {
   app.edit.screen = button.dataset.ls;
   renderEditor();
 });
+$("#edAsText").addEventListener("click", () => editAsText(!app.edit.asText));
+$("#edText").addEventListener("input", textTyped);
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
@@ -3280,6 +3346,9 @@ $("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPp
 $("#themeImportBtn").addEventListener("click", () => { $("#themeFile").value = ""; $("#themeFile").click(); });
 $("#themeFile").addEventListener("change", () => { const file = $("#themeFile").files[0]; if (file) pickThemeFile(file); });
 $("#thName").addEventListener("input", () => themeInput((t) => { t.name = $("#thName").value; }));
+for (const [id, by] of [["#edKeyDown", -1], ["#edKeyUp", 1]]) {
+  $(id).addEventListener("click", () => { app.edit.transpose += by; renderEditor(); saveEdit(); });
+}
 $("#thBg").addEventListener("input", () => themeInput((t) => { t.background = $("#thBg").value; }));
 $("#thColor").addEventListener("input", () => themeInput((t) => { t.text.color = $("#thColor").value; }));
 $("#thFont").addEventListener("change", () => themeInput((t) => { t.text.font = $("#thFont").value; }));
