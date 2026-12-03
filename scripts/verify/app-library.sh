@@ -285,7 +285,8 @@ ask pl-drag "${drag}"'const yn='"$yn"';drag(yn(1),yn(0));await d.until(s=>!s.plU
   && ok "dragging a playlist item onto another moves it to that place, and the open item keeps up with its new place" \
   || fail "dragging Red card onto Harbour Lights: engine $(pl_items youth-night), app $(cat "$evidence/pl-drag.json")"
 "$cli" playlist remove youth-night 0 > /dev/null 2>> "$log"
-ask pl-back "$(shelf playlists)"
+# The search below reads the shelf, so it waits for the app to have read the removal above.
+ask pl-back "$(shelf playlists)"'await d.until(s=>s.rows.filter(r=>r.startsWith("Red card")).length===1)'
 
 search() { printf 'd.type("#find",%s);' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
 ask find-service "$(search RED)"
