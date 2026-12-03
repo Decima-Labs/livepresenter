@@ -3,14 +3,18 @@
 # It checks ⌘/ opens Keyboard shortcuts, which lists every key the app binds by group in ProPresenter's words (F1
 # Clear all, F2 Clear slide, F3 Clear media, F6 Clear message, F12 Logo, the slide keys, the song group keys, and the keys that work only
 # in a box), read from the same table the key handlers use; that Done closes it; that ⌘F puts the cursor in the
-# library's search box; and that Esc there empties the box without clearing the screens.
+# library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
+# and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
+# and Esc closes a sheet without clearing them.
 # Paths: ^crates/app/
 loop=app-keys
 usage="usage: scripts/verify/app-keys.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Keyboard shortcuts with ⌘/ and checks what it lists, and drives ⌘F and Esc in the search box. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='return {tag,link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:""}'
+snap='return {tag,link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
+setup python3 -I -c 'import json,sys; json.dump({"id":"steps","title":"Steps","sections":[{"id":"verse-1","text":"One\n\nTwo\n\nThree"}],"arrangement":["verse-1"]},open(sys.argv[1],"w"))' "$scratch/song.json"
+setup_to /dev/null "$cli" song add "$scratch/song.json"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # press <js target> <KeyboardEvent init>: sends a keydown to the target, as a key press does.
@@ -44,5 +48,23 @@ ask find "$(press document '{key:"f",metaKey:true}')await d.until(s=>s.focus===\
 
 ask find-esc "d.type(\"#find\",\"grace\");$(press 'd.$("#find")' '{key:"Escape"}')await d.until(s=>s.find===\"\")"
 [ "$(ui find-esc find)" = "" ] && [ "$(ui find-esc clearedToast)" = "" ] && ok "Esc in the search box empties it and leaves the screens alone" || fail "Esc in the search box: $(cat "$evidence/find-esc.json")"
+
+# Mid-service, a clicker and the clear keys work wherever the cursor is and over a sheet.
+live_at() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin)["live"]; print(l.get("cue",{}).get("song","nothing"), l.get("index",""))'; }
+setup_to /dev/null "$cli" live cue '{"kind":"song","song":"steps"}'
+ask box-page "await d.until(s=>s.stepper);d.\$(\"#find\").focus();$(press 'd.$("#find")' '{key:"PageDown"}')await d.hold(500)"
+in_box="$(live_at)"
+[ "$in_box" = "steps 1" ] && ok "Page Down with the cursor in the search box goes to the next slide, as a clicker's does" || fail "Page Down in the search box: live $in_box"
+ask sheet-page "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open);$(press 'd.$("#sheetKeys")' '{key:"PageDown"}')await d.hold(500)"
+over_sheet="$(live_at)"
+ask sheet-back "$(press 'd.$("#sheetKeys")' '{key:"PageUp"}')await d.hold(500)"
+back_over="$(live_at)"
+[ "$over_sheet" = "steps 2" ] && [ "$back_over" = "steps 1" ] && [ "$(ui sheet-back open)" = True ] \
+  && ok "Page Down and Page Up step the slides with a sheet open, and the sheet stays open" || fail "a clicker over a sheet: live $over_sheet then $back_over, $(cat "$evidence/sheet-back.json")"
+ask sheet-esc "$(press 'd.$("#sheetKeys")' '{key:"Escape"}')d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open)"
+after_esc="$(live_at)"
+ask sheet-f1 "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open);$(press 'd.$("#sheetKeys")' '{key:"F1"}')await d.hold(500)"
+[ "$after_esc" = "steps 1" ] && [ "$(live_at)" = "nothing " ] && [ "$(ui sheet-f1 open)" = True ] \
+  && ok "Esc over a sheet leaves the screens alone, and F1 over a sheet clears them" || fail "clear keys over a sheet: after Esc $after_esc, after F1 $(live_at)"
 
 finish
