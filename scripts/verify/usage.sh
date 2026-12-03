@@ -5,6 +5,9 @@
 # formula; `--from` and `--to` filter by day. A `library:read` token can read the log and a `live:view` one can't. The
 # log survives a restart; a hand-edited log leaves the song showing and logs a warning, and a broken one stops the
 # engine without quoting it
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/usage.sh [--bin <dir>]: launches the built engine on a scratch home, cues made-up songs live, and proves the CCLI usage log keeps each song once a day with its CCLI number, skips words and missing songs, exports CSV a spreadsheet can't run as formulas, filters by day, checks scopes, survives a restart and never stops a song showing when the log can't save"

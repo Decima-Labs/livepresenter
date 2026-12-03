@@ -1,21 +1,24 @@
-//! The operator's settings, kept in the home's settings.json.
+//! The operator's settings, kept in the home's settings.json, and other small choices kept the
+//! same way in a file of their own.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result};
 use livepresenter_api::settings::Settings;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::home::{parse_own_file, replace_own_file};
 use crate::tokens::{digest_bytes, read_if_present};
 
 #[derive(Debug)]
-pub struct Store {
+pub struct Store<T = Settings> {
     path: PathBuf,
-    state: Mutex<(Settings, Option<String>)>,
+    state: Mutex<(T, Option<String>)>,
 }
 
-impl Store {
+impl<T: Serialize + DeserializeOwned + Default + Clone> Store<T> {
     /// # Errors
     /// The file can't be read, or isn't one this engine wrote.
     pub fn open(path: PathBuf) -> Result<Self> {
@@ -32,7 +35,7 @@ impl Store {
                     path.display()
                 )
             })?,
-            None => Settings::default(),
+            None => T::default(),
         };
         Ok(Self {
             path,
@@ -40,13 +43,13 @@ impl Store {
         })
     }
 
-    pub fn get(&self) -> Settings {
+    pub fn get(&self) -> T {
         self.lock().0.clone()
     }
 
     /// # Errors
     /// The file couldn't be written, or was changed outside the engine.
-    pub fn set(&self, settings: Settings) -> Result<Settings> {
+    pub fn set(&self, settings: T) -> Result<T> {
         let mut state = self.lock();
         let bytes = serde_json::to_vec_pretty(&settings)?;
         let digest = replace_own_file(&self.path, state.1.as_deref(), &bytes)?;
@@ -54,12 +57,12 @@ impl Store {
         Ok(settings)
     }
 
-    fn lock(&self) -> MutexGuard<'_, (Settings, Option<String>)> {
+    fn lock(&self) -> MutexGuard<'_, (T, Option<String>)> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-impl crate::backups::Kept for Store {
+impl crate::backups::Kept for Store<Settings> {
     fn file_name(&self) -> &str {
         livepresenter_api::home::SETTINGS_FILE
     }

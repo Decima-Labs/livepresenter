@@ -1,0 +1,152 @@
+#!/bin/bash
+# Proves: A live video with an AAC soundtrack plays its sound with its picture, into a file in place of the speakers:
+# cueing it makes no sound, play sends its 440 Hz first half through the chosen output by its place in FFmpeg's list,
+# pause silences it and ends its decoder, play carries the sound on, a seek to 4 s plays its 1000 Hz second half, and
+# stop ends it with the picture; a video without a
+# soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
+# engine says why
+# Owns: ^crates/engine/src/video\.rs$
+# Owns: ^crates/engine/src/(audio\.rs|sound_outputs\.rs)$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/video-sound.sh [--bin <dir>]: plays generated videos with and without a soundtrack in the built engine on a scratch home, its sound written to a file instead of the speakers, and proves from the samples that the soundtrack plays with the picture through the chosen output, falls silent on pause and stop and carries on after pause, that a silent video makes no sound, and that an unplugged output leaves the picture playing without sound"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "video-sound: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "video-sound: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "video-sound: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+ffmpeg="$ffmpeg_cache/bin/ffmpeg"
+
+evidence="$root/evidence/video-sound/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/video-sound.XXXXXX"
+home="$scratch/home"
+files="$scratch/files"
+devices="$scratch/devices"
+sink="$scratch/sink.f32"
+setup mkdir -p "$files" "$devices"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
+export LIVEPRESENTER_HOME="$home"
+export LIVEPRESENTER_AUDIO_SINK="$sink"
+export LIVEPRESENTER_AUDIO_DEVICES="$devices"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  rm -rf "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli" "$ffmpeg"
+} > "$evidence/revision.txt"
+
+holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>>"$log"; }
+make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
+size() { stat -f %z "$sink" 2>/dev/null || echo 0; }
+# tones <name> <from byte>: how loud 440 Hz and 1000 Hz are in each 50 ms of the sink from that byte
+tones() { setup_to "$evidence/tones-$1.json" python3 -I "$root/scripts/verify/tones.py" "$sink" "$2" 440 1000; }
+status() { "$cli" live status > "$evidence/status-$1.json" 2>> "$log"; }
+cue() { "$cli" live cue "{\"kind\":\"media\",\"media\":\"$1\"}" > /dev/null 2>> "$log" || fail "cueing $1: $(tail -n 2 "$log")"; }
+soundtracks() { pgrep -f "file:$home/media/.*-map 0:a:0" 2>/dev/null; }
+pictures() { pgrep -f "hwaccel videotoolbox.*file:$home/media/" 2>/dev/null; }
+warnings() { grep -c "the video plays without its sound" "$evidence/engine.log"; }
+# devices <with desk: yes|no>: FFmpeg's and macOS's lists as this Mac would give them
+devices() {
+  {
+    echo "[AudioToolbox @ 0x7a73808300] CoreAudio devices:"
+    echo "[AudioToolbox @ 0x7a73808300] [0]    Studio Display Speakers, AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11"
+    [ "$1" = yes ] && echo "[AudioToolbox @ 0x7a73808300] [1]           Desk, AppleUSBAudioEngine:Behringer:X32:0002:1"
+  } > "$devices/ffmpeg.txt"
+  local desk=""
+  [ "$1" = yes ] && desk=', { "_name": "Desk", "coreaudio_device_output": 32 }'
+  printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "Studio Display Speakers", "coreaudio_default_audio_output_device": "spaudio_yes", "coreaudio_device_output": 8 }'"$desk"' ] } ] }' > "$devices/profiler.json"
+}
+
+make -f lavfi -i "testsrc2=s=320x180:r=30:d=6" -f lavfi -i "aevalsrc=0.5*sin(2*PI*if(lt(t\,3)\,440\,1000)*t):s=48000:d=6" -c:v mpeg4 -c:a aac -ac 2 -shortest "$files/talk.mp4"
+make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -c:v mpeg4 "$files/quiet.mp4"
+devices yes
+
+LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+for item in talk quiet; do
+  "$cli" media import "$files/$item.mp4" --id "$item" > /dev/null 2>> "$log" || { fail "importing $item.mp4: $(tail -n 2 "$log")"; exit 1; }
+done
+"$cli" audio output "AppleUSBAudioEngine:Behringer:X32:0002:1" > /dev/null 2>> "$log" || fail "choosing the desk: $(tail -n 2 "$log")"
+
+cue talk
+hold 0.5
+[ "$(size)" = 0 ] && [ -z "$(soundtracks)" ] && ok "a cued video makes no sound" || fail "cueing: $(size) bytes of sound, soundtracks $(soundtracks)"
+
+"$cli" live play > /dev/null 2>> "$log" || fail "live play: $(tail -n 2 "$log")"
+wait_for "a second of the soundtrack" '[ "$(size)" -ge 384000 ]' 'size' \
+  && tones playing 0 && holds "$evidence/tones-playing.json" "sum(w['440'] > 0.3 for w in r['windows']) >= 15" && [ -n "$(soundtracks)" ] \
+  && grep -q 'device=1.*sound plays through the chosen output\|sound plays through the chosen output.*device=1' "$evidence/engine.log" \
+  && ok "play sends the video's 440 Hz tone through the desk, at place 1 in FFmpeg's list" \
+  || fail "playing: $(head -c 400 "$evidence/tones-playing.json") soundtracks $(soundtracks) $(grep 'chosen output' "$evidence/engine.log" | tail -n 1)"
+
+"$cli" live pause > /dev/null 2>> "$log" || fail "live pause: $(tail -n 2 "$log")"
+wait_for "the soundtrack's decoder to go" '[ -z "$(soundtracks)" ]' 'soundtracks'
+paused="$(size)"
+hold 0.8
+[ "$(size)" = "$paused" ] && ok "pause silences the sound and ends its decoder" || fail "paused: the sound went on from $paused to $(size) bytes"
+
+"$cli" live play > /dev/null 2>> "$log" || fail "live play after pause: $(tail -n 2 "$log")"
+wait_for "the sound to carry on" '[ "$(size)" -ge $((paused + 192000)) ]' 'size' \
+  && tones resumed "$paused" && holds "$evidence/tones-resumed.json" "sum(w['440'] > 0.3 for w in r['windows']) >= 8" && ok "play after pause carries the sound on" \
+  || fail "resumed: $(head -c 400 "$evidence/tones-resumed.json")"
+
+"$cli" live seek 4000 > /dev/null 2>> "$log" || fail "live seek: $(tail -n 2 "$log")"
+wait_for "the soundtrack to start again" '[ -n "$(soundtracks)" ]' 'soundtracks'
+sought="$(size)"
+wait_for "half a second from 4 s" '[ "$(size)" -ge $((sought + 192000)) ]' 'size' \
+  && tones sought "$sought" && holds "$evidence/tones-sought.json" "sum(w['1000'] > 0.3 and w['440'] < 0.05 for w in r['windows']) >= 6" \
+  && ok "seek moves the sound with the picture: from 4 s it is the 1000 Hz half" || fail "sought: $(head -c 400 "$evidence/tones-sought.json")"
+
+"$cli" live stop > /dev/null 2>> "$log" || fail "live stop: $(tail -n 2 "$log")"
+wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
+stopped="$(size)"
+hold 0.8
+[ "$(size)" = "$stopped" ] && ok "stop ends the sound with the picture" || fail "stopped: the sound went on from $stopped to $(size) bytes"
+
+cue quiet
+before="$(size)"
+"$cli" live play > /dev/null 2>> "$log" || fail "playing the silent video: $(tail -n 2 "$log")"
+wait_for "the silent video to play" 'status quiet; holds "$evidence/status-quiet.json" "r[\"video\"][\"playing\"] and r[\"video\"][\"position_ms\"] > 500"' 'cat "$evidence/status-quiet.json"'
+[ "$(size)" = "$before" ] && [ -z "$(soundtracks)" ] && [ "$(warnings)" = 0 ] && ok "a video without a soundtrack plays silent, without a warning" \
+  || fail "silent video: $before then $(size) bytes, soundtracks $(soundtracks), $(warnings) warnings"
+"$cli" live stop > /dev/null 2>> "$log"
+
+devices no
+cue talk
+before="$(size)"
+"$cli" live play > /dev/null 2>> "$log" || fail "playing with the desk unplugged: $(tail -n 2 "$log")"
+wait_for "the picture to play" 'status unplugged; holds "$evidence/status-unplugged.json" "r[\"video\"][\"playing\"] and r[\"video\"][\"position_ms\"] > 500"' 'cat "$evidence/status-unplugged.json"'
+[ "$(size)" = "$before" ] && [ "$(warnings)" -ge 1 ] && grep -q "Desk, isn't connected" "$evidence/engine.log" \
+  && ok "with the desk unplugged the picture plays silent and the engine says why" \
+  || fail "unplugged: $before then $(size) bytes, $(grep 'plays without its sound' "$evidence/engine.log" | tail -n 1)"
+"$cli" live stop > /dev/null 2>> "$log"
+
+[ "$failures" = 0 ] && note "video-sound: passed; evidence in ${evidence#"$root"/}" || { note "video-sound: $failures failed; evidence in ${evidence#"$root"/}"; exit 1; }

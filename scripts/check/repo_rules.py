@@ -189,11 +189,8 @@ def every_path_mapped(files: list[pathlib.Path], problems: list[str]) -> None:
         return
     loops = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(loops)
-    map_file = ROOT / loops.MAP
-    if not map_file.is_file():
-        problems.append(f"{loops.MAP}: missing; it says which loops each changed path needs")
-        return
-    problems.extend(loops.check(sorted(rel(path) for path in files), map_file.read_text()))
+    problems.extend(loops.check(sorted(rel(path) for path in files),
+                                lambda name: (ROOT / name).read_text(encoding="utf-8", errors="replace")))
 
 
 SHIM_FAKE = re.compile(r"\bfake(_ndi)?\.(c|dylib)\b|shim/fake")

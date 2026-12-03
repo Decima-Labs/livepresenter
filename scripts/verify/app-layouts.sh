@@ -4,6 +4,13 @@
 # engine's preview where the shape and picture sit, saves it, shows words live in it from the words pane and reads the
 # audience frame, reopens and saves it again without adding a second, refuses a hostile name without quoting it, and
 # deletes it
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Owns: ^crates/cli/src/layouts\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/verify/png_stats\.py$
 loop=app-layouts
 usage="usage: scripts/verify/app-layouts.sh [--bin <dir>]: starts the engine on a scratch home with a picture in its media and the operator app headless against it, then drives the Layouts sheet: it builds a layout of the slide's words, a shape and the picture, drags and sizes boxes, reads the colour where the shape sits in the engine's preview, saves it, shows words live in it from the words pane, changes and saves it again, refuses a hostile name without quoting it, and deletes it; then it checks a new layout never replaces one whose id its name gives, that Save refuses a layout changed or deleted elsewhere since it was opened, and that a layout too big to send or hostile text in a preview is refused with its reason alone"
 snap='const i=$("#layPreview");let px="";if(i&&i.naturalWidth&&window.__probe){const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const k=i.naturalWidth/1920;px=[...g.getImageData(Math.round(window.__probe[0]*k),Math.round(window.__probe[1]*k),1,1).data.slice(0,3)].map(v=>v.toString(16).padStart(2,"0")).join("")}const err=$("#layErr"),perr=$("#layPrevErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,open:!!($("#sheetLayouts")||{}).open,ids:$$("#layList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#layCanvas .lbox").length,draft:typeof lay!=="undefined"&&lay.draft?JSON.stringify(lay.draft):"",drawn:(i&&i.dataset.drawn)||"",px,err:err&&!err.hidden?err.textContent:"",prevErr:perr&&!perr.hidden?perr.textContent:"",pick:$("#layoutPick")?[...$("#layoutPick").options].map(o=>o.value).join(","):"missing"}'

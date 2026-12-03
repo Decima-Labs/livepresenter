@@ -25,7 +25,7 @@ use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
 use crate::render::Picture;
 use crate::tokens::{digest_bytes, read_if_present, read_own_file};
-use crate::video::Stream;
+use crate::video::{Soundtrack, Stream};
 
 /// A page is never stored larger than the canvas's largest output, 4K UHD.
 pub const PAGE_MAX_WIDTH: u32 = 3840;
@@ -283,6 +283,27 @@ impl Media {
         })
     }
 
+    /// A sound item's original and how long it runs, refusing anything that isn't sound.
+    pub fn sound(&self, id: &MediaId) -> Result<(PathBuf, Option<Duration>), ImportError> {
+        let item = self
+            .lock()
+            .items
+            .get(id)
+            .map(|item| (item.kind, item.duration_ms));
+        let Some((MediaKind::Audio, length)) = item else {
+            return Err(ImportError::Unreadable(format!(
+                "{id} isn't a sound item in the media library"
+            )));
+        };
+        let source = self.folder(id).join(SOURCE);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            return Err(ImportError::Unreadable(format!(
+                "{id}'s original isn't the file LivePresenter kept; import it again"
+            )));
+        }
+        Ok((source, length.map(Duration::from_millis)))
+    }
+
     /// Starts decoding a video item for the screens at no more than the canvas's size, `from` a
     /// point in it, refusing one whose original no longer reads as a video LivePresenter plays.
     pub fn playback(&self, id: &MediaId, from: Duration) -> Result<Stream, ImportError> {
@@ -320,6 +341,14 @@ impl Media {
             width,
             height,
             period: Duration::from_secs_f64(f64::from(rate.1) / f64::from(rate.0)),
+            sound: probe.sound.then(|| Soundtrack {
+                tools,
+                media: id.clone(),
+                source,
+                device: None,
+            }),
+            first: None,
+            live: false,
         })
     }
 
@@ -636,7 +665,7 @@ impl Media {
         Ok(summary(&deleted))
     }
 
-    fn tools(&self) -> Result<Tools, ImportError> {
+    pub fn tools(&self) -> Result<Tools, ImportError> {
         self.tools
             .get_or_init(|| {
                 let found = Tools::find();

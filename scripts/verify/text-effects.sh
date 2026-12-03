@@ -5,6 +5,9 @@
 # none. `theme export` gives the effects back as imported and leaves them out of a theme without any. A width,
 # radius or offset out of range, an unknown effect and a colour that isn't #rrggbb are refused by the CLI and the
 # API without quoting the file, with nothing stored
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/text-effects.sh [--bin <dir>]: launches the built engine on a scratch home, imports themes with a shadow, an outline and a glow, and reads each in the audience frame, then proves effects out of range are refused"

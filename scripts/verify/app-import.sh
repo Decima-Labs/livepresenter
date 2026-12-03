@@ -1,10 +1,17 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`, and
+# Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`, and
 # hands made-up files to Import as the file picker would, without opening it. It checks that a SongSelect file shows
 # its title, CCLI number, groups and slides before anything is stored, then imports into Songs; that picking it again
-# offers to replace it; that a ProPresenter file imports the same way; that a text file that isn't a song says why and
-# can't be imported; that a PowerPoint goes to Media under its own name; and that a playlist bundle from another Mac
-# brings back its playlist and media, keeps the song the library already holds, says so, and is refused a second time
+# offers to replace it; that an OpenLyrics file previews the same way, read by the engine; that a ProPresenter file
+# imports the same way; that a text file that isn't a song says why and can't be imported; that a PowerPoint goes to
+# Media under its own name; and that a playlist bundle from another Mac brings back its playlist and media, keeps the
+# song the library already holds, says so, and is refused a second time
+# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-import
 usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file imports the same way, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, a PowerPoint goes to Media under its own name, and a playlist bundle adds its playlist and media, keeps a song already stored and is refused a second time"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,song:!!($("#sheetSong")||{}).open,pptx:!!($("#sheetPptx")||{}).open,heading:text("#songH"),file:text("#songFileName"),kind:text("#songFileKind"),facts:[...document.querySelectorAll("#songFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),empty:shown("#songEmpty"),songBtn:text("#songImport"),songBtnOff:!!($("#songImport")||{}).disabled,songErr:shown("#songErr"),pptxFile:text("#pptxFileName"),pptxSize:text("#pptxFileSize"),pptxErr:shown("#pptxErr"),pptxH:text("#pptxH"),pptxWhy:text("#pptxWhy"),chooser:!!($("#sheetImportPick")||{}).open,kinds:[...document.querySelectorAll("#impKinds .k")].map(e=>e.textContent).join(" | "),batch:!!($("#sheetBatch")||{}).open,batchH:text("#batchH"),batchDoneOff:!!($("#batchDone")||{}).disabled,batchRows:[...document.querySelectorAll("#batchList > div")].map(r=>r.querySelector(".k").textContent+"="+r.dataset.state+":"+r.querySelector(".v").textContent).join(" | "),emptyWhy:text("#shelf .empty-state span"),shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",cue:text("#cueTitle")}'
@@ -29,6 +36,10 @@ put("quiet.usr", ("[File]\r\nType=SongSelect Import File\r\nVersion=3.0\r\n[S A7
 put("quiet-new.usr", ("[File]\r\nType=SongSelect Import File\r\nVersion=3.0\r\n[S A7000002]\r\n"
     "Title=Quiet Sails\r\nAuthor=Cara Sample\r\nFields=Verse 1\r\nWords=New made-up words/nFor the same song/t\r\n").encode("latin-1"))
 put("notes.txt", b"Just A Title\n\nSome words with no heading\nMore words\n")
+put("harbour.xml", b'<?xml version="1.0" encoding="UTF-8"?>\n<song xmlns="http://openlyrics.info/namespace/2009/song" version="0.9">'
+    b'<properties><titles><title>Harbour Light</title></titles><ccliNo>7000006</ccliNo><verseOrder>v1 c v1</verseOrder></properties>'
+    b'<lyrics><verse name="v1"><lines><chord name="G"/>A made-up <chord name="C"/>line<br/>And another</lines></verse>'
+    b'<verse name="c"><lines>A made-up <chord name="D"/>refrain</lines></verse></lyrics></song>\n')
 def varint(n):
     out = b""
     while True:
@@ -77,7 +88,7 @@ ask first-media 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.s
 ask chooser 'const i=d.$("#importFile");let got=null;i.click=()=>{got={accept:i.accept,multiple:i.multiple}};d.$("#importBtn").click();await d.until(s=>s.chooser);d.report(d.snap("chooser-open"));d.$("#impKinds [data-import=pro]").click();await d.until(()=>got);delete i.click;d.report({tag:"chooser-picked",...got})'
 grep -m1 '"tag":"chooser-open"' "$report" > "$evidence/chooser-open.json"
 grep -m1 '"tag":"chooser-picked"' "$report" > "$evidence/chooser-picked.json"
-[ "$(ui chooser-open kinds)" = "Songs from ProPresenter | Songs from SongSelect or ChordPro | PowerPoint | Pictures and video | Playlist bundle" ] && [ "$(ui chooser-picked accept)" = .pro ] && [ "$(ui chooser-picked multiple)" = True ] && [ "$(ui chooser chooser)" = False ] \
+[ "$(ui chooser-open kinds)" = "Songs from ProPresenter | Songs from SongSelect, ChordPro or OpenLyrics | PowerPoint | Pictures and video | Playlist bundle" ] && [ "$(ui chooser-picked accept)" = .pro ] && [ "$(ui chooser-picked multiple)" = True ] && [ "$(ui chooser chooser)" = False ] \
   && ok "Import offers Songs from ProPresenter first, and it opens the picker for many .pro files at once" || fail "the Import chooser: $(cat "$evidence/chooser-open.json") $(cat "$evidence/chooser-picked.json")"
 
 ask usr "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.facts!=="")'
@@ -96,6 +107,12 @@ ask again "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song
 ask replace 'd.$("#sheetSong").close();'"$(pick "$files/quiet-new.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.songBtn==="Replace song");d.$("#songImport").click();await d.until(s=>!s.song)'
 [ "$("$cli" song show quiet-sails | python3 -I -c 'import json,sys; print(" | ".join(s["text"] for s in json.load(sys.stdin)["sections"]))')" = $'New made-up words\nFor the same song' ] \
   && ok "Replace song puts the picked file's words in place of the stored ones" || fail "replacing the song: engine $("$cli" song show quiet-sails), app $(cat "$evidence/replace.json")"
+
+ask xml 'd.$("#sheetSong").close();'"$(pick "$files/harbour.xml" "Harbour Light.xml")"'await d.until(s=>s.song&&s.facts!=="")'
+[ "$(ui xml heading)" = "Import an OpenLyrics song" ] && [ "$(ui xml kind)" = "OpenLyrics song, chords kept off the slides · CCLI 7000006" ] \
+  && [ "$(ui xml facts)" = "Title=Harbour Light; Groups found=Verse 1ChorusVerse 1; Slides=2 slides; Already in library?=No. It comes in as a new song." ] \
+  && [ "$(ui xml songBtnOff)" = False ] && [ "$(stored song list)" = quiet-sails ] \
+  && ok "a picked OpenLyrics file is read by the engine and shows its title, CCLI number, groups and slides, and nothing is stored" || fail "the OpenLyrics preview: engine $(stored song list), app $(cat "$evidence/xml.json")"
 
 ask pro 'd.$("#sheetSong").close();'"$(pick "$files/plain.pro" "Plain Order.pro")"'await d.until(s=>s.song&&s.facts!=="");d.$("#songImport").click();await d.until(s=>!s.song&&s.cue==="Plain Order")'
 [ "$(stored song list)" = "plain-order quiet-sails" ] && [ "$(ui pro heading)" = "Import a ProPresenter file" ] && [ -z "$(ui pro error)" ] \

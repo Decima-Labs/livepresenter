@@ -898,8 +898,16 @@ pub fn song_file(
     let file = body(&request)?;
     let song = match song_format(&request)? {
         SongFormat::SongSelect => {
-            songselect::parse(&songselect::decode(file).map_err(unreadable)?, None)
-                .map_err(unreadable)?
+            let text = songselect::decode(file).map_err(unreadable)?;
+            if songselect::is_openlyrics(&text) {
+                engine.client()?.song_import(&SongImport {
+                    file: text,
+                    id: None,
+                    preview: true,
+                })?
+            } else {
+                songselect::parse(&text, None).map_err(unreadable)?
+            }
         }
         SongFormat::ProPresenter => propresenter::parse(file, None).map_err(unreadable)?,
     };
@@ -932,6 +940,7 @@ pub fn song_file_import(
         SongFormat::SongSelect => client.song_import(&SongImport {
             file: songselect::decode(file).map_err(unreadable)?,
             id: None,
+            preview: false,
         })?,
         SongFormat::ProPresenter => client.song_import_pro(&ProImport { id: None }, file)?,
     })

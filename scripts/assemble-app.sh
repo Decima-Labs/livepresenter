@@ -82,6 +82,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>$minimum_macos</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key><string>LivePresenter shows a camera or capture card on the screens when a cue asks for one.</string>
 </dict>
 </plist>
 PLIST

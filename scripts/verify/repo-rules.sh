@@ -5,9 +5,13 @@
 # failing writes through `setup_step.sh` (into a missing folder, past a file size limit, from a helper function, an
 # append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
 # outlasts a step that takes 6 s, longer than the fixed 5 s waits it replaced, and that one which runs out fails
-# naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the layouts loops for a layouts change, none
-# for docs, and every loop for an unmapped path, a shared crate, a narrowed map, a rename off a broad row and a
-# symlink
+# naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the loops that own a layouts change, none for
+# docs, the loops that read a helper when it changes, the old header's loops beside a narrowed one, and every loop
+# for a path nothing names, a shared crate and a symlink
+# Paths: ^scripts/check/repo_rules\.py$
+# Paths: ^\.githooks/
+# Paths: ^\.gitleaks\.toml$
+# Paths: ^\.github/
 set -uo pipefail
 usage="usage: scripts/verify/repo-rules.sh: copies the repo to a scratch folder, plants one broken rule at a time and proves the commit hook refuses each, and that a loop's setup write that fails stops it with \"setup failed: <error>\", and that wait_for outlasts a slow step"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
@@ -80,11 +84,11 @@ plant "old brand in the README" "is from Decima Labs" "README.md" "Free presenta
 plant "old brand in a file name" "is from Decima Labs" "crates/app/ui/up""2live.svg" "<svg/>"
 plant "log file" "scratch or generated output" "crates/engine/debug.log" "planted"
 plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000 /dev/zero | tr '\0' 'x')"
-plant "crate with no map row" "no row in scripts/verify/map.tsv matches it" "crates/planted/src/lib.rs" '#![forbid(unsafe_code)]'
-plant "loop with no map row" "must name planted-loop.sh" "scripts/verify/planted-loop.sh" $'#!/bin/bash\nexit 0'
+plant "crate no loop names" "no loop's \`# Paths:\` header matches it" "crates/planted/src/lib.rs" '#![forbid(unsafe_code)]'
+plant "loop with no paths" "name the paths it drives" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\nexit 0'
+plant "the shared map back" "each loop names its own paths" "scripts/verify/map.tsv" $'^crates/engine/\tlayouts.sh'
 plant "narrow route file given the whole router" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'pub(super) fn planted(router: Router<Shared>) -> Router<Shared> { router }'
 plant "narrow route file with a fallback" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'fn planted() -> Router<Shared> { Router::new().fallback(|| async {}) }'
-plant "helper read by a loop its row misses" "layouts.sh uses it" "scripts/verify/layouts.sh" '# reads scripts/verify/png_stats.py'
 plant "unchecked setup write in a loop" "a setup write that fails" "scripts/verify/text-slide.sh" 'printf x > "$files/planted.json"'
 plant "unchecked setup write in a loop's helper" "a setup write that fails" "scripts/verify/sync-records.sh" $'planted_as() { python3 -I -c \'import sys; open(sys.argv[1], "w")\' "$files/x"; }'
 plant "unchecked mktemp in a loop" "a mktemp that fails" "scripts/verify/text-slide.sh" 'planted="$(mktemp -d)"'
@@ -244,13 +248,18 @@ layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-li
 picks "a layouts-only change" "$layouts_only" 'echo "// planted" >> crates/engine/src/layouts.rs; echo "// planted" >> crates/engine/src/server/layout_routes.rs'
 picks "a change to the CLI's layouts commands" "app-layouts.sh layout-draw.sh layouts.sh " 'echo "// planted" >> crates/cli/src/layouts.rs'
 picks "a docs-only change" "" 'echo planted >> README.md'
-picks "a path no row matches" every 'mkdir -p planted && echo planted > planted/notes.txt'
+picks "a path nothing names" every 'mkdir -p planted && echo planted > planted/notes.txt'
 picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
-picks "the map narrowed beside a change" every 'grep -v "^\^crates/engine/	" scripts/verify/map.tsv > map.new && mv map.new scripts/verify/map.tsv && echo "// planted" >> crates/engine/src/render.rs'
-picks "one map row changed" "app-layouts.sh layout-draw.sh layouts.sh repo-rules.sh themes.sh " 'sed -i "" "/^\^crates\/cli\/src\/layouts/s/\$/ themes.sh/" scripts/verify/map.tsv'
-picks "a map row made shared" every 'sed -i "" "/^\^crates\/cli\/src\/layouts/s/	.*/	*/" scripts/verify/map.tsv'
-picks "an engine file renamed onto the layouts row" "$(grep '^\^crates/engine/	' "$scratch/scripts/verify/map.tsv" | cut -f2 | tr ' ' '\n' | cat - <(tr ' ' '\n' <<<"$layouts_only") | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
-picks "a symlink on the layouts row" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
+engine_wide="$(cd "$scratch" && grep -lx '# Paths: ^crates/engine/' scripts/verify/*.sh | sed 's#^scripts/verify/##' | LC_ALL=C sort | tr '\n' ' ')"
+picks "an engine change" "$engine_wide" 'echo "// planted" >> crates/engine/src/render.rs'
+owns() { line="# Owns: $2" awk 'NR == 2 { print; print ENVIRON["line"]; next } 1' "scripts/verify/$1" > owns.new && cat owns.new > "scripts/verify/$1" && rm owns.new; }
+cli_layouts='^crates/cli/src/layouts\.rs$'
+render_rs='^crates/engine/src/render\.rs$'
+picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.sh layout-draw.sh layouts.sh themes.sh " 'owns themes.sh "$cli_layouts" && echo "// planted" >> crates/cli/src/layouts.rs'
+picks "an engine file newly owned by one loop beside its change" "$engine_wide" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
+picks "a helper two loops read" "app-import.sh media-pptx.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
+picks "an engine file renamed onto the layouts files" "$(tr ' ' '\n' <<<"$engine_wide $layouts_only" | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
+picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 
 if grep -rqF "$token" "$evidence"; then note "FAIL the planted secret appears in the evidence"; failures=$((failures + 1)); fi

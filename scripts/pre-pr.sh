@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/pre-pr.sh [--all | --plan]: proves the committed change on this branch (lints, a build of what changed, the loops scripts/verify/map.tsv names for it), then pushes it and marks that commit passed on GitHub, the status main requires; --all checks every file and runs every loop, as scripts/main-run.sh does; --plan only lists the loops this commit would run"
+usage="usage: scripts/pre-pr.sh [--all | --plan]: proves the committed change on this branch (lints, a build of what changed, the loops whose headers name what it changed), then pushes it and marks that commit passed on GitHub, the status main requires; --all checks every file and runs every loop, as scripts/main-run.sh does; --plan only lists the loops this commit would run"
 all=false
 plan=false
 case "$*" in
@@ -26,8 +26,8 @@ else base="$(git hash-object -t tree /dev/null)"
 fi
 changed="$(git diff --name-only --no-renames "$base" "$sha")"
 [ -n "$changed" ] || { echo "pre-pr: nothing changed since $base" >&2; exit 1; }
-# Read from $sha itself: a path the map doesn't cover, a symlink, or a change to the map or its selector runs every loop.
-selected="$(python3 -I scripts/check/loops.py select "$base" "$sha")" || { echo "pre-pr: couldn't pick the loops from scripts/verify/map.tsv" >&2; exit 1; }
+# Read from $sha itself: a path no loop names, a symlink, or a change to the selector runs every loop.
+selected="$(python3 -I scripts/check/loops.py select "$base" "$sha")" || { echo "pre-pr: couldn't pick the loops from their # Paths: headers" >&2; exit 1; }
 loops=()
 while IFS= read -r loop; do [ -z "$loop" ] || loops+=("$loop"); done <<<"$selected"
 if "$plan"; then

@@ -4,6 +4,8 @@
 # invisible names, unknown fields, non-objects and oversized bodies are refused with the library untouched and without
 # quoting the body, that `theme update` on a FIFO is refused at once rather than hanging, that `library:read` alone
 # can't update, that the change survives a restart, and that a hand edit to the library file is never overwritten
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/theme-edit.sh [--bin <dir>]: launches the built engine on a scratch home, imports a theme, changes it with theme update and over the API and shows words in it before and after, then proves a starter, a missing theme, a starter's name, a mismatched id, bidi names, unknown fields, an oversized body, a FIFO for a file, a read-only token and a hand-edited library are refused without quoting what was sent, and that the change survives a restart"
