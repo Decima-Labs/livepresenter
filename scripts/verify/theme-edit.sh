@@ -40,7 +40,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 stop_engine() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   engine_pid=""
 }
 cleanup() {
@@ -120,7 +120,7 @@ mkfifo "$files/pipe.json"
 "$cli" theme update "$files/pipe.json" > "$evidence/update-fifo.out" 2> "$evidence/update-fifo.err" &
 fifo_pid=$!
 if ! wait_gone "$fifo_pid"; then
-  kill "$fifo_pid" 2>/dev/null; wait "$fifo_pid" 2>/dev/null
+  stop_pid "$fifo_pid"
   fail "theme update on a FIFO was still waiting after 30 seconds"
 else
   wait "$fifo_pid"; code=$?

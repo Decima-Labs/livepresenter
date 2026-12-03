@@ -64,7 +64,7 @@ fail() { note "FAIL $*"; failures=$((failures + 1)); }
 stop() {
   local pid="$1"
   # Engines start inside $(...), so they aren't this shell's children and `wait` returns at once.
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; wait_gone "$pid"; fi
+  stop_pid "$pid"
 }
 cleanup() {
   stop "$pid_a"
@@ -85,12 +85,10 @@ trap cleanup EXIT
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[int(k) if isinstance(v, list) else k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 
 start_engine() {
-  local name="$1" home="$2" pid
+  local into="$1" name="$2" home="$3"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
-  pid=$!
-  wait_engine "$pid" "$home" && { echo "$pid"; return 0; }
-  echo "$pid"
-  return 1
+  printf -v "$into" '%s' "$!"
+  wait_engine "$!" "$home"
 }
 
 expect() {
@@ -119,8 +117,8 @@ newest() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c
 song_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
 tide_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v.update(id="tide", title=sys.argv[2]); json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/tide-$1.json"; }
 
-pid_a="$(start_engine a "$home_a")" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
-pid_b="$(start_engine b "$home_b")" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
+start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
+start_engine pid_b b "$home_b" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
 
 expect "$home_a" now-off 4 "(sync_off)" "sync now on an engine that shares nothing says so (exit 4)" sync now
 LIVEPRESENTER_HOME="$home_a" "$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log"
@@ -311,7 +309,7 @@ expect "$home_b" copies-b 0 "$(passed 0 0 0)" "on both engines" sync now
 [ "$(mode "$home_a/sync-state.json")" = 600 ] && ok "the sync state file is 0600" || fail "sync-state.json mode is $(mode "$home_a/sync-state.json")"
 stop "$pid_a"
 kill -0 "$pid_a" 2>/dev/null && fail "engine A is still running once stop returns, so its restart races it"
-pid_a="$(start_engine a-again "$home_a")" && ok "engine A restarts" || fail "engine A didn't restart; $(tail -c 300 "$evidence/engine-a-again.log")"
+start_engine pid_a a-again "$home_a" && ok "engine A restarts" || fail "engine A didn't restart; $(tail -c 300 "$evidence/engine-a-again.log")"
 expect "$home_a" restarted 0 "$(passed 0 0 0)" "after a restart a pass writes nothing again" sync now
 
 for n in $(seq 1 200); do
@@ -360,7 +358,7 @@ on "$home_low" song update "$files/tide-2.json"
 on "$home_low" sync now
 if [ "$high" = a ]; then stop "$pid_a"; else stop "$pid_b"; fi
 setup_to "$home_high/sync-state.json" printf '{"library": damaged'
-if [ "$high" = a ]; then pid_a="$(start_engine a-damaged "$home_a")"; else pid_b="$(start_engine b-damaged "$home_b")"; fi
+if [ "$high" = a ]; then start_engine pid_a a-damaged "$home_a"; else start_engine pid_b b-damaged "$home_b"; fi
 started=$?
 [ "$started" = 0 ] && [ -f "$home_high/sync-state.json.damaged" ] && ok "an engine whose sync state file is damaged starts, moving the file aside" || fail "with a damaged sync state engine $high started $started; $(tail -c 300 "$evidence/engine-$high-damaged.log")"
 on "$home_high" sync now
@@ -385,7 +383,7 @@ on "$home_a" sync now
   && ok "an engine whose unsent edit matches the newest of two records it takes sends its next edit with no conflict" || fail "after the matching edit engine A has '$(title "$home_a" tide)' and lists $(conflicts "$home_a" | cut -d' ' -f1) conflicts, $listed before"
 
 setup_into home_c mktemp -d "${TMPDIR:-/tmp}/records-home-c.XXXXXX"
-pid_c="$(start_engine c "$home_c")" || fail "engine C never started; $(tail -c 300 "$evidence/engine-c.log")"
+start_engine pid_c c "$home_c" || fail "engine C never started; $(tail -c 300 "$evidence/engine-c.log")"
 LIVEPRESENTER_HOME="$home_c" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
 on "$home_c" sync now
 [ "$(title "$home_c")" = "$(title "$home_a")" ] && [ "$(conflicts "$home_c")" = 0 ] && ok "an engine joining later takes the library and lists none of the conflicts settled before it came" \
@@ -395,7 +393,7 @@ stop "$pid_c"
 setup_into home_d mktemp -d "${TMPDIR:-/tmp}/records-home-d.XXXXXX"
 setup cp -R "$home_b/." "$home_d/"
 rm -f "$home_d/engine.json"
-pid_d="$(start_engine d "$home_d")" && ok "engine D starts from a copy of engine B's home, device id and all" || fail "engine D never started; $(tail -c 300 "$evidence/engine-d.log")"
+start_engine pid_d d "$home_d" && ok "engine D starts from a copy of engine B's home, device id and all" || fail "engine D never started; $(tail -c 300 "$evidence/engine-d.log")"
 tide_as b "Tide from B"
 tide_as d "Tide from D"
 on "$home_b" song update "$files/tide-b.json"
