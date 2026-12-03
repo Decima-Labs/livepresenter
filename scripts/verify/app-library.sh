@@ -204,13 +204,14 @@ grep -m1 '"tag":"fold-shut-kept"' "$report" > "$evidence/fold-shut-kept.json" ||
 # A playlist runs on as in ProPresenter: past an item's last slide, Next (or a clicker's Page Down)
 # goes to the next item's first slide, and Page Up comes back to the last slide of the one before.
 live_is() { "$cli" live status | python3 -I -c 'import json,sys; l=json.load(sys.stdin)["live"]; print(l.get("cue",{}).get("kind","nothing")+" "+str(l.get("index","")))'; }
-ask run-last "$(pick "Harbour Lights")"'d.$$("#cueSlides .card")[4].click();await d.until(s=>s.live===4&&s.nextUp.startsWith("Next: John"))'
+# The app's polls are held from here, so it still shows the song when the Stream Deck's Next lands.
+ask run-last "$(pick "Harbour Lights")"'d.$$("#cueSlides .card")[4].click();await d.until(s=>s.live===4&&s.nextUp.startsWith("Next: John"));const T=window.__TAURI_INTERNALS__;d.polls=new Promise(z=>{d.openPolls=z});d.invoke=(c,...a)=>c==="live"?d.polls.then(()=>T.invoke(c,...a)):T.invoke(c,...a)'
 [ "$(ui run-last nextDisabled)" = False ] && [ "$(ui run-last nextUp)" = "Next: John 3:16 LOOP, the next item in Sunday Morning" ] \
   && ok "on a playlist item's last slide, Next stays on and names the playlist's next item" || fail "last slide of a playlist item: $(cat "$evidence/run-last.json")"
 # A Stream Deck's Next runs on through the playlist the app put the song up from, and the app follows.
 "$cli" live next > "$evidence/deck-on.out" 2>&1
 deck_on="$(live_is)"
-ask deck-back 'await d.hold(1500);'"$(key PageUp)"'await d.until(s=>s.live===4)'
+ask deck-back "$(key PageUp)"'await d.until(()=>!d.$("#backBtn").disabled);delete d.invoke;d.openPolls();await d.until(s=>s.title==="Harbour Lights"&&s.live===4)'
 [ "$deck_on" = "scripture 0" ] && [ "$(live_is)" = "song 4" ] \
   && ok "a Stream Deck's Next past the song's last slide puts the playlist's next item live, and the app's Page Up comes back" \
   || fail "a Stream Deck's Next from a playlist: engine $deck_on, want scripture 0; after Page Up $(live_is); $(cat "$evidence/deck-on.out" "$evidence/deck-back.json")"
