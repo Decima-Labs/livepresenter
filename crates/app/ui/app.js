@@ -1199,7 +1199,7 @@ async function addNewSong(event) {
   const id = freeId(title, new Set(shelfList("songs").map((song) => song.id)), 64, "song");
   let made;
   try {
-    made = await invoke("song_new", { song: { id, title, sections: [{ id: "verse-1", text }] } });
+    made = await invoke("song_new", { song: { id, title, words: text } });
   } catch (fault) {
     sheetError($("#newSongErr"), fault);
     $("#newSongMake").disabled = false;

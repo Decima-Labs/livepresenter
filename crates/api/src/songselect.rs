@@ -437,6 +437,53 @@ fn heading(line: &str) -> Option<String> {
     )
 }
 
+/// A song from words typed or pasted into New song: a line like "Verse 1", "[Chorus]" or
+/// "Bridge:" starts a section and isn't sung, a blank line starts a slide, and words before any
+/// heading are the first verse.
+///
+/// # Errors
+/// It runs past the size a `SongSelect` file may have, or breaks a rule every song keeps.
+pub fn typed(id: SongId, title: &str, words: &str) -> Result<Song, ImportError> {
+    if words.chars().count() > SONGSELECT_MAX_BYTES {
+        return Err(ImportError::TooBig);
+    }
+    let words = words.replace("\r\n", "\n").replace('\r', "\n");
+    if words.lines().count() > LINES_MAX {
+        return Err(ImportError::TooBig);
+    }
+    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    for line in words.lines().map(str::trim_end) {
+        let bare = line
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches([']', ':']);
+        if let Some(name) = heading(bare) {
+            sections.push((name, Vec::new()));
+            continue;
+        }
+        if sections.is_empty() {
+            sections.push(("verse 1".to_owned(), Vec::new()));
+        }
+        if let Some((_, lines)) = sections.last_mut() {
+            lines.push(line.replace('\t', " "));
+        }
+    }
+    for (_, lines) in &mut sections {
+        while lines.first().is_some_and(|line| line.trim().is_empty()) {
+            lines.remove(0);
+        }
+        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+            lines.pop();
+        }
+    }
+    Draft {
+        title: title.to_owned(),
+        sections,
+        ..Draft::default()
+    }
+    .into_song(Some(id))
+}
+
 /// The lyrics `.txt`: the title, then blocks each headed like "Verse 1", then the CCLI details,
 /// which start at the first block naming the CCLI number, the copyright or the licence.
 fn lyrics(text: &str) -> Result<Draft, ImportError> {

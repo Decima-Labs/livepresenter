@@ -437,7 +437,7 @@
     <header><h2 id="newSongH">New song</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <form class="body" id="newSongForm">
       <div class="field"><label for="newSongTitle">Title</label><input class="input" id="newSongTitle" autocomplete="off" spellcheck="false"></div>
-      <div class="field"><label for="newSongWords">First verse</label><textarea class="edtext" id="newSongWords" spellcheck="false" placeholder="A blank line starts a new slide. Edit slides adds the other verses."></textarea></div>
+      <div class="field"><label for="newSongWords">Words</label><textarea class="edtext" id="newSongWords" spellcheck="false" placeholder="Type or paste the whole song. A blank line starts a new slide, and a line like Verse 2 or Chorus starts a section."></textarea></div>
     </form>
     <footer><span class="err" id="newSongErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" form="newSongForm" id="newSongMake" disabled>Add song</button></footer>
   </dialog>
