@@ -34,7 +34,9 @@
  * connection format frames keying", then the BGRA rows. Starting writes the line alone; stopping removes
  * the file. To stand in for a card misbehaving, LIVEPRESENTER_DECKLINK_FAKE_START_SECONDS makes each
  * start take that long, LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR makes every frame after an output's
- * second return that error code, and LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS makes stop fail.
+ * second return that error code, and LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS makes stop fail. Sound
+ * played on an output is counted in LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<persistent id in hex>.frame.sound:
+ * one line of "frames peak_left peak_right" since the output started.
  * LIVEPRESENTER_DECKLINK_FAKE_DROP_EVERY=N drops every Nth frame, counting it in the output's
  * health and leaving the frame file as it was. An output's reference is none on a card with SDI and
  * unsupported on one without, unless LIVEPRESENTER_DECKLINK_FAKE_REFERENCE says "unlocked",
@@ -51,6 +53,7 @@
  */
 #include <fcntl.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,7 +90,8 @@ static int kept_total;
 static struct {
     int running;
     uint32_t connection, display_mode, pixel_format, keying, width, height;
-    uint64_t frames, dropped;
+    uint64_t frames, dropped, sounded;
+    float peak[2];
 } outputs[FAKE_MAX];
 
 static const struct {
@@ -397,6 +401,8 @@ int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t
         outputs[i].height = modes[m].height;
         outputs[i].frames = 0;
         outputs[i].dropped = 0;
+        outputs[i].sounded = 0;
+        outputs[i].peak[0] = outputs[i].peak[1] = 0;
         return write_frame(i, persistent_id, NULL, 0);
     }
     return LP_DL_ERR_UNSUPPORTED;
@@ -440,6 +446,26 @@ int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t
     return write_frame(i, persistent_id, bgra, row_bytes);
 }
 
+int32_t lp_dl_output_sound(uint64_t persistent_id, const float *stereo, uint32_t frames) {
+    int i = find(persistent_id);
+    if (i < 0 || !outputs[i].running || stereo == NULL) return LP_DL_ERR_FAILED;
+    for (uint64_t n = 0; n < (uint64_t)frames * 2; n++) {
+        float level = fabsf(stereo[n]);
+        if (level > outputs[i].peak[n % 2]) outputs[i].peak[n % 2] = level;
+    }
+    outputs[i].sounded += frames;
+    char path[1024], staged[1040];
+    if (!frame_path(path, sizeof path, persistent_id, ".sound") ||
+        !frame_path(staged, sizeof staged, persistent_id, ".sound.part")) {
+        return LP_DL_OK;
+    }
+    FILE *f = private_file(staged);
+    if (f == NULL) return LP_DL_ERR_FAILED;
+    fprintf(f, "%" PRIu64 " %.3f %.3f\n", outputs[i].sounded, outputs[i].peak[0], outputs[i].peak[1]);
+    if (fclose(f) != 0 || rename(staged, path) != 0) return LP_DL_ERR_FAILED;
+    return LP_DL_OK;
+}
+
 int32_t lp_dl_output_stop(uint64_t persistent_id) {
     int i = find(persistent_id);
     if (i < 0) return LP_DL_ERR_OUT_OF_RANGE;
@@ -447,6 +473,7 @@ int32_t lp_dl_output_stop(uint64_t persistent_id) {
     outputs[i].running = 0;
     char path[1024];
     if (frame_path(path, sizeof path, persistent_id, "")) unlink(path);
+    if (frame_path(path, sizeof path, persistent_id, ".sound")) unlink(path);
     return LP_DL_OK;
 }
 

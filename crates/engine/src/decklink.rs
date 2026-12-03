@@ -37,6 +37,9 @@ const STUCK: &str =
 const UNFINISHED: &str =
     "the DeckLink card hasn't finished that change; read the output's status to see where it ended";
 const OFF: &str = "DeckLink output is off; see the engine log";
+/// The most sound, in interleaved stereo samples, that waits for a card: a second, so a card that
+/// falls behind loses the oldest rather than playing later and later behind the picture.
+const SOUND_HELD: usize = 48_000 * 2;
 /// Formats a mode may offer, best first: BGRA needs no conversion, and 10-bit keeps more of the
 /// picture than 8-bit YUV when the card converts.
 const PREFERRED: [PixelFormat; 4] = [
@@ -181,6 +184,9 @@ impl From<DeckLinkOverlayChoice> for Wanted {
 pub struct Feed {
     sizes: PerRole<AtomicU64>,
     latest: Mutex<PerRole<Option<Frame>>>,
+    /// Sound for the audience screen's output, which carries it embedded; the Words Overlay is a
+    /// key and carries none.
+    sound: Mutex<Vec<f32>>,
     queue: Arc<Queue>,
 }
 
@@ -249,6 +255,8 @@ struct Running {
     output: u64,
     width: u32,
     height: u32,
+    /// The card refused sound, said once in the log; the picture carries on without it.
+    silent: bool,
 }
 
 /// One role's kept choice and how it is doing.
@@ -310,6 +318,7 @@ impl DeckLink {
         let feed = Arc::new(Feed {
             sizes: PerRole::default(),
             latest: Mutex::default(),
+            sound: Mutex::default(),
             queue: Arc::clone(&queue),
         });
         let slot = |chosen| Slot {
@@ -467,6 +476,23 @@ impl Feed {
         let _ = self.queue.wake.try_send(());
     }
 
+    /// Queues 48 kHz interleaved stereo for the audience screen's output, while one is running.
+    pub fn send_sound(&self, stereo: &[f32]) {
+        if self.size(Role::Audience).is_none() {
+            return;
+        }
+        let mut sound = self.sound.lock().unwrap_or_else(PoisonError::into_inner);
+        sound.extend_from_slice(stereo);
+        let over = sound.len().saturating_sub(SOUND_HELD);
+        sound.drain(..over);
+        drop(sound);
+        let _ = self.queue.wake.try_send(());
+    }
+
+    fn take_sound(&self) -> Vec<f32> {
+        std::mem::take(&mut *self.sound.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     fn set_size(&self, role: Role, size: Option<(u32, u32)>) {
         let packed = size.map_or(0, |(width, height)| {
             (u64::from(width) << 32) | u64::from(height)
@@ -608,6 +634,7 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
         for role in Role::ALL {
             worker.send_frame(role);
         }
+        worker.send_sound();
         reports.retain(|reply| !reply.is_closed());
         if reports.is_empty() {
             continue;
@@ -920,6 +947,7 @@ impl Worker {
             output: offered.output,
             width,
             height,
+            silent: false,
         });
         slot.problem = None;
         slot.health = None;
@@ -1093,6 +1121,23 @@ impl Worker {
         );
         if let Err(error) = sent {
             self.lose(role, &error);
+        }
+    }
+
+    fn send_sound(&mut self) {
+        let sound = self.feed.take_sound();
+        let (false, Some(running), Ok(shim)) = (
+            sound.is_empty(),
+            &mut self.slots.audience.running,
+            &mut self.shim,
+        ) else {
+            return;
+        };
+        if let Err(error) = shim.sound(running.output, &sound)
+            && !running.silent
+        {
+            running.silent = true;
+            tracing::warn!(%error, "the DeckLink audience output plays without sound");
         }
     }
 

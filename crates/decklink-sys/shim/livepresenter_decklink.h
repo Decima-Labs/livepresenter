@@ -13,7 +13,7 @@
 
 #include <stdint.h>
 
-#define LP_DL_ABI_VERSION 5u
+#define LP_DL_ABI_VERSION 6u
 
 #define LP_DL_NAME_BYTES 128
 
@@ -106,6 +106,11 @@ int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t
  * before returning and converts them to the started pixel format. */
 int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t width,
                            uint32_t height, uint32_t row_bytes);
+
+/* Plays `frames` frames of 48 kHz stereo sound, interleaved 32-bit float, embedded in a running
+ * endpoint's output after the sound it was given before. The shim copies them before returning.
+ * LP_DL_ERR_UNSUPPORTED when the endpoint can't carry sound. */
+int32_t lp_dl_output_sound(uint64_t persistent_id, const float *stereo, uint32_t frames);
 
 /* Stops output on an endpoint; stopping one that isn't running is LP_DL_OK. */
 int32_t lp_dl_output_stop(uint64_t persistent_id);

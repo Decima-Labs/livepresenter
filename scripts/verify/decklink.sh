@@ -108,7 +108,7 @@ build() {
 }
 build "$shims/fake.dylib" "$shim_src/fake.c" || { fail "the fake shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"; exit 1; }
 build "$shims/abi1.dylib" -DLP_FAKE_ABI=1 "$shim_src/fake.c" || fail "the wrong-ABI fake doesn't compile"
-setup_to "$shims/partial.c" printf 'unsigned lp_dl_abi_version(void) { return 5; }\n'
+setup_to "$shims/partial.c" printf 'unsigned lp_dl_abi_version(void) { return 6; }\n'
 build "$shims/partial.dylib" "$shims/partial.c" || fail "the partial shim doesn't compile"
 setup_to "$shims/text.dylib" printf 'not a library\n'
 cp "$shims/fake.dylib" "$shims/writable.dylib" && chmod 666 "$shims/writable.dylib"
@@ -186,7 +186,7 @@ else
   fi
   engine="$tested"
 fi
-expect_unavailable abi "speaks ABI version 1, but this engine needs 5" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
+expect_unavailable abi "speaks ABI version 1, but this engine needs 6" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
 expect_unavailable partial "has no lp_dl_endpoint_count" "a shim missing a function" LIVEPRESENTER_DECKLINK_SHIM="$shims/partial.dylib"
 expect_unavailable text "couldn't load the DeckLink shim" "a file that isn't a library" LIVEPRESENTER_DECKLINK_SHIM="$shims/text.dylib"
 expect_unavailable folder "refused the DeckLink shim at $shims: it isn't a file" "a folder named as the shim" LIVEPRESENTER_DECKLINK_SHIM="$shims"

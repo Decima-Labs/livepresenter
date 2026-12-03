@@ -97,7 +97,10 @@ async fn play(
             tracks,
             crossfade,
             request.repeat,
-            crate::audio::Destination { device, tap: None },
+            crate::audio::Destination {
+                device,
+                taps: crate::audio::Taps::default(),
+            },
             &levels,
         )
     })
