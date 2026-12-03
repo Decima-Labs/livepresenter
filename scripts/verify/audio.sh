@@ -4,8 +4,10 @@
 # the first plays alone, then dissolves into the second over the crossfade asked for with both at equal power half
 # way, with no gap from first sound to last, and `--once` ends after the second; a stop fades the music out over the
 # time asked for and the decoders go; a one-track list starts again after its end; a stop with no fade ends it at
-# once; the sound items survive a restart; a sound item is refused as a cue, a thumbnail, a layout picture and a
-# relink target; play refuses an empty list, a fade over 10000 ms, a picture, an unknown id, a body that isn't a JSON
+# once; `media volume 50` turns a playing track to a quarter of its level at once, the meter in `live status` reads
+# the level and reads nothing in silence, and the volume shows in `media list` and
+# survives a restart; the sound items survive a restart; a sound item is refused as a cue, a thumbnail, a layout
+# picture and a relink target; play refuses an empty list, a fade over 10000 ms, a picture, an unknown id, a body that isn't a JSON
 # object, a `live:view` token and an unarmed assistant, while `live:view` may read what is playing
 # Owns: ^crates/engine/src/server/media_routes\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|server/audio_routes\.rs)$
@@ -15,7 +17,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that stop fades out over its fade, that a one-track list repeats, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"
+usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that stop fades out over its fade, that a one-track list repeats, that a volume turns a playing track down and the meter reads it, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -188,6 +190,43 @@ holds "$evidence/cut.json" "r['playing'] is None" && playing cut "r['playing'] i
   || fail "audio stop --fade-ms 0: $(head -c 300 "$evidence/cut.json") $(head -c 300 "$evidence/status-cut.json")"
 wait_for "the decoders to go" '[ -z "$(decoders)" ]' decoders || fail "decoders left after a stop: $(decoders)"
 
+# A volume turns a playing track down at once, the meter reads it, and silence reads as no level.
+"$cli" audio play high --crossfade-ms 0 > /dev/null 2>> "$log"
+wait_for "a second into the music" "playing loud \"(r['playing'] or {}).get('position_ms', 0) > 1000\"" 'cat "$evidence/status-loud.json"' || fail "the music didn't play"
+"$cli" live status > "$evidence/meter-loud.json" 2>> "$log"
+holds "$evidence/meter-loud.json" "-11 <= r['sound']['peak_db'] <= -7" && ok "the meter reads the tone at $(field "$evidence/meter-loud.json" sound peak_db) dBFS" \
+  || fail "the meter while the tone plays at -9 dBFS in the mix: $(head -c 300 "$evidence/meter-loud.json")"
+from="$(size)"
+hold 0.5
+pre="$(size)"
+"$cli" media volume high 50 > "$evidence/volume.json" 2> "$evidence/volume.err"
+at="$(size)"
+holds "$evidence/volume.json" "r['id'] == 'high' and r['volume'] == 50" && ok "media volume sets the sound item to 50" \
+  || fail "media volume: $(head -c 300 "$evidence/volume.json") $(head -c 300 "$evidence/volume.err")"
+hold 1
+"$cli" live status > "$evidence/meter-half.json" 2>> "$log"
+holds "$evidence/meter-half.json" "-23 <= r['sound']['peak_db'] <= -19" && ok "at 50 the meter reads $(field "$evidence/meter-half.json" sound peak_db) dBFS, 12 dB down" \
+  || fail "the meter at volume 50: $(head -c 300 "$evidence/meter-half.json")"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+tones volume "$from"
+python3 -I - "$evidence/tones-volume.json" "$(( (pre - from) / 384 ))" "$(( (at - from) / 384 ))" > "$evidence/volume.txt" 2>> "$log" <<'PY'
+import json, sys
+w = json.load(open(sys.argv[1]))["windows"]
+pre, at = int(sys.argv[2]), int(sys.argv[3])
+before = [x["1000"] for x in w if x["ms"] + 50 <= pre]
+after = [x["1000"] for x in w if at + 300 <= x["ms"] <= at + 800]
+level, quiet = before[0], after[0]
+print(f"full {level:.3f}, at 50 {quiet:.3f} ({quiet / level:.2f} of full)")
+steady = all(abs(x / level - 1) < 0.05 for x in before) and all(abs(x / quiet - 1) < 0.05 for x in after)
+sys.exit(0 if 0.22 <= quiet / level <= 0.28 and steady else 1)
+PY
+[ $? = 0 ] && ok "volume 50 turns the playing tone to a quarter of its level ($(cat "$evidence/volume.txt"))" || fail "the volume change: $(cat "$evidence/volume.txt")"
+wait_for "the meter to fall silent" "\"\$cli\" live status > \"\$evidence/meter-gone.json\" && holds \"\$evidence/meter-gone.json\" \"'sound' not in r\"" 'cat "$evidence/meter-gone.json"' \
+  && ok "with nothing playing the meter reads no level" || fail "the meter after a stop: $(head -c 300 "$evidence/meter-gone.json")"
+"$cli" media list > "$evidence/media-volume.json" 2>> "$log"
+holds "$evidence/media-volume.json" "{i['id']: i.get('volume') for i in r['media']} == {'low': 100, 'high': 50, 'pic': None, 'both': 100}" \
+  && ok "media list shows each sound and video item's volume and no volume for a picture" || fail "volumes in media list: $(head -c 600 "$evidence/media-volume.json")"
+
 # Refusals.
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"
@@ -208,9 +247,13 @@ refused picture 422 "media_unreadable" "a picture answers 422, media_unreadable"
 refused unknown 404 "media_not_found" "an id the library lacks answers 404" /v1/audio/play '{"media":["low","nope"]}'
 refused not-object 422 "a JSON object" "a body that isn't an object answers 422" /v1/audio/play '["low"]'
 refused unknown-field 422 "invalid_request" "an unknown field answers 422" /v1/audio/play '{"media":["low"],"QUOTEME":1}'
+refused volume-picture 422 "invalid_request" "a picture has no volume (422)" /v1/library/media/pic/volume '{"volume":50}'
+refused volume-over 422 "0 to 100" "a volume over 100 answers 422" /v1/library/media/high/volume '{"volume":101}'
+refused volume-unknown 404 "media_not_found" "a volume for an id the library lacks answers 404" /v1/library/media/nope/volume '{"volume":50}'
 "$cli" tokens new "Stage display" --kind device --scope live:view > "$evidence/viewer.json" 2>> "$log"
 viewer="$(field "$evidence/viewer.json" token 2>/dev/null)"
 refused viewer 403 "scope_missing" "a live:view token can't play (403)" /v1/audio/play '{"media":["low"]}' "$viewer"
+refused volume-viewer 403 "scope_missing" "a live:view token can't set a volume (403)" /v1/library/media/high/volume '{"volume":100}' "$viewer"
 "$cli" --token "$viewer" audio status > "$evidence/viewer-status.json" 2> "$evidence/viewer-status.err" \
   && ok "a live:view token may read what is playing" || fail "live:view reading audio status: $(head -c 300 "$evidence/viewer-status.err")"
 "$cli" mcp install --name "Booth assistant" --allow-live > "$scratch/install.json" 2>> "$log" < /dev/null
@@ -228,7 +271,8 @@ stop_engine
 wait_for "the decoders to go with the engine" '[ -z "$(decoders)" ]' decoders || fail "decoders left after the engine quit: $(decoders)"
 start_engine
 "$cli" media list > "$evidence/media-again.json" 2>> "$log"
-library_holds media-again.json && ok "the sound items are still sound after a restart" || fail "media list after a restart: $(head -c 600 "$evidence/media-again.json")"
+holds "$evidence/media-again.json" "[i.get('volume') for i in r['media'] if i['id'] == 'high'] == [50]" || fail "the volume of 50 didn't survive a restart"
+library_holds media-again.json && ok "the sound items are still sound after a restart and keep their volume" || fail "media list after a restart: $(head -c 600 "$evidence/media-again.json")"
 
 if [ "$failures" -eq 0 ]; then
   note "audio: passed; evidence in ${evidence#"$root"/}"

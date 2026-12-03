@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId};
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 
 #[derive(Debug, Subcommand)]
 pub enum PlaylistAction {
@@ -13,7 +13,13 @@ pub enum PlaylistAction {
     /// Print one playlist as JSON
     Show { id: String },
     /// Create an empty playlist, such as `playlist create sunday-0900 "Sunday 9am"`
-    Create { id: String, name: String },
+    Create {
+        id: String,
+        name: String,
+        /// The folder the Playlists shelf groups it under, such as "Sunday AM"
+        #[arg(long)]
+        folder: Option<String>,
+    },
     /// Put a cue in a playlist, such as '{"kind":"song","song":"amazing-grace"}'
     Add {
         id: String,
@@ -26,6 +32,9 @@ pub enum PlaylistAction {
     Remove { id: String, at: u32 },
     /// Move the cue at one place to another, counting from 0
     Move { id: String, from: u32, to: u32 },
+    /// Put a playlist in a folder, such as `playlist folder sunday-0900 "Sunday AM"`, or take it
+    /// out of the one it's in when no folder is given
+    Folder { id: String, folder: Option<String> },
     /// Delete a playlist; the songs and media it names stay in the library
     Delete { id: String },
     /// Save a playlist with its songs, imported themes and media as one .lpbundle file, to
@@ -51,10 +60,12 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
         PlaylistAction::Create {
             id: name,
             name: label,
+            folder,
         } => client.playlist_create(&Playlist {
             id: id(name)?,
             name: Label::try_from(label)?,
             items: Vec::new(),
+            folder: folder.map(Label::try_from).transpose()?,
         })?,
         PlaylistAction::Add { id: name, cue, at } => {
             let cue: Cue =
@@ -65,6 +76,12 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
         PlaylistAction::Move { id: name, from, to } => {
             client.playlist_move(&id(name)?, PlaylistMove { from, to })?
         }
+        PlaylistAction::Folder { id: name, folder } => client.playlist_folder(
+            &id(name)?,
+            &PlaylistFolder {
+                folder: folder.map(Label::try_from).transpose()?,
+            },
+        )?,
         PlaylistAction::Delete { id: name } => client.playlist_delete(&id(name)?)?,
         PlaylistAction::Import { file } => {
             let opened = std::fs::File::open(&file)

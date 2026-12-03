@@ -72,6 +72,7 @@ plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_
 
 plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#!/bin/bash\nengine=target/debug/livepresenterd\n"$engine" --home "$home" &'
 plant "loop with no build named" "say which packages it runs" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenterd" --home "$home" &'
+plant "app loop that lists the Mac's cameras" "call \`no_cameras" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenter-app" &'
 plant "audience window in a loop" "never opens a window" "scripts/verify/text-slide.sh" '"$engine" --home "$home" --audience-window &'
 
 plant "echoed rejection" "quotes what the caller sent" "crates/engine/src/server/song_routes.rs" 'fn planted(r: &axum::extract::rejection::JsonRejection) -> String { r.body_text() }'

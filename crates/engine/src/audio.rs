@@ -3,6 +3,7 @@
 //! sound output, or to the file `LIVEPRESENTER_AUDIO_SINK` names, which is how the loops listen
 //! without a sound reaching the Mac's speakers.
 
+use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
@@ -14,8 +15,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use livepresenter_api::SoundLevel;
 use livepresenter_api::audio::{AudioStatus, AudioTrack};
-use livepresenter_api::library::MediaId;
+use livepresenter_api::library::{MediaId, Volume};
 
 use crate::ffmpeg::{SOUND_RATE, Tools};
 
@@ -27,6 +29,11 @@ const SAMPLES: usize = CHUNK * 2;
 const AHEAD: Duration = Duration::from_millis(100);
 /// Decoded chunks a track keeps waiting: half a second.
 const WAITING: usize = 50;
+/// How long the meter holds a peak before a quieter one takes its place.
+const PEAK_HOLD: Duration = Duration::from_millis(100);
+/// How long after the last sound the meter reads silence.
+const PEAK_GONE: Duration = Duration::from_millis(250);
+const METER_FLOOR_DB: f32 = -60.0;
 
 #[derive(Debug, Clone)]
 pub struct Track {
@@ -37,6 +44,52 @@ pub struct Track {
     pub from: Duration,
     /// The file is a video, whose soundtrack plays.
     pub video: bool,
+}
+
+/// What every mixer shares: each item's volume, which reaches a track already playing, and the
+/// loudest sample any mixer sent out lately, for the meter.
+#[derive(Debug, Default)]
+pub struct Levels {
+    volumes: Mutex<HashMap<MediaId, Volume>>,
+    peak: Mutex<Option<(Instant, f32)>>,
+}
+
+impl Levels {
+    pub fn set(&self, media: &MediaId, volume: Volume) {
+        let mut volumes = lock(&self.volumes);
+        if volume.is_full() {
+            volumes.remove(media);
+        } else {
+            volumes.insert(media.clone(), volume);
+        }
+    }
+
+    fn gain(&self, media: &MediaId) -> f32 {
+        lock(&self.volumes)
+            .get(media)
+            .map_or(1.0, |volume| volume.gain())
+    }
+
+    fn heard(&self, peak: f32) {
+        let now = Instant::now();
+        let mut held = lock(&self.peak);
+        match *held {
+            Some((at, loudest)) if now.duration_since(at) < PEAK_HOLD && loudest >= peak => {}
+            _ => *held = Some((now, peak)),
+        }
+    }
+
+    /// The meter's reading, or None for silence.
+    pub fn reading(&self) -> Option<SoundLevel> {
+        let (at, peak) = (*lock(&self.peak))?;
+        let db = 20.0 * peak.log10();
+        if at.elapsed() > PEAK_GONE || db.is_nan() || db < METER_FLOOR_DB {
+            return None;
+        }
+        Some(SoundLevel {
+            peak_db: whole_db(db.min(0.0)),
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -69,7 +122,8 @@ impl Audio {
 
     /// Plays `tracks` in turn in place of anything playing, each dissolving into the next over
     /// `crossfade`, from the first again after the last when `repeat`, through the sound output at
-    /// `device` in FFmpeg's list, or the Mac's default for none.
+    /// `device` in FFmpeg's list, or the Mac's default for none, each track at its volume in
+    /// `levels`.
     pub fn play(
         &self,
         tools: &Tools,
@@ -77,6 +131,7 @@ impl Audio {
         crossfade: Duration,
         repeat: bool,
         device: Option<u32>,
+        levels: &Arc<Levels>,
     ) -> Result<AudioStatus> {
         let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         let first = tracks.first().context("no tracks to play")?;
@@ -105,6 +160,7 @@ impl Audio {
             current,
             next: None,
             status: Arc::clone(&status),
+            levels: Arc::clone(levels),
         };
         let thread = std::thread::Builder::new()
             .name("audio".into())
@@ -155,6 +211,7 @@ struct Mixer {
     current: Voice,
     next: Option<Voice>,
     status: Arc<Mutex<AudioStatus>>,
+    levels: Arc<Levels>,
 }
 
 impl Mixer {
@@ -186,6 +243,10 @@ impl Mixer {
                     *left = left.saturating_sub(1);
                 }
             }
+            self.levels.heard(
+                mix.iter()
+                    .fold(0.0, |loudest, sample| loudest.max(sample.abs())),
+            );
             bytes.clear();
             for sample in mix {
                 bytes.extend_from_slice(&sample.to_le_bytes());
@@ -216,8 +277,13 @@ impl Mixer {
 
     /// Mixes the next chunk into `mix`. Whether the music has run out.
     fn fill(&mut self, mix: &mut [f32; SAMPLES]) -> bool {
+        let level = self.level(self.current.index);
+        let next_level = self
+            .next
+            .as_ref()
+            .map_or(1.0, |next| self.level(next.index));
         let Some(next) = self.next.as_mut() else {
-            if !self.current.add(mix, |_| 1.0) {
+            if !self.current.add(mix, level, |_| 1.0) {
                 return false;
             }
             return match self.start_after(self.current.index) {
@@ -231,10 +297,10 @@ impl Mixer {
         let length = self.crossfade.max(1);
         let begun = next.played;
         let progress = |frame: usize| ratio(begun + frame as u64, length).min(1.0);
-        next.add(mix, |frame| {
+        next.add(mix, next_level, |frame| {
             narrow((f64::from(progress(frame)) * FRAC_PI_2).sin())
         });
-        let current_ended = self.current.add(mix, |frame| {
+        let current_ended = self.current.add(mix, level, |frame| {
             narrow((f64::from(progress(frame)) * FRAC_PI_2).cos())
         });
         if (current_ended || next.played >= length)
@@ -243,6 +309,13 @@ impl Mixer {
             self.current = next;
         }
         false
+    }
+
+    /// What the `index`th track is multiplied by for its volume.
+    fn level(&self, index: usize) -> f32 {
+        self.tracks
+            .get(index)
+            .map_or(1.0, |track| self.levels.gain(&track.media))
     }
 
     /// Starts the first track after `index` that opens, or None at the list's end.
@@ -284,6 +357,8 @@ struct Voice {
     played: u64,
     length: Option<u64>,
     ended: bool,
+    /// The level its last chunk ended at.
+    level: Option<f32>,
 }
 
 impl Voice {
@@ -300,6 +375,7 @@ impl Voice {
             played: 0,
             length: track.length.map(frames),
             ended: false,
+            level: None,
         };
         let stdout = voice
             .decoder
@@ -313,17 +389,21 @@ impl Voice {
         Ok(voice)
     }
 
-    /// Adds the next chunk into `mix`, each frame scaled by `gain`; nothing while the decoder is
-    /// still starting. Whether the track has ended.
-    fn add(&mut self, mix: &mut [f32; SAMPLES], gain: impl Fn(usize) -> f32) -> bool {
+    /// Adds the next chunk into `mix` at `level`, each frame scaled by `gain`; nothing while the
+    /// decoder is still starting. Whether the track has ended.
+    fn add(&mut self, mix: &mut [f32; SAMPLES], level: f32, gain: impl Fn(usize) -> f32) -> bool {
         if self.ended {
             return true;
         }
         match self.chunks.try_recv() {
             Ok(chunk) => {
+                // A new level is reached across the chunk, as a jump would click.
+                let from = self.level.unwrap_or(level);
+                self.level = Some(level);
                 let frames = mix.chunks_exact_mut(2).zip(chunk.chunks_exact(2));
                 for (frame, (out, sound)) in frames.enumerate() {
-                    let gain = gain(frame);
+                    let gain =
+                        gain(frame) * (from + (level - from) * ratio(frame as u64, CHUNK as u64));
                     for (out, sound) in out.iter_mut().zip(sound) {
                         *out += sound * gain;
                     }
@@ -433,6 +513,11 @@ fn ratio(part: u64, whole: u64) -> f32 {
 #[allow(clippy::cast_possible_truncation)]
 fn narrow(gain: f64) -> f32 {
     gain as f32
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn whole_db(db: f32) -> i8 {
+    db.round() as i8
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

@@ -26,11 +26,14 @@ const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuterono
   + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
   .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
 
-const ALL_LAYERS = { slide: true, media: true, message: true };
+const ALL_LAYERS = { slide: true, media: true, message: true, props: true };
 const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage: "slides" }, frozen: false };
 
 const app = {
   link: "looking",
+  volume: { busy: false },
+  audio: null,
+  level: null,
   themes: [],
   themeId: null,
   live: null,
@@ -47,6 +50,10 @@ const app = {
   warnedPlaylist: null,
   libraryLoading: false,
   shelf: "playlists",
+  // The playlist folders the operator has folded shut, kept between launches.
+  folded: new Set(),
+  // The playlist being dragged to a folder, or null.
+  dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
   // playlist's run sheet.
   pick: { kind: "words" },
@@ -438,6 +445,104 @@ function inputRows() {
   return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => cueRow({ kind: "input", input: input.input }, "Live input"));
 }
 
+function playlistRows(playlist, find, folderFound) {
+  const all = playlist.items.map((cue, at) => ({ cue, at }));
+  const items = folderFound || matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
+  if (!items.length && find) return [];
+  const warned = playlistWarnings(playlist);
+  const head = el("div", { className: "seg", draggable: true, title: "Drag onto a folder to file it there" }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
+  head.dataset.playlist = playlist.id;
+  head.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    app.dragging = playlist.id;
+    event.dataTransfer?.setData("text/plain", playlist.name);
+    $("#shelf").classList.add("dragging");
+  });
+  head.addEventListener("dragend", endPlaylistDrag);
+  return [
+    head,
+    ...(items.length
+      ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
+      : [el("div", { className: "small seg" }, "Nothing in it yet")]),
+  ];
+}
+
+// Folders come first, by name, each a heading that folds its playlists away; the playlists in
+// none follow. A search opens every folder, so nothing it finds stays hidden.
+function playlistShelf(list, find) {
+  const folders = new Map();
+  for (const playlist of list) if (playlist.folder) folders.set(playlist.folder, [...(folders.get(playlist.folder) ?? []), playlist]);
+  const filed = [...folders.keys()].sort((a, b) => a.localeCompare(b)).flatMap((name) => {
+    const inside = folders.get(name).flatMap((playlist) => playlistRows(playlist, find, !!find && matches(name)));
+    if (!inside.length && find) return [];
+    const open = !!find || !app.folded.has(name);
+    const count = folders.get(name).length;
+    const head = el("button", { className: "fold", type: "button", "aria-expanded": String(open) },
+      el("span", { className: "chev", "aria-hidden": "true" }),
+      el("span", { className: "grow" }, name),
+      el("span", { className: "n" }, `${count} playlist${count === 1 ? "" : "s"}`));
+    head.dataset.folder = name;
+    head.addEventListener("click", () => foldFolder(name));
+    const body = el("div", { className: "fold-body" }, ...(open ? inside : []));
+    body.dataset.folder = name;
+    return [head, body];
+  });
+  const loose = list.filter((playlist) => !playlist.folder).flatMap((playlist) => playlistRows(playlist, find, false));
+  return [...filed, ...loose, ...(folders.size ? [el("div", { className: "unfold" }, "Drop here to take it out of its folder")] : [])];
+}
+
+function foldedNames(saved) {
+  try {
+    const names = JSON.parse(saved ?? "[]");
+    return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function foldFolder(name) {
+  if (app.folded.has(name)) app.folded.delete(name);
+  else app.folded.add(name);
+  localStorage.setItem("folded", JSON.stringify([...app.folded]));
+  app.drawn.shelf = null;
+  renderShelf();
+}
+
+function endPlaylistDrag() {
+  app.dragging = null;
+  $("#shelf").classList.remove("dragging");
+  for (const over of document.querySelectorAll("#shelf .is-over")) over.classList.remove("is-over");
+}
+
+// A playlist dropped on a folder, or among a folder's playlists, goes in that folder; dropped
+// among the playlists in none, it comes out of the one it was in.
+function dropTarget(event) {
+  const into = event.target.closest?.("[data-folder]");
+  if (into) return { folder: into.dataset.folder, over: into.classList.contains("fold") ? into : into.previousElementSibling };
+  return { folder: null, over: event.target.closest?.(".unfold") ?? null };
+}
+
+async function fileDropped(event) {
+  const id = app.dragging;
+  if (!id || app.shelf !== "playlists") return;
+  event.preventDefault();
+  endPlaylistDrag();
+  const playlist = named("playlists", id);
+  const folder = dropTarget(event).folder;
+  if (!playlist || (playlist.folder ?? null) === folder) return;
+  let stored;
+  try {
+    stored = await invoke("playlist_folder", { id, folder });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  if (folder) app.folded.delete(folder);
+  storePlaylist(stored);
+  toast(folder ? `Moved ${stored.name} into ${folder}` : `Took ${stored.name} out of ${playlist.folder}`);
+}
+
 function renderShelf() {
   const find = $("#find").value.trim();
   findSongs(find);
@@ -451,22 +556,8 @@ function renderShelf() {
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
   else if (!shelf.list.length) rows = [...(app.shelf === "media" ? inputRows() : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
-  else if (app.shelf === "playlists") {
-    rows = shelf.list.flatMap((playlist) => {
-      const all = playlist.items.map((cue, at) => ({ cue, at }));
-      const items = matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
-      if (!items.length && find) return [];
-      const warned = playlistWarnings(playlist);
-      const head = el("div", { className: "seg" }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
-      head.dataset.playlist = playlist.id;
-      return [
-        head,
-        ...(items.length
-          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
-          : [el("div", { className: "small seg" }, "Nothing in it yet")]),
-      ];
-    });
-  } else if (app.shelf === "songs") {
+  else if (app.shelf === "playlists") rows = playlistShelf(shelf.list, find);
+  else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
     rows = found ? found.map(foundRow) : shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
@@ -486,7 +577,8 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  renderSoundCue();
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.propPick, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -498,7 +590,7 @@ function renderPick() {
   $("#refField").hidden = $("#perField").hidden = !bible;
   $("#cueTitle").textContent = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
-  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
+  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
   const live = liveCue();
   const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
@@ -510,13 +602,26 @@ function renderPick() {
   $("#logoSet").hidden = !picture;
   $("#logoSet").disabled = picture && cue.media === app.logo;
   $("#logoSet").textContent = picture && cue.media === app.logo ? "This is the logo" : "Use as logo";
+  $("#propSet").hidden = !picture;
+  $("#propSet").disabled = picture && cue.media === app.propPick;
+  $("#propSet").textContent = picture && cue.media === app.propPick ? "This is the prop" : "Use as prop";
   const from = app.pick.from;
   const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
   $("#plItemCtl").hidden = !from;
   $("#plUp").disabled = !up || !from || from.at === 0;
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
   $("#plRemove").disabled = !up || !from;
-  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => groupChip(id)));
+  let next = 0;
+  $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song) : []).map((id) => {
+    const at = next;
+    const count = sectionSlides(app.slides.song, id);
+    next += count;
+    const chip = groupChip(id, "", "button");
+    chip.type = "button";
+    chip.disabled = !up || app.sending || !count;
+    chip.addEventListener("click", () => showSlide(cue, at, app.pick.from));
+    return chip;
+  }));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
     const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
@@ -532,7 +637,7 @@ function renderPick() {
   if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
   else if (cueWarning(cue)) empty = ["File missing", cueWarning(cue).why];
   else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
-  else if (list && !list.length) empty = ["No slides", "There's nothing in it to show."];
+  else if (list && !list.length && !pickedSound()) empty = ["No slides", "There's nothing in it to show."];
   else if (!list) empty = ["Opening", ""];
   $("#cueEmpty").hidden = !empty;
   $("#relinkBtn").hidden = !cueWarning(cue);
@@ -548,7 +653,9 @@ async function loadSlides(cue) {
   renderPick();
   if (!cue) return;
   let slides;
-  try {
+  // A sound has no picture, so the engine has no slides to give for it.
+  if (pickedSound()) slides = { list: [] };
+  else try {
     // The song only labels the slides by group, so a song that can't be read still opens.
     const [list, song] = await Promise.all([
       invoke("slides", { cue }),
@@ -566,6 +673,7 @@ async function loadSlides(cue) {
 
 function pickCue(cue, from = null, at = null) {
   app.pick = { kind: "cue", cue, from, at };
+  if (pickedSound()) soundCommand("audio_status");
   warnPlaylist(from?.playlist ?? null);
   renderShelf();
   loadSlides(cue);
@@ -614,7 +722,7 @@ function renderSheet() {
     app.sheet = null;
     loadSheet(items);
   }
-  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
+  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = playlist?.name ?? "Playlist";
@@ -767,6 +875,26 @@ function renderScreenControls() {
   $("#freezeTog").disabled = !ready;
   $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
   $("#allTog").disabled = !ready;
+  const prop = named("media", app.prop?.media ?? app.propPick);
+  $("#propTog").setAttribute("aria-pressed", String(!!app.prop));
+  $("#propTog").disabled = !ready || !prop;
+  $("#propWhat").textContent = prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop";
+}
+
+// Props puts the chosen picture above the slides on each screen whose look shows props, or takes it down.
+function toggleProp() {
+  if ($("#propTog").disabled) return;
+  if (app.prop) send({ area: "live", type: "clear_prop" });
+  else send({ area: "live", type: "show_prop", media: app.propPick });
+}
+
+function useAsProp() {
+  const cue = app.pick.cue;
+  if (cue?.kind !== "media") return;
+  app.propPick = cue.media;
+  localStorage.setItem("prop", cue.media);
+  renderPick();
+  renderButtons();
 }
 
 function toggleWords() {
@@ -843,7 +971,7 @@ async function copyPlaylist(playlist) {
   if (!name) return;
   let made;
   try {
-    made = await invoke("playlist_create", { name, items: playlist.items });
+    made = await invoke("playlist_create", { name, items: playlist.items, folder: playlist.folder ?? null });
   } catch (fault) {
     sheetError($("#svcErr"), fault);
     return;
@@ -861,6 +989,8 @@ function openPlaylistSheet(cue) {
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
   $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
   $("#plName").value = "";
+  $("#plFolder").value = "";
+  $("#plFolders").replaceChildren(...[...new Set(shelfList("playlists").map((p) => p.folder).filter(Boolean))].sort().map((name) => el("option", { value: name })));
   sheetError($("#plErr"), null);
   $("#sheetPlaylist").showModal();
   renderPlaylistSheet();
@@ -907,7 +1037,7 @@ async function createPlaylist() {
   const cue = app.plFor;
   let made;
   try {
-    made = await invoke("playlist_create", { name, items: cue ? [cue] : [] });
+    made = await invoke("playlist_create", { name, items: cue ? [cue] : [], folder: $("#plFolder").value.trim() || null });
   } catch (fault) {
     sheetError($("#plErr"), fault);
     return;
@@ -1058,6 +1188,7 @@ const PINNED_MACROS = [
 const MACRO_STEP_KINDS = [
   { type: "clear", label: "Clear all" },
   { type: "clear_message", label: "Clear message" },
+  { type: "clear_prop", label: "Clear prop" },
   { type: "freeze", label: "Freeze" },
   { type: "unfreeze", label: "Unfreeze" },
   { type: "start_timer", label: "Start timer", needs: "timer" },
@@ -1325,17 +1456,42 @@ function arrangement(song) {
 // blank lines. Null when that doesn't account for every slide, so no slide is mislabelled.
 function slideGroups(song, list) {
   if (!song || !list) return null;
-  const groups = arrangement(song).flatMap((id) => {
-    const text = song.sections.find((s) => s.id === id)?.text ?? "";
-    return text.split("\n\n").filter((chunk) => chunk.trim()).map(() => id);
-  });
+  const groups = arrangement(song).flatMap((id) => Array(sectionSlides(song, id)).fill(id));
   return groups.length === list.length ? groups : null;
 }
 
-function groupChip(id, className = "") {
+function sectionSlides(song, id) {
+  const text = song.sections.find((s) => s.id === id)?.text ?? "";
+  return text.split("\n\n").filter((chunk) => chunk.trim()).length;
+}
+
+// The keys that go to a group: its first letter, and a verse's number too, so V steps through the
+// verses and 2 goes straight to Verse 2.
+function groupKeys(id) {
+  const label = sectionLabel(id).toLowerCase();
+  return [label.charAt(0), /^verse ([1-9])$/.exec(label)?.[1]].filter(Boolean);
+}
+
+// The slide a group key goes to in the song on show: where the next group with that key starts
+// after the live slide, else the first one; -1 when no group has the key.
+function groupSlide(key) {
+  const groups = app.mode === "run" && app.pick.kind === "cue" ? slideGroups(app.slides?.song, app.slides?.list) : null;
+  if (!groups) return -1;
+  const live = liveCue();
+  const at = live && cueKey(live.cue) === cueKey(app.pick.cue) ? live.index : -1;
+  const starts = groups.flatMap((id, i) => (i === 0 || groups[i - 1] !== id) && groupKeys(id).includes(key) ? [i] : []);
+  return starts.find((i) => i > at) ?? starts[0] ?? -1;
+}
+
+function showGroup(event) {
+  const at = groupSlide(event.key.toLowerCase());
+  if (at >= 0 && app.link === "up" && !app.sending) showSlide(app.pick.cue, at, app.pick.from);
+}
+
+function groupChip(id, className = "", tag = "span") {
   const label = sectionLabel(id);
   const kind = /^verse/i.test(label) ? "verse" : /^(chorus|bridge|tag)/i.exec(label)?.[1].toLowerCase() ?? "other";
-  const chip = el("span", { className }, label);
+  const chip = el(tag, { className }, label);
   chip.style.setProperty("--gc", `var(--g-${kind})`);
   return chip;
 }
@@ -2316,6 +2472,88 @@ function renderPlayer() {
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
 }
 
+function pickedSound() {
+  const cue = app.pick.kind === "cue" ? app.pick.cue : null;
+  return cue?.kind === "media" && named("media", cue.media)?.kind === "audio";
+}
+
+// Volume belongs to the media item, so a video and a sound share one control and every cue of
+// the item follows it.
+function renderSoundCue() {
+  const sound = pickedSound();
+  const video = pickedVideo();
+  $("#soundCue").hidden = !sound;
+  $("#volRow").hidden = !sound && !video;
+  if (!sound && !video) return;
+  const id = app.pick.cue.media;
+  const up = app.link === "up";
+  const volume = $("#volume");
+  if (!app.volume.busy && document.activeElement !== volume) volume.value = String(named("media", id)?.volume ?? 100);
+  volume.disabled = !up;
+  $("#volOut").textContent = `${volume.value}%`;
+  if (!sound) return;
+  const playing = app.audio?.playing;
+  $("#soundPlay").disabled = !up || app.audio === undefined;
+  $("#soundFade").disabled = !up || !playing || app.audio.fading_out;
+  $("#soundNow").textContent = !playing ? "Not playing"
+    : playing.media !== id ? `${named("media", playing.media)?.name ?? "Other music"} is playing`
+    : app.audio.fading_out ? "Fading out" : "Playing on the speakers; it starts again at its end";
+}
+
+async function soundCommand(command, args) {
+  $("#cueErr").hidden = true;
+  app.audio = undefined;
+  renderSoundCue();
+  try {
+    app.audio = await invoke(command, args);
+  } catch (fault) {
+    app.audio = null;
+    $("#cueErr").textContent = faultText(fault);
+    $("#cueErr").hidden = false;
+  }
+  renderSoundCue();
+}
+
+// A drag sends each new value as the last one lands, so the sound follows the slider without
+// queueing a request per pixel.
+async function sendVolume() {
+  const id = app.pick.cue?.media;
+  if (app.volume.busy || !id) return;
+  app.volume.busy = true;
+  $("#volErr").hidden = true;
+  try {
+    let sent = null;
+    while (Number($("#volume").value) !== sent) {
+      sent = Number($("#volume").value);
+      storeMedia(await invoke("media_volume", { id, volume: { volume: sent } }));
+    }
+  } catch (fault) {
+    $("#volErr").textContent = faultText(fault);
+    $("#volErr").hidden = false;
+  } finally {
+    app.volume.busy = false;
+  }
+  renderSoundCue();
+}
+
+function storeMedia(item) {
+  const list = app.library.media?.list;
+  if (!list) return;
+  const at = list.findIndex((m) => m.id === item.id);
+  if (at >= 0) list[at] = item;
+}
+
+function renderMeter() {
+  const db = app.link === "up" ? app.level?.peak_db ?? null : null;
+  const share = db === null ? 0 : Math.max(0, Math.min(1, (db + 60) / 60));
+  const fill = $("#meterFill");
+  fill.style.width = `${share * 100}%`;
+  fill.classList.toggle("hot", db !== null && db > -12);
+  fill.classList.toggle("clip", db !== null && db > -1);
+  $("#meterBar").setAttribute("aria-valuenow", String(db ?? -60));
+  $("#meterDb").textContent = app.link !== "up" ? "Unknown" : db === null ? "Silent" : `${db} dB`;
+}
+
 let scrubbing = null;
 
 // A busy Mac can leave the last poll seconds old, so a jump counts from where a playing video
@@ -2483,10 +2721,13 @@ function followLive() {
   }
 }
 
-// Puts a slide live, remembering the playlist place it came from, if any.
-function showSlide(cue, slide, from) {
+// Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
+// up, as a click on one does in ProPresenter.
+async function showSlide(cue, slide, from) {
   app.liveFrom = from ? { ...from, key: cueKey(cue) } : null;
-  return send({ area: "live", type: "show_cue", cue, slide });
+  const refused = await send({ area: "live", type: "show_cue", cue, slide });
+  if (refused || liveCue()?.slide.kind !== "video" || app.video?.playing) return refused;
+  return send({ area: "live", type: "play" });
 }
 
 // The playlist item before or after the live one, when the live cue went up from a playlist and
@@ -2608,8 +2849,10 @@ function libraryStale(was) {
 function took(state) {
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
+  app.prop = state?.prop ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
+  app.level = state?.sound ?? null;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
   if (app.cleared && app.live?.type !== "nothing") {
@@ -2640,6 +2883,7 @@ async function poll() {
   renderLink();
   renderLive();
   followLive();
+  renderMeter();
   if (app.link === "up" && libraryStale(was)) {
     app.pollsSinceLibrary = 0;
     loadThemes();
@@ -3534,7 +3778,7 @@ function renderSync() {
   ]));
 }
 
-const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
+const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props" };
 const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
 const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
 
@@ -3695,6 +3939,8 @@ for (const group of ["#perSlide", "#bibleLook"]) $$(`${group} button`).forEach((
 $("#clearAll").addEventListener("click", clearAll);
 $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
+$("#propSet").addEventListener("click", useAsProp);
+$("#propTog").addEventListener("click", toggleProp);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);
@@ -3716,6 +3962,15 @@ $("#allTog").addEventListener("click", () => {
   if (!$("#allTog").disabled) send({ area: "live", type: "set_look", stage: app.screens.look.stage === "audience" ? "slides" : "audience" });
 });
 $("#ppBtn").addEventListener("click", playPause);
+$("#soundPlay").addEventListener("click", () => soundCommand("audio_play", { play: { media: [app.pick.cue.media], repeat: true, crossfade_ms: 0 } }));
+$("#soundFade").addEventListener("click", async () => {
+  await soundCommand("audio_stop", { stop: { fade_ms: 2000 } });
+  setTimeout(() => soundCommand("audio_status"), 2300);
+});
+$("#volume").addEventListener("input", () => {
+  $("#volOut").textContent = `${$("#volume").value}%`;
+  sendVolume();
+});
 $("#rewindBtn").addEventListener("click", () => {
   if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, Math.round(videoNow() - 10000)) });
 });
@@ -3754,6 +4009,9 @@ const KEYS = [
   // presentation clicker sends Page Down and Page Up.
   { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide", run: () => step(1) },
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1) },
+  // ProPresenter's group hot keys. Z stays Undo, as it comes first.
+  { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
+  { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
   { group: "Help", keys: ["Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: true },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
@@ -3775,7 +4033,9 @@ function keyMatches(event, spec) {
 }
 
 function keyFor(event, field, typing) {
-  return KEYS.find((k) => (k.field ?? null) === field && k.keys.some((spec) => keyMatches(event, spec)) && (field || k.anywhere || !typing) && (!k.when || k.when()));
+  const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+  const hit = (k) => (k.match ? plain && k.match(event) : k.keys.some((spec) => keyMatches(event, spec)));
+  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && (field || k.anywhere || !typing) && (!k.when || k.when()));
 }
 
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "Return" };
@@ -3790,7 +4050,7 @@ function openShortcuts() {
   let group = null;
   for (const k of KEYS) {
     if (k.group !== group) rows.push(el("div", {}, el("span", { className: "k" }, (group = k.group))));
-    const caps = k.keys.flatMap((spec, n) => [...(n ? [" or "] : []), el("kbd", {}, keyCap(spec))]);
+    const caps = (k.caps ?? k.keys.map(keyCap)).flatMap((cap, n) => [...(n ? [" or "] : []), el("kbd", {}, cap)]);
     rows.push(el("div", {}, el("span", { className: "grow" }, k.label), el("span", { className: "v" }, ...caps)));
   }
   $("#keysList").replaceChildren(...rows);
@@ -3803,7 +4063,7 @@ for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
     if (!k) return;
     event.preventDefault();
     if (k.own) event.stopPropagation();
-    k.run();
+    k.run(event);
   });
 }
 document.addEventListener("keydown", (event) => {
@@ -3814,7 +4074,7 @@ document.addEventListener("keydown", (event) => {
   const k = keyFor(event, null, typing);
   if (!k) return;
   event.preventDefault();
-  k.run();
+  k.run(event);
 });
 $("#toastUndo").addEventListener("click", undoClear);
 $("#editBtn").addEventListener("click", openEditor);
@@ -3876,6 +4136,15 @@ $("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistS
 $("#plName").addEventListener("input", renderPlaylistSheet);
 $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#plCreate").addEventListener("click", createPlaylist);
+$("#plFolder").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
+$("#shelf").addEventListener("dragover", (event) => {
+  if (!app.dragging) return;
+  event.preventDefault();
+  const over = dropTarget(event).over;
+  for (const was of document.querySelectorAll("#shelf .is-over")) if (was !== over) was.classList.remove("is-over");
+  over?.classList.add("is-over");
+});
+$("#shelf").addEventListener("drop", fileDropped);
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
@@ -3960,6 +4229,8 @@ $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 app.logo = localStorage.getItem("logo");
+app.folded = new Set(foldedNames(localStorage.getItem("folded")));
+app.propPick = localStorage.getItem("prop");
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
 $("#lockForm").addEventListener("submit", lockNow);

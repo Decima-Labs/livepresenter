@@ -122,6 +122,21 @@ def headless_loops(files: list[pathlib.Path], problems: list[str]) -> None:
                             "nothing it starts shows a window or Dock icon on this Mac")
 
 
+APP = re.compile(r"livepresenter-app")
+NO_CAMERAS = re.compile(r"^\s*no_cameras ")
+
+
+def loops_hide_cameras(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or name == PLANTER or not name.startswith("scripts/verify/"):
+            continue
+        lines = path.read_text().splitlines()
+        if any(APP.search(line) for line in lines) and not any(NO_CAMERAS.search(line) for line in lines):
+            problems.append(f"{name}: it starts the operator app, so call `no_cameras <scratch folder>` from setup_step.sh "
+                            "before it does; the app lists cameras, and a loop never lists or opens this Mac's own")
+
+
 BUILD_HINT = re.compile(r"cargo build( -p livepresenter[a-z-]*)+ first")
 DRIVER = "scripts/verify/app_drive.sh"
 RUNS_BUILD = re.compile(r"\$bin/|target/(debug|release)/livepresenter")
@@ -401,7 +416,7 @@ def from_decima_labs(files: list[pathlib.Path], problems: list[str]) -> None:
 def main() -> int:
     files = tracked()
     problems: list[str] = []
-    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_name_their_build,
+    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
                   loops_say_what_they_prove,
                   every_path_mapped, from_decima_labs):

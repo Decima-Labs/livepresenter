@@ -23,7 +23,7 @@ ask empty 'await d.until(s=>s.link==="up"&&s.empty==="No playlists yet"&&s.offer
   && ok "a first run's empty Playlists shelf offers: $(ui empty offer)" \
   || fail "the empty Playlists shelf offers no sample: $(cat "$evidence/empty.json")"
 
-ask sample 'd.$("#sampleBtn").click();await d.until(s=>s.groups.includes("Sample service")&&s.rows.length===3&&s.pane==="cue"&&s.slides>0&&s.cueEmpty==="")'
+ask sample 'd.$("#sampleBtn").click();await d.until(s=>s.groups.includes("Sample service")&&s.rows.length===3&&s.rows[0]==="Amazing Grace"&&s.rows[2]==="Welcome"&&s.pane==="cue"&&s.slides>0&&s.cueEmpty==="")'
 [ "$(ui sample rows)" = '["Amazing Grace", "John 3:16-17 LOOP", "Welcome"]' ] && [ "$(ui sample title)" = "Amazing Grace" ] && [ "$(ui sample slides)" = 3 ] \
   && ok "Make a sample playlist made Sample service ($(ui sample rows)) and opened the song's 3 slides; it said: $(ui sample toast)" \
   || fail "the sample playlist: $(cat "$evidence/sample.json")"

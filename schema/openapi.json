@@ -786,6 +786,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "volume": {
+            "$ref": "#/components/schemas/Volume",
+            "description": "How loud a video or sound item plays; absent when it plays as recorded."
+          },
           "width": {
             "format": "uint32",
             "minimum": 0,
@@ -831,6 +835,11 @@
       "ClearMessage": {
         "additionalProperties": false,
         "description": "Takes the message down, leaving what is live under it.",
+        "type": "object"
+      },
+      "ClearProp": {
+        "additionalProperties": false,
+        "description": "Takes the prop down, leaving the slides under it.",
         "type": "object"
       },
       "ClearStageNote": {
@@ -1025,6 +1034,37 @@
                 "properties": {
                   "type": {
                     "const": "clear_message",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts a picture from Media above the slides, in place of any prop already up.",
+                "properties": {
+                  "media": {
+                    "$ref": "#/components/schemas/MediaId",
+                    "description": "A picture in Media; see `GET /v1/library/media`."
+                  },
+                  "type": {
+                    "const": "show_prop",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "media"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Takes the prop down, leaving the slides under it.",
+                "properties": {
+                  "type": {
+                    "const": "clear_prop",
                     "type": "string"
                   }
                 },
@@ -2179,6 +2219,11 @@
             "description": "The message band.",
             "type": "boolean"
           },
+          "props": {
+            "default": true,
+            "description": "The prop, above the slides and under the message; shown when left out, as before props.",
+            "type": "boolean"
+          },
           "slide": {
             "description": "The words of a slide, on its theme's background.",
             "type": "boolean"
@@ -2563,6 +2608,17 @@
           },
           "name": {
             "$ref": "#/components/schemas/Label"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Volume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How loud a video or sound item plays; absent for pictures and presentations."
           }
         },
         "required": [
@@ -2648,6 +2704,19 @@
             "type": "object"
           }
         ]
+      },
+      "MediaVolume": {
+        "additionalProperties": false,
+        "description": "A video or sound item's new volume, which anything playing it takes at once.",
+        "properties": {
+          "volume": {
+            "$ref": "#/components/schemas/Volume"
+          }
+        },
+        "required": [
+          "volume"
+        ],
+        "type": "object"
       },
       "Message": {
         "additionalProperties": false,
@@ -3134,6 +3203,17 @@
         "additionalProperties": false,
         "description": "A service's running order.",
         "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The folder the Playlists shelf groups it under; left out, it stands on its own."
+          },
           "id": {
             "$ref": "#/components/schemas/PlaylistId"
           },
@@ -3174,6 +3254,23 @@
         "required": [
           "cue"
         ],
+        "type": "object"
+      },
+      "PlaylistFolder": {
+        "additionalProperties": false,
+        "description": "Puts a playlist in a folder, or takes it out of the one it's in when `folder` is left out.",
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "PlaylistId": {
@@ -3351,7 +3448,9 @@
           "planning_center_off",
           "planning_center_refused",
           "planning_center_unreachable",
-          "planning_center_store_failed"
+          "planning_center_store_failed",
+          "remote_port_taken",
+          "remote_store_failed"
         ],
         "type": "string"
       },
@@ -3389,6 +3488,81 @@
             "const": "unlocked",
             "description": "A signal the output isn't locked to.",
             "type": "string"
+          }
+        ]
+      },
+      "RemoteOn": {
+        "additionalProperties": false,
+        "description": "Turns the phone remote on, or changes its password; either way every phone signed in before\nmust sign in again.",
+        "properties": {
+          "password": {
+            "description": "What a phone signs in with, 8 to 128 characters. It is kept in the Keychain.",
+            "type": "string"
+          },
+          "port": {
+            "description": "1025 when not given.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
+      "RemoteStatus": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "No phone can reach this engine.",
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "description": "The address to open on a phone on the same network, such as `http://booth-mac.local:1025`.",
+                "type": "string"
+              },
+              "port": {
+                "description": "The port phones reach the page on.",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "signed_in": {
+                "description": "Phones signed in now.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "state": {
+                "const": "on",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "port",
+              "address",
+              "signed_in"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -3701,6 +3875,20 @@
         ],
         "type": "object"
       },
+      "ShowProp": {
+        "additionalProperties": false,
+        "description": "Puts a picture from Media above the slides, in place of any prop already up.",
+        "properties": {
+          "media": {
+            "$ref": "#/components/schemas/MediaId",
+            "description": "A picture in Media; see `GET /v1/library/media`."
+          }
+        },
+        "required": [
+          "media"
+        ],
+        "type": "object"
+      },
       "ShowText": {
         "additionalProperties": false,
         "properties": {
@@ -3749,6 +3937,19 @@
         "required": [
           "message",
           "text"
+        ],
+        "type": "object"
+      },
+      "ShownProp": {
+        "additionalProperties": false,
+        "description": "The prop above the slides.",
+        "properties": {
+          "media": {
+            "$ref": "#/components/schemas/MediaId"
+          }
+        },
+        "required": [
+          "media"
         ],
         "type": "object"
       },
@@ -4188,6 +4389,23 @@
         ],
         "type": "object"
       },
+      "SoundLevel": {
+        "additionalProperties": false,
+        "description": "The sound going out, for a level meter.",
+        "properties": {
+          "peak_db": {
+            "description": "Its loudest sample in the last tenth of a second or so, in dBFS: -60 to 0.",
+            "format": "int8",
+            "maximum": 127,
+            "minimum": -128,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "peak_db"
+        ],
+        "type": "object"
+      },
       "StageNote": {
         "additionalProperties": false,
         "description": "Puts a note on the stage screen for the people on stage, such as \"wrap up in 5\".",
@@ -4373,9 +4591,31 @@
             ],
             "description": "The message shown over what is live; present only while one is up."
           },
+          "prop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShownProp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The prop above the slides; present only while one is up."
+          },
           "screens": {
             "$ref": "#/components/schemas/Screens",
             "description": "What each screen shows, whether they are frozen and the note for the stage; absent while\nevery screen shows everything, unfrozen, with no note."
+          },
+          "sound": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SoundLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How loud the sound going out is, walk-in music and video sound together; absent while\nnothing louder than -60 dBFS has gone out in the last quarter second."
           },
           "timers": {
             "description": "The timers that have been started, as the stage shows them; present only while one is.",
@@ -5106,6 +5346,11 @@
           "inputs"
         ],
         "type": "object"
+      },
+      "Volume": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
       }
     },
     "securitySchemes": {
@@ -6916,6 +7161,57 @@
         "x-scope": "library:read"
       }
     },
+    "/v1/library/media/{id}/volume": {
+      "post": {
+        "operationId": "media_volume",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaVolume"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item with its volume"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Set how loud a video or sound item plays, kept with the item; anything playing it now takes it at once",
+        "x-cli": "media volume",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/library/messages": {
       "get": {
         "operationId": "messages",
@@ -7287,6 +7583,56 @@
         "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another Mac; refused while it names a song or media item the library doesn't hold",
         "x-cli": "playlist export",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/library/playlists/{id}/folder": {
+      "post": {
+        "operationId": "playlist_folder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "The playlist as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a playlist in a folder on the Playlists shelf, or take it out of one",
+        "x-cli": "playlist folder",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/playlists/{id}/items": {
@@ -8303,6 +8649,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/clear-prop": {
+      "post": {
+        "operationId": "live_clear_prop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearProp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the prop down, leaving the slides under it",
+        "x-cli": "prop clear",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/clear-stage-note": {
       "post": {
         "operationId": "live_clear_stage_note",
@@ -8783,6 +9169,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/show-prop": {
+      "post": {
+        "operationId": "live_show_prop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowProp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a picture from Media, such as a logo, above the slides on each screen whose look shows props",
+        "x-cli": "prop show",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/show-text": {
       "post": {
         "operationId": "live_show_text",
@@ -9150,6 +9576,106 @@
         },
         "summary": "Check a Planning Center personal access token and keep it, its secret in the macOS Keychain",
         "x-cli": "planning-center connect",
+        "x-people-only": true,
+        "x-scope": "admin"
+      }
+    },
+    "/v1/remote": {
+      "delete": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "remote_off",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteStatus"
+                }
+              }
+            },
+            "description": "Whether phones can reach it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop phones reaching the screens, sign every one out and forget the password",
+        "x-cli": "remote off",
+        "x-people-only": true,
+        "x-scope": "admin"
+      },
+      "get": {
+        "operationId": "remote_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteStatus"
+                }
+              }
+            },
+            "description": "Whether phones can reach it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether phones on this network can run the screens, and where they reach them",
+        "x-cli": "remote status",
+        "x-scope": "admin"
+      },
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "remote_on",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteOn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteStatus"
+                }
+              }
+            },
+            "description": "Whether phones can reach it"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Let phones on this network sign in with a password and step the live cue; every phone signed in before signs in again",
+        "x-cli": "remote on",
         "x-people-only": true,
         "x-scope": "admin"
       }

@@ -7,6 +7,7 @@ use anyhow::Result;
 use livepresenter_api::NdiFeed;
 use livepresenter_api::library::{MediaId, Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
+use livepresenter_api::props::ShownProp;
 use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, Pattern, Patterns, ScreenName, SetLook, SetTransition,
     StageShows, Transition,
@@ -74,6 +75,8 @@ pub enum ScreenOp {
     Transition(SetTransition),
     Note(Option<NoteText>),
     Pattern(ScreenName, Option<Pattern>),
+    /// Puts a prop above the slides, or takes it down.
+    Prop(Option<(ShownProp, Picture)>),
 }
 
 /// How often a moving screen is drawn while it goes from one slide to the next.
@@ -190,6 +193,8 @@ pub struct App {
     decklink: Arc<Feed>,
     ndi: Ndi,
     looping: Arc<Looping>,
+    /// What the meter reads.
+    levels: Arc<crate::audio::Levels>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
     /// Draws previews, made the first time one is asked for, so they never touch the screens.
@@ -239,7 +244,15 @@ impl App {
             decklink,
             ndi,
             looping,
+            levels: Arc::default(),
         }
+    }
+
+    /// Reads the sound meter from the mixers that share `levels`.
+    #[must_use]
+    pub fn metering(mut self, levels: Arc<crate::audio::Levels>) -> Self {
+        self.levels = levels;
+        self
     }
 
     pub fn into_result(self) -> Result<()> {
@@ -313,6 +326,7 @@ impl App {
                         slide: true,
                         media: true,
                         message: false,
+                        props: false,
                     },
                     None,
                 ),
@@ -353,6 +367,13 @@ impl App {
             }
             ScreenOp::Note(note) => screens.note = note,
             ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
+            ScreenOp::Prop(shown) => {
+                let (prop, picture) = shown.unzip();
+                self.state.prop = prop;
+                if let Some(screen) = &mut self.screen {
+                    screen.renderer.set_prop(picture.as_ref());
+                }
+            }
         }
         self.state.screens.frozen = self.held.is_some();
         if let Some(screen) = &mut self.screen {
@@ -395,6 +416,7 @@ impl App {
                         slide: false,
                         media: false,
                         message: false,
+                        props: false,
                     },
                     None,
                 ),
@@ -452,6 +474,7 @@ impl App {
                 soft_loop: self.looping.soft.load(Ordering::Acquire),
                 ..video
             }),
+            sound: self.levels.reading(),
             ..self.state.clone()
         }
     }

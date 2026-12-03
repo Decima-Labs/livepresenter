@@ -17,14 +17,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::layouts::Layout;
 use livepresenter_api::library::{
-    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, Slide, SlideList,
+    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, Slide, SlideList,
 };
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
+use livepresenter_api::props::{ShowProp, ShownProp};
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
-use livepresenter_api::{Live, LiveCmd, ShowCue, ShowText};
+use livepresenter_api::{Live, LiveCmd, SetLoop, ShowCue, ShowText};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 use winit::event_loop::EventLoopProxy;
 
@@ -57,6 +58,7 @@ mod message_routes;
 mod pattern_routes;
 mod planning_center_routes;
 mod playlist_routes;
+mod remote_routes;
 mod settings_routes;
 mod song_routes;
 mod stage_routes;
@@ -83,6 +85,7 @@ pub struct Config {
     pub sync: Sharing,
     pub settings: crate::settings::Store,
     pub sound: crate::settings::Store<crate::sound_outputs::Kept>,
+    pub remote: crate::remote::Remote,
     pub backups: crate::backups::Backups,
     pub planning_center: crate::planning_center::PlanningCenter,
     pub engine_file: PathBuf,
@@ -130,6 +133,9 @@ struct Shared {
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
     sound: Arc<crate::settings::Store<crate::sound_outputs::Kept>>,
+    remote: Arc<crate::remote::Remote>,
+    /// The listener phones reach, while the remote is on.
+    lan: Arc<tokio::sync::Mutex<Option<remote_routes::Lan>>>,
     backups: Arc<crate::backups::Backups>,
     planning_center: Arc<crate::planning_center::PlanningCenter>,
     player: Arc<Player>,
@@ -179,6 +185,8 @@ pub fn spawn(
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
         sound: Arc::new(config.sound),
+        remote: Arc::new(config.remote),
+        lan: Arc::default(),
         backups: Arc::new(config.backups),
         planning_center: Arc::new(config.planning_center),
         player: config.player,
@@ -250,6 +258,7 @@ async fn serve(
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
+    remote_routes::open_kept(&shared).await;
     let router = router(shared);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -355,6 +364,7 @@ fn router(shared: Shared) -> Router {
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = router
         .merge(settings_routes::routes())
+        .merge(remote_routes::routes())
         .merge(backup_routes::routes())
         .merge(bundle_routes::routes())
         .merge(planning_center_routes::routes());
@@ -1279,14 +1289,13 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
         Command::Live(LiveCmd::Pause(_)) => return pause(&shared).await,
         Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
         Command::Live(LiveCmd::Seek(to)) => return seek_now(&shared, to.position_ms).await,
-        Command::Live(LiveCmd::SetLoop(set)) => {
-            let looping = shared.player.looping();
-            looping.soft.store(set.soft, Ordering::Release);
-            looping.on.store(set.on, Ordering::Release);
-            return playback(&shared, None, Rewind::Hold).await;
-        }
+        Command::Live(LiveCmd::SetLoop(set)) => return set_loop(&shared, &set).await,
         Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
         Command::Live(LiveCmd::ClearMessage(_)) => return message(&shared, None).await,
+        Command::Live(LiveCmd::ShowProp(show)) => return show_prop(&shared, show).await,
+        Command::Live(LiveCmd::ClearProp(_)) => {
+            return screens(&shared, ScreenOp::Prop(None)).await;
+        }
         Command::Live(LiveCmd::Freeze(_)) => return screens(&shared, ScreenOp::Freeze).await,
         Command::Live(LiveCmd::Unfreeze(_)) => return screens(&shared, ScreenOp::Unfreeze).await,
         Command::Live(LiveCmd::SetLook(change)) => {
@@ -1370,6 +1379,13 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
     }
 }
 
+async fn set_loop(shared: &Shared, set: &SetLoop) -> Response {
+    let looping = shared.player.looping();
+    looping.soft.store(set.soft, Ordering::Release);
+    looping.on.store(set.on, Ordering::Release);
+    playback(shared, None, Rewind::Hold).await
+}
+
 /// The video behind a live slide's words, if its background is one.
 fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
     let Live::Cue {
@@ -1424,6 +1440,57 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
             message(shared, Some(shown)).await
         }
         Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+    }
+}
+
+/// A picture from Media above the slides, read and decoded off the async workers.
+async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
+    let kind = shared
+        .media
+        .list()
+        .media
+        .into_iter()
+        .find(|item| item.id == show.media)
+        .map(|item| item.kind);
+    match kind {
+        None => {
+            return problem(
+                ProblemCode::MediaNotFound,
+                &format!(
+                    "no media item is called {}; see livepresenter media list",
+                    show.media
+                ),
+            );
+        }
+        Some(MediaKind::Image) => {}
+        Some(_) => {
+            return problem(
+                ProblemCode::InvalidRequest,
+                &format!(
+                    "{} isn't a picture; a prop is a picture from Media",
+                    show.media
+                ),
+            );
+        }
+    }
+    let library = Arc::clone(&shared.media);
+    let media = show.media.clone();
+    let read = tokio::task::spawn_blocking(move || library.page(&media, 0))
+        .await
+        .map_err(|error| anyhow::anyhow!("reading a prop stopped: {error}"))
+        .and_then(|read| read);
+    match read {
+        Ok(picture) => {
+            let shown = ShownProp { media: show.media };
+            screens(shared, ScreenOp::Prop(Some((shown, picture)))).await
+        }
+        Err(error) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't show a prop");
+            problem(
+                ProblemCode::MediaStoreFailed,
+                "the media library couldn't read that picture; delete it and import it again",
+            )
+        }
     }
 }
 

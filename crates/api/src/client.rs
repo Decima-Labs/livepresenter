@@ -16,7 +16,7 @@ use crate::library::{
 use crate::library::{LayoutId, MacroId, MessageId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
-use crate::playlists::{PlaylistAdd, PlaylistMove};
+use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 use crate::propresenter::ProImport;
 use crate::songs::Song;
 use crate::songselect::SongImport;
@@ -327,6 +327,21 @@ impl Client {
         )?
         .body_mut()
         .read_json()?)
+    }
+
+    pub fn remote(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.get_json(routes::REMOTE)
+    }
+
+    pub fn remote_on(
+        &self,
+        on: &crate::remote::RemoteOn,
+    ) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.post_json(routes::REMOTE, on)
+    }
+
+    pub fn remote_off(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.delete_json(routes::REMOTE)
     }
 
     pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
@@ -695,6 +710,17 @@ impl Client {
         )
     }
 
+    pub fn playlist_folder(
+        &self,
+        id: &PlaylistId,
+        folder: &PlaylistFolder,
+    ) -> Result<Playlist, ClientError> {
+        self.post_json(
+            &routes::PLAYLIST_FOLDER.replace("{id}", &id.to_string()),
+            folder,
+        )
+    }
+
     pub fn bibles(&self) -> Result<BibleList, ClientError> {
         self.get_json(routes::BIBLES)
     }
@@ -800,6 +826,17 @@ impl Client {
 
     pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {
         self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
+    }
+
+    pub fn media_volume(
+        &self,
+        id: &MediaId,
+        volume: &crate::library::MediaVolume,
+    ) -> Result<MediaSummary, ClientError> {
+        self.post_json(
+            &routes::MEDIA_VOLUME.replace("{id}", &id.to_string()),
+            volume,
+        )
     }
 
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {

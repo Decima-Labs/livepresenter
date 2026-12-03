@@ -102,6 +102,8 @@ pub enum ProblemCode {
     PlanningCenterRefused,
     PlanningCenterUnreachable,
     PlanningCenterStoreFailed,
+    RemotePortTaken,
+    RemoteStoreFailed,
 }
 
 impl ProblemCode {
@@ -157,7 +159,8 @@ impl ProblemCode {
             | Self::InputNotConnected
             | Self::BundleIncomplete
             | Self::PlaceholderCue
-            | Self::PlanningCenterOff => 409,
+            | Self::PlanningCenterOff
+            | Self::RemotePortTaken => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -188,7 +191,8 @@ impl ProblemCode {
             | Self::DecklinkStoreFailed
             | Self::SyncStoreFailed
             | Self::NdiStoreFailed
-            | Self::PlanningCenterStoreFailed => 500,
+            | Self::PlanningCenterStoreFailed
+            | Self::RemoteStoreFailed => 500,
             Self::ShuttingDown
             | Self::MediaToolsMissing
             | Self::MediaBusy
@@ -203,6 +207,15 @@ impl ProblemCode {
             | Self::InputListFailed
             | Self::PlanningCenterUnreachable => 503,
             Self::RendererTimeout => 504,
+        }
+    }
+
+    const fn remote_title(self) -> &'static str {
+        match self {
+            Self::RemotePortTaken => {
+                "Another program holds that port; pick another for the phone remote"
+            }
+            _ => "The phone remote's password couldn't be kept; phones can't reach the screens",
         }
     }
 
@@ -263,6 +276,7 @@ impl ProblemCode {
             }
             Self::BibleStoreFailed => "The translation couldn't be saved; nothing was changed",
             Self::MediaBusy | Self::BibleBusy | Self::PreviewBusy => self.busy_title(),
+            Self::RemotePortTaken | Self::RemoteStoreFailed => self.remote_title(),
             Self::NoVideoLive => "No video is live; cue one first",
             Self::MessageNotFound => "No message has that id",
             Self::MessageExists => "A message already has that id; nothing was changed",
