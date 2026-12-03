@@ -656,6 +656,7 @@ function renderShelf() {
 function renderPick() {
   renderPlayer();
   renderSoundCue();
+  renderTrack();
   if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.propPick, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
@@ -1002,9 +1003,82 @@ async function setItemEnd(next) {
   await changeItem(({ play: _, then_next: __, ...bare }) => (next ? { ...bare, play: true, then_next: true } : bare));
 }
 
-// The item goes back in its place changed, as the playlist has no edit in place.
-async function changeItem(change) {
+// A playlist song's backing track, and Record to time its slides to it: the track plays with the
+// song up from its place, and each Next while it plays keeps how far into the track it was pressed.
+function renderTrack() {
+  const from = app.pick.kind === "cue" ? app.pick.from : null;
+  const item = from ? named("playlists", from.playlist)?.items[from.at] : null;
+  const song = item?.kind === "song";
+  $("#plTrack").hidden = $("#plRecord").hidden = !song;
+  if (!song) return;
+  const up = app.link === "up";
+  const sounds = shelfList("media").filter((media) => media.kind === "audio");
+  const select = $("#plTrack");
+  const ids = sounds.map((media) => media.id).join("|");
+  if (select.dataset.ids !== ids) {
+    select.dataset.ids = ids;
+    select.replaceChildren(el("option", { value: "" }, "No backing track"), ...sounds.map((media) => el("option", { value: media.id }, media.name ?? media.id)));
+  }
+  select.value = item.track?.media ?? "";
+  const record = app.record;
+  select.disabled = !up || !!record;
+  const button = $("#plRecord");
+  const kept = item.track?.slides_ms.length ?? 0;
+  // A song already up with its track has its slides following the old times, so it comes off first.
+  const following = !!item.track && cueKey(liveCue()?.cue) === cueKey(item);
+  button.disabled = !up || (!record && (!item.track || following));
+  button.setAttribute("aria-pressed", String(!!record));
+  button.textContent = record ? `Save ${record.times.length} time${record.times.length === 1 ? "" : "s"}` : kept ? `Record times again (${kept} kept)` : "Record times";
+}
+
+async function setItemTrack() {
+  const media = $("#plTrack").value;
+  await changeItem(({ track, ...bare }) => (media ? { ...bare, track: { media, slides_ms: track?.media === media ? track.slides_ms : [] } } : bare));
+}
+
+// The song goes up without its track, so the old times don't move its slides while new ones are kept.
+async function recordTimes() {
+  if (app.record) return saveTimes();
   const from = app.pick.from;
+  const item = from && named("playlists", from.playlist)?.items[from.at];
+  if (item?.kind !== "song" || !item.track) return;
+  const { track, ...bare } = item;
+  app.record = { from: { playlist: from.playlist, at: from.at }, key: cueKey(item), media: track.media, times: [] };
+  renderTrack();
+  try {
+    await invoke("audio_play", { play: { media: [track.media], repeat: false, crossfade_ms: 0 } });
+  } catch (fault) {
+    app.record = null;
+    showError(faultText(fault));
+    renderTrack();
+    return;
+  }
+  await showSlide(bare, 0, from);
+}
+
+async function saveTimes() {
+  const { from, media, times } = app.record;
+  app.record = null;
+  invoke("audio_stop", { stop: { fade_ms: 1000 } }).catch(() => {});
+  await changeItem(({ track: _, ...bare }) => ({ ...bare, track: { media, slides_ms: times } }), from);
+  renderTrack();
+}
+
+// How far into the track being recorded it is, read as Next is pressed rather than after the slide moves.
+async function trackTime() {
+  const status = await invoke("audio_status").catch(() => null);
+  return status?.playing?.media === app.record?.media ? status.playing.position_ms : null;
+}
+
+function keepTime(was, live, at) {
+  const key = app.record?.key;
+  if (at === null || cueKey(was.cue) !== key || cueKey(live?.cue) !== key || live.index <= was.index) return;
+  app.record.times.push(at);
+  renderTrack();
+}
+
+// The item goes back in its place changed, as the playlist has no edit in place.
+async function changeItem(change, from = app.pick.from) {
   const item = from && named("playlists", from.playlist)?.items[from.at];
   if (!item || app.link !== "up") return;
   const cue = change(item);
@@ -1018,7 +1092,7 @@ async function changeItem(change) {
     return;
   }
   showError(null);
-  app.pick = { ...app.pick, cue };
+  if (app.pick.from?.playlist === from.playlist && app.pick.from?.at === from.at) app.pick = { ...app.pick, cue };
   storePlaylist(stored);
 }
 
@@ -3245,8 +3319,10 @@ function neighbour(delta) {
 async function step(delta) {
   const was = liveCue();
   if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
+  const at = delta > 0 && app.record ? await trackTime() : null;
   if (await send({ area: "live", type: delta > 0 ? "next" : "back" })) return;
   const live = liveCue();
+  keepTime(was, live, at);
   if (live?.from && cueKey(live.cue) !== cueKey(was.cue) && app.pick.kind === "cue") pickCue(live.cue, live.from);
   if (live?.slide.kind === "video" && !app.video?.playing) send({ area: "live", type: "play" });
 }
@@ -4899,6 +4975,8 @@ $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (a
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
 $("#plTransition").addEventListener("change", setItemTransition);
+$("#plTrack").addEventListener("change", setItemTrack);
+$("#plRecord").addEventListener("click", recordTimes);
 $("#importBtn").addEventListener("click", () => $("#sheetImportPick").showModal());
 for (const button of document.querySelectorAll("#impKinds [data-import]")) {
   button.addEventListener("click", () => {
