@@ -46,6 +46,19 @@ impl Home {
         self.dir.join(livepresenter_api::home::ENGINE_FILE)
     }
 
+    /// Tidies up as the engine stops with `result`. Stopped on purpose, it also forgets what was
+    /// live, so its next start begins with clear screens; a crashed engine's next start puts it back.
+    pub fn stopped(&self, result: Result<()>) -> Result<()> {
+        self.remove_engine_file();
+        if result.is_ok()
+            && let Err(error) =
+                remove_if_present(&self.dir.join(livepresenter_api::home::LIVE_FILE))
+        {
+            tracing::warn!(%error, "couldn't forget what was live");
+        }
+        result
+    }
+
     pub fn remove_engine_file(&self) {
         let path = self.engine_file();
         if let Err(error) = fs::remove_file(&path) {

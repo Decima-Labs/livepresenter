@@ -174,6 +174,8 @@ pub mod home {
     pub const PLANNING_CENTER_FILE: &str = "planning-center.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
+    /// What was last put live, kept until the engine stops on purpose so a crashed one puts it back.
+    pub const LIVE_FILE: &str = "live.json";
 
     #[must_use]
     pub fn default_dir() -> Option<PathBuf> {
