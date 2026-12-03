@@ -1,10 +1,16 @@
 #!/bin/bash
-# Proves: Launches two engines on two scratch homes, a main and a backup with a scratch keychain. The main opens its
-# API to the network and makes a key that only watches. On the backup, `follow set` refuses an address with a path, a
-# made-up key, a key that can also run the screens and a main that isn't there, keeping nothing; with the watching key
-# it follows the main, keeping the address in follow.json and the key only in the keychain, and still does after a
-# restart. A device's token can't set or stop it (exit 5). `follow stop` forgets the main and its key. No log or
-# evidence holds a key
+# Proves: Launches two engines on two scratch homes, a main and a backup with a scratch keychain, both holding the
+# same made-up song, playlist and message. The main opens its API to the network and makes a key that only watches.
+# On the backup, `follow set` refuses an address with a path, a made-up key, a key that can also run the screens and
+# a main that isn't there, keeping nothing; with the watching key it follows. The backup then shows what the main
+# shows: a playlist's slide with its place, a message with its values, the look with its languages, the stage note, freeze and
+# unfreeze, and a clear; a slide of a song only the main holds is named in `waiting`. While following, the backup's
+# own Next and Show are refused (exit 4) and change nothing. When the main stops answering, the backup says it is
+# quiet and still follows, never taking over on its own, and hears the main again when it comes back. A restart
+# follows again. A device's token can't set, stop or take over (exit 5); a person's `follow take-over` keeps the main's slide, takes
+# nothing more from the main, and Back there runs on from that slide; taken over survives a restart, and `follow
+# resume` shows the main's screens again. `follow stop` forgets the main and its key. No log or evidence holds a key,
+# and no keychain dialog opens during the run
 # Owns: ^crates/engine/src/follow\.rs$
 # Owns: ^crates/engine/src/server/follow_routes\.rs$
 # Owns: ^crates/cli/src/follow\.rs$
@@ -13,7 +19,7 @@
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/follow.sh [--bin <dir>]: launches a main and a backup engine on scratch homes and proves the backup follows the main over its network port only with a key that only watches, keeps that key in the keychain alone, and forgets both on follow stop"
+usage="usage: scripts/verify/follow.sh [--bin <dir>]: launches a main and a backup engine on scratch homes, follows the main from the backup over the main's network port with a key that only watches, and proves the backup mirrors the main's slide, message, look, note and freeze, refuses its own commands while following, never takes over when the main goes quiet, and takes over from the main's slide with one command"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -70,7 +76,9 @@ for k in sys.argv[1:]:
     v=v.get(k) if isinstance(v,dict) else None
 print("" if v is None else (json.dumps(v,sort_keys=True) if isinstance(v,(dict,list)) else v))' "$@" 2> /dev/null; }
 on() { local home="$1"; shift; LIVEPRESENTER_HOME="$home" "$cli" "$@" < /dev/null 2>> "$log"; }
+live() { on "$1" live status | pick "${@:2}"; }
 status() { on "$backup" follow status | pick "$@"; }
+slide() { printf '%s/%s' "$(live "$1" live cue song)" "$(live "$1" live index)"; }
 
 # Runs the CLI on home $1 as step $2, expecting exit $3 and, when $4 isn't empty, that text in what it
 # printed; standard input comes from the file in $stdin, if set.
@@ -124,13 +132,22 @@ setup security set-keychain-settings "$keychain"
 start_main && ok "the main is ready (pid $pid_main)" || { fail "the main never started; $(tail -c 300 "$evidence/engine-main.log")"; exit 1; }
 start_backup && ok "the backup is ready (pid $pid_backup)" || { fail "the backup never started; $(tail -c 300 "$evidence/engine-backup.log")"; exit 1; }
 
+setup_to "$scratch/song.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"verse-1","text":"Lanterns on the water"},{"id":"verse-2","text":"Ropes along the pier"},{"id":"chorus","text":"Bring us in, bring us in"}]}'
+setup_to "$scratch/only-main.json" printf '%s' '{"id":"only-on-main","title":"Only On Main","sections":[{"id":"verse-1","text":"Not on the backup"}]}'
+for home in "$main" "$backup"; do
+  on "$home" song add "$scratch/song.json" > /dev/null
+  on "$home" playlist create sunday "Sunday Morning" > /dev/null
+  on "$home" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null
+  on "$home" message add child-page "Child page" "Parent of {Child}, please come to the nursery" > /dev/null
+done
+on "$main" song add "$scratch/only-main.json" > /dev/null
 port="$(free_port)"
 on "$main" network on --port "$port" > /dev/null
 on "$main" tokens new "Backup Mac" --kind device --scope live:view > "$scratch/watcher.json"
 watcher="$(pick token < "$scratch/watcher.json")"
 on "$main" tokens new "Too much" --kind device --scope live:view --scope live:control > "$scratch/too-much.json"
 too_much="$(pick token < "$scratch/too-much.json")"
-on "$backup" tokens new "Stream Deck" --kind device --scope admin > "$scratch/deck.json"
+on "$backup" tokens new "Stream Deck" --kind device --scope live:control > "$scratch/deck.json"
 deck="$(pick token < "$scratch/deck.json")"
 [ -n "$watcher" ] && [ -n "$too_much" ] && [ -n "$deck" ] && ok "the main is on the network on port $port with a watching key" || fail "setting up the main: $(tail -c 300 "$log")"
 address="http://127.0.0.1:$port"
@@ -154,14 +171,63 @@ security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -
 grep -qF -- "$watcher" "$backup/follow.json" && fail "follow.json holds the key" || ok "follow.json doesn't hold the key"
 security find-generic-password -s "LivePresenter backup" -a "main key" "$keychain" > /dev/null 2>&1 && ok "the key is in the backup's keychain" || fail "the key isn't in the keychain"
 
+on "$main" playlist go sunday 0 --slide 1 > /dev/null
+wait_for "the backup to show the main's slide" '[ "$(slide "$backup")" = harbour-lights/1 ]' 'slide "$backup"' && ok "the backup shows the main's slide" || fail "the backup's slide"
+[ "$(live "$backup" live from playlist)" = sunday ] && ok "with its playlist place, so Next runs on through the playlist" || fail "the backup's place: $(live "$backup" live)"
+on "$main" message show child-page --value "Child=Sam B" > /dev/null
+wait_for "the backup to show the main's message" '[ "$(live "$backup" message values)" = "{\"Child\": \"Sam B\"}" ]' 'live "$backup" message' && ok "the backup shows the main's message with its values" || fail "the backup's message"
+on "$main" live look --stage notes --audience-languages second > /dev/null
+on "$main" stage note "Wrap up in 5" > /dev/null
+wait_for "the backup to show the main's stage note" '[ "$(live "$backup" screens note)" = "Wrap up in 5" ] && [ "$(live "$backup" screens look stage)" = notes ] && [ "$(live "$backup" screens look audience_languages)" = second ]' 'live "$backup" screens' && ok "the backup takes the main's look, its languages and stage note" || fail "the backup's stage"
+on "$main" live freeze > /dev/null
+wait_for "the backup to freeze" '[ "$(live "$backup" screens frozen)" = True ]' 'live "$backup" screens' && ok "the backup freezes with the main" || fail "the backup's freeze"
+on "$main" live unfreeze > /dev/null
+on "$main" message clear > /dev/null
+wait_for "the backup to unfreeze" '[ -z "$(live "$backup" screens frozen)" ] || [ "$(live "$backup" screens frozen)" = False ]' 'live "$backup" screens' && ok "and unfreezes with it" || fail "the backup's unfreeze"
+wait_for "the backup to take the message down" '[ -z "$(live "$backup" message)" ]' 'live "$backup" message' && ok "the backup takes the message down with the main" || fail "the backup's message stayed"
+
+on "$main" live cue '{"kind":"song","song":"only-on-main"}' > /dev/null
+wait_for "the backup to say what it can't show" 'status waiting | grep -qF only-on-main' 'status' && ok "a song only the main holds is named in waiting" || fail "waiting: $(status)"
+on "$main" playlist go sunday 0 --slide 1 > /dev/null
+wait_for "the backup to show everything again" '[ -z "$(status waiting)" ] && [ "$(slide "$backup")" = harbour-lights/1 ]' 'status' && ok "and waiting clears once the backup can show the main's slide" || fail "waiting stayed: $(status)"
+
+expect "$backup" own-next 4 "(following)" "the backup's own Next is refused while it follows (exit 4)" live next
+expect "$backup" own-show 4 "(following)" "and so is its own Show" live show "From the backup"
+[ "$(slide "$backup")" = harbour-lights/1 ] && ok "and the backup's slide didn't move" || fail "the backup's slide moved to $(slide "$backup")"
+
+kill -STOP "$pid_main"
+wait_for "the backup to say the main is quiet" '[ "$(status quiet)" = True ]' 'status' && ok "with the main stopped, the backup says it is quiet" || fail "quiet: $(status)"
+hold 5
+[ "$(status state)" = following ] && [ "$(slide "$backup")" = harbour-lights/1 ] && ok "and still follows on the main's last slide, never taking over on its own" || fail "the backup took over or moved on its own: $(status) $(slide "$backup")"
+kill -CONT "$pid_main"
+wait_for "the backup to hear the main again" '[ "$(status quiet)" = False ]' 'status' && ok "the backup hears the main again once it answers" || fail "still quiet: $(status)"
+
 stop_pid "$pid_backup"
 start_backup && ok "the backup restarts" || fail "the backup never restarted; $(tail -c 300 "$evidence/engine-backup.log")"
-[ "$(status state)" = following ] && [ "$(status address)" = "$address" ] && ok "and still follows the main after a restart" || fail "after a restart: $(status)"
+[ "$(status state)" = following ] && ok "and still follows after a restart" || fail "after a restart: $(status)"
+on "$main" live next > /dev/null
+wait_for "the restarted backup to follow the main's Next" '[ "$(slide "$backup")" = harbour-lights/2 ]' 'slide "$backup"' && ok "and follows the main's Next" || fail "the restarted backup's slide"
+
 stdin="$scratch/watcher" expect "$backup" deck-set 5 "(people_only)" "a device's token can't set the main (exit 5)" --token "$deck" follow set "$address"
 expect "$backup" deck-stop 5 "(people_only)" "nor stop following (exit 5)" --token "$deck" follow stop
+expect "$backup" deck-take-over 5 "(people_only)" "a device's token can't take over (exit 5)" --token "$deck" follow take-over
+expect "$backup" take-over 0 '"state":"took_over"' "follow take-over takes over" follow take-over
+on "$main" live back > /dev/null
+hold 2
+[ "$(slide "$backup")" = harbour-lights/2 ] && ok "the backup keeps the main's last slide and takes nothing more from it" || fail "the backup moved with the main after taking over: $(slide "$backup")"
+expect "$backup" own-back 0 "" "the backup runs its own screens now" live back
+[ "$(slide "$backup")" = harbour-lights/1 ] && ok "Back there runs on from the main's slide" || fail "the backup's Back reached $(slide "$backup")"
+stop_pid "$pid_backup"
+start_backup && [ "$(status state)" = took_over ] && ok "taken over stays so after a restart" || fail "after a restart taken over: $(status)"
+
+on "$main" live clear > /dev/null
+expect "$backup" resume 0 '"state":"following"' "follow resume follows the main again" follow resume
+wait_for "the backup to show the main's cleared screens" '[ "$(live "$backup" live type)" = nothing ]' 'live "$backup" live' && ok "and shows the main's screens again" || fail "after resume: $(live "$backup" live)"
 
 expect "$backup" stop 0 '"state":"off"' "follow stop stops following" follow stop
 security find-generic-password -s "LivePresenter backup" -a "main key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" || ok "and forgets the key"
+expect "$backup" own-show-after 0 "" "the backup runs its own screens after stopping" live show "From the backup"
+
 if grep -rqF -e "$watcher" -e "$too_much" "$evidence"; then fail "a key reached the evidence or an engine log"; else ok "no log or evidence holds a key"; fi
 
 no_dialog

@@ -87,6 +87,34 @@ pub(crate) fn add_paths(
                 "x-scope": "admin",
                 "x-people-only": true,
                 "x-cli": "follow stop",
+                "responses": ok.clone(),
+            },
+        }),
+    );
+    paths.insert(
+        routes::FOLLOW_TAKE_OVER.into(),
+        json!({
+            "post": {
+                "operationId": "follow_take_over",
+                "summary": "Take over from the main: this Mac runs its own screens from the slide the main last showed",
+                "description": people_only,
+                "x-scope": "live:control",
+                "x-people-only": true,
+                "x-cli": "follow take-over",
+                "responses": ok.clone(),
+            },
+        }),
+    );
+    paths.insert(
+        routes::FOLLOW_RESUME.into(),
+        json!({
+            "post": {
+                "operationId": "follow_resume",
+                "summary": "Follow the main again after taking over",
+                "description": people_only,
+                "x-scope": "live:control",
+                "x-people-only": true,
+                "x-cli": "follow resume",
                 "responses": ok,
             },
         }),

@@ -7805,6 +7805,70 @@
         "x-scope": "admin"
       }
     },
+    "/v1/follow/resume": {
+      "post": {
+        "description": "Only a person's token on this Mac may call this",
+        "operationId": "follow_resume",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowStatus"
+                }
+              }
+            },
+            "description": "Whether this Mac follows a main Mac, and how that is going"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Follow the main again after taking over",
+        "x-cli": "follow resume",
+        "x-people-only": true,
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/follow/take-over": {
+      "post": {
+        "description": "Only a person's token on this Mac may call this",
+        "operationId": "follow_take_over",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowStatus"
+                }
+              }
+            },
+            "description": "Whether this Mac follows a main Mac, and how that is going"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take over from the main: this Mac runs its own screens from the slide the main last showed",
+        "x-cli": "follow take-over",
+        "x-people-only": true,
+        "x-scope": "live:control"
+      }
+    },
     "/v1/health": {
       "get": {
         "operationId": "health",

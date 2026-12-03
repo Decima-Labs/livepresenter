@@ -415,6 +415,14 @@ impl Client {
         self.delete_json(routes::FOLLOW)
     }
 
+    pub fn follow_take_over(&self) -> Result<crate::follow::FollowStatus, ClientError> {
+        self.post_json(routes::FOLLOW_TAKE_OVER, &serde_json::json!({}))
+    }
+
+    pub fn follow_resume(&self) -> Result<crate::follow::FollowStatus, ClientError> {
+        self.post_json(routes::FOLLOW_RESUME, &serde_json::json!({}))
+    }
+
     pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
         self.get_json(routes::BACKUPS)
     }

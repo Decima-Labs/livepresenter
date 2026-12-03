@@ -43,6 +43,8 @@ pub struct Kept {
 
 #[derive(Debug, Default)]
 struct Heard {
+    /// The main's key, once read from the Keychain, so it isn't read at every beat.
+    key: Option<String>,
     at: Option<Instant>,
     waiting: Option<String>,
     problem: Option<String>,
@@ -56,6 +58,7 @@ pub struct Follow {
 }
 
 pub enum Refusal {
+    Off,
     Invalid(String),
     Refused(String),
     Unreachable(String),
@@ -71,6 +74,10 @@ impl Follow {
             key: Item::new(SERVICE, ACCOUNT),
             heard: Mutex::default(),
         })
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.kept.get().mode
     }
 
     pub fn status(&self) -> FollowStatus {
@@ -127,9 +134,29 @@ impl Follow {
             return Err(Refusal::Store(error));
         }
         *self.lock() = Heard {
+            key: Some(key.to_owned()),
             at: Some(Instant::now()),
             ..Heard::default()
         };
+        Ok(self.status())
+    }
+
+    /// # Errors
+    /// This Mac isn't a backup, or follow.json can't be saved.
+    pub fn switch(&self, mode: Mode) -> Result<FollowStatus, Refusal> {
+        let mut kept = self.kept.get();
+        if kept.mode == Mode::Off {
+            return Err(Refusal::Off);
+        }
+        if kept.mode != mode {
+            kept.mode = mode;
+            self.kept.set(kept).map_err(Refusal::Store)?;
+            let mut heard = self.lock();
+            *heard = Heard {
+                key: heard.key.take(),
+                ..Heard::default()
+            };
+        }
         Ok(self.status())
     }
 
@@ -140,6 +167,58 @@ impl Follow {
         *self.lock() = Heard::default();
         self.key.forget().map_err(Refusal::Store)?;
         Ok(FollowStatus::Off)
+    }
+
+    /// What the main shows now. Blocks for up to two seconds.
+    ///
+    /// # Errors
+    /// Why the main's answer didn't come or couldn't be read, to show the operator.
+    pub fn fetch(&self) -> Result<State, String> {
+        let Some(address) = self.kept.get().address else {
+            return Err("no main Mac is set".into());
+        };
+        let cached = self.lock().key.clone();
+        let key = if let Some(key) = cached {
+            key
+        } else {
+            let key = match self.key.find() {
+                Ok(Some(key)) => String::from_utf8(key).map_err(|_| "the kept key isn't text")?,
+                Ok(None) => {
+                    return Err(
+                        "the main's key is missing from the Keychain; set the main again".into(),
+                    );
+                }
+                Err(error) => return Err(format!("the Keychain couldn't be read: {error:#}")),
+            };
+            self.lock().key = Some(key.clone());
+            key
+        };
+        ask(&address, &key, routes::LIVE).map_err(|refusal| match refusal {
+            Refusal::Refused(why) | Refusal::Unreachable(why) | Refusal::Invalid(why) => why,
+            Refusal::Off | Refusal::Store(_) => "the main couldn't be asked".into(),
+        })
+    }
+
+    pub fn answered(&self) {
+        let mut heard = self.lock();
+        heard.at = Some(Instant::now());
+        heard.problem = None;
+    }
+
+    /// Notes why the main didn't answer; true when the reason is new, so it is logged once.
+    pub fn unanswered(&self, why: String) -> bool {
+        let mut heard = self.lock();
+        let new = heard.problem.as_ref() != Some(&why);
+        heard.problem = Some(why);
+        new
+    }
+
+    /// Notes what the backup can't show yet; true when it changed, so it is logged once.
+    pub fn waiting(&self, what: Option<String>) -> bool {
+        let mut heard = self.lock();
+        let changed = heard.waiting != what;
+        heard.waiting = what;
+        changed
     }
 
     fn lock(&self) -> MutexGuard<'_, Heard> {

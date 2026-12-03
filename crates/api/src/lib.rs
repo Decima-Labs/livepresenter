@@ -142,6 +142,8 @@ pub mod routes {
     pub const NETWORK: &str = "/v1/network";
     pub const MIDI: &str = "/v1/midi";
     pub const FOLLOW: &str = "/v1/follow";
+    pub const FOLLOW_TAKE_OVER: &str = "/v1/follow/take-over";
+    pub const FOLLOW_RESUME: &str = "/v1/follow/resume";
     pub const BACKUPS: &str = "/v1/backups";
     pub const BACKUP_RESTORE: &str = "/v1/backups/restore";
     pub const SYNC: &str = "/v1/sync";

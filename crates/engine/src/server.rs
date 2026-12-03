@@ -330,6 +330,7 @@ async fn serve(
     let ticks = tokio::spawn(message_routes::every_tick(shared.clone()));
     let zeros = tokio::spawn(at_zero::every_tick(shared.clone()));
     let announcing = tokio::spawn(announce::every_slide(shared.clone()));
+    let following = tokio::spawn(follow_routes::every_beat(shared.clone()));
     remote_routes::open_kept(&shared).await;
     network_routes::open_kept(&shared).await;
     settings_routes::send_stream_theme(&shared);
@@ -346,6 +347,7 @@ async fn serve(
     ticks.abort();
     zeros.abort();
     announcing.abort();
+    following.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -1491,6 +1493,9 @@ async fn run(
             return problem(ProblemCode::Unauthorized, &why.to_string());
         }
     }
+    if let Some(response) = following(&shared) {
+        return response;
+    }
     match command {
         Command::Live(LiveCmd::Play(_)) => play(shared, turn).await,
         Command::Live(LiveCmd::Seek(to)) => seek(shared, turn, to.position_ms).await,
@@ -1508,6 +1513,16 @@ fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Resp
         return Some(scope_missing(caller, scope));
     }
     unarmed_agent(shared, caller, scope)
+}
+
+/// Refuses a command while this Mac follows its main, whose screens it shows until a person takes over.
+fn following(shared: &Shared) -> Option<Response> {
+    (shared.follow.mode() == crate::follow::Mode::Following).then(|| {
+        problem(
+            ProblemCode::Following,
+            "this Mac shows what its main Mac shows; take over first with livepresenter follow take-over",
+        )
+    })
 }
 
 /// Refuses an agent using a scope that needs a person's AI window while none is open.
@@ -1718,6 +1733,9 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
 
 /// Carries out one command with the turn held: passed in, or held by the caller for a macro's steps.
 async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard<()>>) -> Response {
+    if let Some(response) = following(shared) {
+        return response;
+    }
     let command = match resolved(shared, command).await {
         Ok(command) => command,
         Err(response) => return response,
