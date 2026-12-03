@@ -1,6 +1,7 @@
 #!/bin/bash
 # Proves: Gives the engine a made-up list of displays through LIVEPRESENTER_DISPLAYS and lists them with `screens
-# displays`, the Mac's main display marked; the audience screen goes in a window until a display is chosen, then fills
+# displays`, the Mac's main display marked. With nothing chosen the audience screen fills the first display that isn't
+# the Mac's own, without saving it, and goes in a window while there is none; chosen as a window it stays one, and it fills
 # the projector chosen with `screens display audience <id>`, and the choice is kept across a restart. Unplugging the
 # projector takes the audience screen off every display, never onto the main one, and the engine started while it's
 # unplugged puts it nowhere; plugged back in under a new number it's found by name and fills it again, and of two
@@ -82,8 +83,23 @@ listed() { "$cli" screens displays > "$evidence/displays-$1.json" 2>> "$log" && 
 placed() { wait_for "the audience screen $1" "listed '$1' \"$2\"" "cat '$evidence/displays-$1.json'"; }
 choose() { "$cli" screens display audience "$@" > "$evidence/choose.json" 2> "$evidence/choose.err"; }
 
+plug "$mac"
+start_engine
+listed fresh "a == {'screen': 'audience', 'chosen': {'to': 'window'}, 'shown': True, 'on': None, 'full_screen': False}" \
+  && ok "on a first run with only the Mac's own display, the audience screen goes in a window" \
+  || fail "first run, one display: $(head -c 600 "$evidence/displays-fresh.json")"
+plug "$mac" "$(projector 4 3024)"
+placed fresh-projector "a == {'screen': 'audience', 'chosen': {'to': 'display', 'display': '4', 'name': 'EPSON PJ', 'full_screen': True, 'connected': True}, 'shown': True, 'on': '4', 'full_screen': True}" \
+  && ok "with nothing chosen yet, a projector plugged in gets the audience screen full screen" \
+  || fail "first run, projector plugged in: $(head -c 600 "$evidence/displays-fresh-projector.json")"
+[ ! -e "$home/displays.json" ] && ok "taking the projector by itself chose nothing for the church" || fail "taking the projector wrote displays.json: $(cat "$home/displays.json")"
+plug "$mac"
+placed fresh-unplugged "a['shown'] and a['on'] is None and a['chosen'] == {'to': 'window'}" \
+  && ok "with nothing chosen and the projector unplugged, the audience screen goes back in a window" \
+  || fail "first run, projector unplugged: $(head -c 600 "$evidence/displays-fresh-unplugged.json")"
+stop_engine
+
 plug "$mac" "$(projector 2 3024)"
-setup mkdir -m 700 -p "$home"
 setup_to "$home/displays.json" printf '{"audience":{"to":"window"}}\n'
 start_engine
 listed first "r['displays'] == [json.loads('$mac'), {'id': '2', 'name': 'EPSON PJ', 'width': 1920, 'height': 1080, 'x': 3024, 'y': 0, 'main': False}] and a == {'screen': 'audience', 'chosen': {'to': 'window'}, 'shown': True, 'on': None, 'full_screen': False} and s == {'screen': 'stage', 'chosen': {'to': 'off'}, 'shown': False, 'on': None, 'full_screen': False} and r['windows'] is False" \
