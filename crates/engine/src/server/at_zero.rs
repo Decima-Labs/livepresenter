@@ -1,5 +1,7 @@
 //! A countdown reaching zero: the message counting it down comes off, the walk-in music fades
-//! and the service's first item goes up, as the slides before a service give way to it.
+//! and the service's first item goes up, as the slides before a service give way to it. A backup
+//! following its main leaves that to the main and shows what it does; once taken over, it acts on
+//! the countdown it carried on.
 
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
@@ -29,6 +31,7 @@ pub(super) async fn every_tick(shared: Shared) {
                 now_above.push(reading.timer.clone());
             } else if reading.running
                 && above.contains(&reading.timer)
+                && shared.follow.mode() != crate::follow::Mode::Following
                 && let Some(at_zero) = shared
                     .timers
                     .find(&reading.timer)

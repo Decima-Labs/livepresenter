@@ -169,6 +169,12 @@ pub enum TimerOp {
     Start(Timer),
     Stop(TimerId),
     Reset(TimerId),
+    /// Reads as the main Mac's timer reads, on a backup following it.
+    Set {
+        timer: Timer,
+        seconds: i64,
+        running: bool,
+    },
 }
 
 /// Whether playback goes back to the start of the video, showing its first frame when it could
@@ -1017,14 +1023,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Timer(op, ticket, reply) => {
                 if ticket.take() {
                     let now = Instant::now();
-                    let outcome = match op {
-                        TimerOp::Start(timer) => {
-                            self.clocks.start(timer, now);
-                            Outcome::Done
-                        }
-                        TimerOp::Stop(id) => self.clocks.stop(&id, now),
-                        TimerOp::Reset(id) => self.clocks.reset(&id),
-                    };
+                    let outcome = self.clocks.run(op, now);
                     let _ = reply.send((outcome, self.snapshot()));
                 }
             }

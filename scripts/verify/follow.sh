@@ -9,7 +9,8 @@
 # quiet and still follows, never taking over on its own, and hears the main again when it comes back. A restart
 # follows again. A device's token can't set, stop or take over (exit 5); a person's `follow take-over` keeps the main's slide, takes
 # nothing more from the main, and Back there runs on from that slide; taken over survives a restart, and `follow
-# resume` shows the main's screens again. `follow stop` forgets the main and its key. No log or evidence holds a key,
+# resume` shows the main's screens again. Its countdown shows the main's time left and holds with it; taken over
+# mid-countdown it keeps that time, and at zero puts the timer's playlist item up itself. `follow stop` forgets the main and its key. No log or evidence holds a key,
 # and no keychain dialog opens during the run
 # Owns: ^crates/engine/src/follow\.rs$
 # Owns: ^crates/engine/src/server/follow_routes\.rs$
@@ -78,6 +79,17 @@ print("" if v is None else (json.dumps(v,sort_keys=True) if isinstance(v,(dict,l
 on() { local home="$1"; shift; LIVEPRESENTER_HOME="$home" "$cli" "$@" < /dev/null 2>> "$log"; }
 live() { on "$1" live status | pick "${@:2}"; }
 status() { on "$backup" follow status | pick "$@"; }
+# Prints the walk-in timer on home $1 as "<running> <seconds>", or "none" when it isn't started.
+reading() { on "$1" live status | python3 -I -c 'import json,sys
+t=[x for x in json.load(sys.stdin).get("timers",[]) if x["timer"]=="walk-in"]
+print("%s %s" % (t[0]["running"], t[0]["seconds"]) if t else "none")' 2> /dev/null; }
+# Whether the walk-in timer reads the same on both Macs, running or held alike, to within a second.
+same_time() {
+  local here there
+  read -r -a here <<< "$(reading "$backup")"
+  read -r -a there <<< "$(reading "$main")"
+  [ "${#here[@]}" = 2 ] && [ "${here[0]}" = "${there[0]}" ] && [ $((here[1] - there[1])) -le 1 ] && [ $((there[1] - here[1])) -le 1 ]
+}
 slide() { printf '%s/%s' "$(live "$1" live cue song)" "$(live "$1" live index)"; }
 
 # Runs the CLI on home $1 as step $2, expecting exit $3 and, when $4 isn't empty, that text in what it
@@ -138,6 +150,7 @@ for home in "$main" "$backup"; do
   on "$home" song add "$scratch/song.json" > /dev/null
   on "$home" playlist create sunday "Sunday Morning" > /dev/null
   on "$home" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null
+  on "$home" timer add walk-in "Walk-in" --countdown 0:12 --then-go sunday:0 > /dev/null
   on "$home" message add child-page "Child page" "Parent of {Child}, please come to the nursery" > /dev/null
 done
 on "$main" song add "$scratch/only-main.json" > /dev/null
@@ -223,6 +236,21 @@ start_backup && [ "$(status state)" = took_over ] && ok "taken over stays so aft
 on "$main" live clear > /dev/null
 expect "$backup" resume 0 '"state":"following"' "follow resume follows the main again" follow resume
 wait_for "the backup to show the main's cleared screens" '[ "$(live "$backup" live type)" = nothing ]' 'live "$backup" live' && ok "and shows the main's screens again" || fail "after resume: $(live "$backup" live)"
+
+on "$main" live show "Welcome" > /dev/null
+on "$main" timer start walk-in > /dev/null
+wait_for "the main's countdown to run 3 seconds" '[ "$(reading "$main" | cut -d" " -f2)" -le 9 ]' 'reading "$main"' || fail "the main's countdown didn't run"
+wait_for "the backup's countdown" 'same_time && [ "$(reading "$backup" | cut -d" " -f1)" = True ]' 'echo "backup $(reading "$backup"), main $(reading "$main")"' && ok "the backup's countdown shows the main's time left" || fail "the backup's countdown"
+on "$main" timer stop walk-in > /dev/null
+wait_for "the backup's countdown to hold" 'same_time && [ "$(reading "$backup" | cut -d" " -f1)" = False ]' 'echo "backup $(reading "$backup"), main $(reading "$main")"' && ok "and holds when the main's holds" || fail "the backup's countdown didn't hold"
+on "$main" timer start walk-in > /dev/null
+wait_for "the backup's countdown to run on" '[ "$(reading "$backup" | cut -d" " -f1)" = True ]' 'reading "$backup"' || fail "the backup's countdown didn't run on"
+expect "$backup" take-over-timer 0 '"state":"took_over"' "follow take-over mid-countdown" follow take-over
+[ "$(slide "$backup")" != harbour-lights/0 ] || fail "the countdown reached zero before the take-over"
+same_time && ok "taking over keeps the countdown's time left" || fail "after taking over: backup $(reading "$backup"), main $(reading "$main")"
+on "$main" timer reset walk-in > /dev/null
+on "$main" live show "Main only" > /dev/null
+wait_for --within 15 "the backup's countdown to put the service up at zero" '[ "$(slide "$backup")" = harbour-lights/0 ] && [ "$(live "$backup" live from playlist)" = sunday ]' 'echo "$(reading "$backup") $(live "$backup" live)"' && ok "at zero the backup puts the timer's playlist item up itself" || fail "the backup's countdown did nothing at zero"
 
 expect "$backup" stop 0 '"state":"off"' "follow stop stops following" follow stop
 security find-generic-password -s "LivePresenter backup" -a "main key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" || ok "and forgets the key"
