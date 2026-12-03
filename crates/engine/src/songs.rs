@@ -12,7 +12,7 @@ use livepresenter_api::playlists::{
 };
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
-use livepresenter_api::songs::{SONGS_MAX, Section, Song, transposed};
+use livepresenter_api::songs::{SONGS_MAX, Song, transposed};
 use livepresenter_api::theme::CopyrightOn;
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
@@ -22,15 +22,26 @@ use crate::words::Wanted;
 
 const LYRICS_THEME: &str = "lyrics";
 
-/// Each slide's words and chords in the order the song is sung, leaving out any a slide can't
-/// hold, so a found slide's number is the one the song opens at.
+/// Each slide's words, chords and translation in the order the song is sung, leaving out any a
+/// slide can't hold, so a found slide's number is the one the song opens at.
 fn shown<'a>(
     song: &'a Song,
     arrangement: Option<&Label>,
-) -> impl Iterator<Item = (SlideText, Option<&'a str>)> {
+) -> impl Iterator<Item = (SlideText, Option<&'a str>, Option<&'a str>)> {
     song.sung_in(arrangement)
-        .flat_map(Section::chorded_slides)
-        .filter_map(|(words, chords)| Some((SlideText::try_from(words.to_owned()).ok()?, chords)))
+        .flat_map(|section| {
+            section
+                .chorded_slides()
+                .into_iter()
+                .zip(section.translated_slides())
+        })
+        .filter_map(|((words, chords), translation)| {
+            Some((
+                SlideText::try_from(words.to_owned()).ok()?,
+                chords,
+                translation,
+            ))
+        })
 }
 
 /// The line CCLI licensing asks for: "Title · Author · © Holder · CCLI Song # · CCLI Licence #",
@@ -177,7 +188,7 @@ impl Songs {
         Some(
             shown(&song, arrangement)
                 .enumerate()
-                .map(|(at, (text, chords))| Slide::Text {
+                .map(|(at, (text, chords, translation))| Slide::Text {
                     text,
                     theme: theme.clone(),
                     background: background.clone(),
@@ -185,6 +196,8 @@ impl Songs {
                         SlideText::try_from(transposed(chords, song.transpose)).ok()
                     }),
                     beside: None,
+                    translation: translation
+                        .and_then(|translation| SlideText::try_from(translation.to_owned()).ok()),
                     copyright: match on {
                         Some(CopyrightOn::Every) => line.clone(),
                         Some(CopyrightOn::First) if at == 0 => line.clone(),
@@ -212,8 +225,8 @@ impl Songs {
                 ));
                 let slide = shown(&song, None)
                     .zip(0u32..)
-                    .find(|((text, _), _)| wanted.in_text(text.as_str()))
-                    .map(|((text, _), at)| (at, text.as_str().to_owned()));
+                    .find(|((text, ..), _)| wanted.in_text(text.as_str()))
+                    .map(|((text, ..), at)| (at, text.as_str().to_owned()));
                 (named || slide.is_some()).then(|| {
                     let (slide, words) = slide.unzip();
                     let hit = SongHit {

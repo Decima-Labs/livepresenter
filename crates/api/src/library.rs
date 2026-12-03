@@ -524,6 +524,9 @@ pub enum Slide {
         /// Words set in a column to the right of `text`'s, such as a second translation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         beside: Option<SlideText>,
+        /// The same words in a song's second language, for a theme that shows both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        translation: Option<SlideText>,
         /// The song's copyright line, along the bottom of the slide, when its theme shows one here.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copyright: Option<SlideText>,

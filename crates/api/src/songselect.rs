@@ -237,6 +237,7 @@ impl Draft {
                 id: wanted.clone(),
                 text: text.clone(),
                 chords,
+                translation: None,
             };
             let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
             if let Some(same) = sections
@@ -253,7 +254,12 @@ impl Draft {
                 .find(|candidate| sections.iter().all(|s| &s.id != candidate))
                 .ok_or(SongError::Sections)?;
             arrangement.push(id.clone());
-            sections.push(Section { id, text, chords });
+            sections.push(Section {
+                id,
+                text,
+                chords,
+                translation: None,
+            });
         }
         if sections.is_empty() {
             return Err(ImportError::NotSongSelect);

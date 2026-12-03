@@ -4694,6 +4694,17 @@
           },
           "text": {
             "$ref": "#/components/schemas/SlideText"
+          },
+          "translation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same words in a second language, split at blank lines like `text`, so that its nth\npart goes with the nth slide. An empty part leaves its slide without one."
           }
         },
         "required": [
@@ -5112,6 +5123,17 @@
               },
               "theme": {
                 "$ref": "#/components/schemas/ThemeId"
+              },
+              "translation": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SlideText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The same words in a song's second language, for a theme that shows both."
               }
             },
             "required": [
