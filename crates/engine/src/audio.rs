@@ -33,6 +33,10 @@ pub struct Track {
     pub media: MediaId,
     pub source: PathBuf,
     pub length: Option<Duration>,
+    /// Where in the file it starts.
+    pub from: Duration,
+    /// The file is a video, whose soundtrack plays.
+    pub video: bool,
 }
 
 #[derive(Debug, Default)]
@@ -64,18 +68,20 @@ impl Audio {
     }
 
     /// Plays `tracks` in turn in place of anything playing, each dissolving into the next over
-    /// `crossfade`, from the first again after the last when `repeat`.
+    /// `crossfade`, from the first again after the last when `repeat`, through the sound output at
+    /// `device` in FFmpeg's list, or the Mac's default for none.
     pub fn play(
         &self,
         tools: &Tools,
         tracks: Vec<Track>,
         crossfade: Duration,
         repeat: bool,
+        device: Option<u32>,
     ) -> Result<AudioStatus> {
         let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         let first = tracks.first().context("no tracks to play")?;
         let current = Voice::start(tools, first, 0)?;
-        let out = Output::open(tools)?;
+        let out = Output::open(tools, device)?;
         if let Some(old) = now.take() {
             old.end();
         }
@@ -285,7 +291,11 @@ impl Voice {
         let (sender, chunks) = mpsc::sync_channel(WAITING);
         let mut voice = Self {
             index,
-            decoder: tools.sound(&track.source, Duration::ZERO)?,
+            decoder: if track.video {
+                tools.soundtrack(&track.source, track.from)?
+            } else {
+                tools.sound(&track.source, track.from)?
+            },
             chunks,
             played: 0,
             length: track.length.map(frames),
@@ -373,9 +383,9 @@ enum Output {
 }
 
 impl Output {
-    fn open(tools: &Tools) -> Result<Self> {
+    fn open(tools: &Tools, device: Option<u32>) -> Result<Self> {
         let Some(path) = std::env::var_os(SINK_ENV).map(PathBuf::from) else {
-            return Ok(Self::Speaker(tools.speaker()?));
+            return Ok(Self::Speaker(tools.speaker(device)?));
         };
         if !path.is_absolute() {
             bail!("{SINK_ENV} is {}, not a full path", path.display());

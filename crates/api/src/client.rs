@@ -193,6 +193,24 @@ impl Client {
         self.png(routes::STREAM_FRAME)
     }
 
+    /// Puts `pattern` on `screen` in place of what it draws, or takes it off with None.
+    pub fn screen_pattern(
+        &self,
+        screen: crate::screens::ScreenName,
+        pattern: Option<crate::screens::Pattern>,
+    ) -> Result<State, ClientError> {
+        let named = match screen {
+            crate::screens::ScreenName::Audience => "audience",
+            crate::screens::ScreenName::Stream => "stream",
+            crate::screens::ScreenName::Stage => "stage",
+        };
+        let path = routes::SCREEN_PATTERN.replace("{screen}", named);
+        match pattern {
+            Some(pattern) => self.post_json(&path, &crate::screens::ShowPattern { pattern }),
+            None => self.delete_json(&path),
+        }
+    }
+
     pub fn audio_status(&self) -> Result<crate::audio::AudioStatus, ClientError> {
         self.get_json(routes::AUDIO)
     }
@@ -210,6 +228,31 @@ impl Client {
         stop: &crate::audio::AudioStop,
     ) -> Result<crate::audio::AudioStatus, ClientError> {
         self.post_json(routes::AUDIO_STOP, stop)
+    }
+
+    pub fn inputs(&self) -> Result<crate::inputs::VideoInputs, ClientError> {
+        self.get_json(routes::INPUTS)
+    }
+
+    pub fn audio_outputs(&self) -> Result<crate::audio::AudioOutputs, ClientError> {
+        self.get_json(routes::AUDIO_OUTPUT)
+    }
+
+    /// Chooses the output walk-in music and video sound play through, or the Mac's default for
+    /// none.
+    pub fn audio_output_choose(
+        &self,
+        choice: &crate::audio::AudioOutputChoice,
+    ) -> Result<crate::audio::AudioOutputs, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .put(format!("{}{}", self.base, routes::AUDIO_OUTPUT)),
+            )
+            .send_json(choice)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     /// Puts each output's name on it for a few seconds.
@@ -769,6 +812,23 @@ impl Client {
             .limit(crate::bundles::BUNDLE_MAX_BYTES)
             .reader();
         std::io::copy(&mut body, out).map_err(|error| ClientError::from(ureq::Error::Io(error)))
+    }
+
+    /// Sends a bundle file to import; waits longer than other requests.
+    ///
+    /// # Errors
+    /// The engine refused the bundle, or it couldn't be sent.
+    pub fn playlist_import(
+        &self,
+        file: std::fs::File,
+    ) -> Result<crate::bundles::BundleImported, ClientError> {
+        Ok(accept(
+            self.authorized(importer().post(format!("{}{}", self.base, routes::BUNDLES)))
+                .header("Content-Type", "application/zip")
+                .send(file)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {

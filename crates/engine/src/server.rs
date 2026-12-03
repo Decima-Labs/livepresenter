@@ -25,7 +25,7 @@ use livepresenter_api::{
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
 use livepresenter_api::{Live, LiveCmd, ShowCue, ShowText};
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedMutexGuard, oneshot};
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::{Rewind, ScreenOp, Shot, Ticket, TimerOp, UserEvent};
@@ -49,10 +49,12 @@ mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
 mod identify_routes;
+mod input_routes;
 mod layout_routes;
 mod macro_routes;
 mod media_routes;
 mod message_routes;
+mod pattern_routes;
 mod planning_center_routes;
 mod playlist_routes;
 mod settings_routes;
@@ -63,8 +65,8 @@ mod timer_routes;
 
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
-const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
-const UPLOADS_AT_ONCE: usize = 4;
+pub(super) const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
+pub(super) const UPLOADS_AT_ONCE: usize = 4;
 
 #[derive(Debug)]
 pub struct Config {
@@ -80,6 +82,7 @@ pub struct Config {
     pub layouts: Layouts,
     pub sync: Sharing,
     pub settings: crate::settings::Store,
+    pub sound: crate::settings::Store<crate::sound_outputs::Kept>,
     pub backups: crate::backups::Backups,
     pub planning_center: crate::planning_center::PlanningCenter,
     pub engine_file: PathBuf,
@@ -126,6 +129,7 @@ struct Shared {
     layouts: Arc<Layouts>,
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
+    sound: Arc<crate::settings::Store<crate::sound_outputs::Kept>>,
     backups: Arc<crate::backups::Backups>,
     planning_center: Arc<crate::planning_center::PlanningCenter>,
     player: Arc<Player>,
@@ -174,6 +178,7 @@ pub fn spawn(
         layouts: Arc::new(config.layouts),
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
+        sound: Arc::new(config.sound),
         backups: Arc::new(config.backups),
         planning_center: Arc::new(config.planning_center),
         player: config.player,
@@ -221,9 +226,11 @@ async fn serve(
     }
     let stop = stop_signal();
     let signal_proxy = proxy.clone();
+    let player = Arc::clone(&shared.player);
     tokio::spawn(async move {
         stop.await;
         tracing::info!("stop signal received; shutting down");
+        player.stop();
         let _ = signal_proxy.send_event(UserEvent::Shutdown);
     });
     let engine = livepresenter_api::EngineFile {
@@ -343,6 +350,7 @@ fn router(shared: Shared) -> Router {
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = router.merge(media_routes::routes());
+    router = router.merge(pattern_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = router
@@ -353,6 +361,7 @@ fn router(shared: Shared) -> Router {
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
     router = router.merge(audio_routes::routes());
+    router = router.merge(input_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -499,7 +508,7 @@ impl Drop for HangUp {
 }
 
 /// Writes the body to `file`, refusing one larger than the library takes.
-async fn receive(body: Body, file: &mut std::fs::File) -> Result<(), Box<Response>> {
+pub(super) async fn receive(body: Body, file: &mut std::fs::File) -> Result<(), Box<Response>> {
     use http_body_util::BodyExt as _;
     use std::io::Write as _;
     let mut body = body;
@@ -542,7 +551,7 @@ fn too_large() -> Response {
     )
 }
 
-fn import_refused(error: media::ImportError) -> Response {
+pub(super) fn import_refused(error: media::ImportError) -> Response {
     match error {
         error @ media::ImportError::Exists(_) => {
             problem(ProblemCode::MediaExists, &error.to_string())
@@ -851,6 +860,11 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 format!("{bible} has no such passage"),
             ),
         },
+        Cue::Input { input } => {
+            return Ok(vec![Slide::Input {
+                input: input.clone(),
+            }]);
+        }
         Cue::Media { media } => match shared.media.slides(media) {
             Some(slides) if slides.is_empty() => (
                 ProblemCode::InvalidRequest,
@@ -1225,7 +1239,7 @@ async fn run(
         Command::Live(LiveCmd::RunMacro(on)) => {
             macro_routes::run(shared, &caller, &on.r#macro, turn).await
         }
-        command @ Command::Live(_) => perform(&shared, command).await,
+        command @ Command::Live(_) => perform(&shared, command, Some(turn)).await,
     }
 }
 
@@ -1250,8 +1264,8 @@ fn unarmed_agent(shared: &Shared, caller: &Caller, scope: Scope) -> Option<Respo
     None
 }
 
-/// Carries out one command, with the turn already held by the caller.
-async fn perform(shared: &Shared, command: Command) -> Response {
+/// Carries out one command with the turn held: passed in, or held by the caller for a macro's steps.
+async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard<()>>) -> Response {
     let shared = shared.clone();
     let shown = match command {
         Command::Live(LiveCmd::Play(_)) => return play_now(&shared).await,
@@ -1300,6 +1314,10 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Ok(shown) => shown,
         Err(response) => return *response,
     };
+    let input = match input_routes::check(&shared, &live).await {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
     let picture = match picture(&shared, &live).await {
         Ok(picture) => picture,
         Err(response) => return *response,
@@ -1340,7 +1358,9 @@ async fn perform(shared: &Shared, command: Command) -> Response {
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
-            Json::<State>(state).into_response()
+            input_routes::start(&shared, input, turn)
+                .await
+                .unwrap_or_else(|| Json::<State>(state).into_response())
         }
         Err(response) => response,
     }
@@ -1365,11 +1385,11 @@ fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
     video.then(|| media.clone())
 }
 
-/// Starts a song's video background looping behind its words. One that won't start leaves its
-/// first frame there, as a picture background would be.
+/// Starts a song's video background looping, silent, behind its words. One that won't start
+/// leaves its first frame there, as a picture background would be.
 async fn play_backdrop(shared: &Shared, media: MediaId) {
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, false);
     let started = tokio::task::spawn_blocking(move || player.play_backdrop(&media, start)).await;
     match started {
         Ok(Ok(_)) => {}
@@ -1450,7 +1470,7 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
     };
     let look = match slide {
         Slide::Text { theme, .. } => Some(find_theme(shared, theme)?),
-        Slide::Page { .. } | Slide::Video { .. } => None,
+        Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
     };
     let live = Live::Cue {
         cue: show.cue,
@@ -1480,7 +1500,7 @@ async fn live_video(shared: &Shared) -> Result<(Live, MediaId), Response> {
 
 /// Starts the live video. It runs to the end in its own task, so a caller that hangs up while a
 /// slow video starts can't leave the status saying it isn't playing.
-async fn play(shared: Shared, turn: tokio::sync::OwnedMutexGuard<()>) -> Response {
+async fn play(shared: Shared, turn: OwnedMutexGuard<()>) -> Response {
     let task = tokio::spawn(async move {
         let _turn = turn;
         play_now(&shared).await
@@ -1497,7 +1517,7 @@ async fn play_now(shared: &Shared) -> Response {
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, true);
     let started = tokio::task::spawn_blocking(move || player.play(&media, start))
         .await
         .unwrap_or_else(|error| {
@@ -1512,7 +1532,7 @@ async fn play_now(shared: &Shared) -> Response {
 }
 
 /// Starts the live video again from a point in it, in its own task as `play` does.
-async fn seek(shared: Shared, turn: tokio::sync::OwnedMutexGuard<()>, at_ms: u64) -> Response {
+async fn seek(shared: Shared, turn: OwnedMutexGuard<()>, at_ms: u64) -> Response {
     let task = tokio::spawn(async move {
         let _turn = turn;
         seek_now(&shared, at_ms).await
@@ -1529,7 +1549,7 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
-    let start = starter(shared, &media);
+    let start = starter(shared, &media, true);
     let at = Duration::from_millis(at_ms);
     let started = tokio::task::spawn_blocking(move || player.seek(&media, at, start))
         .await
@@ -1544,10 +1564,29 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
     }
 }
 
-fn starter(shared: &Shared, media: &MediaId) -> crate::video::Starter {
+/// Starts the video `media` from a point in it, with its sound through the chosen output when
+/// `with_sound`. A chosen output that isn't connected leaves the picture playing without it.
+fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::Starter {
     let library = Arc::clone(&shared.media);
+    let kept = Arc::clone(&shared.sound);
     let media = media.clone();
-    Arc::new(move |from| library.playback(&media, from))
+    Arc::new(move |from| {
+        let mut stream = library.playback(&media, from)?;
+        let sound = stream.sound.take().filter(|_| with_sound);
+        stream.sound = sound.and_then(|mut sound| {
+            match crate::sound_outputs::index(&sound.tools, &kept.get()) {
+                Ok(device) => {
+                    sound.device = device;
+                    Some(sound)
+                }
+                Err(error) => {
+                    tracing::warn!(%media, "the video plays without its sound: {error:#}");
+                    None
+                }
+            }
+        });
+        Ok(stream)
+    })
 }
 
 async fn pause(shared: &Shared) -> Response {

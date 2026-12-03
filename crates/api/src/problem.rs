@@ -89,8 +89,14 @@ pub enum ProblemCode {
     NdiStoreFailed,
     MediaNotMissing,
     AudioFailed,
+    AudioNoOutput,
+    AudioListFailed,
+    InputNotConnected,
+    InputFailed,
+    InputListFailed,
     BundleIncomplete,
     BundleTooLarge,
+    BundleInvalid,
     PlaceholderCue,
     PlanningCenterOff,
     PlanningCenterRefused,
@@ -120,7 +126,8 @@ impl ProblemCode {
             | Self::TimerNotFound
             | Self::MacroNotFound
             | Self::LayoutNotFound
-            | Self::BackupNotFound => 404,
+            | Self::BackupNotFound
+            | Self::AudioNoOutput => 404,
             Self::MethodNotAllowed => 405,
             Self::ThemeExists
             | Self::ThemeReadOnly
@@ -147,6 +154,7 @@ impl ProblemCode {
             | Self::SyncOn
             | Self::SyncOff
             | Self::MediaNotMissing
+            | Self::InputNotConnected
             | Self::BundleIncomplete
             | Self::PlaceholderCue
             | Self::PlanningCenterOff => 409,
@@ -161,6 +169,7 @@ impl ProblemCode {
             | Self::NdiChoiceRefused
             | Self::BundleTooLarge
             | Self::BackupInvalid
+            | Self::BundleInvalid
             | Self::PlanningCenterRefused => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
@@ -188,8 +197,11 @@ impl ProblemCode {
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
             | Self::NdiUnavailable
-            | Self::PlanningCenterUnreachable
-            | Self::AudioFailed => 503,
+            | Self::AudioFailed
+            | Self::AudioListFailed
+            | Self::InputFailed
+            | Self::InputListFailed
+            | Self::PlanningCenterUnreachable => 503,
             Self::RendererTimeout => 504,
         }
     }
@@ -235,15 +247,9 @@ impl ProblemCode {
             Self::MediaNotFound => "No video, image or presentation has that id",
             Self::SlideNotFound => "The cue has no slide with that number",
             Self::SongExists => "A song already has that id; nothing was changed",
-            Self::SongLibraryFull => {
-                "The song library is as large as it can be; delete a song first"
-            }
             Self::SongStoreFailed => "The song library couldn't be saved; nothing was changed",
             Self::PlaylistNotFound => "No playlist has that id",
             Self::PlaylistExists => "A playlist already has that id; nothing was changed",
-            Self::PlaylistLibraryFull => {
-                "There are as many playlists as there can be; delete one first"
-            }
             Self::PlaylistStoreFailed => "The playlists couldn't be saved; nothing was changed",
             Self::MediaExists => "A media item already has that id; nothing was changed",
             Self::MediaFull => "The media library holds as many items as it can; delete one first",
@@ -268,6 +274,7 @@ impl ProblemCode {
             Self::TimerExists => "A timer already has that id; nothing was changed",
             Self::TimerLibraryFull => "There are as many timers as there can be; delete one first",
             Self::TimerStoreFailed => "The timers couldn't be saved; nothing was changed",
+            Self::TimerCantHold | Self::BibleBundled => self.refused_title(),
             Self::MacroNotFound => "No macro has that id",
             Self::MacroExists => "A macro already has that id; nothing was changed",
             Self::MacroLibraryFull => "There are as many macros as there can be; delete one first",
@@ -282,38 +289,42 @@ impl ProblemCode {
             | Self::BackupInvalid
             | Self::BackupFailed
             | Self::BundleIncomplete
-            | Self::BundleTooLarge => self.copy_title(),
+            | Self::BundleTooLarge
+            | Self::BundleInvalid => self.copy_title(),
             Self::DecklinkChoiceRefused
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
-            | Self::DecklinkStoreFailed
-            | Self::NdiChoiceRefused
-            | Self::NdiUnavailable
-            | Self::NdiStoreFailed => self.output_title(),
+            | Self::DecklinkStoreFailed => self.output_title(),
             Self::SyncOn
             | Self::SyncOff
             | Self::SyncFolderRefused
             | Self::SyncWrongCode
             | Self::SyncStoreFailed => self.sync_title(),
-            Self::TimerCantHold
-            | Self::BibleBundled
+            Self::SongLibraryFull
+            | Self::PlaylistLibraryFull
             | Self::MediaNotMissing
-            | Self::AudioFailed
             | Self::PlaceholderCue
             | Self::PlanningCenterOff
             | Self::PlanningCenterRefused
             | Self::PlanningCenterUnreachable
             | Self::PlanningCenterStoreFailed => self.library_title(),
+            Self::NdiChoiceRefused | Self::NdiUnavailable | Self::NdiStoreFailed => {
+                self.output_title()
+            }
+            Self::AudioFailed | Self::AudioNoOutput | Self::AudioListFailed => self.audio_title(),
+            Self::InputNotConnected | Self::InputFailed | Self::InputListFailed => {
+                self.input_title()
+            }
         }
     }
 
     const fn library_title(self) -> &'static str {
         match self {
-            Self::TimerCantHold => {
-                "A time-of-day timer counts to its time and can't be held; reset it to take it away"
+            Self::SongLibraryFull => {
+                "The song library is as large as it can be; delete a song first"
             }
-            Self::BibleBundled => {
-                "That translation comes with LivePresenter and can't be replaced or deleted"
+            Self::PlaylistLibraryFull => {
+                "There are as many playlists as there can be; delete one first"
             }
             Self::MediaNotMissing => {
                 "That media item is in the library; only a missing one is relinked"
@@ -330,8 +341,36 @@ impl ProblemCode {
             Self::PlanningCenterUnreachable => {
                 "Planning Center couldn't be reached or gave an answer the engine can't read; try again shortly"
             }
-            Self::AudioFailed => "The music couldn't start; anything already playing plays on",
             _ => "The Planning Center token couldn't be saved; nothing was changed",
+        }
+    }
+
+    const fn refused_title(self) -> &'static str {
+        match self {
+            Self::TimerCantHold => {
+                "A time-of-day timer counts to its time and can't be held; reset it to take it away"
+            }
+            _ => "That translation comes with LivePresenter and can't be replaced or deleted",
+        }
+    }
+
+    const fn input_title(self) -> &'static str {
+        match self {
+            Self::InputNotConnected => {
+                "That camera or capture card isn't connected; nothing was changed"
+            }
+            Self::InputFailed => "The camera or capture card didn't start; the screens show black",
+            _ => "The Mac's cameras and capture cards couldn't be read",
+        }
+    }
+
+    const fn audio_title(self) -> &'static str {
+        match self {
+            Self::AudioNoOutput => {
+                "This Mac has no sound output with that device id; nothing was changed"
+            }
+            Self::AudioListFailed => "The Mac's sound outputs couldn't be read",
+            _ => "The music couldn't start; anything already playing plays on",
         }
     }
 
@@ -355,7 +394,8 @@ impl ProblemCode {
             Self::BundleIncomplete => {
                 "The playlist names a song or media item the library doesn't hold; relink or remove it first"
             }
-            _ => "The playlist's media is more than a bundle holds, 4 GB",
+            Self::BundleTooLarge => "The playlist's media is more than a bundle holds, 4 GB",
+            _ => "That isn't a bundle this LivePresenter can import",
         }
     }
 

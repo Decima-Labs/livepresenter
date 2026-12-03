@@ -43,6 +43,7 @@
           <div class="meta" id="cueMeta"></div>
         </div>
         <span class="spacer"></span>
+        <button class="btn sm" type="button" id="sheetBtn" hidden title="Every item's slides in this playlist, in one scroll">Run sheet</button>
         <span class="row" id="plItemCtl" hidden><button class="btn sm" type="button" id="plUp" aria-label="Move up in the playlist">Move up</button><button class="btn sm" type="button" id="plDown" aria-label="Move down in the playlist">Move down</button><button class="btn sm" type="button" id="plRemove">Remove from playlist</button></span>
         <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
         <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
@@ -152,19 +153,22 @@
     </section>
     <section class="col canvaswrap" aria-label="Slide canvas">
       <div class="edbar">
-        <div class="seg-ctl" role="group" aria-label="Screen" id="edScreens"><button type="button" data-ls="audience" aria-pressed="true">Audience</button><button type="button" data-ls="words" aria-pressed="false">Words overlay</button></div>
+        <div class="seg-ctl" role="group" aria-label="Screen" id="edScreens"><button type="button" data-ls="audience" aria-pressed="true">Audience</button><button type="button" data-ls="words" aria-pressed="false">Words overlay</button><button type="button" data-ls="stage" aria-pressed="false">Stage</button></div>
         <span class="small" id="edScreenNote"></span>
+        <button class="btn sm" type="button" id="edAsText" aria-pressed="false" title="Type the whole song: a blank line starts a slide, a line like [Verse 1] starts a group">Edit as text</button>
         <span class="spacer"></span>
         <span class="small" id="edSaved" role="status"></span>
         <button class="btn primary sm" type="button" id="edDone">Done</button>
       </div>
       <div class="banner" id="edLiveNote" role="status" hidden><span class="dot live"></span><span>This slide is on screen now. Your typing shows live.</span></div>
       <div class="canvas" id="canvas"></div>
+      <textarea class="edtext" id="edText" spellcheck="false" aria-label="The whole song as text" hidden></textarea>
     </section>
     <aside class="col insp" aria-label="Slide settings">
       <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
       <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
       <div><h3>Background</h3><div class="groups" id="edBgs"></div><p class="small">A picture from Media behind every slide in this song.</p></div>
+      <div id="edKeyBox" hidden><h3>Chords</h3><div class="groups"><button class="gbtn" type="button" id="edKeyDown" aria-label="Chords down a semitone">&minus;</button><span class="small" id="edKey" role="status"></span><button class="gbtn" type="button" id="edKeyUp" aria-label="Chords up a semitone">+</button></div><p class="small">Moves every chord on the stage screen up or down, keeping them as written.</p></div>
       <div><h3>Arrangement</h3><div class="arr" id="edArr"></div><p class="small">Groups repeat without copying slides.</p></div>
       <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect, ChordPro, OpenLyrics or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml,.pro" hidden>
         <p class="small">Adds the file's slides to this song's groups, and any group it lacks at the end.</p><span class="err" id="edImportErr" role="alert" hidden></span></div>
@@ -176,6 +180,7 @@
       <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
       <button type="button" data-pane="decklink" aria-current="false">DeckLink</button>
       <button type="button" data-pane="ndi" aria-current="false">NDI</button>
+      <button type="button" data-pane="sound" aria-current="false">Sound</button>
       <div class="sep"></div>
       <button type="button" data-pane="themes" aria-current="false">Themes</button>
       <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
@@ -193,6 +198,7 @@
         <h1>Screens &amp; outputs</h1>
         <p class="lead">Choose what each screen shows. Changes go out live, and nothing goes black while you change them.</p>
         <div class="kvlist boxed needs" id="outputNeeds" role="status" hidden></div>
+        <div class="row identify"><button class="btn sm" type="button" id="identifyBtn" title="Put each screen's and output's name on it for a few seconds">Identify screens</button><span class="small" id="identifyNote" role="status" hidden></span></div>
         <div class="screens" id="screenCards"></div>
       </section>
       <section class="spane" id="pane-themes" hidden>
@@ -244,6 +250,14 @@
         </form>
         <span class="err" id="ndiErr" role="alert" hidden></span>
         <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">ndi.video</button></p>
+      </section>
+      <section class="spane" id="pane-sound" hidden>
+        <h1>Sound</h1>
+        <p class="lead">Choose where walk-in music and video sound play, such as the sound desk. A change takes effect the next time something starts playing.</p>
+        <div class="kvlist boxed">
+          <div><span class="k grow">Sound output</span><span class="v small" id="soundState"></span><select class="input" id="soundOutput" aria-label="The sound output"></select></div>
+        </div>
+        <span class="err" id="soundErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-ccli" hidden>
         <h1>SongSelect &amp; CCLI</h1>
@@ -378,6 +392,7 @@
         <div><span class="grow"><span class="k">Songs from SongSelect, ChordPro or OpenLyrics</span><br><span class="v">Lyrics files (.usr or .txt) downloaded from CCLI SongSelect, or ChordPro (.cho) and OpenLyrics (.xml) songs, whose chords are kept with the song off the slides.</span></span><button class="btn sm" type="button" data-import="songselect">Choose files…</button></div>
         <div><span class="grow"><span class="k">PowerPoint</span><br><span class="v">A .pptx deck. Each slide comes in as a picture.</span></span><button class="btn sm" type="button" data-import="pptx">Choose files…</button></div>
         <div><span class="grow"><span class="k">Pictures and video</span><br><span class="v">Backgrounds, announcement slides and videos: PNG, JPEG, MP4, MOV and more.</span></span><button class="btn sm" type="button" data-import="media">Choose files…</button></div>
+        <div><span class="grow"><span class="k">Playlist bundle</span><br><span class="v">A .lpbundle file from another Mac: the playlist with its songs, themes and media.</span></span><button class="btn sm" type="button" data-import="bundle">Choose files…</button></div>
       </div>
     </div>
     <footer><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button></footer>

@@ -112,6 +112,44 @@ pub struct AudioStatus {
     pub fading_out: bool,
 }
 
+/// A sound output on this Mac that walk-in music can play through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioOutput {
+    /// macOS's id for the device, which stays the same when it's unplugged and plugged back in.
+    pub device: String,
+    pub name: String,
+    /// Whether it is the Mac's default sound output.
+    pub default: bool,
+}
+
+/// The output walk-in music is set to play through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChosenOutput {
+    pub device: String,
+    pub name: String,
+    /// False while it isn't connected; the music won't start until it is, or another is chosen.
+    pub connected: bool,
+}
+
+/// The Mac's sound outputs and the one walk-in music and video sound play through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioOutputs {
+    /// Null plays through the Mac's default output.
+    pub chosen: Option<ChosenOutput>,
+    pub outputs: Vec<AudioOutput>,
+}
+
+/// The output for walk-in music, kept across restarts.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioOutputChoice {
+    /// A `device` from the list of outputs, or null for the Mac's default output.
+    pub device: Option<String>,
+}
+
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,
     generator: &mut SchemaGenerator,
@@ -156,5 +194,32 @@ pub(crate) fn add_paths(
             "requestBody": body(generator.subschema_for::<AudioStop>().to_value()),
             "responses": ok("200", "The music is fading out, or stopped"),
         }}),
+    );
+    let outputs = generator.subschema_for::<AudioOutputs>().to_value();
+    let listed = |description: &str| {
+        json!({
+            "200": { "description": description, "content": { "application/json": { "schema": outputs } } },
+            "default": problems,
+        })
+    };
+    paths.insert(
+        routes::AUDIO_OUTPUT.into(),
+        json!({
+            "get": {
+                "operationId": "audio_outputs",
+                "summary": "List the Mac's sound outputs and the one walk-in music and video sound play through",
+                "x-scope": "live:view",
+                "x-cli": "audio outputs",
+                "responses": listed("The outputs"),
+            },
+            "put": {
+                "operationId": "audio_output_choose",
+                "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
+                "x-scope": "outputs:admin",
+                "x-cli": "audio output",
+                "requestBody": body(generator.subschema_for::<AudioOutputChoice>().to_value()),
+                "responses": listed("The outputs, with the choice kept"),
+            },
+        }),
     );
 }

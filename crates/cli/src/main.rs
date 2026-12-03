@@ -3,6 +3,7 @@
 mod audio;
 mod bibles;
 mod decklink;
+mod inputs;
 mod install;
 mod layouts;
 mod macros;
@@ -69,6 +70,9 @@ enum Action {
     /// Walk-in music from the media library's sound items
     #[command(subcommand)]
     Audio(audio::AudioAction),
+    /// Cameras and capture cards to show live
+    #[command(subcommand)]
+    Input(inputs::InputAction),
     /// The screens and every output, together
     #[command(subcommand)]
     Screens(screens::ScreensAction),
@@ -679,9 +683,8 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Layout(action) => layouts::run(action, client)?,
         Action::Stage(action) => stage::run(action, client)?,
         Action::Audio(action) => audio::run(action, client)?,
-        Action::Screens(screens::ScreensAction::Identify) => {
-            serde_json::to_string(&client.screens_identify()?)?
-        }
+        Action::Input(action) => inputs::run(action, client)?,
+        Action::Screens(action) => screens::run(action, client)?,
         Action::Usage(action) => usage::run(&action, client)?,
         Action::Bible(action) => bibles::run(action, client)?,
         Action::Sync(action) => sync::run(action, client)?,

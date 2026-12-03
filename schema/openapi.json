@@ -59,6 +59,70 @@
         ],
         "type": "object"
       },
+      "AudioOutput": {
+        "additionalProperties": false,
+        "description": "A sound output on this Mac that walk-in music can play through.",
+        "properties": {
+          "default": {
+            "description": "Whether it is the Mac's default sound output.",
+            "type": "boolean"
+          },
+          "device": {
+            "description": "macOS's id for the device, which stays the same when it's unplugged and plugged back in.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "default"
+        ],
+        "type": "object"
+      },
+      "AudioOutputChoice": {
+        "additionalProperties": false,
+        "description": "The output for walk-in music, kept across restarts.",
+        "properties": {
+          "device": {
+            "description": "A `device` from the list of outputs, or null for the Mac's default output.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AudioOutputs": {
+        "additionalProperties": false,
+        "description": "The Mac's sound outputs and the one walk-in music and video sound play through.",
+        "properties": {
+          "chosen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChosenOutput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null plays through the Mac's default output."
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/AudioOutput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "outputs"
+        ],
+        "type": "object"
+      },
       "AudioPlay": {
         "additionalProperties": false,
         "description": "Sound items to play in turn, each dissolving into the next.",
@@ -598,6 +662,56 @@
         },
         "type": "object"
       },
+      "BundleImported": {
+        "additionalProperties": false,
+        "description": "What importing a bundle did: the playlist it made, and of the songs, themes and media the\nbundle carried, which the library took and which it already held and kept as they were.",
+        "properties": {
+          "added": {
+            "$ref": "#/components/schemas/BundleItems"
+          },
+          "kept": {
+            "$ref": "#/components/schemas/BundleItems"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/Playlist"
+          }
+        },
+        "required": [
+          "playlist",
+          "added",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "BundleItems": {
+        "additionalProperties": false,
+        "properties": {
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/MediaId"
+            },
+            "type": "array"
+          },
+          "songs": {
+            "items": {
+              "$ref": "#/components/schemas/SongId"
+            },
+            "type": "array"
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "songs",
+          "themes",
+          "media"
+        ],
+        "type": "object"
+      },
       "BundleManifest": {
         "additionalProperties": false,
         "description": "What a bundle holds, besides the media files themselves.",
@@ -685,6 +799,28 @@
           "pages",
           "width",
           "height"
+        ],
+        "type": "object"
+      },
+      "ChosenOutput": {
+        "additionalProperties": false,
+        "description": "The output walk-in music is set to play through.",
+        "properties": {
+          "connected": {
+            "description": "False while it isn't connected; the music won't start until it is, or another is chosen.",
+            "type": "boolean"
+          },
+          "device": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "connected"
         ],
         "type": "object"
       },
@@ -1280,6 +1416,24 @@
             "required": [
               "kind",
               "media"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A camera or capture card, shown live from the moment its slide is.",
+            "properties": {
+              "input": {
+                "$ref": "#/components/schemas/InputId"
+              },
+              "kind": {
+                "const": "input",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "input"
             ],
             "type": "object"
           }
@@ -1968,6 +2122,11 @@
           "outputs"
         ],
         "type": "object"
+      },
+      "InputId": {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
       },
       "Item": {
         "additionalProperties": false,
@@ -2798,6 +2957,63 @@
         ],
         "type": "object"
       },
+      "Pattern": {
+        "description": "A picture for lining up a projector or checking a feed end to end.",
+        "oneOf": [
+          {
+            "const": "grid",
+            "description": "White lines on black every sixteenth of the width, a border and a circle in the middle,\nfor focus, keystone and the edges of the picture.",
+            "type": "string"
+          },
+          {
+            "const": "bars",
+            "description": "Colour bars at 75% over a grey ramp from black to white, for colour and levels.",
+            "type": "string"
+          },
+          {
+            "const": "white",
+            "description": "Full white, for brightness and an even picture.",
+            "type": "string"
+          }
+        ]
+      },
+      "Patterns": {
+        "additionalProperties": false,
+        "description": "The test pattern on each screen.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pattern"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Pause": {
         "additionalProperties": false,
         "description": "Holds the live video on the frame it has reached.",
@@ -3109,8 +3325,14 @@
           "ndi_store_failed",
           "media_not_missing",
           "audio_failed",
+          "audio_no_output",
+          "audio_list_failed",
+          "input_not_connected",
+          "input_failed",
+          "input_list_failed",
           "bundle_incomplete",
           "bundle_too_large",
+          "bundle_invalid",
           "placeholder_cue",
           "planning_center_off",
           "planning_center_refused",
@@ -3173,6 +3395,15 @@
         ],
         "type": "string"
       },
+      "ScreenName": {
+        "description": "A screen a test pattern can go on.",
+        "enum": [
+          "audience",
+          "stream",
+          "stage"
+        ],
+        "type": "string"
+      },
       "Screens": {
         "additionalProperties": false,
         "description": "How the screens stand now.",
@@ -3195,6 +3426,10 @@
               }
             ],
             "description": "The note for the stage; absent when there is none."
+          },
+          "patterns": {
+            "$ref": "#/components/schemas/Patterns",
+            "description": "The test pattern each screen shows in place of what it draws; absent when none does."
           },
           "transitions": {
             "$ref": "#/components/schemas/Transitions",
@@ -3428,6 +3663,19 @@
         ],
         "type": "object"
       },
+      "ShowPattern": {
+        "additionalProperties": false,
+        "description": "Puts a test pattern on one screen in place of what it draws, until it is taken off.",
+        "properties": {
+          "pattern": {
+            "$ref": "#/components/schemas/Pattern"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
       "ShowText": {
         "additionalProperties": false,
         "properties": {
@@ -3496,6 +3744,17 @@
                 ],
                 "description": "A picture from the media library behind the words, over the theme's colour."
               },
+              "chords": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SlideText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The same words with each chord in square brackets before the syllable it falls on,\nfor the stage screen. Left out when the song has no chords."
+              },
               "kind": {
                 "const": "text",
                 "type": "string"
@@ -3552,6 +3811,23 @@
             "required": [
               "kind",
               "media"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "input": {
+                "$ref": "#/components/schemas/InputId"
+              },
+              "kind": {
+                "const": "input",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "input"
             ],
             "type": "object"
           }
@@ -3651,6 +3927,13 @@
           },
           "title": {
             "$ref": "#/components/schemas/Label"
+          },
+          "transpose": {
+            "default": 0,
+            "format": "int8",
+            "maximum": 11,
+            "minimum": -11,
+            "type": "integer"
           }
         },
         "required": [
@@ -3801,6 +4084,17 @@
         "additionalProperties": false,
         "description": "Words to draw on the stage screen as the people on stage would see them, for any slide and\nnot only the live one. The look, the note, the timer and the clock are the live ones.",
         "properties": {
+          "chords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slide's words with their chords in square brackets; left out, it has none."
+          },
           "current": {
             "anyOf": [
               {
@@ -3846,6 +4140,11 @@
             "type": "string"
           },
           {
+            "const": "chords",
+            "description": "The live words with each chord above the syllable it falls on, the next slide's words, a\ntimer and the clock. A slide with no chords shows its words alone.",
+            "type": "string"
+          },
+          {
             "const": "notes",
             "description": "The note for the stage, a timer and the clock.",
             "type": "string"
@@ -3866,6 +4165,17 @@
         "additionalProperties": false,
         "description": "What the stage screen shows now.",
         "properties": {
+          "chords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The live words with their chords in square brackets, as in `[G]Amazing [C]grace`; absent\nwhen the live slide has no chords."
+          },
           "clock": {
             "description": "The time of day on the engine's clock, such as 9:05 AM.",
             "type": "string"
@@ -4631,6 +4941,39 @@
           "s_video"
         ],
         "type": "string"
+      },
+      "VideoInput": {
+        "additionalProperties": false,
+        "description": "A camera or capture card connected to this Mac.",
+        "properties": {
+          "input": {
+            "$ref": "#/components/schemas/InputId"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "input",
+          "name"
+        ],
+        "type": "object"
+      },
+      "VideoInputs": {
+        "additionalProperties": false,
+        "description": "The cameras and capture cards connected to this Mac.",
+        "properties": {
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/VideoInput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "inputs"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -4678,6 +5021,74 @@
         "summary": "What the walk-in music is playing",
         "x-cli": "audio status",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/audio/output": {
+      "get": {
+        "operationId": "audio_outputs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioOutputs"
+                }
+              }
+            },
+            "description": "The outputs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the Mac's sound outputs and the one walk-in music and video sound play through",
+        "x-cli": "audio outputs",
+        "x-scope": "live:view"
+      },
+      "put": {
+        "operationId": "audio_output_choose",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioOutputChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioOutputs"
+                }
+              }
+            },
+            "description": "The outputs, with the choice kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
+        "x-cli": "audio output",
+        "x-scope": "outputs:admin"
       }
     },
     "/v1/audio/play": {
@@ -5366,6 +5777,36 @@
         "x-cli": "health"
       }
     },
+    "/v1/inputs": {
+      "get": {
+        "operationId": "inputs_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoInputs"
+                }
+              }
+            },
+            "description": "The inputs"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the cameras and capture cards connected to this Mac, to show live with an input cue",
+        "x-cli": "input list",
+        "x-scope": "live:view"
+      }
+    },
     "/v1/library/bibles": {
       "get": {
         "operationId": "bibles",
@@ -5603,6 +6044,48 @@
         "summary": "Find the verses that have every one of some words, in canon order",
         "x-cli": "bible search",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/library/bundles": {
+      "post": {
+        "operationId": "playlist_import",
+        "requestBody": {
+          "content": {
+            "application/zip": {
+              "schema": {
+                "contentMediaType": "application/zip",
+                "maxLength": 4294967295,
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleImported"
+                }
+              }
+            },
+            "description": "What the import added and kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
+        "x-cli": "playlist import",
+        "x-scope": "library:write"
       }
     },
     "/v1/library/imports/propresenter": {
@@ -8713,6 +9196,94 @@
         "summary": "Capture the stream screen as it looks now",
         "x-cli": "frame --screen stream",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/screens/{screen}/pattern": {
+      "delete": {
+        "operationId": "screen_pattern_off",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ScreenName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "How the screens stand now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Take the test pattern off one screen, so it draws what is live again",
+        "x-cli": "screens pattern",
+        "x-scope": "live:control"
+      },
+      "post": {
+        "operationId": "screen_pattern",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ScreenName"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowPattern"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "How the screens stand now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a test pattern on one screen in place of what it draws: grid, bars or white; the other screens carry on",
+        "x-cli": "screens pattern",
+        "x-scope": "live:control"
       }
     },
     "/v1/settings": {

@@ -8,7 +8,8 @@ use livepresenter_api::NdiFeed;
 use livepresenter_api::library::{MediaId, Slide, TimerId};
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::screens::{
-    Layers, Look, MovingScreen, NoteText, SetLook, SetTransition, StageShows, Transition,
+    Layers, Look, MovingScreen, NoteText, Pattern, Patterns, ScreenName, SetLook, SetTransition,
+    StageShows, Transition,
 };
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
@@ -23,7 +24,7 @@ use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
 use crate::ndi::Ndi;
-use crate::render::{Capture, Draw, Picture, Renderer, Scene};
+use crate::render::{Capture, Draw, Picture, Renderer, Scene, pattern_bgra};
 use crate::timers::{Clocks, Outcome};
 use crate::video::Looping;
 
@@ -72,6 +73,7 @@ pub enum ScreenOp {
     Look(SetLook),
     Transition(SetTransition),
     Note(Option<NoteText>),
+    Pattern(ScreenName, Option<Pattern>),
 }
 
 /// How often a moving screen is drawn while it goes from one slide to the next.
@@ -82,7 +84,7 @@ const TRANSITION_FRAME: Duration = Duration::from_millis(33);
 pub enum Shot {
     Audience,
     Stream,
-    Stage(StageView),
+    Stage(Box<StageView>),
 }
 
 /// What each output that goes out to other gear is called, for identify to put on it.
@@ -289,6 +291,7 @@ impl App {
                 &self.decklink,
                 &self.ndi,
                 self.state.screens.look,
+                self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
         }
@@ -349,6 +352,7 @@ impl App {
                 screens.transitions = screens.transitions.with(change.screen, transition);
             }
             ScreenOp::Note(note) => screens.note = note,
+            ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
         }
         self.state.screens.frozen = self.held.is_some();
         if let Some(screen) = &mut self.screen {
@@ -356,6 +360,7 @@ impl App {
                 &self.decklink,
                 &self.ndi,
                 self.state.screens.look,
+                self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
         }
@@ -371,11 +376,19 @@ impl App {
         let Some(screen) = &mut self.screen else {
             return Err("the audience screen isn't open".to_owned());
         };
+        let which = match shot {
+            Shot::Audience => ScreenName::Audience,
+            Shot::Stream => ScreenName::Stream,
+            Shot::Stage(_) => ScreenName::Stage,
+        };
+        if let Some(pattern) = self.state.screens.patterns.on(which) {
+            return Ok(Capture::pattern(pattern));
+        }
         let draw = match shot {
             Shot::Audience => Draw::Feed(look.audience, Some(MovingScreen::Audience)),
             Shot::Stream => Draw::Feed(look.stream, Some(MovingScreen::Stream)),
             Shot::Stage(view) => match look.stage {
-                StageShows::Slides | StageShows::Notes => Draw::Stage(view),
+                StageShows::Slides | StageShows::Chords | StageShows::Notes => Draw::Stage(view),
                 StageShows::Audience => Draw::Feed(look.audience, None),
                 StageShows::Blank => Draw::Feed(
                     Layers {
@@ -402,6 +415,7 @@ impl App {
                 &self.decklink,
                 &self.ndi,
                 self.state.screens.look,
+                self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
         }
@@ -418,6 +432,7 @@ impl App {
                 &self.decklink,
                 &self.ndi,
                 self.state.screens.look,
+                self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
         }
@@ -442,7 +457,14 @@ impl App {
     }
 
     fn on_screen(&self, session: u64) -> bool {
-        (self.state.video.is_some() || background(&self.state.live).is_some())
+        let input = matches!(
+            self.state.live,
+            Live::Cue {
+                slide: Slide::Input { .. },
+                ..
+            }
+        );
+        (self.state.video.is_some() || input || background(&self.state.live).is_some())
             && self.video.load(Ordering::Acquire) == session
     }
 
@@ -478,6 +500,7 @@ impl App {
                 &self.decklink,
                 &self.ndi,
                 self.state.screens.look,
+                self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
         }
@@ -488,7 +511,14 @@ impl App {
 impl Screen {
     /// Draws the change in the window, if there is one, and on each DeckLink output that runs:
     /// the audience screen, and the Words Overlay keyed from the stream screen's words.
-    fn redraw(&mut self, decklink: &Feed, ndi: &Ndi, look: Look, naming: Option<&Names>) {
+    fn redraw(
+        &mut self,
+        decklink: &Feed,
+        ndi: &Ndi,
+        look: Look,
+        patterns: Patterns,
+        naming: Option<&Names>,
+    ) {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -498,17 +528,21 @@ impl Screen {
             };
             let label = naming.and_then(|it| it.decklink(role));
             let named = label.as_deref();
-            let drawn = match role {
-                Role::Audience => self.renderer.capture_bgra(
+            let drawn = match (role, patterns.audience, patterns.stream) {
+                (Role::Audience, Some(pattern), _) | (Role::Overlay, _, Some(pattern)) => {
+                    Ok(pattern_bgra(pattern, width, height))
+                }
+                (Role::Audience, None, _) => self.renderer.capture_bgra(
                     width,
                     height,
                     look.audience,
                     MovingScreen::Audience,
                     named,
                 ),
-                Role::Overlay => self
-                    .renderer
-                    .capture_overlay(width, height, look.stream, named),
+                (Role::Overlay, _, None) => {
+                    self.renderer
+                        .capture_overlay(width, height, look.stream, named)
+                }
             };
             match drawn {
                 Ok(bgra) => decklink.send(
@@ -526,22 +560,27 @@ impl Screen {
             let (width, height) = (CANVAS_WIDTH, CANVAS_HEIGHT);
             let label = naming.and_then(|it| it.ndi(feed));
             let named = label.as_deref();
-            let drawn = match feed {
-                NdiFeed::Audience => self.renderer.capture_bgra(
+            let pattern = match feed {
+                NdiFeed::Audience => patterns.audience,
+                NdiFeed::Stream | NdiFeed::Overlay => patterns.stream,
+            };
+            let drawn = match (feed, pattern) {
+                (_, Some(pattern)) => Ok(pattern_bgra(pattern, width, height)),
+                (NdiFeed::Audience, None) => self.renderer.capture_bgra(
                     width,
                     height,
                     look.audience,
                     MovingScreen::Audience,
                     named,
                 ),
-                NdiFeed::Stream => self.renderer.capture_bgra(
+                (NdiFeed::Stream, None) => self.renderer.capture_bgra(
                     width,
                     height,
                     look.stream,
                     MovingScreen::Stream,
                     named,
                 ),
-                NdiFeed::Overlay => {
+                (NdiFeed::Overlay, None) => {
                     self.renderer
                         .capture_overlay(width, height, look.stream, named)
                 }
@@ -571,6 +610,7 @@ impl ApplicationHandler<UserEvent> for App {
                 &self.decklink,
                 &self.ndi,
                 self.state.screens.look,
+                self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + TRANSITION_FRAME));
@@ -595,6 +635,7 @@ impl ApplicationHandler<UserEvent> for App {
                 &self.decklink,
                 &self.ndi,
                 self.state.screens.look,
+                self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
         }
@@ -617,10 +658,11 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::RedrawRequested => {
                 let named = self.naming.is_some().then_some(AUDIENCE);
-                if let Err(error) = screen
-                    .renderer
-                    .present(self.state.screens.look.audience, named)
-                {
+                if let Err(error) = screen.renderer.present(
+                    self.state.screens.look.audience,
+                    self.state.screens.patterns.audience,
+                    named,
+                ) {
                     tracing::warn!(%error, "couldn't present a frame");
                 }
             }
@@ -685,11 +727,19 @@ impl ApplicationHandler<UserEvent> for App {
                     screen.renderer.soften(self.state.screens.look);
                 }
             }
-            UserEvent::VideoEnded(session) => {
-                if self.on_screen(session)
-                    && let Some(video) = &mut self.state.video
-                {
+            UserEvent::VideoEnded(session) if !self.on_screen(session) => {}
+            UserEvent::VideoEnded(_) => {
+                if let Some(video) = &mut self.state.video {
                     video.playing = false;
+                } else if matches!(
+                    self.state.live,
+                    Live::Cue {
+                        slide: Slide::Input { .. },
+                        ..
+                    }
+                ) {
+                    tracing::warn!("the live input stopped sending, so it's taken off the screens");
+                    self.apply(Live::Nothing, Scene::default());
                 }
             }
             UserEvent::Preview(live, scene, ticket, reply) => {
@@ -707,6 +757,7 @@ impl ApplicationHandler<UserEvent> for App {
                         &self.decklink,
                         &self.ndi,
                         self.state.screens.look,
+                        self.state.screens.patterns,
                         self.naming.as_ref().map(|(_, names)| names),
                     );
                 }

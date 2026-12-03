@@ -6,8 +6,10 @@
 # Escape without clearing the screens; that picking one opens its slides in order, a song with its arrangement as
 # coloured chips and each slide labelled with its group; that Edit slides opens the song in the editor, where typing
 # on the canvas, + Slide, moving a slide to a new group, picking a theme, a background picture or video from Media
-# (shown as its thumbnail) or none, and importing a song file into it each save the song to the engine, typing on the slide
-# that's live says so and reaches the screen, Words overlay shows the words in the stream's lower-third look, a
+# (shown as its thumbnail) or none, typing the whole song as text with [Label] lines (keeping the chords of a
+# group whose words didn't change), and importing a song file into it each save the song to the engine, typing on the slide
+# that's live says so and reaches the screen, Words overlay shows the words in the stream's lower-third look, Stage
+# shows the engine's stage screen for the slide being edited and redraws for another, a
 # PowerPoint is turned away there, and Done reopens it with the edits; that clicking a slide sends live cue and the
 # engine shows it, marked LIVE in the app with the slide after it marked NEXT; that Space steps to the next slide even
 # with a slide focused; that stepping 4, 3, 4 while slide 4's pictures answer late still shows slide 4 on the program
@@ -16,7 +18,9 @@
 # slide per verse and puts that live, Theme Bible Large puts the passage live in bible-large, Per slide is kept in the
 # engine's settings and comes back pressed after the app restarts, and As many as fit clears it; that a playlist item
 # whose picture was deleted is badged Missing on the shelf and on its playlist, opening it says the file is missing
-# and warns once about the playlist, and Relink… with a picked file brings it back under its own id; and that a token
+# and warns once about the playlist, and Relink… with a picked file brings it back under its own id; that Run sheet shows a playlist's
+# items' slides in one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up
+# runs back through the playlist on it, and an item's name opens that item; and that a token
 # without `library:read` still connects with the shelf saying why it's empty
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
@@ -24,8 +28,8 @@
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-library
-usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, the slide marked NEXT, searching a shelf, stepping with Back, Next and Space, and the engine's own picture of the screen"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,logoSet:shown("#logoSet")?text("#logoSet"):"",logoSetOff:off("#logoSet"),logoOff:off("#logoBtn"),logoOn:($("#logoBtn")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",per:($("#perSlide [aria-pressed=true]")||{dataset:{}}).dataset.per??null,edScreen:text("#edScreens [aria-pressed=true]"),edNote:text("#edScreenNote"),edLook:(()=>{const t=$("#canvas .txt"),b=$("#canvas .slide");return t&&b?t.style.justifyContent+" "+t.style.fontSize+" "+b.style.background.includes("conic"):""})(),liveNote:shown("#edLiveNote"),newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plErr:text("#plErr"),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),cueWhy:$("#cueEmpty").hidden?"":text("#cueEmptyWhy"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edBgs:$$("#edBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),edBgThumbs:$$("#edBgs img").map(i=>i.naturalWidth),edArr:$$("#edArr span").map(e=>e.textContent),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??""),segBadges:$$("#shelf .seg .warn-badge").map(e=>e.textContent),relink:shown("#relinkBtn"),toast:$("#toast").classList.contains("on")?text("#toastText"):""}'
+usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, the slide marked NEXT, searching a shelf, stepping with Back, Next and Space, a playlist's run sheet, and the engine's own picture of the screen"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,logoSet:shown("#logoSet")?text("#logoSet"):"",logoSetOff:off("#logoSet"),logoOff:off("#logoBtn"),logoOn:($("#logoBtn")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",per:($("#perSlide [aria-pressed=true]")||{dataset:{}}).dataset.per??null,edScreen:text("#edScreens [aria-pressed=true]"),edNote:text("#edScreenNote"),edLook:(()=>{const t=$("#canvas .txt"),b=$("#canvas .slide");return t&&b?t.style.justifyContent+" "+t.style.fontSize+" "+b.style.background.includes("conic"):""})(),liveNote:shown("#edLiveNote"),newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plErr:text("#plErr"),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),stageView:(i=>i&&i.complete&&i.naturalWidth?i.naturalWidth+"x"+i.naturalHeight+" "+i.src.slice(-48):"")($("#canvas img.stageview")),sheet:$$("#cueSlides .sheethead").map(h=>h.querySelector(".t").textContent+" / "+h.querySelector(".m").textContent),sheetLive:$$("#cueSlides .card.is-live").map(c=>c.dataset.at+","+c.dataset.index).join(" "),sheetBtn:shown("#sheetBtn"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),cueWhy:$("#cueEmpty").hidden?"":text("#cueEmptyWhy"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edBgs:$$("#edBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),edBgThumbs:$$("#edBgs img").map(i=>i.naturalWidth),edArr:$$("#edArr span").map(e=>e.textContent),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??""),segBadges:$$("#shelf .seg .warn-badge").map(e=>e.textContent),relink:shown("#relinkBtn"),toast:$("#toast").classList.contains("on")?text("#toastText"):"",edKey:shown("#edKeyBox")?text("#edKey"):"",edText:shown("#edText")?$("#edText").value:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -164,6 +168,20 @@ ask undo-f1 "$(key z)"'await d.until(s=>s.onair==="LIVE")'
 [ "$kept" = "song 4" ] && [ "$cleared_all" = "nothing " ] && [ "$(live_is)" = "song 4" ] \
   && ok "F3 leaves a song's words up, F1 (Clear All) clears every screen, and Z puts the song back" || fail "F3 then F1: $kept, $cleared_all, after Z $(live_is)"
 
+ask sheet-open 'd.$("#sheetBtn").click();await d.until(s=>s.sheet.length===3&&s.sheetLive==="0,4")'
+[ "$(ui sheet-open sheet)" = '["Harbour Lights / 5 slides", "John 3:16 LOOP / 1 slide", "Red card / 1 slide"]' ] \
+  && [ "$(ui sheet-open meta)" = "Run sheet · 3 items · 7 slides" ] && [ "$(ui sheet-open sheetLive)" = "0,4" ] \
+  && ok "Run sheet shows every item's slides in the playlist in one scroll, under each item's name, with the live slide marked" \
+  || fail "the run sheet: $(cat "$evidence/sheet-open.json")"
+ask sheet-show 'd.$("#cueSlides .card[data-at=\"2\"]").click();await d.until(s=>s.sheetLive==="2,0")'
+sheet_red="$(live_is)"
+ask sheet-back "$(key PageUp)"'await d.until(s=>s.sheetLive==="1,0")'
+[ "$sheet_red" = "media 0" ] && [ "$(live_is)" = "scripture 0" ] && [ "$(ui sheet-back meta)" = "Run sheet · 3 items · 7 slides" ] \
+  && ok "a slide clicked on the run sheet goes live, and Page Up runs back through the playlist without leaving the sheet" \
+  || fail "running from the sheet: engine $sheet_red then $(live_is), app $(cat "$evidence/sheet-back.json")"
+ask sheet-item 'd.$("#cueSlides .sheethead[data-at=\"0\"]").click();await d.until(s=>s.title==="Harbour Lights"&&s.sheetBtn&&s.slides.length===5);d.$$("#cueSlides .card")[4].click();await d.until(s=>s.live===4)'
+[ "$(live_is)" = "song 4" ] && ok "an item's name on the run sheet opens that item, with Run sheet to come back" || fail "an item from the sheet: engine $(live_is), app $(cat "$evidence/sheet-item.json")"
+
 # A volunteer builds a playlist in the app: New playlist, then Add to playlist from an open song or
 # passage, then Move up and Remove on a playlist item, each stored by the engine.
 pl_items() { "$cli" playlist show "$1" | python3 -I -c 'import json,sys; print(json.dumps([c.get("song") or c.get("passage",{}).get("book") or c.get("media") for c in json.load(sys.stdin)["items"]]))'; }
@@ -284,6 +302,12 @@ wait_for "the typing to reach the screen" '[ "$(live_words)" = "$typed" ]' live_
 ask edit-words 'd.$("#edScreens [data-ls=words]").click();await d.until(s=>s.edScreen==="Words overlay")'
 [ "$(ui edit-type edScreen)" = Audience ] && [ "$(ui edit-words edLook)" = "flex-end 3.333333cqw true" ] && [ "$(ui edit-words canvas)" = $'Tide is turning, hear us call\nNo one sails alone' ] && [[ "$(ui edit-words edNote)" == "Words only"* ]] \
   && ok "Words overlay shows the slide's words as the stream gets them, in the lower-third look over a checkerboard" || fail "the Words overlay view: $(cat "$evidence/edit-words.json")"
+ask edit-stage 'd.$("#edScreens [data-ls=stage]").click();await d.until(s=>s.edScreen==="Stage"&&s.stageView!=="")'
+ask edit-stage-next 'const was=d.snap("x").stageView;d.$$("#elist .erow")[0].click();await d.until(s=>s.stageView!==""&&s.stageView!==was)'
+[[ "$(ui edit-stage stageView)" == 1920x1080\ * ]] && [ "$(ui edit-stage canvas)" = "" ] && [[ "$(ui edit-stage edNote)" == "What the people on stage see"* ]] && [ -z "$(ui edit-stage-next error)" ] \
+  && ok "Stage shows the engine's stage screen for the slide being edited, not typed on, and redraws for another slide" \
+  || fail "the Stage view: $(head -c 400 "$evidence/edit-stage.json") then $(head -c 400 "$evidence/edit-stage-next.json")"
+ask edit-stage-back 'd.$$("#elist .erow")[1].click();await d.until(s=>s.stageView!=="")'
 ask edit-audience 'd.$("#edScreens [data-ls=audience]").click();await d.until(s=>s.edScreen==="Audience")'
 ask edit-group 'd.$("#addSlide").click();await d.until(s=>s.saved==="Saved");d.$$("#edGroups .gbtn").find(b=>b.textContent==="Bridge").click();await d.until(s=>s.saved==="Saved")'
 [[ "$(song_parts)" == *"; bridge='New slide' ['verse-1', 'chorus', 'verse-2', 'chorus', 'bridge'] "* ]] && [ "$(ui edit-group edRows)" = '["Verse 1|Lanterns on the harbour wall\nCalling every boat home", "Verse 1|Tide is turning, hear us call\nNo one sails alone", "Chorus|Bring us in, bring us in\nTo the light upon the shore", "Verse 2|Morning breaks on quiet sails\nRopes are coiled and stowed", "Bridge|New slide"]' ] \
@@ -300,6 +324,10 @@ ask edit-bg-video 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="Waves").click()
 ask edit-bg-none 'd.$$("#edBgs .gbtn").find(b=>b.textContent==="None").click();await d.until(s=>s.saved==="Saved"&&s.edBgs.includes("None*"))'
 [ "$(song_background)" = none ] \
   && ok "Background None takes the picture off the song" || fail "after picking None the engine still has background $(song_background)"
+song_transpose() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(s.get("transpose", 0), s["sections"][1].get("chords","").split("\n")[0])'; }
+ask edit-key 'd.$("#edKeyUp").click();d.$("#edKeyUp").click();await d.until(s=>s.saved==="Saved"&&s.edKey==="+2 semitones")'
+[ "$(ui edit-bg edKey)" = "As written" ] && [ "$(song_transpose)" = "2 [C]Bring us in, [G]bring us in" ] \
+  && ok "Chords + twice saves the song two semitones up, keeping its chords as written" || fail "after Chords + twice the app read $(ui edit-key edKey), the engine has $(song_transpose)"
 "$cli" media delete waves > /dev/null 2>> "$log"
 # edfile <bytes> <name>: hands a file to the editor's import as the file picker would, without opening it.
 edfile() { printf '{const t=new DataTransfer();t.items.add(new File([new TextEncoder().encode(%s)],%s));const i=d.$("#edFile");i.files=t.files;i.dispatchEvent(new Event("change"))}' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")" "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$2")"; }
@@ -309,8 +337,18 @@ ask edit-import "$(edfile "$usr" "Harbour Lights.usr")"'await d.until(s=>s.edRow
   && [ "$(ui edit-import edImportErr)" = "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro, OpenLyrics or ProPresenter song file" ] \
   && ok "Import into this song adds a SongSelect file's new group at the end, skips words the song has, and turns a PowerPoint away" \
   || fail "after importing into the song the engine has $(song_parts), the app $(cat "$evidence/edit-import.json")"
-ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length===7)'
-[ "$(ui edit-done labels)" = '["Verse 1", "Verse 1", "Chorus", "Verse 2", "Chorus", "Bridge", "Verse 3"]' ] && [[ "$(ui edit-done slides)" == '["1Lanterns on the harbour wall", "2Tide is turning, hear us call", '* ]] \
+ask edit-text 'd.$("#edAsText").click();await d.until(s=>s.edText!=="")'
+[ "$(ui edit-text edText)" = $'[Verse 1]\nLanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear us call\nNo one sails alone\n\n[Chorus]\nBring us in, bring us in\nTo the light upon the shore\n\n[Verse 2]\nMorning breaks on quiet sails\nRopes are coiled and stowed\n\n[Bridge]\nNew slide\n\n[Verse 3]\nGulls are crying over the bay\nLanterns lead the way' ] \
+  && ok "Edit as text shows the whole song, each group under its [Label] line and a blank line between slides" || fail "Edit as text shows $(ui edit-text edText)"
+ask text-type 'const t=d.$("#edText");t.focus();t.value="[Verse 1]\nLanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear us call\nNo one sails alone\n\n[Chorus]\nBring us in, bring us in\nTo the light upon the shore\n\n[Verse 2]\nMorning breaks on quiet water\nRopes are coiled and stowed\n\nGulls are calling overhead\n\n[Tag]\nHome at last\n\n[Verse 3]\nGulls are crying over the bay\nLanterns lead the way";t.dispatchEvent(new Event("input",{bubbles:true}));await d.until(s=>s.saved==="Saved"&&s.edRows.includes("Tag|Home at last"))'
+[[ "$(song_parts)" == "verse-1='Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear us call\nNo one sails alone'; chorus='Bring us in, bring us in\nTo the light upon the shore'; verse-2='Morning breaks on quiet water\nRopes are coiled and stowed\n\nGulls are calling overhead'; tag='Home at last'; verse-3='Gulls are crying over the bay\nLanterns lead the way' ['verse-1', 'chorus', 'verse-2', 'chorus', 'verse-3', 'tag'] "* ]] \
+  && ok "typing the song as text rebuilds its slides and groups: a blank line starts a slide, [Tag] starts a group, and a dropped group leaves the arrangement" \
+  || fail "after typing the song as text the engine has $(song_parts), the app $(ui text-type edRows)"
+[ "$(song_chords)" = "[None, '[C]Bring us in, [G]bring us in\\nTo the [D]light upon the [G]shore', None, None, None]" ] \
+  && ok "the chorus, whose words didn't change, keeps its chords" || fail "after typing the song as text the sections' chords are $(song_chords)"
+ask text-off 'd.$("#edAsText").click();await d.until(s=>s.edText===""&&s.canvas!=="")'
+ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length===8)'
+[ "$(ui edit-done labels)" = '["Verse 1", "Verse 1", "Chorus", "Verse 2", "Verse 2", "Chorus", "Verse 3", "Tag"]' ] && [[ "$(ui edit-done slides)" == '["1Lanterns on the harbour wall", "2Tide is turning, hear us call", '* ]] \
   && ok "Done goes back to the song, opened again with the edits" || fail "after Done the song shows $(ui edit-done labels) $(ui edit-done slides)"
 
 # A volunteer finds a deleted picture before the service does: the shelf badges it and its playlist,

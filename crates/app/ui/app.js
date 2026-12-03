@@ -47,9 +47,13 @@ const app = {
   warnedPlaylist: null,
   libraryLoading: false,
   shelf: "playlists",
-  // What the middle column shows: typed words, a cue's slides, or a Bible to pick a passage from.
+  // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
+  // playlist's run sheet.
   pick: { kind: "words" },
   slides: null,
+  // The run sheet's items with their slides, and the items they were loaded for.
+  sheet: null,
+  sheetFor: null,
   slidesTicket: 0,
   refTicket: 0,
   refFault: null,
@@ -242,6 +246,7 @@ function cueLabel(cue) {
     case "song": return named("songs", cue.song)?.title ?? cue.song;
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
+    case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Camera";
     default: return "Cue";
   }
 }
@@ -249,7 +254,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
 }
 
 function liveCue() {
@@ -258,6 +263,7 @@ function liveCue() {
 
 function slideFace(s) {
   if (s.kind === "text") return { text: s.text, theme: s.theme };
+  if (s.kind === "input") return { text: "Camera · live", theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }
@@ -380,6 +386,11 @@ function matches(...texts) {
   return !find || texts.some((text) => folded(text).includes(find));
 }
 
+// Cameras and capture cards sit on the Media shelf, since a live input goes on screen like a picture.
+function inputRows() {
+  return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => cueRow({ kind: "input", input: input.input }, "Live input"));
+}
+
 function renderShelf() {
   const find = $("#find").value.trim();
   if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find)) return;
@@ -390,7 +401,7 @@ function renderShelf() {
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
-  else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
+  else if (!shelf.list.length) rows = [...(app.shelf === "media" ? inputRows() : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
   else if (app.shelf === "playlists") {
     rows = shelf.list.flatMap((playlist) => {
       const all = playlist.items.map((cue, at) => ({ cue, at }));
@@ -402,7 +413,7 @@ function renderShelf() {
       return [
         head,
         ...(items.length
-          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media", { playlist: playlist.id, at }))
+          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
           : [el("div", { className: "small seg" }, "Nothing in it yet")]),
       ];
     });
@@ -410,8 +421,8 @@ function renderShelf() {
     rows = shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
   } else if (app.shelf === "media") {
-    rows = shelf.list.filter((item) => matches(item.name))
-      .map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)));
+    rows = [...inputRows(), ...shelf.list.filter((item) => matches(item.name))
+      .map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)))];
   } else {
     rows = shelf.list.filter((bible) => matches(bible.name, bible.id)).map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
       current: app.pick.kind === "bible" && app.pick.bible === bible.id,
@@ -425,11 +436,13 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
   if (words) return;
+  $("#sheetBtn").hidden = !app.pick.from;
+  if (app.pick.kind === "sheet") return renderSheet();
   const bible = app.pick.kind === "bible";
   const cue = app.pick.cue;
   $("#refField").hidden = $("#perField").hidden = !bible;
@@ -520,6 +533,69 @@ function warnPlaylist(id) {
   toast(`${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`);
 }
 
+// The run sheet: every item's slides in a playlist in one scroll, each under its item's name, so the
+// whole service can be run from one place.
+function pickSheet(playlist) {
+  app.pick = { kind: "sheet", playlist };
+  app.sheet = null;
+  app.sheetFor = null;
+  renderShelf();
+  renderPick();
+}
+
+// Answers for a playlist the operator has since moved on from, or one that has changed, are dropped.
+async function loadSheet(items) {
+  const ticket = ++app.slidesTicket;
+  const sheet = await Promise.all(items.map((cue) => invoke("slides", { cue })
+    .then((answer) => ({ cue, list: answer.slides }), (fault) => ({ cue, fault }))));
+  if (ticket !== app.slidesTicket) return;
+  app.sheet = sheet;
+  app.loaded += 1;
+  renderPick();
+}
+
+function renderSheet() {
+  const playlist = named("playlists", app.pick.playlist);
+  const items = playlist?.items ?? [];
+  const keys = JSON.stringify(items.map(cueKey));
+  if (playlist && app.sheetFor !== keys) {
+    app.sheetFor = keys;
+    app.sheet = null;
+    loadSheet(items);
+  }
+  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
+  const sheet = app.sheet;
+  const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
+  $("#cueTitle").textContent = playlist?.name ?? "Playlist";
+  $("#cueMeta").textContent = sheet ? `Run sheet · ${items.length} item${items.length === 1 ? "" : "s"} · ${slides} slide${slides === 1 ? "" : "s"}` : "Run sheet";
+  const live = liveCue();
+  const up = app.link === "up";
+  $("#cueSlides").replaceChildren(...(sheet ?? []).flatMap(({ cue, list, fault }, at) => {
+    const here = !!live && cueKey(live.cue) === cueKey(cue) && (!app.liveFrom || (app.liveFrom.playlist === playlist.id && app.liveFrom.at === at));
+    const head = el("button", { className: "sheethead", type: "button", title: "Open this item on its own" },
+      el("span", { className: "t" }, cueLabel(cue)),
+      el("span", { className: "m" }, fault ? faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
+    head.dataset.at = String(at);
+    head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
+    return [head, ...(list ?? []).map((s, i) => {
+      const face = slideFace(s);
+      const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
+      const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
+        slide(face.text, themeById(face.theme)),
+        el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
+      card.dataset.at = String(at);
+      card.dataset.index = String(i);
+      card.addEventListener("click", () => showSlide(cue, i, { playlist: playlist.id, at }));
+      return card;
+    })];
+  }));
+  const empty = !playlist ? ["Not found", "This playlist isn't in the library any more."]
+    : !items.length ? ["Nothing in it yet", "Add songs, passages or media to it from their own pages."]
+    : !sheet ? ["Opening", ""] : null;
+  $("#cueEmpty").hidden = !empty;
+  if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
+}
+
 function pickBible(bible) {
   app.pick = { kind: "bible", bible, cue: null };
   app.refTicket += 1;
@@ -535,6 +611,13 @@ function pickWords() {
   app.slidesTicket += 1;
   renderShelf();
   renderPick();
+}
+
+// Read apart from the library: listing the Mac's cameras asks FFmpeg, too slow to hold up every shelf.
+async function loadInputs() {
+  app.inputs = await invoke("inputs").then((body) => body.inputs, () => []);
+  app.loaded += 1;
+  renderShelf();
 }
 
 async function loadLibrary() {
@@ -918,13 +1001,14 @@ const IMPORT_KINDS = {
   usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
   pro: "propresenter", pptx: "pptx",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
-  mp4: "video", mov: "video", m4v: "video",
+  mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle",
 };
 // What each choice under Import lets the file picker show.
 const IMPORT_ACCEPT = {
   pro: ".pro",
   songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml",
   pptx: ".pptx",
+  bundle: ".lpbundle",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
 };
 const MEDIA_SHEET = {
@@ -970,6 +1054,7 @@ function groupChip(id, className = "") {
 const EDIT_SCREENS = {
   audience: "The slide as the room sees it. Click the words to type.",
   words: "Words only, for the stream's key and fill, shown over a checkerboard where it's clear.",
+  stage: "What the people on stage see on this slide, with the next one, drawn by the engine. Switch to Audience to type.",
 };
 const CHECKERBOARD = "repeating-conic-gradient(#3a3d45 0 25%, #24262d 0 50%) 0 0 / 24px 24px";
 
@@ -990,6 +1075,7 @@ function openEditor() {
     song,
     theme: song.theme ?? app.slides.list[0]?.theme ?? null,
     background: song.background ?? null,
+    transpose: song.transpose ?? 0,
     sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()) })),
     arrangement: song.arrangement ?? null,
     at: [0, 0],
@@ -998,6 +1084,7 @@ function openEditor() {
     screen: "audience",
   };
   app.edit.sung = editSung();
+  editAsText(false);
   setMode("edit");
   renderEditor();
 }
@@ -1018,7 +1105,7 @@ function editedSong() {
       return was?.chords && was.text === s.text ? { ...s, chords: was.chords } : s;
     });
   const kept = new Set(sections.map((s) => s.id));
-  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined };
+  const song = { ...e.song, sections, theme: e.theme ?? undefined, background: e.background ?? undefined, transpose: e.transpose || undefined };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
   return song;
 }
@@ -1079,6 +1166,26 @@ function savedLive(e, sung) {
   send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index });
 }
 
+// The engine draws the stage screen, so its view is a picture and not typed on. The engine draws one
+// preview at a time, so a click while one is drawing waits for it, and only the latest is kept.
+let stageTicket = 0;
+function stageView(here, next) {
+  const picture = el("img", { className: "stageview", alt: "The stage screen for this slide" });
+  const preview = { current: here?.text || undefined, next: next?.text || undefined };
+  const ticket = ++stageTicket;
+  const draw = async () => {
+    try {
+      const url = await pngUrl("stage_preview", { preview });
+      if (ticket === stageTicket) picture.src = url;
+    } catch (fault) {
+      if (fault?.code === "preview_busy" && ticket === stageTicket) return void setTimeout(draw, 150);
+      if (ticket === stageTicket) showError(faultText(fault));
+    }
+  };
+  draw();
+  return picture;
+}
+
 function renderEditLive() {
   const e = app.edit;
   const at = e ? editLiveAt() : null;
@@ -1114,7 +1221,7 @@ function renderEditor() {
     row.querySelector(".slide").replaceWith(slide(text, theme));
     saveEdit(400);
   });
-  $("#canvas").replaceChildren(face);
+  $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : face);
   $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
     button.style.setProperty("--gc", groupChip(id).style.getPropertyValue("--gc"));
@@ -1140,7 +1247,12 @@ function renderEditor() {
     button.addEventListener("click", () => { e.background = item.id; renderEditor(); saveEdit(); });
     return button;
   }));
+  $("#edKeyBox").hidden = !e.song.sections.some((s) => s.chords);
+  $("#edKey").textContent = e.transpose ? `${e.transpose > 0 ? "+" : "\u2212"}${Math.abs(e.transpose)} semitone${Math.abs(e.transpose) === 1 ? "" : "s"}` : "As written";
+  $("#edKeyDown").disabled = e.transpose <= -11;
+  $("#edKeyUp").disabled = e.transpose >= 11;
   $("#edArr").replaceChildren(...(e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id)).map((id) => groupChip(id)));
+  if (e.asText && document.activeElement !== $("#edText")) $("#edText").value = songText(e);
   $("#addSlide").disabled = $("#dupSlide").disabled = !here;
   $("#edSaved").textContent = e.saved;
   renderEditLive();
@@ -1208,6 +1320,60 @@ function moveSlide(id) {
   e.at = [to, e.sections[to].slides.length - 1];
   renderEditor();
   saveEdit();
+}
+
+// The song as one text: each group under its [Label] line, a blank line between slides.
+function songText(e) {
+  return e.sections.map((s) => `[${sectionLabel(s.id)}]\n${s.slides.map((t) => t.trim()).filter(Boolean).join("\n\n")}`).join("\n\n");
+}
+
+// Reads the text back into groups. A line that is only [Label] starts a group, a repeated label
+// adds to its group, and words before any label join the first group.
+function textSections(text, first) {
+  const sections = [];
+  let current = null;
+  let slide = [];
+  const end = () => {
+    if (slide.length) {
+      current ??= sections.find((s) => s.id === first) ?? (sections.push({ id: first, slides: [] }), sections.at(-1));
+      current.slides.push(slide.join("\n"));
+    }
+    slide = [];
+  };
+  for (const line of text.split("\n")) {
+    const head = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    const id = head?.[1].trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+    if (id) {
+      end();
+      current = sections.find((s) => s.id === id) ?? (sections.push({ id, slides: [] }), sections.at(-1));
+    } else if (line.trim()) {
+      slide.push(line.trimEnd());
+    } else {
+      end();
+    }
+  }
+  end();
+  return sections.filter((s) => s.slides.length);
+}
+
+function editAsText(on) {
+  const e = app.edit;
+  e.asText = on;
+  $("#edAsText").setAttribute("aria-pressed", String(on));
+  $("#canvas").hidden = on;
+  $("#edText").hidden = !on;
+  if (on) $("#edText").value = songText(e);
+}
+
+function textTyped() {
+  const e = app.edit;
+  const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
+  const ids = sections.map((s) => s.id);
+  if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
+  e.sections = sections;
+  e.at = [0, 0];
+  renderEditor();
+  saveEdit(400);
 }
 
 function closeEditor() {
@@ -1290,6 +1456,7 @@ function mediaIdFor(stem) {
 
 async function importPicked(file) {
   const kind = importKind(file.name);
+  if (kind === "bundle") return importBatch([file]);
   app.importLimits ??= await invoke("import_limits");
   const limit = importLimit(kind);
   const tooBig = file.size > limit
@@ -1391,6 +1558,9 @@ async function importBatch(files) {
       if (row.kind in MEDIA_SHEET) {
         await importDeck(row);
         Object.assign(row, { said: "Added to Media", ok: "media" });
+      } else if (row.kind === "bundle") {
+        await sendPicked(row.file);
+        Object.assign(row, { said: bundleSaid(await invoke("bundle_import")), ok: "playlists" });
       } else {
         const bytes = new Uint8Array(await row.file.arrayBuffer());
         const headers = { headers: { "x-format": row.kind } };
@@ -1408,6 +1578,15 @@ async function importBatch(files) {
   if (landed) app.shelf = landed;
   await loadLibrary();
   renderBatch();
+}
+
+// "Added playlist Sunday with 3 songs, 2 media items. Already here, so kept as they were: 1 song."
+function bundleSaid({ playlist, added, kept }) {
+  const count = (items) => [["song", items.songs], ["theme", items.themes], ["media item", items.media]]
+    .filter(([, ids]) => ids.length).map(([what, ids]) => `${ids.length} ${what}${ids.length === 1 ? "" : "s"}`).join(", ");
+  const brought = count(added);
+  const had = count(kept);
+  return `Added playlist ${playlist.name}${brought ? ` with ${brought}` : ""}.${had ? ` Already here, so kept as they were: ${had}.` : ""}`;
 }
 
 function renderBatch() {
@@ -2491,6 +2670,47 @@ async function ndiSave(event) {
   loadOutputs();
 }
 
+async function loadSound() {
+  try {
+    app.sound = await invoke("audio_outputs");
+  } catch (fault) {
+    app.sound = { fault };
+  }
+  renderSound();
+}
+
+// A chosen output that is unplugged stays in the list, so the operator sees what is set and why nothing plays.
+function renderSound() {
+  const sound = app.sound;
+  const select = $("#soundOutput");
+  if (!sound) return;
+  select.disabled = !!sound.fault;
+  if (sound.fault) {
+    select.replaceChildren();
+    $("#soundState").textContent = faultText(sound.fault);
+    return;
+  }
+  const mac = sound.outputs.find((o) => o.default);
+  const options = [el("option", { value: "" }, mac ? `The Mac's default (${mac.name})` : "The Mac's default"),
+    ...sound.outputs.map((o) => el("option", { value: o.device }, o.name))];
+  const chosen = sound.chosen;
+  if (chosen && !chosen.connected) options.push(el("option", { value: chosen.device }, `${chosen.name} (not connected)`));
+  select.replaceChildren(...options);
+  select.value = chosen?.device ?? "";
+  $("#soundState").textContent = chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "";
+}
+
+async function soundChoose() {
+  $("#soundErr").hidden = true;
+  try {
+    app.sound = await invoke("audio_output_choose", { choice: { device: $("#soundOutput").value || null } });
+  } catch (fault) {
+    $("#soundErr").textContent = faultText(fault);
+    $("#soundErr").hidden = false;
+  }
+  renderSound();
+}
+
 // The words overlay card is the engine's stream screen; NDI sends it whole and as words alone.
 const OUTPUT_SCREENS = {
   audience: { name: "Audience", decklink: ["audience"], ndi: ["audience"] },
@@ -2656,6 +2876,7 @@ function showPane(pane) {
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);
+  if (pane === "sound") loadSound();
   if (pane === "decklink") loadDecklink(true);
   hideCode();
   if (pane === "cloud") loadSync();
@@ -2965,16 +3186,45 @@ function renderSync() {
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
-const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
+const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
+const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
+
+// A test pattern takes one screen's picture over, for lining up a projector, until it is turned off.
+async function showPattern(screen, pattern) {
+  showError(null);
+  try {
+    took(await invoke("screen_pattern", { screen, pattern }));
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+  renderSetup();
+}
+
+// Identify puts each output's name on it, so the booth can tell which projector, card and sender
+// is which; the note lists them until the names come off.
+let identifyTimer;
+async function identifyScreens() {
+  showError(null);
+  try {
+    const { until, outputs } = await invoke("screens_identify");
+    $("#identifyNote").textContent = `Showing its name on each output: ${outputs.join(", ")}`;
+    $("#identifyNote").hidden = false;
+    clearTimeout(identifyTimer);
+    identifyTimer = setTimeout(() => { $("#identifyNote").hidden = true; }, Math.max(0, until - Date.now()));
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+}
 
 // What each of the engine's three screens shows, with the picture it sends now.
 function renderSetup() {
   if (app.mode !== "setup") return;
   const up = app.link === "up";
-  const { look } = app.screens;
+  $("#identifyBtn").disabled = !up;
+  const { look, patterns = {} } = app.screens;
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
-  if (unchanged("setup", JSON.stringify([up, look, pictures, sends]))) return;
+  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends]))) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -2988,11 +3238,20 @@ function renderSetup() {
         return button;
       })));
   };
+  const pattern = (screen) => el("div", { className: "pattern" }, el("span", { className: "k small" }, "Test pattern"),
+    el("div", { className: "seg-ctl", role: "group", ariaLabel: `The ${screen} screen's test pattern` },
+      ...[...Object.entries(PATTERNS), [null, "Off"]].map(([value, label]) => {
+        const button = el("button", { type: "button", disabled: !up }, label);
+        button.dataset.pattern = value ?? "off";
+        button.setAttribute("aria-pressed", String((patterns[screen] ?? null) === value));
+        button.addEventListener("click", () => showPattern(screen, value));
+        return button;
+      })));
   const card = (screen, name, what, controls) => {
     const picture = slide(null, null, up ? "" : "Not connected");
     if (up && pictures[screen]) picture.append(el("img", { className: "frame", src: pictures[screen], alt: "" }));
     const article = el("article", { className: "scard" }, picture,
-      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls));
+      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls, pattern(screen)));
     article.dataset.screen = screen;
     return article;
   };
@@ -3016,12 +3275,15 @@ function renderSetup() {
 
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
 $("#showBtn").addEventListener("click", showWords);
+$("#sheetBtn").addEventListener("click", () => pickSheet(app.pick.from.playlist));
+$("#identifyBtn").addEventListener("click", identifyScreens);
 $("#wordsBtn").addEventListener("click", pickWords);
 for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
   button.addEventListener("click", () => {
     app.shelf = button.dataset.shelf;
     renderShelf();
     if (app.link === "up") loadLibrary();
+    if (app.link === "up" && app.shelf === "media") loadInputs();
   });
 }
 $("#find").addEventListener("input", renderShelf);
@@ -3193,6 +3455,8 @@ $("#edScreens").addEventListener("click", (event) => {
   app.edit.screen = button.dataset.ls;
   renderEditor();
 });
+$("#edAsText").addEventListener("click", () => editAsText(!app.edit.asText));
+$("#edText").addEventListener("input", textTyped);
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
@@ -3251,6 +3515,9 @@ $("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPp
 $("#themeImportBtn").addEventListener("click", () => { $("#themeFile").value = ""; $("#themeFile").click(); });
 $("#themeFile").addEventListener("change", () => { const file = $("#themeFile").files[0]; if (file) pickThemeFile(file); });
 $("#thName").addEventListener("input", () => themeInput((t) => { t.name = $("#thName").value; }));
+for (const [id, by] of [["#edKeyDown", -1], ["#edKeyUp", 1]]) {
+  $(id).addEventListener("click", () => { app.edit.transpose += by; renderEditor(); saveEdit(); });
+}
 $("#thBg").addEventListener("input", () => themeInput((t) => { t.background = $("#thBg").value; }));
 $("#thColor").addEventListener("input", () => themeInput((t) => { t.text.color = $("#thColor").value; }));
 $("#thFont").addEventListener("change", () => themeInput((t) => { t.text.font = $("#thFont").value; }));
@@ -3309,6 +3576,7 @@ poll();
 setInterval(poll, POLL_MS);
 setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
 $("#ndiForm").addEventListener("submit", ndiSave);
+$("#soundOutput").addEventListener("change", soundChoose);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);
