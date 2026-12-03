@@ -2,26 +2,28 @@
 # Proves: Launches the engine on a scratch home with a made-up Bible, and the operator app headless against it,
 # through the same harness as `app-live.sh` (`app_drive.sh`). It checks each empty shelf says so; that a song,
 # service, picture and passage added through the CLI appear on their shelves; that the search box narrows a shelf by
-# title or CCLI number, finds a song by its words (with `song find`) and opens it marked at the matching slide, keeps a service's matching items under its name, says when nothing matches, and empties on
-# Escape without clearing the screens; that picking one opens its slides in order, a song with its arrangement as
-# coloured chips and each slide labelled with its group; that Edit slides opens the song in the editor, where typing
-# on the canvas, + Slide, moving a slide to a new group, picking a theme, a background picture or video from Media
-# (shown as its thumbnail) or none, typing the whole song as text with [Label] lines (keeping the chords of a
-# group whose words didn't change), and importing a song file into it each save the song to the engine, typing on the slide
-# that's live says so and reaches the screen, Words overlay shows the words in the stream's lower-third look, Stage
-# shows the engine's stage screen for the slide being edited and redraws for another, a
-# PowerPoint is turned away there, and Done reopens it with the edits; that clicking a slide sends live cue and the
-# engine shows it, marked LIVE in the app with the slide after it marked NEXT; that Space steps to the next slide even
-# with a slide focused; that stepping 4, 3, 4 while slide 4's pictures answer late still shows slide 4 on the program
-# monitor and the stream picture (a plant holds the pictures through the drive harness, and the monitor was seen blank
-# without the fix); that a Bible asks for a reference and says when one isn't a passage, words typed in its place list
-# the verses that have them, clicking one opens that passage and words no verse has say so, and Per slide 1 verse opens a
-# slide per verse and puts that live, Theme Bible Large puts the passage live in bible-large, Per slide is kept in the
-# engine's settings and comes back pressed after the app restarts, and As many as fit clears it; that a playlist item
-# whose picture was deleted is badged Missing on the shelf and on its playlist, opening it says the file is missing
-# and warns once about the playlist, and Relink… with a picked file brings it back under its own id; that Run sheet shows a playlist's
-# items' slides in one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up
-# runs back through the playlist on it, and an item's name opens that item; and that a token
+# title or CCLI number, finds a song by its words (with `song find`) and opens it marked at the matching slide, keeps
+# a service's matching items under its name, says when nothing matches, and empties on Escape without clearing the
+# screens; that picking one opens its slides in order, a song with its arrangement as coloured chips and each slide
+# labelled with its group; that Edit slides opens the song in the editor, where typing on the canvas, + Slide, moving
+# a slide to a new group, picking a theme, a background picture or video from Media (shown as its thumbnail) or none,
+# typing the whole song as text with [Label] lines (keeping the chords of a group whose words didn't change), and
+# importing a song file into it each save the song to the engine, typing on the slide that's live says so and reaches
+# the screen, Words overlay shows the words in the stream's lower-third look, Stage shows the engine's stage screen
+# for the slide being edited and redraws for another, a PowerPoint is turned away there, and Done reopens it with the
+# edits; that clicking a slide sends live cue and the engine shows it, marked LIVE in the app with the slide after it
+# marked NEXT; that Space steps to the next slide even with a slide focused; that stepping 4, 3, 4 while slide 4's
+# pictures answer late still shows slide 4 on the program monitor and the stream picture (a plant holds the pictures
+# through the drive harness, and the monitor was seen blank without the fix); that a Bible asks for a reference and
+# says when one isn't a passage, words typed in its place list the verses that have them, clicking one opens that
+# passage and words no verse has say so, and Per slide 1 verse opens a slide per verse and puts that live, Theme Bible
+# Large puts the passage live in bible-large, Per slide is kept in the engine's settings and comes back pressed after
+# the app restarts, and As many as fit clears it; that a playlist item whose picture was deleted is badged Missing on
+# the shelf and on its playlist, opening it says the file is missing and warns once about the playlist, and Relink…
+# with a picked file brings it back under its own id; that New service from… names a copy for the coming Sunday and
+# one click on last week's playlist copies its items whole, a passage's Per slide and theme included; that Run sheet
+# shows a playlist's items' slides in one scroll under each item's name with the live slide marked, a slide clicked
+# there goes live, Page Up runs back through the playlist on it, and an item's name opens that item; and that a token
 # without `library:read` still connects with the shelf saying why it's empty
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
@@ -30,7 +32,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-library
 usage="usage: scripts/verify/app-library.sh [--bin <dir>]: starts the engine on a scratch home with a made-up Bible and the operator app headless against it, then drives the app's library: the empty shelves, songs, services, media and passages added through the CLI, their slides, and clicking a slide to put it live, the slide marked NEXT, searching a shelf, stepping with Back, Next and Space, a playlist's run sheet, and the engine's own picture of the screen"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,found:($("#cueSlides .card.is-found")||{dataset:{}}).dataset.index??"",ref:($("#ref")||{}).value??"",hits:$$("#refHits .item").map(e=>e.textContent),logoSet:shown("#logoSet")?text("#logoSet"):"",logoSetOff:off("#logoSet"),logoOff:off("#logoBtn"),logoOn:($("#logoBtn")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",per:($("#perSlide [aria-pressed=true]")||{dataset:{}}).dataset.per??null,edScreen:text("#edScreens [aria-pressed=true]"),edNote:text("#edScreenNote"),edLook:(()=>{const t=$("#canvas .txt"),b=$("#canvas .slide");return t&&b?t.style.justifyContent+" "+t.style.fontSize+" "+b.style.background.includes("conic"):""})(),liveNote:shown("#edLiveNote"),newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plErr:text("#plErr"),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),stageView:(i=>i&&i.complete&&i.naturalWidth?i.naturalWidth+"x"+i.naturalHeight+" "+i.src.slice(-48):"")($("#canvas img.stageview")),sheet:$$("#cueSlides .sheethead").map(h=>h.querySelector(".t").textContent+" / "+h.querySelector(".m").textContent),sheetLive:$$("#cueSlides .card.is-live").map(c=>c.dataset.at+","+c.dataset.index).join(" "),sheetBtn:shown("#sheetBtn"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),cueWhy:$("#cueEmpty").hidden?"":text("#cueEmptyWhy"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edBgs:$$("#edBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),edBgThumbs:$$("#edBgs img").map(i=>i.naturalWidth),edArr:$$("#edArr span").map(e=>e.textContent),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??""),segBadges:$$("#shelf .seg .warn-badge").map(e=>e.textContent),relink:shown("#relinkBtn"),toast:$("#toast").classList.contains("on")?text("#toastText"):"",edKey:shown("#edKeyBox")?text("#edKey"):"",edText:shown("#edText")?$("#edText").value:""}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(q)=>!!$(q)&&!$(q).hidden;const off=(q)=>!!($(q)||{}).disabled;return {tag,found:($("#cueSlides .card.is-found")||{dataset:{}}).dataset.index??"",ref:($("#ref")||{}).value??"",hits:$$("#refHits .item").map(e=>e.textContent),logoSet:shown("#logoSet")?text("#logoSet"):"",logoSetOff:off("#logoSet"),logoOff:off("#logoBtn"),logoOn:($("#logoBtn")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",per:($("#perSlide [aria-pressed=true]")||{dataset:{}}).dataset.per??null,edScreen:text("#edScreens [aria-pressed=true]"),edNote:text("#edScreenNote"),edLook:(()=>{const t=$("#canvas .txt"),b=$("#canvas .slide");return t&&b?t.style.justifyContent+" "+t.style.fontSize+" "+b.style.background.includes("conic"):""})(),liveNote:shown("#edLiveNote"),newPl:shown("#newPlBtn"),addTo:shown("#addToBtn"),plCtl:shown("#plItemCtl"),plUpOff:off("#plUp"),plDownOff:off("#plDown"),plOpen:!!($("#sheetPlaylist")||{}).open,plH:text("#plH"),plRows:$$("#plList > div").map(r=>r.dataset.playlist+": "+r.querySelector(".v").textContent),plErr:text("#plErr"),svcBtn:shown("#newSvcBtn")&&!off("#newSvcBtn"),svcOpen:!!($("#sheetService")||{}).open,svcName:($("#svcName")||{}).value??"",svcRows:$$("#svcList > div").map(r=>r.dataset.playlist),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatsonText:$("#whatson").textContent,shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",shelfName:text("#shelves [aria-pressed=true]"),rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+" / "+b.querySelector(".m").textContent),groups:$$("#shelf .seg").map(e=>e.textContent),liveRows:$$("#shelf .item.is-live").map(b=>b.querySelector(".t").textContent),empty:text("#shelf .empty-state b"),emptyWhy:text("#shelf .empty-state span"),pane:$("#cuePane").hidden?"words":"cue",title:text("#cueTitle"),meta:text("#cueMeta"),stageView:(i=>i&&i.complete&&i.naturalWidth?i.naturalWidth+"x"+i.naturalHeight+" "+i.src.slice(-48):"")($("#canvas img.stageview")),sheet:$$("#cueSlides .sheethead").map(h=>h.querySelector(".t").textContent+" / "+h.querySelector(".m").textContent),sheetLive:$$("#cueSlides .card.is-live").map(c=>c.dataset.at+","+c.dataset.index).join(" "),sheetBtn:shown("#sheetBtn"),slides:$$("#cueSlides .card").map(c=>[...c.querySelector(".cap").childNodes].filter(n=>!n.classList?.contains("grp")).map(n=>n.textContent).join("")),labels:$$("#cueSlides .card .grp").map(e=>e.textContent),arr:$$("#cueArr span").filter(()=>!$("#cueArr").hidden).map(e=>e.textContent),live:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),nextBadge:(c=>c?getComputedStyle(c.querySelector(".cap"),"::after").content:"")($("#cueSlides .card.is-next")),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),cueWhy:$("#cueEmpty").hidden?"":text("#cueEmptyWhy"),err:$("#cueErr").hidden?"":text("#cueErr"),backDisabled:($("#backBtn")||{}).disabled,nextDisabled:($("#nextBtn")||{}).disabled,nextUp:text("#nextUp"),frameW:($("#program img.frame")||{}).naturalWidth||0,edit:$("#edit")?.hidden===false,edRows:$$("#elist .erow").map(r=>r.querySelector(".grp").textContent+"|"+r.querySelector(".t").textContent),canvas:$("#canvas .txt")?.innerText??"",saved:$("#edSaved")?.textContent??"",edImportErr:$("#edImportErr")&&!$("#edImportErr").hidden?$("#edImportErr").textContent:"",edTheme:$("#edThemes [aria-pressed=true]")?.dataset.theme??"",edBgs:$$("#edBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),edBgThumbs:$$("#edBgs img").map(i=>i.naturalWidth),edArr:$$("#edArr span").map(e=>e.textContent),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??""),segBadges:$$("#shelf .seg .warn-badge").map(e=>e.textContent),relink:shown("#relinkBtn"),toast:$("#toast").classList.contains("on")?text("#toastText"):"",edKey:shown("#edKeyBox")?text("#edKey"):"",edText:shown("#edText")?$("#edText").value:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -388,6 +390,27 @@ ask relinked 'const b=Uint8Array.from(atob("'"$red64"'"),c=>c.charCodeAt(0)),t=n
 [ "$(field "$evidence/relinked-missing.json" missing)" = "[]" ] && [ "$(ui relinked badges)" = '["", "", "", ""]' ] && [ "$(ui relinked title)" = red ] \
   && ok "Relink… with the picked file brings it back under its own id: nothing is missing and its slide shows" \
   || fail "relinking: engine $(cat "$evidence/relinked-missing.json"), app $(cat "$evidence/relinked.json")"
+
+# A volunteer starts this Sunday's service from last week's: New service from… names it for the coming Sunday, and
+# one click on last week's playlist copies it whole, a passage's Per slide and theme included.
+"$cli" playlist create last-week "Last Week" > /dev/null 2>> "$log"
+for cue in '{"kind":"song","song":"harbour-lights"}' '{"kind":"scripture","bible":"loop","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":17}},"verses_per_slide":1,"theme":"bible-large"}' '{"kind":"media","media":"red"}'; do
+  "$cli" playlist add last-week "$cue" > /dev/null 2>> "$log"
+done
+sunday="$(python3 -I -c 'import datetime; d=datetime.date.today(); d+=datetime.timedelta((6-d.weekday())%7); print(f"Sunday {d.day} {d:%B %Y}")')"
+ask svc-open "$(shelf playlists)"'await d.until(s=>s.groups.includes("Last Week")&&s.svcBtn);d.$("#newSvcBtn").click();await d.until(s=>s.svcOpen&&s.svcRows.length>0)'
+ask svc-copy 'd.$("#svcList [data-playlist=last-week] button").click();await d.until(s=>!s.svcOpen&&s.groups.includes('"$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$sunday")"'))'
+"$cli" playlist list > "$evidence/svc-playlists.json" 2>> "$log"
+copied="$(python3 -I -c '
+import json, sys
+lists = json.load(open(sys.argv[1]))["playlists"]
+old = [p for p in lists if p["id"] == "last-week"]
+new = [p for p in lists if p["name"] == sys.argv[2]]
+print("same" if len(old) == 1 and len(new) == 1 and new[0]["id"] != "last-week" and new[0]["items"] == old[0]["items"] and len(old[0]["items"]) == 3 else json.dumps(new))
+' "$evidence/svc-playlists.json" "$sunday" 2>> "$log")"
+[ "$(ui svc-open svcName)" = "$sunday" ] && [[ "$(ui svc-open svcRows)" == *'"last-week"'* ]] && [ "$copied" = same ] \
+  && ok "New service from… names the copy $sunday, and Copy on Last Week makes it with the same items in order, Per slide and theme kept" \
+  || fail "New service from…: app $(cat "$evidence/svc-open.json") $(cat "$evidence/svc-copy.json"), engine $copied"
 
 "$cli" settings show > "$evidence/settings-one.json" 2>> "$log"
 start_app per-kept

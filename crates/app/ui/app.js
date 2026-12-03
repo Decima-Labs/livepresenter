@@ -440,6 +440,7 @@ function renderShelf() {
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
   $("#newPlBtn").hidden = app.shelf !== "playlists";
+  $("#newSvcBtn").hidden = app.shelf !== "playlists" || !shelfList("playlists").length;
   const shelf = app.library[app.shelf];
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
@@ -779,6 +780,7 @@ function renderMessage() {
   $("#macrosBtn").disabled = app.link !== "up";
   $("#importBtn").disabled = app.link !== "up";
   $("#newPlBtn").disabled = app.link !== "up";
+  $("#newSvcBtn").disabled = app.link !== "up";
   renderImport();
 }
 
@@ -795,7 +797,55 @@ function storePlaylist(playlist) {
   renderShelf();
   renderPick();
   renderPlaylistSheet();
+  renderServiceSheet();
   loadLibrary();
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+// Today when it's Sunday, else the Sunday after.
+function nextSundayName(now = new Date()) {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((7 - now.getDay()) % 7));
+  return `Sunday ${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`;
+}
+
+function openServiceSheet() {
+  if (locked() || app.link !== "up") return;
+  $("#svcName").value = nextSundayName();
+  sheetError($("#svcErr"), null);
+  $("#sheetService").showModal();
+  renderServiceSheet();
+}
+
+function renderServiceSheet() {
+  if (!$("#sheetService").open) return;
+  const up = app.link === "up";
+  const hasName = $("#svcName").value.trim() !== "";
+  $("#svcList").replaceChildren(...shelfList("playlists").map((playlist) => {
+    const copy = el("button", { className: "btn sm primary", type: "button", disabled: !up || !hasName }, "Copy");
+    copy.addEventListener("click", () => copyPlaylist(playlist));
+    const n = playlist.items.length;
+    const line = el("div", {},
+      el("div", { className: "grow" }, el("div", { className: "k" }, playlist.name), el("div", { className: "v" }, `${n} item${n === 1 ? "" : "s"}`)),
+      copy);
+    line.dataset.playlist = playlist.id;
+    return line;
+  }));
+}
+
+async function copyPlaylist(playlist) {
+  const name = $("#svcName").value.trim();
+  if (!name) return;
+  let made;
+  try {
+    made = await invoke("playlist_create", { name, items: playlist.items });
+  } catch (fault) {
+    sheetError($("#svcErr"), fault);
+    return;
+  }
+  $("#sheetService").close();
+  storePlaylist(made);
+  toast(`Made ${made.name} from ${playlist.name}`);
 }
 
 // Add to playlist offers every playlist and a new one; New playlist only makes one.
@@ -3617,6 +3667,8 @@ document.addEventListener("click", (event) => {
 });
 $("#macrosBtn").addEventListener("click", openMacros);
 $("#newPlBtn").addEventListener("click", () => openPlaylistSheet(null));
+$("#newSvcBtn").addEventListener("click", openServiceSheet);
+$("#svcName").addEventListener("input", renderServiceSheet);
 $("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); });
 $("#plName").addEventListener("input", renderPlaylistSheet);
 $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
