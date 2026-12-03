@@ -58,6 +58,23 @@ plant() {
   git -C "$scratch" clean -qfd
 }
 
+# allowed <label> <file> <content>: appends the content, and fails unless the commit goes through.
+allowed() {
+  local label="$1" file="$2" content="$3"
+  printf '%s\n' "$content" >> "$scratch/$file"
+  git -C "$scratch" add -A
+  local out="$evidence/${label// /-}.log"
+  if git -C "$scratch" commit -q -m "Plant the $label" > "$out" 2>&1; then
+    note "ok   $label is allowed"
+    git -C "$scratch" reset -q --hard HEAD~1
+  else
+    note "FAIL $label was refused: $(tail -1 "$out")"
+    failures=$((failures + 1))
+  fi
+  git -C "$scratch" reset -q --hard HEAD
+  git -C "$scratch" clean -qfd
+}
+
 token="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 36)"
 
 plant "workflow" "no GitHub Actions workflows" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
@@ -74,6 +91,10 @@ plant "loop with no build named" "say which packages it runs" "scripts/verify/pl
 plant "app loop that lists the Mac's cameras" "call \`no_cameras" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenter-app" &'
 plant "quarantined launch" "anything on this Mac's desktop" "scripts/verify/bundle.sh" '  setup xattr -r -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$apps/LivePresenter.app"'
 plant "app opened on the desktop" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'open -a "$apps/LivePresenter.app"'
+plant "app opened in a command substitution" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'shown="$(open -a "$apps/LivePresenter.app")"'
+plant "app opened in backticks" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'shown=`open -a "$apps/LivePresenter.app"`'
+plant "app opened after &&" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'true && open -a "$apps/LivePresenter.app"'
+allowed "Python's open in a loop" "scripts/verify/bundle.sh" $'n="$(python3 -I -c \'import json,sys; print(len(json.load(open(sys.argv[1]))))\' "$evidence/health.json")"'
 plant "audience window in a loop" "never opens a window" "scripts/verify/text-slide.sh" '"$engine" --home "$home" --audience-window &'
 
 plant "echoed rejection" "quotes what the caller sent" "crates/engine/src/server/song_routes.rs" 'fn planted(r: &axum::extract::rejection::JsonRejection) -> String { r.body_text() }'

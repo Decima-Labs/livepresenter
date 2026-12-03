@@ -292,7 +292,7 @@ def shell_commands(text: str) -> list[tuple[int, str, str]]:
     return commands
 
 
-DESKTOP_OPEN = re.compile(r"(^|[;&|(!]|\bthen|\bdo|\belse|\bexec)\s*(command\s+)?open\s")
+DESKTOP_OPEN = re.compile(r"(^|[;&|(!`]|\bthen|\bdo|\belse|\bexec)\s*(command\s+)?open\s")
 QUARANTINE = re.compile(r"\bxattr\b[^\n]*-\w*w\w*[^\n]*com\.apple\.quarantine")
 GATEKEEPER_CHANGE = re.compile(r"\bspctl\b[^\n]*(--add|--master-disable|--global-disable|--disable)\b")
 
@@ -307,7 +307,7 @@ def nothing_on_the_desktop(files: list[pathlib.Path], problems: list[str]) -> No
                 if DESKTOP_OPEN.search(line) or QUARANTINE.search(line) or GATEKEEPER_CHANGE.search(line):
                     problems.append(f"{name}:{number}: a script never puts anything on this Mac's desktop: no `open`, no "
                                     "quarantine flag on an app it then runs, no Gatekeeper change; prove a download with "
-                                    "scripts/notarized.sh (spctl and stapler) instead")
+                                    "scripts/notarized.sh (spctl and stapler) instead, and give a function of your own another name than open")
                     break
 
 
