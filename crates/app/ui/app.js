@@ -4107,6 +4107,11 @@ async function pickPassage() {
 }
 $("#ref").addEventListener("input", pickPassage);
 
+async function passageLive() {
+  await pickPassage();
+  if (app.pick.cue && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, app.pick.from);
+}
+
 function showHits(found) {
   app.refHits = found;
   $("#refHits").hidden = !found;
@@ -4217,8 +4222,9 @@ const KEYS = [
   { group: "Help", keys: ["Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: true },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
   { group: "Words box", field: "#words", keys: ["Mod+Enter"], label: "Show the words", run: showWords },
-  // Enter only opens the passage; a slide goes live when clicked, so a stray Enter in a service
-  // never changes the screens.
+  // Plain Enter only opens the passage, so a stray Enter in a service never changes the screens;
+  // Shift+Enter is the deliberate way to put its first slide up, as ProPresenter's Trigger does.
+  { group: "Bible reference", field: "#ref", keys: ["Shift+Enter"], label: "Put the passage's first slide live", run: passageLive },
   { group: "Bible reference", field: "#ref", keys: ["Enter"], label: "Open the passage", run: pickPassage },
   { group: "Bible reference", field: "#ref", keys: ["Mod+Enter"], label: "Add the passage to a playlist", run: () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); } },
   { group: "Video", field: "#scrub", keys: ["ArrowRight"], label: "Forward 5 seconds", run: () => seekTo(videoNow() + 5000), own: true },
@@ -4226,6 +4232,7 @@ const KEYS = [
 ];
 
 function keyMatches(event, spec) {
+  if (spec.startsWith("Shift+")) return event.shiftKey && keyMatches(event, spec.slice(6));
   const mod = spec.startsWith("Mod+");
   const key = mod ? spec.slice(4) : spec;
   if (mod !== (event.metaKey || event.ctrlKey)) return false;
@@ -4241,6 +4248,7 @@ function keyFor(event, field, typing) {
 
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "Return" };
 function keyCap(spec) {
+  if (spec.startsWith("Shift+")) return `⇧${keyCap(spec.slice(6))}`;
   const mod = spec.startsWith("Mod+");
   const key = mod ? spec.slice(4) : spec;
   return (mod ? "⌘" : "") + (KEY_CAPS[key] ?? key.toUpperCase());

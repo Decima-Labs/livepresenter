@@ -28,7 +28,7 @@ want = [
     "Help", "Keyboard shortcuts = ⌘/",
     "Search box", "Empty the search box = Esc",
     "Words box", "Show the words = ⌘Return",
-    "Bible reference", "Open the passage = Return", "Add the passage to a playlist = ⌘Return",
+    "Bible reference", "Put the passage's first slide live = ⇧Return", "Open the passage = Return", "Add the passage to a playlist = ⌘Return",
     "Video", "Forward 5 seconds = →", "Back 5 seconds = ←",
 ]
 if seen != want:
