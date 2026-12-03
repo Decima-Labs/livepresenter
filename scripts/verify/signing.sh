@@ -121,24 +121,39 @@ if [ "$before" = unlocked ] && [ "$after" = locked ]; then note "ok   Ctrl-\\ du
 else failed "Ctrl-\\ during a release: the keychain was $before, then $after"
 fi
 
-# A stand-in pgrep shows a Keychain dialog once the flag is there, so no real one comes up
+# Stand-in SecurityAgents: one already running when the release starts, which isn't its dialog, and one that
+# comes up mid-build. A stand-in pgrep names them, so no real dialog comes up.
 dialog="$scratch/dialog"
 setup mkdir -p "$dialog/bin"
-setup_to "$dialog/bin/pgrep" printf '#!/bin/bash\nif [ "$1 $2" = "-x SecurityAgent" ]; then [ -e "%s/up" ] && { echo 99999; exit 0; }; exit 1; fi\nexec /usr/bin/pgrep "$@"\n' "$dialog"
+setup_to "$dialog/bin/pgrep" printf '%s\n' '#!/bin/bash' \
+  'if [ "$1 $2" != "-x SecurityAgent" ]; then exec /usr/bin/pgrep "$@"; fi' \
+  "for agent in old new; do [ -s \"$dialog/\$agent\" ] && kill -0 \"\$(cat \"$dialog/\$agent\")\" 2> /dev/null && cat \"$dialog/\$agent\"; done" \
+  'exit 0'
 setup chmod +x "$dialog/bin/pgrep"
+python3 -I -c 'import time; time.sleep(120)' & old_agent=$!
+setup_to "$dialog/old" echo "$old_agent"
 setup rm -f "$scratch/cargo-target"
 FAKE_CARGO_LOG="$scratch/cargo-target" FAKE_CARGO_SLEEP=30 FAKE_CARGO_DEAF=1 fake_release env PATH="$dialog/bin:$fake_cargo:$PATH" \
   scripts/release.sh "$version" --dry-run > "$evidence/release-dialog.log" 2>&1 &
 waiter=$!
 wait_for "release.sh to reach its build" '[ -s "$scratch/cargo-target" ]'
 before="$(keychain_state "$keychain")"
-setup touch "$dialog/up"
+python3 -I -c 'import time; time.sleep(120)' & new_agent=$!
+setup_to "$dialog/new" echo "$new_agent"
 wait_for "release.sh to stop under a Keychain dialog" '! kill -0 "$waiter" 2> /dev/null' 'tail -2 "$evidence/release-dialog.log"'
 after="$(keychain_state "$keychain")"
+wait_for "the new SecurityAgent to be killed" '! kill -0 "$new_agent" 2> /dev/null'
+wait "$new_agent" 2> /dev/null
+new_status=$?
 if [ "$before" = unlocked ] && [ "$after" = locked ] && grep -q "Keychain dialog came up" "$evidence/release-dialog.log"; then
   note "ok   a Keychain dialog during a release stops it, even past a step that ignores TERM, and locks the keychain again"
 else failed "a Keychain dialog during a release: the keychain was $before, then $after; $(tail -1 "$evidence/release-dialog.log")"
 fi
+if [ "$new_status" = 137 ] && kill -0 "$old_agent" 2> /dev/null; then
+  note "ok   and KILLs the SecurityAgent that came up, which closes the dialog, leaving the one already running"
+else failed "the SecurityAgent that came up exited $new_status, and the one already running is $(kill -0 "$old_agent" 2> /dev/null && echo up || echo gone)"
+fi
+stop_pid "$old_agent" "$new_agent"
 
 origin="$scratch/origin.git"
 setup git clone -q --bare "$repo" "$origin"
