@@ -9,6 +9,7 @@ mod drive;
 mod engine;
 mod layouts;
 mod lock;
+mod place;
 
 // One list of commands; a debug build adds the loops' drive report to it.
 macro_rules! handler {
@@ -19,6 +20,8 @@ macro_rules! handler {
             lock::lock_state,
             lock::lock_set,
             lock::lock_open,
+            place::place_get,
+            place::place_set,
             engine::open_link,
             engine::ndi,
             engine::ndi_choose,

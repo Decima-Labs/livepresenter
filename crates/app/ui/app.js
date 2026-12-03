@@ -3010,22 +3010,19 @@ async function showSlide(cue, slide, from) {
   return send({ area: "live", type: "play" });
 }
 
-// The playlist place is kept on this Mac, so an app quit by accident mid-service still runs on
-// through the playlist when it opens again.
+// The playlist place is kept in the engine's home, so an app quit by accident mid-service still
+// runs on through the playlist when it opens again. Losing it only stops Next at an item's end.
 function keepLiveFrom(place) {
   app.liveFrom = place;
-  if (place) localStorage.setItem("liveFrom", JSON.stringify(place));
-  else localStorage.removeItem("liveFrom");
+  invoke("place_set", { place }).catch(() => {});
 }
 
-function storedPlace(saved) {
-  try {
-    const place = JSON.parse(saved ?? "null");
-    return typeof place?.playlist === "string" && Number.isInteger(place.at) && place.at >= 0 && typeof place.key === "string"
-      ? { playlist: place.playlist, at: place.at, key: place.key } : null;
-  } catch {
-    return null;
-  }
+// The place kept when the app last ran, unless something has gone live from a playlist since.
+async function loadLiveFrom() {
+  const place = await invoke("place_get").catch(() => null);
+  if (app.liveFrom || typeof place?.playlist !== "string" || !Number.isInteger(place.at) || typeof place.key !== "string") return;
+  app.liveFrom = { playlist: place.playlist, at: place.at, key: place.key };
+  renderButtons();
 }
 
 // The playlist item before or after the live one, when the live cue went up from a playlist and
@@ -4778,7 +4775,7 @@ app.advance = storedAdvance(localStorage.getItem("advance"));
 $("#advSel").addEventListener("change", setAdvance);
 app.nextAtEnd = new Set(storedNames(localStorage.getItem("nextAtEnd")));
 app.propPick = localStorage.getItem("prop");
-app.liveFrom = storedPlace(localStorage.getItem("liveFrom"));
+loadLiveFrom();
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 setThumbs(localStorage.getItem("thumbs"));
 $("#lockForm").addEventListener("submit", lockNow);
