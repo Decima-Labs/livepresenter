@@ -79,7 +79,7 @@ ask grid-off "$pressed"';await d.until(()=>p("stage")==="off")'
 [ -z "$(ui grid-off error)" ] && [ "$(patterns)" = '{}' ] && ok "and a pattern taken off elsewhere shows Off on the card" || fail "after the stage pattern went off: engine $(patterns), app $(head -c 300 "$evidence/grid-off.json")"
 
 ask identify 'd.$("#identifyBtn").click();await d.until(s=>s.identify!=="")'
-[ -z "$(ui identify error)" ] && [ "$(ui identify identify)" = "Showing its name on each output: Audience, Words overlay, Stage" ] \
+[ -z "$(ui identify error)" ] && [ "$(ui identify identify)" = "Showing its name on each output: Audience, Stream, Stage" ] \
   && grep -q "the outputs show their names" "$evidence/engine.log" \
   && ok "Identify screens has the engine put each output's name on it, and lists them" || fail "Identify screens: app $(head -c 300 "$evidence/identify.json"), engine log $(grep -c "show their names" "$evidence/engine.log")"
 ask identify-off 'await d.until(s=>s.identify==="")'
