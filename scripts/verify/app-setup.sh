@@ -13,20 +13,20 @@
 # without the runtime says why, offers the download and sends nothing, and with a fake runtime shows its version, sends
 # the screens named with their receivers, says in the footer which screen goes out under which name, and stops one whose
 # name is cleared, that SongSelect & CCLI keeps the church licence number, refuses 0 and clears it, lists the songs
-# shown live this quarter and exports them as a CCLI CSV, that Cloud sync's Choose folder fills the folder field and
-# never opens a picker headless, that it refuses a file or the engine home as the folder, starts a shared library, names
-# the folder with direction marks escaped and shows its pairing code, syncs now, shows the code again and hides it when
-# the pane is left, leaves after asking, doesn't call an old-format library newer, refuses a wrong code and joins with
-# the right one, that Remote & Companion gives the engine's address, adds a remote's key that runs or only watches the
-# screens and shows it once, refuses a name the engine wouldn't take or one that looks like another remote's, lists and
-# revokes only remotes' keys and never a person's, hides the key when the pane is left or Run is chosen, revokes only
-# after asking, and drops the old address and keys once the engine can't be read, that Backups lists the engine's
-# backups with why each was taken, Restore asks first, then puts the library back as it was and offers Undo restore,
-# which brings it back, and a restore while Cloud sync is on says to leave it first, that Volunteer lock refuses
-# differing passwords, hides Setup and importing while playlist items, slides, Clear all, stored messages and timers
-# still work, keeps only a salted hash in a 0600 file in the home, stays locked across a restart, and opens only for the
-# right password, and that Run comes back; and that Remote & Companion's phone remote refuses a short password, turns on
-# at the address it shows and turns off again.
+# shown live this quarter and exports CCLI's song usage report for a From and To range, refusing one that runs
+# backwards, that Cloud sync's Choose folder fills the folder field and never opens a picker headless, that it refuses a
+# file or the engine home as the folder, starts a shared library, names the folder with direction marks escaped and
+# shows its pairing code, syncs now, shows the code again and hides it when the pane is left, leaves after asking,
+# doesn't call an old-format library newer, refuses a wrong code and joins with the right one, that Remote & Companion
+# gives the engine's address, adds a remote's key that runs or only watches the screens and shows it once, refuses a
+# name the engine wouldn't take or one that looks like another remote's, lists and revokes only remotes' keys and never
+# a person's, hides the key when the pane is left or Run is chosen, revokes only after asking, and drops the old address
+# and keys once the engine can't be read, that Backups lists the engine's backups with why each was taken, Restore asks
+# first, then puts the library back as it was and offers Undo restore, which brings it back, and a restore while Cloud
+# sync is on says to leave it first, that Volunteer lock refuses differing passwords, hides Setup and importing while
+# playlist items, slides, Clear all, stored messages and timers still work, keeps only a salted hash in a 0600 file in
+# the home, stays locked across a restart, and opens only for the right password, and that Run comes back; and that
+# Remote & Companion's phone remote refuses a short password, turns on at the address it shows and turns off again.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -135,9 +135,16 @@ ask licence-bad "$(licence 0)"'await d.until(s=>s.licenceErr!=="")'
 ask licence-clear "$(licence '')"'await d.until(s=>s.licenceNote==="Saved"&&s.licenceErr==="")'
 [ "$("$cli" settings show 2>> "$log")" = '{}' ] && ok "emptying Church licence number takes it out of the settings" || fail "clearing the licence number: engine $("$cli" settings show 2>&1), app $(cat "$evidence/licence-clear.json")"
 
+today="$(date +%Y-%m-%d)"
 ask export 'd.saveCsv=async(n,c)=>{window.__csv=n+"|"+c;return true};d.$("#ccliExport").click();await d.until(s=>s.exported!=="");delete d.saveCsv'
-[ "$(ui export exported)" = Saved ] && [[ "$(ui export csv)" == ccli-report-*-01.csv'|"Date","Title","CCLI Song Number","Author","Copyright"'*'"Harbour Lights","1234567"'* ]] \
-  && ok "Export report saves this quarter's songs as a CCLI CSV" || fail "exporting the report: $(cat "$evidence/export.json")"
+[ "$(ui export exported)" = Saved ] && [[ "$(ui export csv)" == ccli-report-*-01-to-$today.csv'|"Song Title","CCLI Song Number","Author","Copyright","Digital","Print","Record","Translate"'*'"Harbour Lights","1234567",'*',"1","","",""' ]] \
+  && ok "Export report saves CCLI's song usage report from the quarter's start to today, each song once with its days shown" || fail "exporting the report: $(cat "$evidence/export.json")"
+ask export-range 'd.$("#ccliFrom").value="2000-01-01";d.$("#ccliTo").value="2000-01-31";d.saveCsv=async(n,c)=>{window.__csv=n+"|"+c;return true};d.$("#ccliExport").click();await d.until(s=>s.exported!=="");delete d.saveCsv'
+[ "$(ui export-range csv)" = 'ccli-report-2000-01-01-to-2000-01-31.csv|"Song Title","CCLI Song Number","Author","Copyright","Digital","Print","Record","Translate"' ] \
+  && ok "a From and To before any song was shown give a report with no songs" || fail "exporting January 2000: $(cat "$evidence/export-range.json")"
+ask export-backwards 'd.$("#ccliFrom").value="2000-02-01";d.$("#ccliExport").click();await d.until(s=>s.exported!==""&&s.exported!=="Saved");d.$("#ccliFrom").value="2000-01-01"'
+[[ "$(ui export-backwards exported)" == *"pick an earlier From"* ]] && ok "a From after the To is refused with the fix" || fail "a backwards range: $(cat "$evidence/export-backwards.json")"
+
 ask nosave 'd.$("#ccliExport").click();await d.until(s=>s.exported!==""&&s.exported!=="Saved")'
 [[ "$(ui nosave exported)" == *"doesn't open in a headless run"* ]] && ok "the real save dialog stays shut in a headless run" || fail "saving headless: $(cat "$evidence/nosave.json")"
 

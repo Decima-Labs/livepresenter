@@ -283,7 +283,7 @@
           <div><span class="k grow">Import</span><span class="v">A .usr or .txt file from SongSelect<button type="button" class="btn sm" id="ccliImport">Import a SongSelect file</button></span></div>
           <div><label class="k grow" for="ccliLicence">Church licence number</label><span class="v">Shown in a song's copyright line on themes that have one<span class="small" id="licenceNote" role="status"></span><input class="input" id="ccliLicence" inputmode="numeric" maxlength="8" autocomplete="off" spellcheck="false" placeholder="None" aria-describedby="licenceErr"></span></div>
           <div><span class="k grow">Usage this quarter</span><span class="v" id="ccliCount"></span></div>
-          <div><span class="k grow">Report</span><span class="v">Every song since <span id="ccliFrom"></span>, as CSV<span class="small" id="exportNote" role="status"></span><button type="button" class="btn sm" id="ccliExport">Export report</button></span></div>
+          <div><span class="k grow">Song usage report</span><span class="v">Each song once, with the days it was shown, as CSV for CCLI<span class="small" id="exportNote" role="status"></span><label class="small" for="ccliFrom">From</label><input class="input" type="date" id="ccliFrom"><label class="small" for="ccliTo">to</label><input class="input" type="date" id="ccliTo"><button type="button" class="btn sm" id="ccliExport">Export report</button></span></div>
         </div>
         <span class="err" id="licenceErr" role="alert" hidden></span>
         <div class="empty-state" id="usageEmpty" hidden><b id="usageEmptyHead"></b><span id="usageEmptyWhy"></span></div>

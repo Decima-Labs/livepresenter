@@ -70,7 +70,7 @@ macro_rules! handler {
             engine::planning_center_disconnect,
             engine::planning_center_plans,
             engine::planning_center_import,
-            engine::usage_csv,
+            engine::usage_report,
             engine::save_csv,
             engine::sync_status,
             engine::sync_create,
