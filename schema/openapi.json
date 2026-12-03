@@ -3360,7 +3360,7 @@
       },
       "RemoteOn": {
         "additionalProperties": false,
-        "description": "Turns the phone remote on, or changes its password.",
+        "description": "Turns the phone remote on, or changes its password; either way every phone signed in before\nmust sign in again.",
         "properties": {
           "password": {
             "description": "What a phone signs in with, 8 to 128 characters. It is kept in the Keychain.",
@@ -3412,6 +3412,12 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "signed_in": {
+                "description": "Phones signed in now.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
               "state": {
                 "const": "on",
                 "type": "string"
@@ -3420,7 +3426,8 @@
             "required": [
               "state",
               "port",
-              "address"
+              "address",
+              "signed_in"
             ],
             "type": "object"
           }
@@ -9196,7 +9203,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Turn the phone remote off and forget its password",
+        "summary": "Stop phones reaching the screens, sign every one out and forget the password",
         "x-cli": "remote off",
         "x-people-only": true,
         "x-scope": "admin"
@@ -9264,7 +9271,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Turn the phone remote on with a password, or change its password",
+        "summary": "Let phones on this network sign in with a password and step the live cue; every phone signed in before signs in again",
         "x-cli": "remote on",
         "x-people-only": true,
         "x-scope": "admin"
