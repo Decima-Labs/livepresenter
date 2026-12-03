@@ -1,12 +1,15 @@
 #!/bin/bash
 set -euo pipefail
-usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg, then publishes GitHub release v<version>; --dry-run stops before publishing and needs no tag or green main"
+usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg, then publishes GitHub release v<version>, a pre-release when the version ends -beta.N; --dry-run stops before publishing and needs no tag or green main"
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "$usage" >&2; exit 2; }
 version="$1"
 dry_run=false
 [ "${2:-}" = "" ] || [ "$2" = "--dry-run" ] || { echo "$usage" >&2; exit 2; }
 [ "${2:-}" = "--dry-run" ] && dry_run=true
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release: version must look like 0.2.0, not $version" >&2; exit 2; }
+[[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-beta\.[0-9]+)?$ ]] || { echo "release: version must look like 0.2.0, or 0.2.0-beta.1 for a beta, not $version" >&2; exit 2; }
+base="${BASH_REMATCH[1]}"
+prerelease=()
+[ -z "${BASH_REMATCH[2]}" ] || prerelease=(--prerelease)
 
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
@@ -18,12 +21,12 @@ fail() { echo "release: $*" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || fail "commit or stash every change first; a release is built from a commit"
 sha="$(git rev-parse HEAD)"
 cargo_version="$(cargo metadata --format-version 1 --no-deps --offline | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
-[ "$cargo_version" = "$version" ] || fail "Cargo.toml's workspace version is $cargo_version; set it to $version in a PR first"
+[ "$cargo_version" = "$base" ] || fail "Cargo.toml's workspace version is $cargo_version; set it to $base in a PR first"
 if ! "$dry_run"; then
   git fetch -q origin main --tags
   [ "$sha" = "$(git rev-parse origin/main)" ] || fail "release from main's head: git switch main && git pull --ff-only"
   ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "v$version is already tagged; pick the next version"
-  [ "$(awk -v sha="$sha" '$2 == sha { last = $3 } END { print last }' evidence/main-run/history.log 2>/dev/null)" = green ] || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
+  [ "$(awk -v sha="$sha" '$2 == sha { last = $3 } END { print last }' "$(git rev-parse --path-format=absolute --git-common-dir)/../evidence/main-run/history.log" 2>/dev/null)" = green ] || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
 fi
 
 keychain="${LIVEPRESENTER_SIGN_KEYCHAIN:-$HOME/Library/Keychains/livepresenter-signing.keychain-db}"
@@ -75,7 +78,7 @@ read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
 
 step "assembling LivePresenter.app"
-app="$(scripts/assemble-app.sh --bin target/release --version "$version" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
+app="$(scripts/assemble-app.sh --bin target/release --version "$base" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
 
 step "signing with $identity"
@@ -143,7 +146,7 @@ if "$dry_run"; then
   released=true
   exit 0
 fi
-gh release create "v$version" -R "$repo" --target "$sha" --title "LivePresenter $version" --notes-file "$out/notes.md" \
+gh release create "v$version" -R "$repo" ${prerelease[@]+"${prerelease[@]}"} --target "$sha" --title "LivePresenter $version" --notes-file "$out/notes.md" \
   "$dmg" "$out/ffmpeg-$ffmpeg_version.tar.xz" "$out/SHA256SUMS"
 step "published https://github.com/$repo/releases/tag/v$version"
 released=true
