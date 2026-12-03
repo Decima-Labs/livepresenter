@@ -2587,11 +2587,28 @@ function renderSoundCue() {
   $("#volOut").textContent = `${volume.value}%`;
   if (!sound) return;
   const playing = app.audio?.playing;
+  const all = playlistSounds();
   $("#soundPlay").disabled = !up || app.audio === undefined;
+  $("#soundAll").hidden = all.length < 2;
+  $("#soundAll").disabled = !up || app.audio === undefined;
+  $("#soundAll").textContent = `Play all ${all.length} in order`;
+  const list = app.audio?.media ?? [];
   $("#soundFade").disabled = !up || !playing || app.audio.fading_out;
   $("#soundNow").textContent = !playing ? "Not playing"
+    : app.audio.fading_out ? "Fading out"
+    : list.length > 1 ? `Track ${playing.index + 1} of ${list.length}: ${named("media", playing.media)?.name ?? playing.media}; the list starts again after the last`
     : playing.media !== id ? `${named("media", playing.media)?.name ?? "Other music"} is playing`
-    : app.audio.fading_out ? "Fading out" : "Playing on the speakers; it starts again at its end";
+    : "Playing on the speakers; it starts again at its end";
+}
+
+// The picked playlist's sounds from the picked one on, then those before it, so walk-in music
+// runs as the playlist orders it however far down the volunteer starts.
+function playlistSounds() {
+  const from = app.pick.from;
+  const items = from ? named("playlists", from.playlist)?.items ?? [] : [];
+  const sounds = items.map((cue, at) => ({ cue, at })).filter(({ cue }) => cue.kind === "media" && named("media", cue.media)?.kind === "audio");
+  const start = Math.max(0, sounds.findIndex(({ at }) => at >= from.at));
+  return [...sounds.slice(start), ...sounds.slice(0, start)].map(({ cue }) => cue.media);
 }
 
 async function soundCommand(command, args) {
@@ -4258,6 +4275,7 @@ $("#allTog").addEventListener("click", () => {
 });
 $("#ppBtn").addEventListener("click", playPause);
 $("#soundPlay").addEventListener("click", () => soundCommand("audio_play", { play: { media: [app.pick.cue.media], repeat: true, crossfade_ms: 0 } }));
+$("#soundAll").addEventListener("click", () => soundCommand("audio_play", { play: { media: playlistSounds(), repeat: true } }));
 $("#soundFade").addEventListener("click", async () => {
   await soundCommand("audio_stop", { stop: { fade_ms: 2000 } });
   setTimeout(() => soundCommand("audio_status"), 2300);

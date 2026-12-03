@@ -82,7 +82,7 @@
         </div>
         <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><input type="file" id="relinkFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
         <div class="player" id="soundCue" hidden>
-          <div class="ploptions"><button class="btn primary" type="button" id="soundPlay">Play</button><button class="btn" type="button" id="soundFade">Fade out</button><span class="grow small" id="soundNow"></span></div>
+          <div class="ploptions"><button class="btn primary" type="button" id="soundPlay">Play</button><button class="btn" type="button" id="soundAll" hidden title="Plays every sound in this playlist from this one, each dissolving into the next, round and round"></button><button class="btn" type="button" id="soundFade">Fade out</button><span class="grow small" id="soundNow"></span></div>
         </div>
         <div class="volrow" id="volRow" hidden><label for="volume">Volume</label><input type="range" id="volume" min="0" max="100" step="1" value="100"><output for="volume" id="volOut">100%</output><span class="err" id="volErr" role="alert" hidden></span></div>
         <div class="hits" id="refHits" hidden></div>
