@@ -1922,7 +1922,11 @@ function stageView(here, next) {
   const draw = async () => {
     try {
       const url = await pngUrl("stage_preview", { preview });
-      if (ticket === stageTicket) picture.src = url;
+      if (ticket !== stageTicket) return drop(url);
+      const done = () => drop(url);
+      picture.addEventListener("load", done, { once: true });
+      picture.addEventListener("error", done, { once: true });
+      picture.src = url;
     } catch (fault) {
       if (fault?.code === "preview_busy" && ticket === stageTicket) return void setTimeout(draw, 150);
       if (ticket === stageTicket) showError(faultText(fault));
@@ -3008,11 +3012,14 @@ async function playPause() {
   send({ area: "live", type: "play" });
 }
 
+// A picture is held as a blob, never as a base64 string, and each one is let go with drop once nothing
+// shows it; a picture a second as base64 kept the web view's memory swinging by hundreds of megabytes.
 async function pngUrl(command, args) {
-  const bytes = new Uint8Array(await invoke(command, args));
-  let binary = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return `data:image/png;base64,${btoa(binary)}`;
+  return URL.createObjectURL(new Blob([await invoke(command, args)], { type: "image/png" }));
+}
+
+function drop(url) {
+  if (url) URL.revokeObjectURL(url);
 }
 
 // The editor redraws on every click, so each picture is fetched once per run rather than per redraw.
@@ -3039,10 +3046,12 @@ async function loadFrame(key, shows) {
   // returns before the next poll, rather than leaving the monitor blank.
   if (liveKey() !== shows) {
     if (app.frameFor === key) app.frameFor = "";
-    return;
+    return drop(url);
   }
+  const old = app.frame?.url;
   app.frame = { key: shows, url };
   renderLive();
+  drop(old);
 }
 
 // The stage changes with what's live, the first started timer and the minute on its clock.
@@ -3058,9 +3067,11 @@ async function loadStage(key) {
     if (app.stageFor === key) app.stageFor = "";
     return;
   }
-  if (app.stageFor !== key) return;
+  if (app.stageFor !== key) return drop(url);
+  const old = app.stage;
   app.stage = url;
   renderStage();
+  drop(old);
 }
 
 async function loadWords(key, shows) {
@@ -3076,10 +3087,12 @@ async function loadWords(key, shows) {
   }
   if (liveKey() !== shows) {
     if (app.wordsFor === key) app.wordsFor = "";
-    return;
+    return drop(url);
   }
+  const old = app.words;
   app.words = url;
   renderWordsMini();
+  drop(old);
 }
 
 function renderWordsMini() {

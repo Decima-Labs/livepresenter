@@ -2,7 +2,8 @@
 # Proves: Launches the engine on a scratch home with a made-up video and the operator app headless against it, through
 # `app_drive.sh`. It checks that picking the video opens a player with nothing on screen yet; that Play puts it on
 # every screen and plays it, with the player's time following the engine; that the program picture moves while it
-# plays; that Pause holds it and Play carries on from there; that the scrubber is live only while the video is on
+# plays, and the app lets go of each picture it moves on from;
+# that Pause holds it and Play carries on from there; that the scrubber is live only while the video is on
 # screen and shows the time still to run; that dragging the scrubber, Back 10 seconds and the Left arrow move the
 # playing video; that Loop and Stop at end set whether the engine loops it; that after Clear all the player shows it
 # off screen, and that Undo puts the video back where it was, playing or held as it was; and that one click on the
@@ -14,7 +15,7 @@
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-video
-usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the program picture moves while it plays, the scrubber and Back 10 seconds move it, the remaining time counts down, Loop, Stop at end or Next sets what happens at its end, Next going on to the playlist's next item, and Undo after Clear all puts the video back where it was"
+usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the video player: Play puts the video on the screens and plays it, Pause holds it, the program picture moves while it plays and lets go of each picture it moves on from, the scrubber and Back 10 seconds move it, the remaining time counts down, Loop, Stop at end or Next sets what happens at its end, Next going on to the playlist's next item, and Undo after Clear all puts the video back where it was"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item .t").map(t=>t.textContent),cueEmpty:($("#cueEmpty")||{hidden:true}).hidden?"":text("#cueEmptyHead"),meta:text("#cueMeta"),player:!($("#player")||{hidden:true}).hidden,cards:!($("#cueSlides")||{hidden:true}).hidden,pp:($("#ppBtn")||{getAttribute:()=>""}).getAttribute("aria-label"),ppDisabled:($("#ppBtn")||{}).disabled,rewindDisabled:($("#rewindBtn")||{}).disabled,tc:text("#tcE"),state:text("#vidState"),rem:text("#tcR"),scrubOff:($("#scrub")||{getAttribute:()=>""}).getAttribute("aria-disabled"),loop:($("#player [data-loop=\"1\"]")||{getAttribute:()=>""}).getAttribute("aria-pressed"),whatson:$("#whatson").textContent,program:($("#program img.frame")||{src:""}).src.slice(-48)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -51,6 +52,11 @@ ask playing 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Pause");await d.unti
 
 ask moving 'const was=d.snap("").program;if(!was)throw "the program had no picture";await d.until(s=>s.program!==was)'
 [ -z "$(ui moving error)" ] && ok "the program picture moves while the video plays" || fail "the program picture: $(cat "$evidence/moving.json")"
+
+# Counts each picture address the app makes and lets go of while the program picture moves on 12 times.
+ask let-go 'const made=URL.createObjectURL,gone=URL.revokeObjectURL,live=new Set();let count=0;URL.createObjectURL=(b)=>{const u=made(b);count++;live.add(u);return u};URL.revokeObjectURL=(u)=>{live.delete(u);gone(u)};const src=()=>d.$("#program img.frame")?.src||"",seen=[src()];try{for(let i=0;i<12;i++){const was=seen[seen.length-1];await d.until(()=>src()!==was);seen.push(src())}}finally{URL.createObjectURL=made;URL.revokeObjectURL=gone}d.report({tag:"let-go",moved:seen.length-1,made:count,held:live.size,current:live.has(src())})'
+[ "$(ui let-go moved)" = 12 ] && [ "$(ui let-go made)" -ge 12 ] && [ "$(ui let-go held)" -le 3 ] && [ "$(ui let-go current)" = True ] \
+  && ok "each program picture is let go once the next replaces it, over 12 pictures" || fail "pictures still held after they were replaced: $(cat "$evidence/let-go.json")"
 
 ask paused 'd.$("#ppBtn").click();await d.until(s=>s.pp==="Play"&&s.state.startsWith("Paused"))'
 held="$(position)"; hold 1.5
