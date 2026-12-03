@@ -1249,6 +1249,45 @@ pub async fn pick_picture_folder() -> Result<Option<String>, Fault> {
     }
 }
 
+/// The Mac's own folder picker, opened at ProPresenter's library folder when there is one. A
+/// headless run never opens it, since nothing a loop starts may put a window on screen.
+#[tauri::command]
+pub async fn pick_propresenter_folder() -> Result<Option<String>, Fault> {
+    if headless() {
+        return Err(Fault::NoPicker {
+            detail: "the folder picker doesn't open in a headless run",
+        });
+    }
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Choose your ProPresenter folder");
+    if let Some(folder) = propresenter::bring::default_folder().filter(|folder| folder.is_dir()) {
+        dialog = dialog.set_directory(folder);
+    }
+    let Some(picked) = dialog.pick_folder().await else {
+        return Ok(None);
+    };
+    match picked.path().to_str() {
+        Some(path) => Ok(Some(path.to_owned())),
+        None => Err(Fault::NoPicker {
+            detail: "that folder's path isn't valid text; rename it or pick another",
+        }),
+    }
+}
+
+/// Every song and playlist in a ProPresenter folder that the library lacks, each with what
+/// happened to it and what it left out.
+#[tauri::command(async)]
+pub fn propresenter_bring(
+    engine: tauri::State<'_, Engine>,
+    folder: String,
+) -> Result<Vec<propresenter::bring::Brought>, Fault> {
+    propresenter::bring::bring(&engine.client()?, std::path::Path::new(&folder)).map_err(|error| {
+        match error {
+            propresenter::bring::BringError::Client(error) => Fault::from(error),
+            other => unreadable(other),
+        }
+    })
+}
+
 /// What a folder of pictures would come in as, before it's sent.
 #[derive(Debug, Serialize)]
 pub struct PictureFolder {

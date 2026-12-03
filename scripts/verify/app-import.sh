@@ -6,14 +6,15 @@
 # ProPresenter file imports the same way and a batch of them says what each left out; that a text file that isn't a
 # song says why and can't be imported; that a PowerPoint goes to Media under its own name; and that a playlist
 # bundle from another Mac brings back its playlist and media, keeps the song the library already holds, says so, and
-# is refused a second time
+# is refused a second time. Bring over from ProPresenter takes a picked ProPresenter folder's songs and playlists in
+# one go and says what each left out
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-import
-usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file imports the same way, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, a PowerPoint goes to Media under its own name, and a playlist bundle adds its playlist and media, keeps a song already stored and is refused a second time"
+usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file imports the same way, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, a PowerPoint goes to Media under its own name, and a playlist bundle adds its playlist and media, keeps a song already stored and is refused a second time, and Bring over from ProPresenter takes a picked folder's songs and playlists in one go"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,song:!!($("#sheetSong")||{}).open,pptx:!!($("#sheetPptx")||{}).open,heading:text("#songH"),file:text("#songFileName"),kind:text("#songFileKind"),facts:[...document.querySelectorAll("#songFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),empty:shown("#songEmpty"),songBtn:text("#songImport"),songBtnOff:!!($("#songImport")||{}).disabled,songErr:shown("#songErr"),pptxFile:text("#pptxFileName"),pptxSize:text("#pptxFileSize"),pptxErr:shown("#pptxErr"),pptxH:text("#pptxH"),pptxWhy:text("#pptxWhy"),chooser:!!($("#sheetImportPick")||{}).open,kinds:[...document.querySelectorAll("#impKinds .k")].map(e=>e.textContent).join(" | "),batch:!!($("#sheetBatch")||{}).open,batchH:text("#batchH"),batchDoneOff:!!($("#batchDone")||{}).disabled,batchRows:[...document.querySelectorAll("#batchList > div")].map(r=>r.querySelector(".k").textContent+"="+r.dataset.state+":"+r.querySelector(".v").textContent).join(" | "),emptyWhy:text("#shelf .empty-state span"),shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",cue:text("#cueTitle")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -63,6 +64,20 @@ put("second.pro", ld(3, "Second Song") + group("G-9", "Verse 1", "C-9") + cue("C
 put("broken.pro", b"this is not a presentation")
 put("plain.pro", ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + group("G-2", "Chorus", "C-2")
     + cue("C-1", "First made-up line") + cue("C-2", "A made-up refrain"))
+library = os.path.join(d, "ProPresenter")
+songs = os.path.join(library, "Libraries", "Default")
+os.makedirs(songs)
+os.makedirs(os.path.join(library, "Playlists"))
+put(os.path.join(songs, "Plain Order.pro"), open(os.path.join(d, "plain.pro"), "rb").read())
+put(os.path.join(songs, "Third Song.pro"), ld(3, "Third Song") + group("G-3", "Verse 1", "C-3") + cue("C-3", "A third made-up line"))
+def item(name, kind):
+    return ld(1, uuid(1, "I-" + name) + ld(2, name) + kind)
+sunday = (uuid(1, "L-1") + ld(2, "Sunday Morning") + varint(3 << 3) + varint(1)
+          + ld(13, item("Third Song", ld(4, ld(1, ld(1, "file:///Users/someone/Documents/ProPresenter/Libraries/Default/Third%20Song.pro"))))
+               + item("Sermon", ld(8, uuid(1, "P-1")))))
+folder = uuid(1, "L-2") + ld(2, "Sundays") + varint(3 << 3) + varint(2) + ld(12, ld(1, sunday))
+root = uuid(1, "L-0") + ld(2, "root") + varint(3 << 3) + varint(4) + ld(12, ld(1, folder))
+put(os.path.join(library, "Playlists", "Presentation"), ld(3, root))
 PY
 setup python3 -I "$root/scripts/verify/make_pptx.py" good "$files/deck.pptx"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0x2060C0:s=320x180 -frames:v 1 "$files/blue.png"
@@ -81,15 +96,15 @@ ask idle 'await d.until(s=>s.link==="up"&&s.importBtn)'
 # A volunteer's first run: the empty Songs and Media shelves say how to bring a library over, in the app.
 ask first-songs 'd.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.shelf==="songs"&&s.emptyWhy!=="")'
 ask first-media 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.shelf==="media"&&s.emptyWhy!=="")'
-[[ "$(ui first-songs emptyWhy)" == "Bring them over from ProPresenter: choose Import below, then Songs from ProPresenter"* ]] && [ "$(ui first-media emptyWhy)" = "Bring in pictures, videos or a PowerPoint with Import below." ] \
+[[ "$(ui first-songs emptyWhy)" == "Bring them over from ProPresenter: choose Import below, then Bring over from ProPresenter"* ]] && [ "$(ui first-media emptyWhy)" = "Bring in pictures, videos or a PowerPoint with Import below." ] \
   && ok "the empty Songs and Media shelves say how to bring a library over with Import" || fail "the first-run shelves: songs $(ui first-songs emptyWhy), media $(ui first-media emptyWhy)"
 
 # Import opens a chooser led by Songs from ProPresenter, which opens the picker for many .pro files.
 ask chooser 'const i=d.$("#importFile");let got=null;i.click=()=>{got={accept:i.accept,multiple:i.multiple}};d.$("#importBtn").click();await d.until(s=>s.chooser);d.report(d.snap("chooser-open"));d.$("#impKinds [data-import=pro]").click();await d.until(()=>got);delete i.click;d.report({tag:"chooser-picked",...got})'
 grep -m1 '"tag":"chooser-open"' "$report" > "$evidence/chooser-open.json"
 grep -m1 '"tag":"chooser-picked"' "$report" > "$evidence/chooser-picked.json"
-[ "$(ui chooser-open kinds)" = "Songs from ProPresenter | Songs from SongSelect, ChordPro or OpenLyrics | PowerPoint | PDF | A folder of pictures | Pictures and video | Playlist bundle" ] && [ "$(ui chooser-picked accept)" = .pro ] && [ "$(ui chooser-picked multiple)" = True ] && [ "$(ui chooser chooser)" = False ] \
-  && ok "Import offers Songs from ProPresenter first, and it opens the picker for many .pro files at once" || fail "the Import chooser: $(cat "$evidence/chooser-open.json") $(cat "$evidence/chooser-picked.json")"
+[ "$(ui chooser-open kinds)" = "Your whole ProPresenter library | Songs from ProPresenter | Songs from SongSelect, ChordPro or OpenLyrics | PowerPoint | PDF | A folder of pictures | Pictures and video | Playlist bundle" ] && [ "$(ui chooser-picked accept)" = .pro ] && [ "$(ui chooser-picked multiple)" = True ] && [ "$(ui chooser chooser)" = False ] \
+  && ok "Import offers the whole ProPresenter library first, then Songs from ProPresenter, which opens the picker for many .pro files at once" || fail "the Import chooser: $(cat "$evidence/chooser-open.json") $(cat "$evidence/chooser-picked.json")"
 
 ask usr "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.facts!=="")'
 [ "$(ui usr facts)" = "Title=Quiet Sails; Groups found=Verse 1ChorusVerse 2Chorus; Slides=3 slides; Already in library?=No. It comes in as a new song." ] \
@@ -190,5 +205,11 @@ grep -m1 '"tag":"bundle-accept"' "$report" > "$evidence/bundle-accept.json"
 ask bundle-again 'd.$("#batchDone").click();'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
 [[ "$(ui bundle-again batchRows)" == "Evening.lpbundle=failed:"?* ]] && [ "$(ui bundle-again batchH)" = "Imported 0 of 1 files" ] && [ "$(playlists)" = evening ] \
   && ok "the same bundle picked again is refused, saying why, and changes nothing" || fail "the second bundle import: $(ui bundle-again batchRows); playlists $(playlists)"
+
+ask bring 'd.$("#batchDone").click();d.pickFolder=async()=>'"$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$files/ProPresenter")"';try{d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impProLibrary").click();await d.until(s=>s.batch&&!s.batchDoneOff)}finally{delete d.pickFolder}'
+[ "$(ui bring batchRows)" = "Libraries/Default/Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is | Libraries/Default/Third Song.pro=done:Added Third Song to Songs. Left out the slides' design: fonts, colours, backgrounds and layout. | Playlists/Presentation › Sunday Morning=done:Added playlist Sunday Morning with 2 items" ] \
+  && [ "$(ui bring batchH)" = "Brought over 3 of 3" ] && [ "$(stored song list)" = "plain-order quiet-sails second-song third-song" ] && [ "$(playlists)" = "evening sunday-morning" ] \
+  && ok "Bring over from ProPresenter takes the picked folder's songs and playlists in one go, leaves a stored song as it is and says what each left out" \
+  || fail "bringing the library over: $(ui bring batchRows); $(ui bring batchH); songs $(stored song list); playlists $(playlists)"
 
 finish
