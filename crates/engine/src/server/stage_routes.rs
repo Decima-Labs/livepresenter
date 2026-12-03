@@ -116,7 +116,10 @@ async fn view(
             });
             let chords = match slide {
                 Slide::Text { chords, .. } => chords.clone(),
-                Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
+                Slide::Page { .. }
+                | Slide::Video { .. }
+                | Slide::Input { .. }
+                | Slide::Layout { .. } => None,
             };
             (words(slide), next, chords)
         }
@@ -148,7 +151,9 @@ fn words(slide: &Slide) -> Option<SlideText> {
             .ok()
             .or_else(|| Some(text.clone())),
         Slide::Text { text, .. } => Some(text.clone()),
-        Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
+        Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } | Slide::Layout { .. } => {
+            None
+        }
     }
 }
 

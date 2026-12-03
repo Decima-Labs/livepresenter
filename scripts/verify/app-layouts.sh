@@ -1,9 +1,10 @@
 #!/bin/bash
-# Proves: Launches the engine on a scratch home with a picture, and the operator app headless against it, then in the
-# Layouts sheet builds a layout of the slide's words, a shape and the picture, drags and sizes boxes, reads the
-# engine's preview where the shape and picture sit, saves it, shows words live in it from the words pane and reads the
-# audience frame, reopens and saves it again without adding a second, refuses a hostile name without quoting it, and
-# deletes it
+# Proves: Launches the engine on a scratch home with a picture, and the operator app headless against it, then in
+# the Layouts sheet builds a layout of the slide's words, a shape and the picture, drags and sizes boxes, reads the
+# engine's preview where the shape and picture sit, saves it, shows words live in it from the words pane and reads
+# the audience frame, adds it to a playlist as an announcement and puts that item's one slide live with no words
+# typed, reopens and saves it again without adding a second, refuses a hostile name without quoting it, and deletes
+# it
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/cli/src/layouts\.rs$
 # Paths: ^crates/engine/
@@ -12,7 +13,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 # Paths: ^scripts/verify/png_stats\.py$
 loop=app-layouts
-usage="usage: scripts/verify/app-layouts.sh [--bin <dir>]: starts the engine on a scratch home with a picture in its media and the operator app headless against it, then drives the Layouts sheet: it builds a layout of the slide's words, a shape and the picture, drags and sizes boxes, reads the colour where the shape sits in the engine's preview, saves it, shows words live in it from the words pane, changes and saves it again, refuses a hostile name without quoting it, and deletes it; then it checks a new layout never replaces one whose id its name gives, that Save refuses a layout changed or deleted elsewhere since it was opened, and that a layout too big to send or hostile text in a preview is refused with its reason alone"
+usage="usage: scripts/verify/app-layouts.sh [--bin <dir>]: starts the engine on a scratch home with a picture in its media and the operator app headless against it, then drives the Layouts sheet: it builds a layout of the slide's words, a shape and the picture, drags and sizes boxes, reads the colour where the shape sits in the engine's preview, saves it, shows words live in it from the words pane, adds it to a playlist and puts that item's slide live with no words typed, changes and saves it again, refuses a hostile name without quoting it, and deletes it; then it checks a new layout never replaces one whose id its name gives, that Save refuses a layout changed or deleted elsewhere since it was opened, and that a layout too big to send or hostile text in a preview is refused with its reason alone"
 snap='const i=$("#layPreview");let px="";if(i&&i.naturalWidth&&window.__probe){const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const k=i.naturalWidth/1920;px=[...g.getImageData(Math.round(window.__probe[0]*k),Math.round(window.__probe[1]*k),1,1).data.slice(0,3)].map(v=>v.toString(16).padStart(2,"0")).join("")}const err=$("#layErr"),perr=$("#layPrevErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,open:!!($("#sheetLayouts")||{}).open,ids:$$("#layList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#layCanvas .lbox").length,draft:typeof lay!=="undefined"&&lay.draft?JSON.stringify(lay.draft):"",drawn:(i&&i.dataset.drawn)||"",px,err:err&&!err.hidden?err.textContent:"",prevErr:perr&&!perr.hidden?perr.textContent:"",pick:$("#layoutPick")?[...$("#layoutPick").options].map(o=>o.value).join(","):"missing"}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -84,6 +85,15 @@ ask shown 'd.$("#sheetLayouts").close();d.$("#layoutPick").value="welcome-card";
 "$cli" frame --out "$evidence/frame-shown.png" > /dev/null 2>> "$log"
 [ "$(field "$evidence/status-shown.json" live layout)" = welcome-card ] && near "$(colour "$evidence/frame-shown.png" 960 $((${shape_y:-600} + 100)))" 00ff00 \
   && ok "Show now with the layout picked puts the words live in it, and the audience screen draws its shape" || fail "showing in the layout: $(head -c 300 "$evidence/status-shown.json") at the shape $(colour "$evidence/frame-shown.png" 960 $((${shape_y:-600} + 100)))"
+
+ask announced 'await d.until(s=>s.link==="up");d.$("#layoutsBtn").click();await d.until(s=>s.open&&s.ids==="welcome-card");d.$("#layList [data-layout=welcome-card]").click();await d.until(()=>!d.$("#layAddTo").hidden);d.$("#layAddTo").click();await d.until(()=>d.$("#sheetPlaylist").open);d.type("#plName","Sunday");await d.until(()=>!d.$("#plCreate").disabled);d.$("#plCreate").click();await d.until(()=>!d.$("#sheetPlaylist").open)'
+[ "$("$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["items"]))')" = '[{"kind": "layout", "layout": "welcome-card"}]' ] && [ "$(ui announced open)" = False ] \
+  && ok "Add to playlist in the Layouts sheet makes a playlist with the saved layout in it as an item of its own" || fail "adding the layout to a playlist: engine $("$cli" playlist show sunday 2>&1 | head -c 300), app $(cat "$evidence/announced.json")"
+ask announcement-live 'd.$("#words").value="";d.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$("#shelf .item[data-playlist=sunday]"));d.$("#shelf .item[data-playlist=sunday]").click();await d.until(()=>d.$$("#cueSlides .card").length===1);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.onair==="LIVE")'
+"$cli" live status > "$evidence/status-announcement.json" 2>> "$log"
+"$cli" frame --out "$evidence/frame-announcement.png" > /dev/null 2>> "$log"
+[ "$(field "$evidence/status-announcement.json" live slide kind)" = layout ] && near "$(colour "$evidence/frame-announcement.png" 960 $((${shape_y:-600} + 100)))" 00ff00 \
+  && ok "the playlist item opens as one slide and clicking it puts the layout live, its shape on the audience screen, with no words typed" || fail "the layout item live: $(head -c 300 "$evidence/status-announcement.json") at the shape $(colour "$evidence/frame-announcement.png" 960 $((${shape_y:-600} + 100))) app $(cat "$evidence/announcement-live.json")"
 
 ask changed 'd.$("#layoutsBtn").click();await d.until(s=>s.open&&s.ids==="welcome-card"&&s.boxes===3);d.$$("#layCanvas .lbox")[1].dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerId:2}));d.$("#layCanvas").dispatchEvent(new PointerEvent("pointerup",{bubbles:true,pointerId:2}));'"$(set_control '[data-key=\"fill\"]' '"#0000ff"')"'d.$("#laySave").click();await d.until(s=>!d.$("#laySave").disabled&&s.err==="")'
 [ "$(stored welcome-card 'l["items"][1]["content"]["fill"]')" = '"#0000ff"' ] && [ "$("$cli" layout list 2>> "$log" | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["layouts"]))')" = 1 ] \

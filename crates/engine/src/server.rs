@@ -922,6 +922,13 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 ),
             ),
         },
+        Cue::Layout { layout } => {
+            return layout_routes::find(shared, layout).map(|_| {
+                vec![Slide::Layout {
+                    layout: layout.clone(),
+                }]
+            });
+        }
         Cue::Placeholder { title } => (
             ProblemCode::PlaceholderCue,
             format!(
@@ -1680,9 +1687,13 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
             ),
         )));
     };
-    let look = match slide {
-        Slide::Text { theme, .. } => Some(find_theme(shared, theme)?),
-        Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
+    let (look, layout) = match slide {
+        Slide::Text { theme, .. } => (Some(find_theme(shared, theme)?), None),
+        Slide::Layout { layout } => (
+            Some(find_theme(shared, &ThemeId::plain())?),
+            Some(layout_routes::find(shared, layout)?),
+        ),
+        Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => (None, None),
     };
     if let Slide::Video { media } = slide
         && let Some(set) = shared.media.looping(media)
@@ -1694,7 +1705,7 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         index: show.slide,
         slide: slide.clone(),
     };
-    Ok((live, look, None))
+    Ok((live, look, layout))
 }
 
 /// What is live, when it's a video.

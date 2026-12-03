@@ -152,6 +152,7 @@ function renderLayouts() {
   }
   if (document.activeElement !== $("#layName")) $("#layName").value = draft.name;
   $("#layDelete").hidden = !lay.saved;
+  $("#layAddTo").hidden = !lay.saved;
   $("#laySave").disabled = lay.busy || !draft.name.trim() || !draft.items.length;
   $("#layAddWords").disabled = draft.items.some((item) => item.content.kind === "words");
   const theme = themeById(lay.theme) ?? app.themes[0];
@@ -351,6 +352,12 @@ $("#layTheme").addEventListener("change", () => { lay.theme = $("#layTheme").val
 $("#layNew").addEventListener("click", () => editLayout(null));
 $("#laySave").addEventListener("click", saveLayout);
 $("#layDelete").addEventListener("click", deleteLayout);
+// A playlist holds the layout as it was last saved, so it goes on screen as one slide in the service.
+$("#layAddTo").addEventListener("click", () => {
+  if (!lay.saved) return;
+  $("#sheetLayouts").close();
+  openPlaylistSheet({ kind: "layout", layout: lay.draft.id });
+});
 $("#layAddWords").addEventListener("click", () => addBox("words"));
 $("#layAddText").addEventListener("click", () => addBox("text"));
 $("#layAddShape").addEventListener("click", () => addBox("shape"));

@@ -194,6 +194,23 @@ impl std::fmt::Debug for Renderer {
     }
 }
 
+/// The words to draw and any words beside them; a layout slide draws its layout with an empty
+/// words box, and a picture, video or input draws no words.
+fn live_words(live: &Live) -> (Option<&str>, Option<&SlideText>) {
+    match live {
+        Live::Text { text, .. } => (Some(text.as_str()), None),
+        Live::Cue {
+            slide: Slide::Text { text, beside, .. },
+            ..
+        } => (Some(text.as_str()), beside.as_ref()),
+        Live::Cue {
+            slide: Slide::Layout { .. },
+            ..
+        } => (Some(""), None),
+        Live::Cue { .. } | Live::Nothing => (None, None),
+    }
+}
+
 impl Renderer {
     /// Draws into `window` when given; without one it renders only offscreen, for `frame`.
     pub async fn new(window: Option<Arc<Window>>) -> Result<Self> {
@@ -348,14 +365,7 @@ impl Renderer {
             .map(|picture| self.pages.upload(&self.device, &self.queue, picture));
         self.extras.clear();
         self.boxes.clear();
-        let (text, beside) = match live {
-            Live::Text { text, .. } => (Some(text), None),
-            Live::Cue {
-                slide: Slide::Text { text, beside, .. },
-                ..
-            } => (Some(text), beside.as_ref()),
-            Live::Cue { .. } | Live::Nothing => (None, None),
-        };
+        let (text, beside) = live_words(live);
         let (Some(text), Some(look)) = (text, scene.look.as_ref()) else {
             self.background = BLANK;
             self.words.clear();
@@ -363,7 +373,7 @@ impl Renderer {
             self.lay_out_keyed();
             return;
         };
-        self.keyed_text = Some(text.as_str().to_owned());
+        self.keyed_text = Some(text.to_owned());
         self.lay_out_keyed();
         let style = &look.text;
         self.background = look.background;
@@ -395,7 +405,7 @@ impl Renderer {
         }
         let Some(placed) = &scene.placed else {
             let Some(beside) = beside else {
-                self.words.fill(fs, text.as_str(), style);
+                self.words.fill(fs, text, style);
                 return;
             };
             let margin = f32::from(style.margin.get());
@@ -403,7 +413,7 @@ impl Renderer {
             let height = canvas_height() - 2.0 * margin;
             let over = BoxStyle::default();
             let left = [margin, margin, column, height];
-            self.words.lay_out(fs, text.as_str(), style, &over, left);
+            self.words.lay_out(fs, text, style, &over, left);
             let mut right = TextBox::new(fs);
             let at = [2.0 * margin + column, margin, column, height];
             right.lay_out(fs, beside.as_str(), style, &over, at);
@@ -413,8 +423,8 @@ impl Renderer {
         self.words.clear();
         // A layout has one box for the slide's words, so a second column joins them there.
         let words = beside.map_or_else(
-            || text.as_str().to_owned(),
-            |beside| format!("{}\n\n{}", text.as_str(), beside.as_str()),
+            || text.to_owned(),
+            |beside| format!("{text}\n\n{}", beside.as_str()),
         );
         for item in placed.layout.items.items() {
             let rect = placed::rect(item.frame);
