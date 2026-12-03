@@ -1363,8 +1363,73 @@ fn keep_live(shared: &Shared, command: &LiveCmd) {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Next,
+    Back,
+}
+
+/// Why a step can't be taken from what is live.
+enum Stepless {
+    Unanswered(Response),
+    NothingLive,
+    Gone,
+    Edge(Step),
+}
+
+impl Stepless {
+    fn why(&self) -> &'static str {
+        match self {
+            Self::Unanswered(_) | Self::NothingLive => "nothing with slides is live",
+            Self::Gone => "the live item is gone from the library; pick it again on the Mac",
+            Self::Edge(Step::Next) => "this is the item's last slide",
+            Self::Edge(Step::Back) => "this is the item's first slide",
+        }
+    }
+}
+
+/// The live item's slide one step from the one showing.
+async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
+    let state = ask(&shared.proxy, None, UserEvent::State)
+        .await
+        .map_err(Stepless::Unanswered)?;
+    let Live::Cue { cue, index, .. } = state.live else {
+        return Err(Stepless::NothingLive);
+    };
+    let count = cue_slides(shared, &cue)
+        .map(|slides| slides.len())
+        .map_err(|_| Stepless::Gone)?;
+    let last = u32::try_from(count).unwrap_or(u32::MAX).checked_sub(1);
+    let to = match step {
+        Step::Next => index.checked_add(1),
+        Step::Back if last.is_some_and(|last| index > last) => last,
+        Step::Back => index.checked_sub(1),
+    }
+    .filter(|to| usize::try_from(*to).is_ok_and(|to| to < count));
+    to.map(|slide| ShowCue { cue, slide })
+        .ok_or(Stepless::Edge(step))
+}
+
+/// Turns Next and Back into the slide they reach, so what is kept live is that slide.
+async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response> {
+    let step = match command {
+        Command::Live(LiveCmd::Next(_)) => Step::Next,
+        Command::Live(LiveCmd::Back(_)) => Step::Back,
+        command @ Command::Live(_) => return Ok(command),
+    };
+    match stepped(shared, step).await {
+        Ok(show) => Ok(Command::Live(LiveCmd::ShowCue(show))),
+        Err(Stepless::Unanswered(response)) => Err(response),
+        Err(stepless) => Err(problem(ProblemCode::SlideNotFound, stepless.why())),
+    }
+}
+
 /// Carries out one command with the turn held: passed in, or held by the caller for a macro's steps.
 async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard<()>>) -> Response {
+    let command = match resolved(shared, command).await {
+        Ok(command) => command,
+        Err(response) => return response,
+    };
     let Command::Live(given) = &command;
     let given = given.clone();
     let response = perform_now(shared, command, turn).await;
@@ -1374,6 +1439,39 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
     response
 }
 
+/// Carries out a command that leaves the live slide as it is.
+async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
+    match command {
+        LiveCmd::Play(_) => play_now(shared).await,
+        LiveCmd::RunMacro(_) => problem(ProblemCode::InvalidRequest, "a macro can't run a macro"),
+        LiveCmd::Pause(_) => pause(shared).await,
+        LiveCmd::Stop(_) => stop(shared).await,
+        LiveCmd::Seek(to) => seek_now(shared, to.position_ms).await,
+        LiveCmd::SetLoop(set) => set_loop(shared, &set).await,
+        LiveCmd::ShowMessage(show) => show_message(shared, show).await,
+        LiveCmd::ClearMessage(_) => message(shared, None).await,
+        LiveCmd::ShowProp(show) => show_prop(shared, show).await,
+        LiveCmd::ClearProp(_) => screens(shared, ScreenOp::Prop(None)).await,
+        LiveCmd::Freeze(_) => screens(shared, ScreenOp::Freeze).await,
+        LiveCmd::Unfreeze(_) => screens(shared, ScreenOp::Unfreeze).await,
+        LiveCmd::SetLook(change) => screens(shared, ScreenOp::Look(change)).await,
+        LiveCmd::SetTransition(change) => screens(shared, ScreenOp::Transition(change)).await,
+        LiveCmd::StageNote(note) => screens(shared, ScreenOp::Note(Some(note.text))).await,
+        LiveCmd::ClearStageNote(_) => screens(shared, ScreenOp::Note(None)).await,
+        LiveCmd::StartTimer(on) => timer_routes::start(shared, &on.timer).await,
+        LiveCmd::StopTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Stop).await,
+        LiveCmd::ResetTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Reset).await,
+        LiveCmd::ShowText(_)
+        | LiveCmd::ShowCue(_)
+        | LiveCmd::Clear(_)
+        | LiveCmd::Next(_)
+        | LiveCmd::Back(_) => problem(
+            ProblemCode::InvalidRequest,
+            "that command changes the live slide",
+        ),
+    }
+}
+
 async fn perform_now(
     shared: &Shared,
     command: Command,
@@ -1381,46 +1479,10 @@ async fn perform_now(
 ) -> Response {
     let shared = shared.clone();
     let shown = match command {
-        Command::Live(LiveCmd::Play(_)) => return play_now(&shared).await,
-        Command::Live(LiveCmd::RunMacro(_)) => {
-            return problem(ProblemCode::InvalidRequest, "a macro can't run a macro");
-        }
-        Command::Live(LiveCmd::Pause(_)) => return pause(&shared).await,
-        Command::Live(LiveCmd::Stop(_)) => return stop(&shared).await,
-        Command::Live(LiveCmd::Seek(to)) => return seek_now(&shared, to.position_ms).await,
-        Command::Live(LiveCmd::SetLoop(set)) => return set_loop(&shared, &set).await,
-        Command::Live(LiveCmd::ShowMessage(show)) => return show_message(&shared, show).await,
-        Command::Live(LiveCmd::ClearMessage(_)) => return message(&shared, None).await,
-        Command::Live(LiveCmd::ShowProp(show)) => return show_prop(&shared, show).await,
-        Command::Live(LiveCmd::ClearProp(_)) => {
-            return screens(&shared, ScreenOp::Prop(None)).await;
-        }
-        Command::Live(LiveCmd::Freeze(_)) => return screens(&shared, ScreenOp::Freeze).await,
-        Command::Live(LiveCmd::Unfreeze(_)) => return screens(&shared, ScreenOp::Unfreeze).await,
-        Command::Live(LiveCmd::SetLook(change)) => {
-            return screens(&shared, ScreenOp::Look(change)).await;
-        }
-        Command::Live(LiveCmd::SetTransition(change)) => {
-            return screens(&shared, ScreenOp::Transition(change)).await;
-        }
-        Command::Live(LiveCmd::StageNote(note)) => {
-            return screens(&shared, ScreenOp::Note(Some(note.text))).await;
-        }
-        Command::Live(LiveCmd::ClearStageNote(_)) => {
-            return screens(&shared, ScreenOp::Note(None)).await;
-        }
-        Command::Live(LiveCmd::StartTimer(on)) => {
-            return timer_routes::start(&shared, &on.timer).await;
-        }
-        Command::Live(LiveCmd::StopTimer(on)) => {
-            return timer_routes::run(&shared, &on.timer, TimerOp::Stop).await;
-        }
-        Command::Live(LiveCmd::ResetTimer(on)) => {
-            return timer_routes::run(&shared, &on.timer, TimerOp::Reset).await;
-        }
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
         Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
         Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None, None)),
+        Command::Live(other) => return perform_beside(&shared, other).await,
     };
     let (live, look, layout) = match shown {
         Ok(shown) => shown,

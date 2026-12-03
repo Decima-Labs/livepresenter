@@ -20,14 +20,17 @@ use livepresenter_api::library::Slide;
 use livepresenter_api::remote::{
     DEFAULT_PORT, PASSWORD_MAX_CHARS, PASSWORD_MIN_CHARS, RemoteOn, RemoteStatus,
 };
-use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, ShowCue, routes};
+use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, routes};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::{Instant, Sleep};
 
-use super::{Access, Shared, ask, cue_slides, guarded, object_body, perform, problem};
+use super::{
+    Access, Shared, Step, Stepless, ask, cue_slides, guarded, object_body, perform, problem,
+    stepped,
+};
 use crate::app::UserEvent;
 use crate::remote::Login;
 use crate::tokens::Caller;
@@ -511,44 +514,15 @@ fn words(slide: &Slide) -> String {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Step {
-    Next,
-    Back,
-}
-
 async fn step(shared: Shared, peer: SocketAddr, step: Step) -> Response {
     let turn = Arc::clone(&shared.live).lock_owned().await;
-    let state = match ask(&shared.proxy, None, UserEvent::State).await {
-        Ok(state) => state,
-        Err(response) => return response,
+    let show = match stepped(&shared, step).await {
+        Ok(show) => show,
+        Err(Stepless::Unanswered(response)) => return response,
+        Err(stepless) => return refused(StatusCode::CONFLICT, stepless.why()),
     };
-    let Live::Cue { cue, index, .. } = state.live else {
-        return refused(StatusCode::CONFLICT, "nothing with slides is live");
-    };
-    let Ok(count) = cue_slides(&shared, &cue).map(|slides| slides.len()) else {
-        return refused(
-            StatusCode::CONFLICT,
-            "the live item is gone from the library; pick it again on the Mac",
-        );
-    };
-    let last = u32::try_from(count).unwrap_or(u32::MAX).checked_sub(1);
-    let to = match step {
-        Step::Next => index.checked_add(1),
-        Step::Back if last.is_some_and(|last| index > last) => last,
-        Step::Back => index.checked_sub(1),
-    }
-    .filter(|to| usize::try_from(*to).is_ok_and(|to| to < count));
-    let Some(slide) = to else {
-        let edge = match step {
-            Step::Next => "this is the item's last slide",
-            Step::Back => "this is the item's first slide",
-        };
-        return refused(StatusCode::CONFLICT, edge);
-    };
-    tracing::info!(peer = %peer.ip(), slide, "the phone remote stepped the live cue");
-    let show = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide }));
-    let shown = perform(&shared, show, Some(turn)).await;
+    tracing::info!(peer = %peer.ip(), slide = show.slide, "the phone remote stepped the live cue");
+    let shown = perform(&shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
     answered(&shared, shown).await
 }
 
