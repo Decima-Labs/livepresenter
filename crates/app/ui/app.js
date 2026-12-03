@@ -1052,7 +1052,7 @@ async function openMacros() {
 
 const IMPORT_KINDS = {
   usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
-  pro: "propresenter", pptx: "pptx",
+  pro: "propresenter", pptx: "pptx", pdf: "pdf",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle",
 };
@@ -1061,11 +1061,13 @@ const IMPORT_ACCEPT = {
   pro: ".pro",
   songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml",
   pptx: ".pptx",
+  pdf: ".pdf",
   bundle: ".lpbundle",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
 };
 const MEDIA_SHEET = {
   pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist."],
+  pdf: ["Import a PDF", "PDF", "Each page comes in as a picture, fitted to the screen. It goes in Media, ready to add to a playlist."],
   image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
   video: ["Import a video", "Video", "It goes in Media, ready to play or add to a playlist."],
   pictures: ["Import a folder of pictures", "Pictures", "Each picture becomes a slide, in name order, fitted to the screen. It goes in Media, ready to add to a playlist."],
