@@ -14,7 +14,6 @@ use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterMatch,
     PlanningCenterMatched, PlanningCenterPlans,
 };
-use livepresenter_api::playlists::PLAYLIST_ITEMS_MAX;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
@@ -113,15 +112,6 @@ async fn import(
         );
     };
     let (cues, matched, placeholders) = match_items(&shared, items);
-    if cues.len() > PLAYLIST_ITEMS_MAX {
-        return problem(
-            ProblemCode::PlaylistLibraryFull,
-            &format!(
-                "a playlist holds at most {PLAYLIST_ITEMS_MAX} items; that plan has {}",
-                cues.len()
-            ),
-        );
-    }
     let replaced = shared.songs.playlist(&id).is_some();
     let saved = if replaced {
         shared.songs.playlist_change(&id, |playlist| {
@@ -182,9 +172,10 @@ fn match_items(
         if let Some(ccli) = song.ccli {
             by_ccli.entry(ccli).or_insert_with(|| song.id.clone());
         }
-        by_title
-            .entry(title_key(song.title.as_str()))
-            .or_insert(song.id);
+        let key = title_key(song.title.as_str());
+        if !key.is_empty() {
+            by_title.entry(key).or_insert(song.id);
+        }
     }
     let (mut cues, mut matched, mut placeholders) = (Vec::new(), Vec::new(), Vec::new());
     for item in items {
@@ -195,8 +186,9 @@ fn match_items(
                     .and_then(|ccli| by_ccli.get(&ccli))
                     .map(|song| (song.clone(), PlanningCenterMatch::Ccli))
                     .or_else(|| {
-                        by_title
-                            .get(&title_key(&title))
+                        Some(title_key(&title))
+                            .filter(|key| !key.is_empty())
+                            .and_then(|key| by_title.get(&key))
                             .map(|song| (song.clone(), PlanningCenterMatch::Title))
                     });
                 (title, found)
@@ -252,6 +244,7 @@ fn refused(refusal: Refusal) -> Response {
         Refusal::Refused(why) => problem(ProblemCode::PlanningCenterRefused, &why),
         Refusal::NotFound(why) => problem(ProblemCode::NotFound, &why),
         Refusal::Unreachable(why) => problem(ProblemCode::PlanningCenterUnreachable, &why),
+        Refusal::TooLong(why) => problem(ProblemCode::PlaylistLibraryFull, &why),
         Refusal::Store(error) => {
             tracing::error!(
                 error = format!("{error:#}"),
