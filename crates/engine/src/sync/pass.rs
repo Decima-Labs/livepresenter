@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    Joined, KEY_BYTES, Refusal, hex, holds_key, keyed, open_library, random, read_header, unhex,
-    write_new,
+    Joined, KEY_BYTES, Refusal, hex, holds_key, keyed, open_library, random, read_header, settle,
+    unhex, write_new,
 };
 use crate::home::{parse_own_file, replace_own_file};
 use crate::shelf::{Shelf, Shelved, digest_of};
@@ -670,6 +670,9 @@ fn push(
         let (kind, id) = (known.kind, known.id.clone());
         write_record(keys, device, items, memory, &folder, (kind, id, None))?;
         done.pushed += 1;
+    }
+    if done.pushed > 0 {
+        settle(items).map_err(|error| Refusal::Folder(format!("{error:#}")))?;
     }
     Ok(())
 }

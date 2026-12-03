@@ -223,7 +223,8 @@ impl Sharing {
         };
         let written = serde_json::to_vec_pretty(&header)
             .map_err(anyhow::Error::from)
-            .and_then(|bytes| write_new(&library, HEADER_FILE, &bytes));
+            .and_then(|bytes| write_new(&library, HEADER_FILE, &bytes))
+            .and_then(|()| settle(&library));
         if let Err(error) = written {
             undo_create(&parent, None);
             return Err(Refusal::Folder(format!("{error:#}")));
@@ -413,7 +414,8 @@ fn undo_create(parent: &OwnedFd, library: Option<&OwnedFd>) {
 
 /// Written whole to a hidden name and then moved to `name` only if nothing is there, so a folder
 /// service never uploads half a file and nothing already in the folder is replaced; the dot keeps
-/// the services from syncing the unfinished file.
+/// the services from syncing the unfinished file. It reaches the disk but may wait in the drive's
+/// cache until `settle`, so a pass writing thousands of records flushes the drive once, not each.
 fn write_new(folder: &OwnedFd, name: &str, bytes: &[u8]) -> Result<()> {
     let unfinished = format!(".{name}.{}.partial", hex(&random::<8>()?));
     let written = rustix::fs::openat(
@@ -425,7 +427,8 @@ fn write_new(folder: &OwnedFd, name: &str, bytes: &[u8]) -> Result<()> {
     .map_err(std::io::Error::from)
     .and_then(|fd| {
         let mut file = fs::File::from(fd);
-        file.write_all(bytes).and_then(|()| file.sync_all())
+        file.write_all(bytes)
+            .and_then(|()| rustix::fs::fsync(&file).map_err(std::io::Error::from))
     })
     .and_then(|()| {
         let moved = rustix::fs::renameat_with(
@@ -446,6 +449,15 @@ fn write_new(folder: &OwnedFd, name: &str, bytes: &[u8]) -> Result<()> {
     });
     let _ = rustix::fs::unlinkat(folder, unfinished.as_str(), AtFlags::empty());
     written.with_context(|| format!("writing {name}"))
+}
+
+/// Flushes the drive's cache, so every record `write_new` wrote survives a power cut.
+fn settle(folder: &OwnedFd) -> Result<()> {
+    #[cfg(target_vendor = "apple")]
+    let flushed = rustix::fs::fcntl_fullfsync(folder);
+    #[cfg(not(target_vendor = "apple"))]
+    let flushed = rustix::fs::fsync(folder);
+    flushed.context("flushing the library folder to disk")
 }
 
 fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {

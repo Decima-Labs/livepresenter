@@ -2,10 +2,12 @@
 # Proves: A big, long-lived church's library works within its time budgets: on a scratch home holding 3,000
 # made-up songs, 200 playlists (a year of Sunday services) and their usage log, the engine opens within 3 s,
 # `song list` holds all 3,000 and a word search answers within 1 s, a 3,001st song adds and an edit saves each
-# within 1 s and both survive a restart; and on a home holding the most songs a library can, 10,000, the engine
+# within 1 s and both survive a restart, and the first sync into an empty folder writes all 3,201 items within the
+# CLI's 10 s answer; and on a home holding the most songs a library can, 10,000, the engine
 # still opens within 5 s and the next song is refused with a fix
 # Paths: ^crates/engine/src/(shelf|songs|tokens|home)\.rs$
 # Paths: ^crates/engine/src/songs/
+# Paths: ^crates/engine/src/sync(\.rs|/)
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
@@ -31,6 +33,7 @@ evidence="$root/evidence/library-scale/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into home mktemp -d "${TMPDIR:-/tmp}/scale-home.XXXXXX"
 setup_into full mktemp -d "${TMPDIR:-/tmp}/scale-full.XXXXXX"
+setup_into shared mktemp -d "${TMPDIR:-/tmp}/scale-shared.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 log="$evidence/steps.log"
 failures=0
@@ -41,7 +44,7 @@ ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   stop_pid "$engine_pid"
-  rm -rf "${home:?}" "${full:?}"
+  rm -rf "${home:?}" "${full:?}" "${shared:?}"
 }
 trap cleanup EXIT
 
@@ -84,6 +87,9 @@ open_home() {
 count() { python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))[sys.argv[2]]))' "$evidence/out.json" "$1" 2>> "$log"; }
 
 setup python3 -I "$root/scripts/verify/make_library.py" "$home" 3000
+# macOS checks a fresh build the first time it runs; the budgets time the library, not that check.
+setup "$engine" --version
+setup "$cli" --version
 note "made a library of 3,000 songs: songs.json is $(( $(wc -c < "$home/songs.json") / 1024 )) KiB"
 setup_to "$evidence/new-song.json" python3 -I -c 'import json; print(json.dumps({"id": "new-song", "title": "Lantern Shore", "ccli": 7654321, "author": "A. Example", "copyright": "Made up for testing", "sections": [{"id": "verse-1", "text": "Light upon the harbour wall"}], "arrangement": ["verse-1"]}))'
 setup_to "$evidence/edited-song.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["title"]="Lantern Shore Again"; print(json.dumps(s))' "$evidence/new-song.json"
@@ -100,6 +106,10 @@ open_home "$home" 3000 3,001-song
 within 1000 "song list answers after a restart" "$cli" song list
 [ "$(count songs)" = 3001 ] && grep -qF '"Lantern Shore Again"' "$evidence/out.json" && ok "the added and edited song survive a restart" \
   || fail "after a restart: $(count songs) songs, $(grep -c 'Lantern Shore Again' "$evidence/out.json") edited"
+within 10000 "the library is set to sync into an empty folder" "$cli" sync create --folder "$shared"
+within 10000 "the first sync writes the whole library" "$cli" sync now
+pushed="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pushed"])' "$evidence/out.json" 2>> "$log")"
+[ "$pushed" = 3201 ] && ok "it wrote all 3,001 songs and 200 playlists" || fail "the first sync wrote ${pushed:-nothing}, not 3,201: $(head -c 300 "$evidence/out.json")"
 stop_pid "$engine_pid"
 
 setup python3 -I "$root/scripts/verify/make_library.py" "$full" 10000
