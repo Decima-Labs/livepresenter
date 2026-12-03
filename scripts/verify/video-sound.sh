@@ -1,8 +1,8 @@
 #!/bin/bash
 # Proves: A live video with an AAC soundtrack plays its sound with its picture, into a file in place of the speakers:
 # cueing it makes no sound, play sends its 440 Hz first half through the chosen output by its place in FFmpeg's list,
-# pause silences it and ends its decoder, play carries the sound on, a seek to 4 s plays its 1000 Hz second half, and
-# stop ends it with the picture; a video without a
+# pause silences it and ends its decoder, play carries the sound on, a seek to 4 s plays its 1000 Hz second half, the
+# meter in `live status` reads it, `media volume 50` turns it to a quarter at once, and stop ends it with the picture; a video without a
 # soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
 # engine says why
 # Owns: ^crates/engine/src/video\.rs$
@@ -124,6 +124,14 @@ sought="$(size)"
 wait_for "half a second from 4 s" '[ "$(size)" -ge $((sought + 192000)) ]' 'size' \
   && tones sought "$sought" && holds "$evidence/tones-sought.json" "sum(w['1000'] > 0.3 and w['440'] < 0.05 for w in r['windows']) >= 6" \
   && ok "seek moves the sound with the picture: from 4 s it is the 1000 Hz half" || fail "sought: $(head -c 400 "$evidence/tones-sought.json")"
+"$cli" live status > "$evidence/meter.json" 2>> "$log"
+holds "$evidence/meter.json" "r['sound']['peak_db'] > -20" && ok "the meter in live status reads the video's sound ($(cat "$evidence/meter.json"))" \
+  || fail "the meter while a video plays: $(head -c 300 "$evidence/meter.json")"
+"$cli" media volume talk 50 > /dev/null 2>> "$log" || fail "media volume: $(tail -n 2 "$log")"
+turned="$(size)"
+wait_for "half a second at volume 50" '[ "$(size)" -ge $((turned + 192000)) ]' 'size' \
+  && tones turned "$turned" && holds "$evidence/tones-turned.json" "(lambda a, b: 0.22 <= b / a <= 0.28)(sorted(w['1000'] for w in json.load(open('$evidence/tones-sought.json'))['windows'])[3], sorted(w['1000'] for w in r['windows'][2:])[3])" \
+  && ok "media volume 50 turns the playing video's sound to a quarter at once" || fail "volume: $(head -c 400 "$evidence/tones-turned.json")"
 
 "$cli" live stop > /dev/null 2>> "$log" || fail "live stop: $(tail -n 2 "$log")"
 wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'

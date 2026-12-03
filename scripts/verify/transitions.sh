@@ -3,7 +3,8 @@
 # a red and then a blue picture live, and checks that part way through the audience frame is the two mixed, or blue
 # going off to the left as red comes in, that the stream frame cut at once, and that each transition settles on the
 # new picture. It loops a clip that is red then blue: with `live loop on --soft` some frames read near the loop point
-# are blue and red mixed, and with a plain `live loop on` none are. It checks a transition over 5000 ms, or one for
+# are blue and red mixed, even with FFmpeg slowed by 600 ms as on a busy Mac, and with a plain `live loop on` none
+# are. It checks a transition over 5000 ms, or one for
 # the stage, is refused. Every other loop sets
 # `LIVEPRESENTER_CUT` through `setup_step.sh`, so the engine always cuts and a frame read just after a change shows
 # it; this loop unsets it
@@ -63,8 +64,15 @@ trap cleanup EXIT
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[int(k) if isinstance(v, list) else k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 
+# The engine's FFmpeg takes 600 ms to start, as it does on a busy Mac, so a soft loop must dissolve
+# into the clip's first frame when it arrives, not when its decoder starts again.
+slow="$files/slow-ffmpeg"
+setup mkdir -p "$slow"
+for tool in "$ffmpeg_cache"/bin/*; do setup ln -s "$tool" "$slow/"; done
+setup rm "$slow/ffmpeg"
+printf '#!/bin/bash\nsleep 0.6\nexec %q "$@"\n' "$ffmpeg_cache/bin/ffmpeg" > "$slow/ffmpeg" && chmod +x "$slow/ffmpeg" || { echo "transitions: couldn't write the slow FFmpeg" >&2; exit 2; }
 start_engine() {
-  LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+  LIVEPRESENTER_FFMPEG_DIR="$slow" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home"
 }

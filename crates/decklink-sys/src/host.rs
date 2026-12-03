@@ -296,6 +296,7 @@ pub fn serve(shim: &OsStr) -> Result<(), String> {
     let parent = std::os::unix::process::parent_id();
     let mut socket = parents_socket(parent)?;
     let frames = Shared::inherited()?;
+    exit_on_fault();
     std::thread::Builder::new()
         .name("orphan-watch".into())
         .spawn(move || {
@@ -362,6 +363,30 @@ fn parents_socket(parent: u32) -> Result<UnixStream, String> {
     }
     // SAFETY: fd 0 is an open socket this process owns from here on; nothing else uses fd 0.
     Ok(unsafe { UnixStream::from_raw_fd(0) })
+}
+
+/// A driver's fault ends the host at once. Left to macOS, the faulting host stays suspended
+/// while the crash reporter writes its report, which can take longer than the engine waits,
+/// so the engine would call the crash a shim that isn't answering.
+#[allow(unsafe_code)]
+fn exit_on_fault() {
+    extern "C" fn on_fault(signal: libc::c_int) {
+        // SAFETY: _exit is async-signal-safe and ends the process without running anything else.
+        unsafe { libc::_exit(128 + signal) }
+    }
+    let handler: extern "C" fn(libc::c_int) = on_fault;
+    for signal in [
+        libc::SIGSEGV,
+        libc::SIGBUS,
+        libc::SIGILL,
+        libc::SIGFPE,
+        libc::SIGTRAP,
+        libc::SIGABRT,
+        libc::SIGSYS,
+    ] {
+        // SAFETY: the handler only calls _exit, so it is safe to run on any thread at any time.
+        unsafe { libc::signal(signal, handler as libc::sighandler_t) };
+    }
 }
 
 #[allow(unsafe_code)]

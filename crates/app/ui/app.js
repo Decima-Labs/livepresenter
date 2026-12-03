@@ -31,6 +31,9 @@ const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage:
 
 const app = {
   link: "looking",
+  volume: { busy: false },
+  audio: null,
+  level: null,
   themes: [],
   themeId: null,
   live: null,
@@ -574,6 +577,7 @@ function renderShelf() {
 
 function renderPick() {
   renderPlayer();
+  renderSoundCue();
   if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
@@ -586,7 +590,7 @@ function renderPick() {
   $("#refField").hidden = $("#perField").hidden = !bible;
   $("#cueTitle").textContent = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
-  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
+  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
   const live = liveCue();
   const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
@@ -620,7 +624,7 @@ function renderPick() {
   if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
   else if (cueWarning(cue)) empty = ["File missing", cueWarning(cue).why];
   else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
-  else if (list && !list.length) empty = ["No slides", "There's nothing in it to show."];
+  else if (list && !list.length && !pickedSound()) empty = ["No slides", "There's nothing in it to show."];
   else if (!list) empty = ["Opening", ""];
   $("#cueEmpty").hidden = !empty;
   $("#relinkBtn").hidden = !cueWarning(cue);
@@ -636,7 +640,9 @@ async function loadSlides(cue) {
   renderPick();
   if (!cue) return;
   let slides;
-  try {
+  // A sound has no picture, so the engine has no slides to give for it.
+  if (pickedSound()) slides = { list: [] };
+  else try {
     // The song only labels the slides by group, so a song that can't be read still opens.
     const [list, song] = await Promise.all([
       invoke("slides", { cue }),
@@ -654,6 +660,7 @@ async function loadSlides(cue) {
 
 function pickCue(cue, from = null, at = null) {
   app.pick = { kind: "cue", cue, from, at };
+  if (pickedSound()) soundCommand("audio_status");
   warnPlaylist(from?.playlist ?? null);
   renderShelf();
   loadSlides(cue);
@@ -2406,6 +2413,88 @@ function renderPlayer() {
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
 }
 
+function pickedSound() {
+  const cue = app.pick.kind === "cue" ? app.pick.cue : null;
+  return cue?.kind === "media" && named("media", cue.media)?.kind === "audio";
+}
+
+// Volume belongs to the media item, so a video and a sound share one control and every cue of
+// the item follows it.
+function renderSoundCue() {
+  const sound = pickedSound();
+  const video = pickedVideo();
+  $("#soundCue").hidden = !sound;
+  $("#volRow").hidden = !sound && !video;
+  if (!sound && !video) return;
+  const id = app.pick.cue.media;
+  const up = app.link === "up";
+  const volume = $("#volume");
+  if (!app.volume.busy && document.activeElement !== volume) volume.value = String(named("media", id)?.volume ?? 100);
+  volume.disabled = !up;
+  $("#volOut").textContent = `${volume.value}%`;
+  if (!sound) return;
+  const playing = app.audio?.playing;
+  $("#soundPlay").disabled = !up || app.audio === undefined;
+  $("#soundFade").disabled = !up || !playing || app.audio.fading_out;
+  $("#soundNow").textContent = !playing ? "Not playing"
+    : playing.media !== id ? `${named("media", playing.media)?.name ?? "Other music"} is playing`
+    : app.audio.fading_out ? "Fading out" : "Playing on the speakers; it starts again at its end";
+}
+
+async function soundCommand(command, args) {
+  $("#cueErr").hidden = true;
+  app.audio = undefined;
+  renderSoundCue();
+  try {
+    app.audio = await invoke(command, args);
+  } catch (fault) {
+    app.audio = null;
+    $("#cueErr").textContent = faultText(fault);
+    $("#cueErr").hidden = false;
+  }
+  renderSoundCue();
+}
+
+// A drag sends each new value as the last one lands, so the sound follows the slider without
+// queueing a request per pixel.
+async function sendVolume() {
+  const id = app.pick.cue?.media;
+  if (app.volume.busy || !id) return;
+  app.volume.busy = true;
+  $("#volErr").hidden = true;
+  try {
+    let sent = null;
+    while (Number($("#volume").value) !== sent) {
+      sent = Number($("#volume").value);
+      storeMedia(await invoke("media_volume", { id, volume: { volume: sent } }));
+    }
+  } catch (fault) {
+    $("#volErr").textContent = faultText(fault);
+    $("#volErr").hidden = false;
+  } finally {
+    app.volume.busy = false;
+  }
+  renderSoundCue();
+}
+
+function storeMedia(item) {
+  const list = app.library.media?.list;
+  if (!list) return;
+  const at = list.findIndex((m) => m.id === item.id);
+  if (at >= 0) list[at] = item;
+}
+
+function renderMeter() {
+  const db = app.link === "up" ? app.level?.peak_db ?? null : null;
+  const share = db === null ? 0 : Math.max(0, Math.min(1, (db + 60) / 60));
+  const fill = $("#meterFill");
+  fill.style.width = `${share * 100}%`;
+  fill.classList.toggle("hot", db !== null && db > -12);
+  fill.classList.toggle("clip", db !== null && db > -1);
+  $("#meterBar").setAttribute("aria-valuenow", String(db ?? -60));
+  $("#meterDb").textContent = app.link !== "up" ? "Unknown" : db === null ? "Silent" : `${db} dB`;
+}
+
 let scrubbing = null;
 
 // A busy Mac can leave the last poll seconds old, so a jump counts from where a playing video
@@ -2700,6 +2789,7 @@ function took(state) {
   app.message = state?.message ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
+  app.level = state?.sound ?? null;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
   if (app.cleared && app.live?.type !== "nothing") {
@@ -2730,6 +2820,7 @@ async function poll() {
   renderLink();
   renderLive();
   followLive();
+  renderMeter();
   if (app.link === "up" && libraryStale(was)) {
     app.pollsSinceLibrary = 0;
     loadThemes();
@@ -3806,6 +3897,15 @@ $("#allTog").addEventListener("click", () => {
   if (!$("#allTog").disabled) send({ area: "live", type: "set_look", stage: app.screens.look.stage === "audience" ? "slides" : "audience" });
 });
 $("#ppBtn").addEventListener("click", playPause);
+$("#soundPlay").addEventListener("click", () => soundCommand("audio_play", { play: { media: [app.pick.cue.media], repeat: true, crossfade_ms: 0 } }));
+$("#soundFade").addEventListener("click", async () => {
+  await soundCommand("audio_stop", { stop: { fade_ms: 2000 } });
+  setTimeout(() => soundCommand("audio_status"), 2300);
+});
+$("#volume").addEventListener("input", () => {
+  $("#volOut").textContent = `${$("#volume").value}%`;
+  sendVolume();
+});
 $("#rewindBtn").addEventListener("click", () => {
   if (!$("#rewindBtn").disabled) send({ area: "live", type: "seek", position_ms: Math.max(0, Math.round(videoNow() - 10000)) });
 });

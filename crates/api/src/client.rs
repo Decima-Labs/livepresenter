@@ -329,6 +329,21 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn remote(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.get_json(routes::REMOTE)
+    }
+
+    pub fn remote_on(
+        &self,
+        on: &crate::remote::RemoteOn,
+    ) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.post_json(routes::REMOTE, on)
+    }
+
+    pub fn remote_off(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
+        self.delete_json(routes::REMOTE)
+    }
+
     pub fn backups(&self) -> Result<crate::backups::BackupList, ClientError> {
         self.get_json(routes::BACKUPS)
     }
@@ -792,6 +807,17 @@ impl Client {
 
     pub fn media_delete(&self, id: &MediaId) -> Result<MediaSummary, ClientError> {
         self.delete_json(&routes::MEDIA_ITEM.replace("{id}", &id.to_string()))
+    }
+
+    pub fn media_volume(
+        &self,
+        id: &MediaId,
+        volume: &crate::library::MediaVolume,
+    ) -> Result<MediaSummary, ClientError> {
+        self.post_json(
+            &routes::MEDIA_VOLUME.replace("{id}", &id.to_string()),
+            volume,
+        )
     }
 
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {

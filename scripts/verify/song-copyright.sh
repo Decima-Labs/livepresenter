@@ -43,7 +43,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  stop_pid "$engine_pid"
+  [ -z "$engine_pid" ] || stop_pid "$engine_pid"
   rm -rf "${home:?}" "${files:?}"
 }
 trap cleanup EXIT

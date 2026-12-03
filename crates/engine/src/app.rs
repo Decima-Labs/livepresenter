@@ -190,6 +190,8 @@ pub struct App {
     decklink: Arc<Feed>,
     ndi: Ndi,
     looping: Arc<Looping>,
+    /// What the meter reads.
+    levels: Arc<crate::audio::Levels>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
     /// Draws previews, made the first time one is asked for, so they never touch the screens.
@@ -239,7 +241,15 @@ impl App {
             decklink,
             ndi,
             looping,
+            levels: Arc::default(),
         }
+    }
+
+    /// Reads the sound meter from the mixers that share `levels`.
+    #[must_use]
+    pub fn metering(mut self, levels: Arc<crate::audio::Levels>) -> Self {
+        self.levels = levels;
+        self
     }
 
     pub fn into_result(self) -> Result<()> {
@@ -452,6 +462,7 @@ impl App {
                 soft_loop: self.looping.soft.load(Ordering::Acquire),
                 ..video
             }),
+            sound: self.levels.reading(),
             ..self.state.clone()
         }
     }
