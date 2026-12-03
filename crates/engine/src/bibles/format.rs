@@ -9,13 +9,14 @@
 //! the streams, in that order
 //! ```
 //!
-//! A book's stream holds UTF-8 lines: first its chapters' verse counts separated by spaces, then
-//! one line per verse in order. A verse the translation leaves out is an empty line.
+//! A book's stream holds UTF-8 lines: maybe `=` and the translation's names for the book separated
+//! by tabs, then its chapters' verse counts separated by spaces, then one line per verse in order.
+//! A verse the translation leaves out is an empty line.
 
 use std::io::Read;
 
 use livepresenter_api::SlideText;
-use livepresenter_api::library::{BibleSummary, Book, VERSE_NUMBER_MAX};
+use livepresenter_api::library::{BibleSummary, Book, Label, VERSE_NUMBER_MAX};
 
 use super::books::{self, CANON};
 
@@ -30,6 +31,10 @@ pub const VERSE_MAX_CHARS: usize = 1500;
 pub const VERSES_MAX: usize = 40_000;
 /// The most one translation's file holds, compressed.
 pub const TRANSLATION_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// The most names a translation keeps for one book, such as its `\h` and `\toc` names in USFM.
+pub const NAMES_MAX: usize = 4;
+/// Longer than any book's full title, such as "El Santo Evangelio Según San Juan".
+pub const NAME_MAX_CHARS: usize = 60;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FormatError {
@@ -60,6 +65,10 @@ pub enum FormatError {
     #[error("it holds no verses")]
     Empty,
     #[error(
+        "a book has over {NAMES_MAX} names, or one isn't a name of at most {NAME_MAX_CHARS} characters"
+    )]
+    Names,
+    #[error(
         "a book is over {BOOK_MAX_BYTES} bytes of text, or the whole translation over 4 MiB compressed"
     )]
     TooLarge,
@@ -70,6 +79,7 @@ pub enum FormatError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Text {
     books: Vec<Option<Vec<Vec<Box<str>>>>>,
+    names: Vec<Vec<Box<str>>>,
     slots: usize,
 }
 
@@ -105,6 +115,40 @@ impl Text {
 
     pub fn book_count(&self) -> usize {
         self.books.iter().flatten().count()
+    }
+
+    /// Keeps a name the translation gives a book, such as "Juan" or "요한복음"; the first one kept
+    /// is how its references show the book. One that isn't a name is left out, and so is one the
+    /// English names already find, so an English translation's "Psalms" keeps the label "Psalm".
+    pub fn add_name(&mut self, book: Book, name: &str) {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !name_ok(&name) || books::by_name(&name, &[]) == Some(book) {
+            return;
+        }
+        if self.names.len() < CANON.len() {
+            self.names.resize(CANON.len(), Vec::new());
+        }
+        if let Some(names) = self.names.get_mut(books::index(book))
+            && names.len() < NAMES_MAX
+            && !names.iter().any(|kept| **kept == *name)
+        {
+            names.push(name.into());
+        }
+    }
+
+    /// The names the translation gives each book, in canon order.
+    pub fn names(&self) -> Vec<&[Box<str>]> {
+        (0..CANON.len())
+            .map(|at| self.names.get(at).map_or(&[][..], Vec::as_slice))
+            .collect()
+    }
+
+    /// How references show the book: the translation's own name for it, else the English one.
+    pub fn book_name(&self, book: Book) -> &str {
+        self.names
+            .get(books::index(book))
+            .and_then(|names| names.first())
+            .map_or(books::name(book), |name| &**name)
     }
 
     /// Adds one verse. Its words are cleaned of runs of spaces; a verse given twice is an error,
@@ -195,6 +239,14 @@ pub enum InsertError {
     TooMany,
 }
 
+fn name_ok(name: &str) -> bool {
+    (1..=NAME_MAX_CHARS).contains(&name.chars().count())
+        && name.trim() == name
+        && name.chars().any(char::is_alphabetic)
+        && !name.contains(['\t', '\n', '\r', '='])
+        && Label::try_from(name.to_owned()).is_ok()
+}
+
 fn verse_ok(words: &str) -> bool {
     words.chars().count() <= VERSE_MAX_CHARS
         && !words.contains(['\n', '\t', '\r'])
@@ -226,7 +278,13 @@ pub fn encode(summary: &BibleSummary, text: &Text) -> Result<Vec<u8>, FormatErro
             .iter()
             .map(|v| v.len().max(1).to_string())
             .collect();
-        let mut plain = counts.join(" ");
+        let mut plain = String::new();
+        if let Some(names) = text.names.get(at).filter(|names| !names.is_empty()) {
+            plain.push('=');
+            plain.push_str(&names.join("\t"));
+            plain.push('\n');
+        }
+        plain.push_str(&counts.join(" "));
         for verses in chapters {
             if verses.is_empty() {
                 plain.push('\n');
@@ -305,6 +363,7 @@ pub fn decode(bytes: &[u8]) -> Result<(BibleSummary, Text), FormatError> {
     }
     let mut text = Text {
         books: vec![None; CANON.len()],
+        names: vec![Vec::new(); CANON.len()],
         slots: 0,
     };
     for (at, length) in table {
@@ -313,7 +372,10 @@ pub fn decode(bytes: &[u8]) -> Result<(BibleSummary, Text), FormatError> {
         let plain = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stream, BOOK_MAX_BYTES)
             .map_err(|_| FormatError::Stream)?;
         let plain = String::from_utf8(plain).map_err(|_| FormatError::Encoding)?;
-        let chapters = book(&plain)?;
+        let (names, chapters) = book(&plain)?;
+        if let Some(slot) = text.names.get_mut(at) {
+            *slot = names;
+        }
         text.slots += chapters.iter().map(Vec::len).sum::<usize>();
         if text.slots > VERSES_MAX {
             return Err(FormatError::Counts);
@@ -331,11 +393,23 @@ pub fn decode(bytes: &[u8]) -> Result<(BibleSummary, Text), FormatError> {
     Ok((summary, text))
 }
 
-fn book(plain: &str) -> Result<Vec<Vec<Box<str>>>, FormatError> {
+/// A book's names and its chapters' verses.
+type BookText = (Vec<Box<str>>, Vec<Vec<Box<str>>>);
+
+fn book(plain: &str) -> Result<BookText, FormatError> {
     let mut lines = plain.split('\n');
-    let counts = lines
-        .next()
-        .ok_or(FormatError::Counts)?
+    let mut first = lines.next().ok_or(FormatError::Counts)?;
+    let mut names: Vec<Box<str>> = Vec::new();
+    if let Some(written) = first.strip_prefix('=') {
+        for name in written.split('\t') {
+            if names.len() >= NAMES_MAX || !name_ok(name) {
+                return Err(FormatError::Names);
+            }
+            names.push(name.into());
+        }
+        first = lines.next().ok_or(FormatError::Counts)?;
+    }
+    let counts = first
         .split(' ')
         .map(|n| {
             n.parse::<u16>()
@@ -362,7 +436,7 @@ fn book(plain: &str) -> Result<Vec<Vec<Box<str>>>, FormatError> {
     if lines.next().is_some() {
         return Err(FormatError::VerseCount);
     }
-    Ok(chapters)
+    Ok((names, chapters))
 }
 
 fn read_u32(reader: &mut &[u8]) -> Result<u32, FormatError> {

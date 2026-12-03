@@ -6,8 +6,6 @@ use livepresenter_api::SlideText;
 use livepresenter_api::library::{BibleId, ParallelLayout, Passage, Slide};
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Position, Theme};
 
-use super::books;
-
 pub const THEME: &str = "bible-verse";
 /// An average English character's width as a share of the font size, set wide enough that a
 /// line of wide letters still fits: 72-pixel Source Serif across 1520 pixels holds 36.
@@ -146,7 +144,10 @@ fn words(numbered: bool, n: u16, text: &str) -> Vec<String> {
 /// Two translations of a passage on each slide, kept verse for verse together: a verse too long
 /// for one slide is cut into as many even parts in both as the longer one needs.
 pub fn parallel(
-    [(first, first_chapter), (second, second_chapter)]: [(&BibleId, &[Box<str>]); 2],
+    [
+        (first, first_book, first_chapter),
+        (second, second_book, second_chapter),
+    ]: [(&BibleId, &str, &[Box<str>]); 2],
     passage: &Passage,
     per_slide: Option<NonZeroU8>,
     theme: &Theme,
@@ -217,7 +218,7 @@ pub fn parallel(
     let both = |pages: &[Page; 2]| -> Option<Slide> {
         let [one, two] = pages;
         let (from, to) = (one.first.min(two.first), one.last.max(two.last));
-        let named = label(first, passage, from, to);
+        let named = label(first_book, first, passage, from, to);
         let (text, beside) = match layout {
             ParallelLayout::SideBySide => (
                 format!("{}\n\n{named}", one.words),
@@ -225,7 +226,7 @@ pub fn parallel(
                     SlideText::try_from(format!(
                         "{}\n\n{}",
                         two.words,
-                        label(second, passage, from, to)
+                        label(second_book, second, passage, from, to)
                     ))
                     .ok()?,
                 ),
@@ -263,6 +264,7 @@ fn even(words: &[String], at: usize, count: usize) -> Vec<String> {
 /// The slides a passage opens as, or None when the chapter lacks the verses it names.
 pub fn slides(
     bible: &BibleId,
+    book: &str,
     passage: &Passage,
     per_slide: Option<NonZeroU8>,
     theme: &Theme,
@@ -310,7 +312,7 @@ pub fn slides(
             let text = format!(
                 "{}\n\n{}",
                 page.words,
-                label(bible, passage, page.first, page.last)
+                label(book, bible, passage, page.first, page.last)
             );
             Some(Slide::Text {
                 text: SlideText::try_from(text).ok()?,
@@ -324,8 +326,9 @@ pub fn slides(
         .collect()
 }
 
-/// Names the verses a slide shows, such as "John 3:16-17 KJV".
-fn label(bible: &BibleId, passage: &Passage, first: u16, last: u16) -> String {
+/// Names the verses a slide shows, such as "John 3:16-17 KJV", by the translation's own name for
+/// the book, so a Korean one reads "요한복음 3:16-17 KOR".
+fn label(book: &str, bible: &BibleId, passage: &Passage, first: u16, last: u16) -> String {
     let verses = if first == last {
         first.to_string()
     } else {
@@ -333,7 +336,7 @@ fn label(bible: &BibleId, passage: &Passage, first: u16, last: u16) -> String {
     };
     format!(
         "{} {}:{verses} {}",
-        books::name(passage.book),
+        book,
         passage.chapter.get(),
         bible.to_string().to_uppercase()
     )

@@ -220,20 +220,24 @@ impl Bibles {
                 .then_some(text)
                 .ok_or_else(|| Missing::Passage(id.clone()))
         };
-        let first = chapter(id)?;
-        let first = first
+        let first_text = chapter(id)?;
+        let first_book = first_text.book_name(passage.book);
+        let first = first_text
             .chapter(passage.book, passage.chapter.get())
             .unwrap_or_default();
         let Some(parallel) = parallel else {
-            return slides::slides(id, passage, per_slide, theme, first)
+            return slides::slides(id, first_book, passage, per_slide, theme, first)
                 .ok_or_else(|| Missing::Passage(id.clone()));
         };
-        let second = chapter(&parallel.bible)?;
-        let second = second
+        let second_text = chapter(&parallel.bible)?;
+        let second = second_text
             .chapter(passage.book, passage.chapter.get())
             .unwrap_or_default();
         slides::parallel(
-            [(id, first), (&parallel.bible, second)],
+            [
+                (id, first_book, first),
+                (&parallel.bible, second_text.book_name(passage.book), second),
+            ],
             passage,
             per_slide,
             theme,
@@ -249,15 +253,23 @@ impl Bibles {
             .ok_or_else(|| FindError::Bible(id.clone()))
     }
 
-    /// The verses a reference such as "John 3:16-18" names.
+    /// The verses a reference such as "John 3:16-18", or "Juan 3:16" in a Spanish translation,
+    /// names.
     ///
     /// # Errors
     /// There is no such translation, the reference can't be read, or the translation lacks the
     /// passage.
     pub fn lookup(&self, id: &BibleId, written: &str) -> Result<BibleVerses, FindError> {
-        let passage = reference::parse(written)?;
-        let text = self.text(id)?;
-        let missing = || FindError::Passage(id.clone(), reference::write(&passage));
+        let text = match self.text(id) {
+            Ok(text) => text,
+            Err(missing) => {
+                reference::parse(written, &[])?;
+                return Err(missing);
+            }
+        };
+        let passage = reference::parse(written, &text.names())?;
+        let shown = reference::write(&passage, text.book_name(passage.book));
+        let missing = || FindError::Passage(id.clone(), shown.clone());
         let chapter = text
             .chapter(passage.book, passage.chapter.get())
             .ok_or_else(missing)?;
@@ -280,7 +292,7 @@ impl Bibles {
         }
         Ok(BibleVerses {
             bible: id.clone(),
-            reference: reference::write(&passage),
+            reference: shown,
             passage,
             verses,
         })
@@ -306,7 +318,7 @@ impl Bibles {
                     }),
                 };
                 Some(BibleHit {
-                    reference: reference::write(&passage),
+                    reference: reference::write(&passage, text.book_name(hit.book)),
                     passage,
                     text: hit.text.to_owned(),
                 })

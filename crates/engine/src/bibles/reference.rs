@@ -23,11 +23,12 @@ pub enum ReferenceError {
     Order,
 }
 
-/// Reads a reference into a passage.
+/// Reads a reference into a passage, knowing books by the names `local` holds for each, in canon
+/// order, as well as by their English ones.
 ///
 /// # Errors
 /// It isn't a book, a chapter and maybe verses in one chapter.
-pub fn parse(reference: &str) -> Result<Passage, ReferenceError> {
+pub fn parse(reference: &str, local: &[&[Box<str>]]) -> Result<Passage, ReferenceError> {
     let reference = reference.trim().trim_end_matches('.');
     let numbers_at = reference
         .char_indices()
@@ -42,7 +43,7 @@ pub fn parse(reference: &str) -> Result<Passage, ReferenceError> {
         (true, None) => return Err(ReferenceError::Shape),
         (false, _) => (name, numbers),
     };
-    let book = books::by_name(name.trim()).ok_or(ReferenceError::Book)?;
+    let book = books::by_name(name.trim(), local).ok_or(ReferenceError::Book)?;
     // ProPresenter reads "jn 3 16" as John 3:16, so a space between two numbers stands for the
     // colon when none is written.
     let spaced = !numbers.contains([':', '.']);
@@ -116,9 +117,8 @@ fn number(digits: &str) -> Result<Number, ReferenceError> {
         .ok_or(ReferenceError::Number)
 }
 
-/// Writes a passage out in full, such as "John 3:16-18" or "Psalm 23".
-pub fn write(passage: &Passage) -> String {
-    let book = books::name(passage.book);
+/// Writes a passage out in full under the book's name, such as "John 3:16-18" or "Psalm 23".
+pub fn write(passage: &Passage, book: &str) -> String {
     let chapter = passage.chapter.get();
     match passage.verses {
         None => format!("{book} {chapter}"),
