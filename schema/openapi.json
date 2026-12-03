@@ -6337,6 +6337,17 @@
           },
           "text": {
             "$ref": "#/components/schemas/TextStyle"
+          },
+          "translation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranslationStyle"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shows a song's second language under its words, in this size and colour. Left out, the\nwords show alone."
           }
         },
         "required": [
@@ -6629,6 +6640,23 @@
         "required": [
           "audience",
           "stream"
+        ],
+        "type": "object"
+      },
+      "TranslationStyle": {
+        "additionalProperties": false,
+        "description": "How a song's second language looks under its words: usually smaller, or in another colour.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/Rgb"
+          },
+          "size": {
+            "$ref": "#/components/schemas/FontSize"
+          }
+        },
+        "required": [
+          "size",
+          "color"
         ],
         "type": "object"
       },

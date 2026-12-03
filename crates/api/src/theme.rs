@@ -28,6 +28,10 @@ pub struct Theme {
     /// copyright, CCLI song number and the church's licence number. Left out, none do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copyright: Option<CopyrightOn>,
+    /// Shows a song's second language under its words, in this size and colour. Left out, the
+    /// words show alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<TranslationStyle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -36,6 +40,14 @@ pub enum CopyrightOn {
     First,
     Last,
     Every,
+}
+
+/// How a song's second language looks under its words: usually smaller, or in another colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TranslationStyle {
+    pub size: FontSize,
+    pub color: Rgb,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -684,6 +696,7 @@ pub fn starter_pack() -> Vec<Theme> {
                     effects: TextEffects::default(),
                 },
                 copyright: None,
+                translation: None,
             },
         )
         .collect()

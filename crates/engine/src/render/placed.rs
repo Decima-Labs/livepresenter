@@ -7,7 +7,7 @@ use glyphon::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, TextAr
 use livepresenter_api::layouts::{BoxStyle, Content, Fit, Frame, Layout, ShapeKind};
 use livepresenter_api::library::MediaId;
 use livepresenter_api::theme::{
-    Align, FontFamily, LINE_SPACING, Position, Rgb, TextEffects, TextStyle,
+    Align, FontFamily, LINE_SPACING, Position, Rgb, TextEffects, TextStyle, TranslationStyle,
 };
 
 use super::{MONOSPACE, Picture, SANS, SERIF, canvas_height, canvas_width, f32_from, text_height};
@@ -73,6 +73,8 @@ const FIT_MARGIN: f32 = 0.98;
 /// Rings of copies a glow fades out over, and how strongly each copy lights the background.
 const GLOW_RINGS: u16 = 3;
 const GLOW_ALPHA: u8 = 40;
+/// The space between the words and their translation under them, as a share of the translation's size.
+const TRANSLATION_GAP: f32 = 0.5;
 
 impl std::fmt::Debug for TextBox {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -100,10 +102,26 @@ impl TextBox {
 
     /// Lays out `text` in `theme`'s style on the canvas inside the theme's margin.
     pub(super) fn fill(&mut self, fs: &mut FontSystem, text: &str, theme: &TextStyle) {
+        self.lay_out(fs, text, theme, &BoxStyle::default(), margins(theme));
+    }
+
+    /// Lays out `left` here in the left column of `rect` and returns `right` laid out in its right
+    /// column, a margin between them.
+    pub(super) fn beside(
+        &mut self,
+        fs: &mut FontSystem,
+        (left, right): (&str, &str),
+        theme: &TextStyle,
+        [x, y, width, height]: [f32; 4],
+    ) -> Self {
         let margin = f32::from(theme.margin.get());
-        let (width, height) = (canvas_width(), canvas_height());
-        let rect = [margin, margin, width - 2.0 * margin, height - 2.0 * margin];
-        self.lay_out(fs, text, theme, &BoxStyle::default(), rect);
+        let column = (width - margin) / 2.0;
+        let over = BoxStyle::default();
+        self.lay_out(fs, left, theme, &over, [x, y, column, height]);
+        let mut other = Self::new(fs);
+        let at = [x + column + margin, y, column, height];
+        other.lay_out(fs, right, theme, &over, at);
+        other
     }
 
     pub(super) fn lay_out(
@@ -161,6 +179,44 @@ impl TextBox {
         }
         self.buffer.set_wrap(Wrap::WordOrGlyph);
         self.buffer.shape_until_scroll(fs, false);
+    }
+
+    /// Lays out `first` here and returns `second` laid out under it in the translation's size and
+    /// colour, the pair sitting where the words alone would in `rect`. Each shrinks to fit its
+    /// widest word as a single box does.
+    pub(super) fn stack(
+        &mut self,
+        fs: &mut FontSystem,
+        (first, second): (&str, &str),
+        theme: &TextStyle,
+        (over, translation): (&BoxStyle, TranslationStyle),
+        rect: [f32; 4],
+    ) -> Self {
+        let position = over.position.unwrap_or(theme.position);
+        let top = BoxStyle {
+            position: Some(Position::Top),
+            ..*over
+        };
+        self.lay_out(fs, first, theme, &top, rect);
+        let mut under = Self::new(fs);
+        let small = BoxStyle {
+            size: Some(translation.size),
+            color: Some(translation.color),
+            ..top
+        };
+        under.lay_out(fs, second, theme, &small, rect);
+        let gap = f32::from(translation.size.get()) * TRANSLATION_GAP;
+        let (above, below) = (text_height(&self.buffer), text_height(&under.buffer));
+        let [left, y, width, room] = rect;
+        let shown = above + gap + below;
+        let start = match position {
+            Position::Top => y,
+            Position::Middle => y + (room - shown) / 2.0,
+            Position::Bottom => y + room - shown,
+        };
+        self.rect = [left, start, width, above];
+        under.rect = [left, start + above + gap, width, below];
+        under
     }
 
     /// The words, with the theme's glow, shadow and outline drawn behind them as copies of the words.
@@ -225,6 +281,17 @@ impl TextBox {
             custom_glyphs: &[],
         }
     }
+}
+
+/// The canvas inside the theme's margin, as left, top, width and height.
+pub(super) fn margins(theme: &TextStyle) -> [f32; 4] {
+    let margin = f32::from(theme.margin.get());
+    [
+        margin,
+        margin,
+        canvas_width() - 2.0 * margin,
+        canvas_height() - 2.0 * margin,
+    ]
 }
 
 /// A frame's left, top, width and height on the canvas.

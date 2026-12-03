@@ -1,13 +1,17 @@
 #!/bin/bash
 # Proves: A song whose sections carry a second-language translation keeps it through `song add` and `song show`, and
-# `library slides` gives each slide the translation's part of the same place, split at blank lines like the words, so
-# an empty part leaves its slide without one and a section with none gives none. A translation with a bidi character
-# is refused without quoting it
+# `library slides` gives each slide the translation's part of the same place, split at blank lines like the words,
+# so an empty part leaves its slide without one and a section with none gives none. A translation with a bidi
+# character is refused without quoting it. A theme with a translation style draws the slide's translation in its
+# colour under the words, centred as a pair, and a slide without one, or a theme without the style, draws none; a
+# translation too wide for the screen shrinks to fit on one line inside the margins. `theme export` gives the style
+# back, and a translation size past 240 is refused without quoting the file
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
+# Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/translations.sh [--bin <dir>]: launches the built engine on a scratch home, adds a song with a second-language translation, and proves it is kept, laid on the slides it belongs to, and refused when hostile"
+usage="usage: scripts/verify/translations.sh [--bin <dir>]: launches the built engine on a scratch home, adds a song with a second-language translation, and proves it is kept, laid on the slides it belongs to, refused when hostile, and drawn under the words in a theme's translation style, shrunk to fit"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -51,16 +55,59 @@ trap cleanup EXIT
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v, ensure_ascii=False))' "$@"; }
 
-# Made-up words, so the loop never carries a copyrighted lyric. Song $1 with verse translation $2.
+# Made-up words, so the loop never carries a copyrighted lyric. Song $1 with verse translation $2, in theme $3 if given.
 song_file() {
   setup python3 -I -c '
 import json, sys
-path, id, translation = sys.argv[1:4]
-json.dump({"id": id, "title": "Harbour Lights", "sections": [
+path, id, translation, theme = sys.argv[1:5]
+song = {"id": id, "title": "Harbour Lights", "sections": [
     {"id": "verse-1", "text": "Lanterns on the wall\n\nTide is turning\n\nHear the call", "translation": translation},
-    {"id": "chorus", "text": "Bring us in"}], "arrangement": ["verse-1", "chorus"]},
-    open(path, "w"), ensure_ascii=False)
-' "$files/song-$1.json" "$1" "$2"
+    {"id": "chorus", "text": "Bring us in"}], "arrangement": ["verse-1", "chorus"]}
+if theme:
+    song["theme"] = theme
+json.dump(song, open(path, "w"), ensure_ascii=False)
+' "$files/song-$1.json" "$1" "$2" "${3:-}"
+}
+
+# Writes theme $1: white words in the middle of black, with the translation in red at size $2, or none when empty.
+theme_file() {
+  setup python3 -I -c '
+import json, sys
+path, id, size = sys.argv[1:4]
+theme = {"id": id, "name": id.title(), "background": "#000000",
+         "text": {"color": "#ffffff", "font": "sans", "size": 100, "align": "center", "position": "middle", "margin": 140}}
+if size:
+    theme["translation"] = {"size": int(size), "color": "#ff0000"}
+json.dump({"format": "livepresenter-theme/1", "theme": theme}, open(path, "w"))
+' "$files/theme-$1.json" "$1" "$2"
+}
+
+# Shows slide $2 of song $1 and prints the audience frame's white and red ink as JSON: how much of each, the white's
+# top and lowest rows, and the red's top and lowest rows and left and right edges, as shares of the frame.
+ink() {
+  "$cli" live cue "{\"kind\":\"song\",\"song\":\"$1\"}" --slide "$2" > /dev/null 2>> "$log"
+  "$cli" frame --out "$evidence/frame-$1-$2.png" > /dev/null 2>> "$log"
+  python3 -I -B -c '
+import json, sys
+sys.path.insert(0, sys.argv[2])
+from png_stats import decode
+width, height, rows = decode(open(sys.argv[1], "rb").read())
+white, red = [], []
+for y, row in enumerate(rows):
+    for x in range(width):
+        r, g, b = row[x * 4:x * 4 + 3]
+        if min(r, g, b) > 160:
+            white.append((x, y))
+        elif r > 160 and g < 90 and b < 90:
+            red.append((x, y))
+print(json.dumps({"white": len(white), "red": len(red),
+                  "white_high": min((y for _, y in white), default=height) / height,
+                  "white_low": max((y for _, y in white), default=0) / height,
+                  "red_top": min((y for _, y in red), default=height) / height,
+                  "red_low": max((y for _, y in red), default=0) / height,
+                  "red_left": min((x for x, _ in red), default=width) / width,
+                  "red_right": max((x for x, _ in red), default=0) / width}))
+' "$evidence/frame-$1-$2.png" "$root/scripts/verify" 2>> "$log"
 }
 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
@@ -78,11 +125,50 @@ got="$(python3 -I -c 'import json,sys; print(json.dumps([s.get("translation") fo
 [ "$got" = '["Faroles en el muro", null, "Escucha el llamado", null]' ] \
   && ok "each slide carries its part of the translation, the empty part and the chorus none" || fail "the slides' translations: $got"
 
-song_file hostile $'Faroles ‮zzplanted'
+song_file hostile $'Faroles \xe2\x80\xaezzplanted'
 "$cli" song add "$files/song-hostile.json" > "$evidence/hostile.out" 2> "$evidence/hostile.err"
 code=$?
 [ "$code" != 0 ] && ! grep -q zzplanted "$evidence/hostile.out" "$evidence/hostile.err" && ! "$cli" song show hostile > /dev/null 2>&1 \
   && ok "a translation with a bidi character is refused without quoting it" || fail "the hostile translation: exit $code $(head -c 300 "$evidence/hostile.err")"
+
+theme_file duo 60
+"$cli" theme import "$files/theme-duo.json" > "$evidence/import-duo.out" 2>> "$log"
+theme_file plain ""
+"$cli" theme import "$files/theme-plain.json" > "$evidence/import-plain.out" 2>> "$log"
+song_file harbour $'Faroles en el muro\n\n\n\nEscucha el llamado' duo
+"$cli" song update "$files/song-harbour.json" > /dev/null 2>> "$log"
+got="$(ink harbour 0)"
+echo "translated $got" >> "$log"
+python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] > 300 and v["red_top"] > v["white_low"] and abs(v["red_left"] + v["red_right"] - 1) < 0.1 and abs(v["white_high"] + v["red_low"] - 1) < 0.06))' "$got" 2>> "$log" \
+  && ok "in a theme with a translation style, the slide's translation is drawn in its colour under the words" || fail "the translated slide's frame: $got"
+got="$(ink harbour 1)"
+echo "untranslated $got" >> "$log"
+python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] == 0))' "$got" 2>> "$log" \
+  && ok "a slide without a translation draws its words alone" || fail "the untranslated slide's frame: $got"
+song_file harbour $'Faroles en el muro\n\n\n\nEscucha el llamado' plain
+"$cli" song update "$files/song-harbour.json" > /dev/null 2>> "$log"
+got="$(ink harbour 0)"
+python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(not (v["white"] > 500 and v["red"] == 0))' "$got" 2>> "$log" \
+  && ok "a theme without a translation style draws the words alone" || fail "the plain theme's frame: $got"
+
+theme_file wide 200
+"$cli" theme import "$files/theme-wide.json" > /dev/null 2>> "$log"
+song_file harbour $'Donaudampfschifffahrtsgesellschaft' wide
+"$cli" song update "$files/song-harbour.json" > /dev/null 2>> "$log"
+got="$(ink harbour 0)"
+echo "wide $got" >> "$log"
+python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); m=140/1920; sys.exit(not (v["red"] > 300 and v["red_left"] >= m * 0.8 and v["red_right"] <= 1 - m * 0.8 and v["red_low"] - v["red_top"] < 0.12))' "$got" 2>> "$log" \
+  && ok "a translation too wide for the screen shrinks to fit on one line inside the margins" || fail "the wide translation's frame: $got"
+
+"$cli" theme export duo --out "$files/duo-out.json" > /dev/null 2>> "$log"
+[ "$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["theme"].get("translation"), sort_keys=True))' "$files/duo-out.json" 2>> "$log")" = '{"color": "#ff0000", "size": 60}' ] \
+  && ok "theme export gives the translation style back" || fail "the exported style: $(head -c 300 "$files/duo-out.json")"
+theme_file huge 300
+sed -i '' 's/"huge"/"zzplanted"/' "$files/theme-huge.json"
+"$cli" theme import "$files/theme-huge.json" > "$evidence/import-huge.out" 2> "$evidence/import-huge.err"
+code=$?
+[ "$code" != 0 ] && ! grep -q zzplanted "$evidence/import-huge.out" "$evidence/import-huge.err" \
+  && ok "a translation size past 240 is refused without quoting the file" || fail "the huge translation size: exit $code $(head -c 300 "$evidence/import-huge.err")"
 
 note "evidence: $evidence"
 [ "$failures" = 0 ] && { note "translations: all checks passed"; exit 0; }

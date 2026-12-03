@@ -200,20 +200,26 @@ impl std::fmt::Debug for Renderer {
     }
 }
 
-/// The words to draw and any words beside them; a layout slide draws its layout with an empty
-/// words box, and a picture, video or input draws no words.
-fn live_words(live: &Live) -> (Option<&str>, Option<&SlideText>) {
+/// The words to draw, any words beside them and any translation of them; a layout slide draws
+/// its layout with an empty words box, and a picture, video or input draws no words.
+fn live_words(live: &Live) -> (Option<&str>, Option<&SlideText>, Option<&SlideText>) {
     match live {
-        Live::Text { text, .. } => (Some(text.as_str()), None),
+        Live::Text { text, .. } => (Some(text.as_str()), None, None),
         Live::Cue {
-            slide: Slide::Text { text, beside, .. },
+            slide:
+                Slide::Text {
+                    text,
+                    beside,
+                    translation,
+                    ..
+                },
             ..
-        } => (Some(text.as_str()), beside.as_ref()),
+        } => (Some(text.as_str()), beside.as_ref(), translation.as_ref()),
         Live::Cue {
             slide: Slide::Layout { .. },
             ..
-        } => (Some(""), None),
-        Live::Cue { .. } | Live::Nothing => (None, None),
+        } => (Some(""), None, None),
+        Live::Cue { .. } | Live::Nothing => (None, None, None),
     }
 }
 
@@ -392,7 +398,7 @@ impl Renderer {
             .map(|picture| self.pages.upload(&self.device, &self.queue, picture));
         self.extras.clear();
         self.boxes.clear();
-        let (text, beside) = live_words(live);
+        let (text, beside, translation) = live_words(live);
         let (Some(text), Some(look)) = (text, scene.look.as_ref()) else {
             self.background = BLANK;
             self.words.clear();
@@ -414,37 +420,23 @@ impl Renderer {
             ..
         } = live
         {
-            let small = BoxStyle {
-                size: FontSize::try_from(COPYRIGHT_SIZE).ok(),
-                align: Some(Align::Center),
-                position: Some(Position::Bottom),
-                ..BoxStyle::default()
-            };
-            let rect = [
-                COPYRIGHT_GAP,
-                0.0,
-                canvas_width() - 2.0 * COPYRIGHT_GAP,
-                canvas_height() - COPYRIGHT_GAP,
-            ];
-            let mut credit = TextBox::new(fs);
-            credit.lay_out(fs, line.as_str(), style, &small, rect);
-            self.boxes.push(credit);
+            self.boxes.push(credit(fs, line.as_str(), style));
         }
+        let translated = translation.zip(look.translation);
         let Some(placed) = &scene.placed else {
-            let Some(beside) = beside else {
-                self.words.fill(fs, text, style);
-                return;
-            };
-            let margin = f32::from(style.margin.get());
-            let column = (canvas_width() - 3.0 * margin) / 2.0;
-            let height = canvas_height() - 2.0 * margin;
+            let rect = placed::margins(style);
             let over = BoxStyle::default();
-            let left = [margin, margin, column, height];
-            self.words.lay_out(fs, text, style, &over, left);
-            let mut right = TextBox::new(fs);
-            let at = [2.0 * margin + column, margin, column, height];
-            right.lay_out(fs, beside.as_str(), style, &over, at);
-            self.boxes.push(right);
+            if let Some((second, shown)) = translated {
+                let under =
+                    self.words
+                        .stack(fs, (text, second.as_str()), style, (&over, shown), rect);
+                self.boxes.push(under);
+            } else if let Some(beside) = beside {
+                let right = self.words.beside(fs, (text, beside.as_str()), style, rect);
+                self.boxes.push(right);
+            } else {
+                self.words.lay_out(fs, text, style, &over, rect);
+            }
             return;
         };
         self.words.clear();
@@ -456,9 +448,19 @@ impl Renderer {
         for item in placed.layout.items.items() {
             let rect = placed::rect(item.frame);
             match &item.content {
-                Content::Words { style: over } => {
-                    self.words.lay_out(fs, &words, style, over, rect);
-                }
+                Content::Words { style: over } => match translated {
+                    Some((second, shown)) => {
+                        let under = self.words.stack(
+                            fs,
+                            (&words, second.as_str()),
+                            style,
+                            (over, shown),
+                            rect,
+                        );
+                        self.boxes.push(under);
+                    }
+                    None => self.words.lay_out(fs, &words, style, over, rect),
+                },
                 Content::Text { text, style: over } => {
                     let mut fixed = TextBox::new(fs);
                     fixed.lay_out(fs, text.as_str(), style, over, rect);
@@ -1810,4 +1812,23 @@ fn target(
         }
         None => (OFFSCREEN_FORMAT, None),
     })
+}
+
+/// The slide's copyright line, small and centred along the bottom of the screen.
+fn credit(fs: &mut FontSystem, line: &str, style: &TextStyle) -> TextBox {
+    let small = BoxStyle {
+        size: FontSize::try_from(COPYRIGHT_SIZE).ok(),
+        align: Some(Align::Center),
+        position: Some(Position::Bottom),
+        ..BoxStyle::default()
+    };
+    let rect = [
+        COPYRIGHT_GAP,
+        0.0,
+        canvas_width() - 2.0 * COPYRIGHT_GAP,
+        canvas_height() - COPYRIGHT_GAP,
+    ];
+    let mut credit = TextBox::new(fs);
+    credit.lay_out(fs, line, style, &small, rect);
+    credit
 }
