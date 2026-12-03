@@ -3,7 +3,7 @@
 //! sound output, or to the file `LIVEPRESENTER_AUDIO_SINK` names, which is how the loops listen
 //! without a sound reaching the Mac's speakers.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::FRAC_PI_2;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
@@ -177,7 +177,7 @@ impl Audio {
             next: None,
             status: Arc::clone(&status),
             levels: Arc::clone(levels),
-            taps: to.taps,
+            bus: to.bus.map(|bus| bus.join()),
         };
         let thread = std::thread::Builder::new()
             .name("audio".into())
@@ -225,25 +225,106 @@ impl Drop for Audio {
 #[derive(Debug, Default)]
 pub struct Destination {
     pub device: Option<Route>,
-    pub taps: Taps,
+    pub bus: Option<Arc<Bus>>,
 }
 
-/// Where else a mix goes as it's written: video sound to the NDI screens and embedded in the
-/// DeckLink audience output.
-#[derive(Debug, Default, Clone)]
-pub struct Taps {
-    pub ndi: Option<crate::ndi::Ndi>,
-    pub decklink: Option<Arc<crate::decklink::Feed>>,
+/// The sound that goes out with the picture, to the NDI screens and embedded in the DeckLink
+/// audience output: walk-in music and video sound mixed into one, as the room hears them, each
+/// already hushed or not by its own mixer.
+#[derive(Debug)]
+pub struct Bus {
+    ndi: crate::ndi::Ndi,
+    decklink: Arc<crate::decklink::Feed>,
+    mixing: Mutex<Mixing>,
 }
 
-impl Taps {
+#[derive(Debug, Default)]
+struct Mixing {
+    /// Mixed samples not yet sent, the first of them at `start` on the bus's count.
+    pending: Vec<f32>,
+    start: u64,
+    /// Where each joined mixer writes next.
+    joined: BTreeMap<u64, u64>,
+    next: u64,
+}
+
+/// How far, in interleaved samples, the bus waits for a mixer that falls behind before sending
+/// without it: a fifth of a second.
+const BUS_WAITS: usize = SOUND_RATE as usize * 2 / 5;
+
+impl Bus {
+    #[must_use]
+    pub fn new(ndi: crate::ndi::Ndi, decklink: Arc<crate::decklink::Feed>) -> Arc<Self> {
+        Arc::new(Self {
+            ndi,
+            decklink,
+            mixing: Mutex::default(),
+        })
+    }
+
+    fn join(self: &Arc<Self>) -> Inlet {
+        let mut mixing = lock(&self.mixing);
+        let id = mixing.next;
+        mixing.next += 1;
+        let start = mixing.start;
+        mixing.joined.insert(id, start);
+        Inlet {
+            bus: Arc::clone(self),
+            id,
+        }
+    }
+
+    /// Sends what every joined mixer has written, and what one far behind is no longer waited for.
+    fn flush(&self, mixing: &mut Mixing) {
+        let written = mixing.joined.values().min().map_or(usize::MAX, |&least| {
+            usize::try_from(least.saturating_sub(mixing.start)).unwrap_or(usize::MAX)
+        });
+        let ready = written
+            .max(mixing.pending.len().saturating_sub(BUS_WAITS))
+            .min(mixing.pending.len());
+        if ready == 0 {
+            return;
+        }
+        let sent: Vec<f32> = mixing.pending.drain(..ready).collect();
+        mixing.start += ready as u64;
+        self.ndi.send_sound(&sent);
+        self.decklink.send_sound(&sent);
+    }
+}
+
+/// One mixer's way onto the bus; it leaves when dropped.
+struct Inlet {
+    bus: Arc<Bus>,
+    id: u64,
+}
+
+impl Inlet {
     fn send(&self, stereo: &[f32]) {
-        if let Some(ndi) = &self.ndi {
-            ndi.send_sound(stereo);
+        let mut mixing = lock(&self.bus.mixing);
+        let at = mixing
+            .joined
+            .get(&self.id)
+            .copied()
+            .unwrap_or_default()
+            .max(mixing.start);
+        let offset = usize::try_from(at - mixing.start).unwrap_or(usize::MAX);
+        let end = offset.saturating_add(stereo.len());
+        if mixing.pending.len() < end {
+            mixing.pending.resize(end, 0.0);
         }
-        if let Some(decklink) = &self.decklink {
-            decklink.send_sound(stereo);
+        for (mixed, sample) in mixing.pending.iter_mut().skip(offset).zip(stereo) {
+            *mixed += sample;
         }
+        mixing.joined.insert(self.id, at + stereo.len() as u64);
+        self.bus.flush(&mut mixing);
+    }
+}
+
+impl Drop for Inlet {
+    fn drop(&mut self) {
+        let mut mixing = lock(&self.bus.mixing);
+        mixing.joined.remove(&self.id);
+        self.bus.flush(&mut mixing);
     }
 }
 
@@ -256,7 +337,7 @@ struct Mixer {
     next: Option<Voice>,
     status: Arc<Mutex<AudioStatus>>,
     levels: Arc<Levels>,
-    taps: Taps,
+    bus: Option<Inlet>,
 }
 
 impl Mixer {
@@ -296,7 +377,9 @@ impl Mixer {
                 mix.iter()
                     .fold(0.0, |loudest, sample| loudest.max(sample.abs())),
             );
-            self.taps.send(&mix);
+            if let Some(bus) = &self.bus {
+                bus.send(&mix);
+            }
             bytes.clear();
             for sample in mix {
                 bytes.extend_from_slice(&sample.to_le_bytes());

@@ -22,10 +22,10 @@ const STARTING: &str = "not going out yet; the NDI runtime hasn't started it";
 /// joins late gets a picture.
 const RESEND: Duration = Duration::from_secs(1);
 const STOP_WAIT: Duration = Duration::from_secs(2);
-/// Video sound held for the senders, a second of stereo, past which the oldest is dropped so a
+/// Sound held for the senders, a second of stereo, past which the oldest is dropped so a
 /// stalled runtime can't grow it.
 const SOUND_HELD: usize = SOUND_RATE as usize * 2;
-/// The feeds that carry video sound; the words overlay is keyed over a picture that has its own.
+/// The feeds that carry sound; the words overlay is keyed over a picture that has its own.
 const SOUNDED: [NdiFeed; 2] = [NdiFeed::Audience, NdiFeed::Stream];
 
 #[derive(Debug, thiserror::Error)]
@@ -67,7 +67,7 @@ struct State {
     on_disk: Option<String>,
     /// Frames drawn since the sender thread last looked, newest per feed.
     frames: HashMap<NdiFeed, Frame>,
-    /// Video sound mixed since the sender thread last looked, interleaved stereo.
+    /// Video sound and walk-in music mixed since the sender thread last looked, interleaved stereo.
     sound: Vec<f32>,
     /// What the sender thread last did with each feed: the name it went out under, its
     /// receivers and why it isn't going out, if it isn't.
@@ -172,7 +172,7 @@ impl Ndi {
         self.inner.wake.notify_all();
     }
 
-    /// Sends video sound, interleaved stereo at [`SOUND_RATE`], with the audience and stream
+    /// Sends the mixed sound, interleaved stereo at [`SOUND_RATE`], with the audience and stream
     /// screens.
     pub fn send_sound(&self, stereo: &[f32]) {
         let mut state = self.inner.lock();
