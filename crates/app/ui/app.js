@@ -54,10 +54,6 @@ const app = {
   shelf: "playlists",
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
-  // Seconds between slides for each item set to advance on its own, by cue key.
-  advance: {},
-  advanceTimer: null,
-  advanceAt: null,
   // The playlist being dragged to a folder, or null.
   dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
@@ -264,6 +260,11 @@ function timerKind(kind) {
     case "time_of_day": return `Counts down to ${kind.at}`;
     default: return "";
   }
+}
+
+function timerLine(timer) {
+  const go = timer.at_zero?.go;
+  return go ? `${timerKind(timer.kind)}, then starts ${named("playlists", go.playlist)?.name ?? go.playlist}` : timerKind(timer.kind);
 }
 
 function shelfList(shelf) {
@@ -678,8 +679,6 @@ function renderPick() {
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
   $("#addToBtn").hidden = !cue;
-  $("#advSel").hidden = !cue || !list || list.length < 2;
-  $("#advSel").value = String(app.advance[cueKey(cue)] ?? "");
   const picture = cue?.kind === "media" && named("media", cue.media)?.kind === "image";
   $("#logoSet").hidden = !picture;
   $("#logoSet").disabled = picture && cue.media === app.logo;
@@ -695,6 +694,8 @@ function renderPick() {
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
   $("#plRemove").disabled = !up || !from;
   const item = from ? named("playlists", from.playlist)?.items[from.at] : null;
+  $("#advSel").hidden = !item;
+  $("#advSel").value = String(item?.advance_s ?? "");
   const shown = item?.transition;
   $("#plTransition").value = shown ? (shown.kind === "cut" ? "cut" : `${shown.kind}:${shown.ms}`) : "";
   $("#plTransition").disabled = !up || !from;
@@ -1391,7 +1392,7 @@ function renderTimers() {
         return button;
       };
       const line = el("div", {},
-        el("div", { className: "grow" }, el("div", { className: "k" }, timer.name), el("div", { className: "v" }, timerKind(timer.kind))),
+        el("div", { className: "grow" }, el("div", { className: "k" }, timer.name), el("div", { className: "v" }, timerLine(timer))),
         idTag(timer.id),
         el("span", { className: "clock" }),
         r?.running ? act("Stop", "stop_timer") : act(r ? "Carry on" : "Start", "start_timer", true),
@@ -1409,6 +1410,15 @@ function renderTimerNew() {
   for (const button of $$("#timKinds button")) button.setAttribute("aria-pressed", String(button.dataset.kind === app.timKind));
   const value = TIMER_VALUE[app.timKind];
   $("#timNewValue").hidden = !value;
+  $("#timNewThen").hidden = !value;
+  const then = $("#timNewThen").value;
+  const playlists = shelfList("playlists");
+  const options = [["", "At zero, keeps counting"], ...playlists.map((p) => [p.id, `At zero, fades the music and starts ${p.name}`])];
+  if (app.drawn.timThen !== JSON.stringify(options)) {
+    app.drawn.timThen = JSON.stringify(options);
+    $("#timNewThen").replaceChildren(...options.map(([id, label]) => el("option", { value: id }, label)));
+    $("#timNewThen").value = playlists.some((p) => p.id === then) ? then : "";
+  }
   if (value) {
     $("#timNewValue").setAttribute("aria-label", value[0]);
     $("#timNewValue").placeholder = value[1];
@@ -1442,7 +1452,9 @@ async function addTimer() {
     sheetError($("#timNewErr"), fault);
     return;
   }
-  if (await storeTimer($("#timNewName").value.trim(), kind)) {
+  const go = kind.type === "count_up" ? "" : $("#timNewThen").value;
+  const atZero = go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
+  if (await storeTimer($("#timNewName").value.trim(), kind, atZero)) {
     $("#timNewName").value = "";
     $("#timNewValue").value = "";
   }
@@ -1453,10 +1465,10 @@ function addSermonTimer() {
   storeTimer("Sermon", { type: "countdown", seconds: 30 * 60 });
 }
 
-async function storeTimer(name, kind) {
+async function storeTimer(name, kind, atZero = null) {
   let made;
   try {
-    made = await invoke("timer_add", { name, kind });
+    made = await invoke("timer_add", { name, kind, atZero });
   } catch (fault) {
     sheetError($("#timNewErr"), fault);
     return false;
@@ -3291,39 +3303,11 @@ function renderStage() {
   $("#miniStage").dataset.state = url ? "shown" : "none";
 }
 
-// An item set to advance on its own moves to its next slide every so many seconds while it is on
-// screen, going back to its first after its last, as an announcement loop does in ProPresenter.
-// Any change to what's on screen starts the wait again.
-function scheduleAdvance() {
-  clearTimeout(app.advanceTimer);
-  const live = liveCue();
-  const seconds = live ? app.advance[cueKey(live.cue)] : null;
-  if (!seconds) return;
-  const at = liveKey();
-  app.advanceTimer = setTimeout(() => {
-    const now = liveCue();
-    const count = app.liveSlides?.length;
-    if (liveKey() !== at || !now || !count || app.sending) return scheduleAdvance();
-    send({ area: "live", type: "show_cue", cue: now.cue, slide: (now.index + 1) % count, ...fromPart(now.from) });
-  }, seconds * 1000);
-}
-
-function setAdvance() {
-  const key = cueKey(app.pick.cue);
+// The seconds are kept on the playlist item, so the engine runs the announcement loop with the app
+// closed too: each slide holds that long, then the next, on through the playlist and round.
+async function setAdvance() {
   const seconds = Number($("#advSel").value);
-  if (seconds) app.advance[key] = seconds;
-  else delete app.advance[key];
-  localStorage.setItem("advance", JSON.stringify(app.advance));
-  scheduleAdvance();
-}
-
-function storedAdvance(saved) {
-  try {
-    const kept = JSON.parse(saved ?? "{}");
-    return Object.fromEntries(Object.entries(kept ?? {}).filter(([, seconds]) => Number.isInteger(seconds) && seconds > 0));
-  } catch {
-    return {};
-  }
+  await changeItem(({ advance_s: _, ...bare }) => (seconds ? { ...bare, advance_s: seconds } : bare));
 }
 
 async function loadLiveSlides(cue, key) {
@@ -3530,10 +3514,6 @@ function took(state) {
   if (app.cleared && app.live?.type !== "nothing") {
     app.cleared = null;
     hideToast();
-  }
-  if (liveKey() !== app.advanceAt) {
-    app.advanceAt = liveKey();
-    scheduleAdvance();
   }
   renderEditLive();
 }
@@ -5180,7 +5160,6 @@ $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
-app.advance = storedAdvance(localStorage.getItem("advance"));
 $("#advSel").addEventListener("change", setAdvance);
 app.propPick = localStorage.getItem("prop");
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";

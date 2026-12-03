@@ -6,8 +6,7 @@
 # matching items under its name, says when nothing matches, and empties on Escape without clearing the screens; that
 # picking one opens its slides in order, a song with its arrangement as coloured chips and each slide labelled with its
 # group; that a group's first letter puts its next start live (C for the next Chorus, wrapping round, V for the next
-# verse) and a number that verse, and clicking an arrangement chip puts that part live; that an item set to advance
-# every few seconds runs its slides on its own, back to the first after the last; that Edit slides opens the song
+# verse) and a number that verse, and clicking an arrangement chip puts that part live; that Edit slides opens the song
 # in the editor on the live slide, its words ready to type, where typing on the canvas, + Slide, moving a slide to a new
 # group, picking a theme, a background picture or video from Media (shown as its thumbnail), one chosen from a file
 # (which goes into Media) or none, typing the whole
@@ -144,9 +143,6 @@ at_v="$(live_index)"
 ask group-chip 'd.$$("#cueArr button")[3].click();await d.until(s=>s.live===4);d.$$("#cueArr button")[2].click();await d.until(s=>s.live===3)'
 [ "$(live_index)" = 3 ] && [ "$(ui group-chip live)" = 3 ] \
   && ok "clicking the last Chorus chip puts slide 5 live, and the Verse 2 chip slide 4" || fail "arrangement chips: engine at $(live_index), app $(cat "$evidence/group-chip.json")"
-ask advance 'd.$$("#cueArr button")[3].click();await d.until(s=>s.live===4);const a=d.$("#advSel");a.value="5";a.dispatchEvent(new Event("change",{bubbles:true}));await d.until(s=>s.live===0);await d.until(s=>s.live===1);a.value="";a.dispatchEvent(new Event("change",{bubbles:true}));d.$$("#cueArr button")[2].click();await d.until(s=>s.live===3)'
-[ "$(ui advance live)" = 3 ] && ! grep -q '"error"' "$evidence/advance.json" \
-  && ok "a song set to advance every 5 seconds goes from its last slide back to its first and on, on its own" || fail "advancing on its own: engine at $(live_index), app $(cat "$evidence/advance.json")"
 
 ask frame-song 'await d.until(s=>s.frameW>0);const i=d.$("#program img.frame"),c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;d.report({tag:"frame-song-px",w:i.naturalWidth,h:i.naturalHeight,lit})'
 grep -m1 '"tag":"frame-song-px"' "$report" > "$evidence/frame-song-px.json"
