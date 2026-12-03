@@ -13,7 +13,8 @@
 # engine shows it, marked LIVE in the app with the slide after it marked NEXT; that Space steps to the next slide even
 # with a slide focused; that stepping 4, 3, 4 while slide 4's pictures answer late still shows slide 4 on the program
 # monitor and the stream picture (a plant holds the pictures through the drive harness, and the monitor was seen blank
-# without the fix); that a Bible asks for a reference and says when one isn't a passage, and Per slide 1 verse opens a
+# without the fix); that a Bible asks for a reference and says when one isn't a passage, words typed in its place list
+# the verses that have them, clicking one opens that passage and words no verse has say so, and Per slide 1 verse opens a
 # slide per verse and puts that live, Theme Bible Large puts the passage live in bible-large, Per slide is kept in the
 # engine's settings and comes back pressed after the app restarts, and As many as fit clears it; that a playlist item
 # whose picture was deleted is badged Missing on the shelf and on its playlist, opening it says the file is missing
@@ -224,13 +225,13 @@ ask media "$(pick "Red card")"'d.$$("#cueSlides .card")[0].click();await d.until
 ask bibles "$(shelf bibles)"
 ask bible "$(pick "Loop Made-Up Translation")"
 ask bad-ref 'd.type("#ref","Nowhere 9");await d.until(s=>s.cueEmpty==="Not a passage")'
-ask words 'd.type("#ref","psalm verse");await d.until(s=>s.hits.length===6)'
-ask word-pick 'd.$$("#refHits .item")[1].click();await d.until(s=>s.meta.startsWith("Psalm 23:2")&&s.slides.length>0&&!s.hits.length)'
+ask word-hits 'd.type("#ref","psalm verse");await d.until(s=>s.hits.length===6)'
+ask word-pick 'd.$$("#refHits .item")[1].click();await d.until(s=>s.meta.startsWith("Psalms 23:2")&&s.slides.length>0&&!s.hits.length)'
 ask no-words 'd.type("#ref","lighthouse harbour");await d.until(s=>s.cueEmpty==="Not a passage")'
-[ "$(ui words cueEmpty)" = "Verses with those words" ] && [ "$(ui words hits)" = '["Psalm 23:1Made-up psalm verse 1.", "Psalm 23:2Made-up psalm verse 2.", "Psalm 23:3Made-up psalm verse 3.", "Psalm 23:4Made-up psalm verse 4.", "Psalm 23:5Made-up psalm verse 5.", "Psalm 23:6Made-up psalm verse 6."]' ] \
+[ "$(ui word-hits cueEmpty)" = "Verses with those words" ] && [ "$(ui word-hits hits)" = '["Psalm 23:1Made-up psalm verse 1.", "Psalm 23:2Made-up psalm verse 2.", "Psalm 23:3Made-up psalm verse 3.", "Psalm 23:4Made-up psalm verse 4.", "Psalm 23:5Made-up psalm verse 5.", "Psalm 23:6Made-up psalm verse 6."]' ] \
   && [ "$(ui word-pick ref)" = "Psalm 23:2" ] && [ "$(ui no-words cueWhy)" = "No verse in this translation has all of “lighthouse harbour”." ] \
   && ok "words typed in the reference box list the verses that have them, clicking one opens that passage, and words no verse has say so" \
-  || fail "word search: $(cat "$evidence/words.json") $(cat "$evidence/word-pick.json") $(cat "$evidence/no-words.json")"
+  || fail "word search: $(cat "$evidence/word-hits.json") $(cat "$evidence/word-pick.json") $(cat "$evidence/no-words.json")"
 ask ref 'd.type("#ref","John 3:16-18");await d.until(s=>s.slides.length>0)'
 [ "$(ui bibles rows)" = '["Loop Made-Up Translation / Made up for this loop"]' ] && [ "$(ui bible cueEmpty)" = "Type a reference" ] && [ "$(ui bad-ref cueEmpty)" = "Not a passage" ] \
   && [[ "$(ui bad-ref cueWhy)" == "no book of the 66-book canon"* ]] \
