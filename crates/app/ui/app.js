@@ -3459,6 +3459,13 @@ async function setLogo(media) {
   renderButtons();
 }
 
+// Fade out, and F5 as ProPresenter's Clear audio, fade the music out over two seconds.
+async function fadeSound() {
+  if (!app.audio?.playing || app.audio.fading_out) return;
+  await soundCommand("audio_stop", { stop: { fade_ms: 2000 } });
+  setTimeout(() => soundCommand("audio_status"), 2300);
+}
+
 // F3 takes a video or picture off; words and Bible passages stay up.
 function clearMedia() {
   const s = liveCue()?.slide;
@@ -4879,10 +4886,7 @@ $("#allTog").addEventListener("click", () => {
 $("#ppBtn").addEventListener("click", playPause);
 $("#soundPlay").addEventListener("click", () => soundCommand("audio_play", { play: { media: [app.pick.cue.media], repeat: true, crossfade_ms: 0 } }));
 $("#soundAll").addEventListener("click", () => soundCommand("audio_play", { play: { media: playlistSounds(), repeat: true } }));
-$("#soundFade").addEventListener("click", async () => {
-  await soundCommand("audio_stop", { stop: { fade_ms: 2000 } });
-  setTimeout(() => soundCommand("audio_status"), 2300);
-});
+$("#soundFade").addEventListener("click", fadeSound);
 $("#volume").addEventListener("input", () => {
   $("#volOut").textContent = `${$("#volume").value}%`;
   sendVolume();
@@ -4915,7 +4919,7 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", (
   send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
 }));
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
-// the sheet can't drift from what the keys do. An `anywhere` key works while typing in a box; a
+// the sheet can't drift from what the keys do. An `anywhere` key, or the keys `anywhere` lists, work while typing in a box; a
 // `field` key works only in that box. The `live` keys of an entry are the ones a volunteer reaches
 // for mid-service: they work with a sheet open and with the cursor in a one-line box too, as the
 // clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first.
@@ -4925,6 +4929,8 @@ const KEYS = [
   { group: "Clear", keys: ["Escape"], label: "Clear all, pressed twice", run: escClear, anywhere: true },
   { group: "Clear", keys: ["F2"], label: "Clear slide", run: toggleWords, anywhere: true, live: ["F2"] },
   { group: "Clear", keys: ["F3"], label: "Clear media", run: clearMedia, anywhere: true, live: ["F3"] },
+  { group: "Clear", keys: ["F4"], label: "Clear props", run: () => { if (app.prop) send({ area: "live", type: "clear_prop" }); }, anywhere: true, live: ["F4"] },
+  { group: "Clear", keys: ["F5"], label: "Clear audio", run: fadeSound, anywhere: true, live: ["F5"] },
   { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
   { group: "Clear", keys: ["z"], label: "Undo the last clear", run: undoClear },
@@ -4936,7 +4942,7 @@ const KEYS = [
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
-  { group: "Help", keys: ["Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: true },
+  { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
   { group: "Words box", field: "#words", keys: ["Mod+Enter"], label: "Show the words", run: showWords },
   // Plain Enter only opens the passage, so a stray Enter in a service never changes the screens;
@@ -4962,7 +4968,8 @@ function keyFor(event, field, typing, sheet = false) {
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
   const hit = (k) => (k.match ? plain && k.match(event) : k.keys.some((spec) => keyMatches(event, spec)));
   const live = (k) => !!k.live?.some((spec) => keyMatches(event, spec));
-  const reach = (k) => field || (sheet ? live(k) : !typing || k.anywhere || (typing === "line" && live(k)));
+  const anywhere = (k) => k.anywhere === true || !!k.anywhere?.some((spec) => keyMatches(event, spec));
+  const reach = (k) => field || (sheet ? live(k) : !typing || anywhere(k) || (typing === "line" && live(k)));
   return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && (!k.when || k.when()));
 }
 

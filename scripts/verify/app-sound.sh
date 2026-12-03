@@ -4,7 +4,7 @@
 # the sound shows Play, Fade out and a Volume slider at 100%, that the Sound meter in the live column reads Silent
 # until Play starts the music and then reads its level, that dragging the slider to 50 reaches the engine and the
 # meter drops by about 12 dB, that Fade out ends the music and the meter goes back to Silent, that a sound picked in a
-# playlist plays the playlist's sounds in turn from it, round to the first, and that a picked
+# playlist plays the playlist's sounds in turn from it, round to the first, that F5 (ProPresenter's Clear audio) fades it out, and that a picked
 # video's slider starts at 100% and sets the video's volume
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -55,7 +55,8 @@ ask faded 'd.$("#soundFade").click();await d.until(s=>s.now==="Not playing"&&s.m
 
 ask all 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("walk-in"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.sound&&s.all==="Play all 2 in order"&&!d.$("#soundAll").disabled);d.$("#soundAll").click();await d.until(s=>s.now.startsWith("Track 1 of 2: walk-in"))'
 all_queued="$(queued)"
-ask all-faded 'd.$("#soundFade").click();await d.until(s=>s.now==="Not playing");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("welcome"))'
+ask all-faded 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F5",bubbles:true,cancelable:true}));await d.until(s=>s.now==="Not playing");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("welcome"))'
+wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio status' && [ "$(ui all-faded now)" = "Not playing" ] && ok "F5, ProPresenter's Clear audio, fades the playlist's sounds out" || fail "F5: engine $(playing), app $(cat "$evidence/all-faded.json")"
 [ "$all_queued" = walk-in,hymn ] && [ "$(ui all all)" = "Play all 2 in order" ] \
   && ok "a sound picked in a playlist plays that playlist's sounds from it on, then round to the first, skipping the video" || fail "playing the playlist's sounds: engine $all_queued, app $(cat "$evidence/all.json")"
 
