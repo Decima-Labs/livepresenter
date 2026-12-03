@@ -84,8 +84,7 @@ pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
     }
     let order: Vec<String> = words(&["verseOrder"])
         .first()
-        .map(|order| order.split_whitespace().map(str::to_lowercase).collect())
-        .unwrap_or_default();
+        .map_or_default(|order| order.split_whitespace().map(str::to_lowercase).collect());
     let ordered: Vec<&(String, Vec<String>)> = order
         .iter()
         .filter_map(|name| verses.iter().find(|(seen, _)| seen == name))

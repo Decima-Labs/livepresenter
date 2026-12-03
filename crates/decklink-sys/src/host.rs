@@ -326,8 +326,10 @@ pub fn serve(shim: &OsStr) -> Result<(), String> {
             return Ok(());
         }
         let mut words = request
-            .chunks_exact(8)
-            .map(|word| word.try_into().map_or(0, u64::from_le_bytes));
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|word| u64::from_le_bytes(*word));
         let op = words.next().unwrap_or(0);
         let mut args = [0_u64; 5];
         for (arg, word) in args.iter_mut().zip(words) {

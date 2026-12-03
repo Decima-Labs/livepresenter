@@ -232,8 +232,7 @@ impl Read for Packed {
                 let file = File::open(&path)?;
                 let ext = path
                     .extension()
-                    .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
-                    .unwrap_or_default();
+                    .map_or_default(|ext| ext.to_string_lossy().to_ascii_lowercase());
                 let name = format!("{:04}.{ext}", number + 1).into_bytes();
                 let mut header = b"PK\x03\x04".to_vec();
                 for half in [20, FLAGS, 0, 0, DATE] {

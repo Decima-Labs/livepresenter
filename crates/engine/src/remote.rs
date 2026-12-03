@@ -17,11 +17,11 @@ use crate::tokens::random_hex;
 
 const SERVICE: &str = "LivePresenter phone remote";
 const ACCOUNT: &str = "password";
-const SESSION_FOR: Duration = Duration::from_secs(12 * 60 * 60);
+const SESSION_FOR: Duration = Duration::from_hours(12);
 const SESSIONS_AT_MOST: usize = 32;
 const TRIES_PER_PEER: u32 = 5;
 const FIRST_LOCKOUT: Duration = Duration::from_secs(60);
-const LONGEST_LOCKOUT: Duration = Duration::from_secs(15 * 60);
+const LONGEST_LOCKOUT: Duration = Duration::from_mins(15);
 const WRONG_PER_MINUTE: usize = 20;
 const PEERS_AT_MOST: usize = 4096;
 

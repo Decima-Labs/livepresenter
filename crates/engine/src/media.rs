@@ -977,7 +977,7 @@ fn shrink(page: &Picture, width: u32, height: u32) -> Picture {
                     .rgba
                     .get(row * stride + left * 4..row * stride + right * 4)
                     .unwrap_or_default();
-                for pixel in line.chunks_exact(4) {
+                for pixel in line.as_chunks::<4>().0 {
                     for (total, &value) in sum.iter_mut().zip(pixel) {
                         *total += u64::from(value);
                     }

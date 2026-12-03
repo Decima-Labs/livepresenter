@@ -406,8 +406,7 @@ impl App {
     fn kept(&self) -> Kept {
         self.displays
             .as_ref()
-            .map(crate::settings::Store::get)
-            .unwrap_or_default()
+            .map_or_default(crate::settings::Store::get)
     }
 
     fn shown_displays(&self) -> Vec<Display> {
