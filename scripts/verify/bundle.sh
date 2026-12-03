@@ -3,7 +3,8 @@
 # signs, or takes a shipped one with `--dmg`, which must also pass Gatekeeper as notarized. It mounts the image,
 # copies the app to a scratch home as a user does, and checks the app starts the engine beside it with no window, the
 # API, CLI and MCP answer, the engine outlives the app and runs the bundled LGPL FFmpeg, the licences, FFmpeg source
-# offer, fonts and every bundled Bible are inside, the hardened engine loads the DeckLink shim and says Desktop Video
+# offer, fonts and every bundled Bible are inside, the
+# bundled engine lists each Bible and reads John 3:16 from it, the hardened engine loads the DeckLink shim and says Desktop Video
 # is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
 # once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
 # change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
@@ -110,7 +111,7 @@ if "$shipped"; then
 fi
 user="$scratch/home"
 setup mkdir -p "$user"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_DECKLINK_SHIM
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_DECKLINK_SHIM LIVEPRESENTER_BIBLES_DIR
 home="$user/Library/Application Support/LivePresenter"
 # Only LivePresenter sees the scratch home; tools such as python3 may need the real one.
 as_user() { HOME="$user" "$@"; }
@@ -178,6 +179,18 @@ for bible in "$resources/bibles"/*.lpb; do [ -s "${bible%.lpb}.txt" ] && bible_n
 [ "$fonts" -gt 0 ] && [ "$font_licences" -gt 0 ] && [ "$bibles" = "$wanted_bibles" ] && [ "$bible_notes" = "$wanted_bibles" ] \
   && ok "the app holds its fonts with their OFL licences and every Bible translation it ships, each with its source and licence" \
   || fail "fonts $fonts with $font_licences licences, $bibles Bibles with $bible_notes notes"
+
+as_user "$cli" bible list > "$evidence/bible-list.json" 2>>"$log"
+listed="$(python3 -I -c 'import json,sys; print(" ".join(sorted(b["id"] for b in json.load(open(sys.argv[1]))["bibles"])))' "$evidence/bible-list.json" 2>>"$log")"
+shipped_ids="$(for note_file in "$root"/crates/engine/bibles/*.txt; do basename "$note_file" .txt; done | sort | tr '\n' ' ')"
+unread=""
+for id in $shipped_ids; do
+  as_user "$cli" bible lookup "$id" John 3:16 > "$evidence/bible-$id.json" 2>>"$log"
+  python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["verses"][0]["text"].strip() else 1)' "$evidence/bible-$id.json" 2>>"$log" || unread="$unread $id"
+done
+[ "$listed" = "${shipped_ids% }" ] && [ -z "$unread" ] \
+  && ok "the engine in the app lists every translation it ships and reads John 3:16 from each" \
+  || fail "the bundled engine's Bibles: lists '$listed' of '${shipped_ids% }', couldn't read:$unread"
 
 as_user "$cli" output decklink list > "$evidence/decklink.json" 2> "$evidence/decklink.err"
 code=$?
