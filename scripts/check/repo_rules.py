@@ -292,6 +292,25 @@ def shell_commands(text: str) -> list[tuple[int, str, str]]:
     return commands
 
 
+DESKTOP_OPEN = re.compile(r"(^|[;&|(!]|\bthen|\bdo|\belse|\bexec)\s*(command\s+)?open\s")
+QUARANTINE = re.compile(r"\bxattr\b[^\n]*-\w*w\w*[^\n]*com\.apple\.quarantine")
+GATEKEEPER_CHANGE = re.compile(r"\bspctl\b[^\n]*(--add|--master-disable|--global-disable|--disable)\b")
+
+
+def nothing_on_the_desktop(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or not name.startswith("scripts/") or name == PLANTER:
+            continue
+        for number, masked, _ in shell_commands(path.read_text()):
+            for line in masked.splitlines():
+                if DESKTOP_OPEN.search(line) or QUARANTINE.search(line) or GATEKEEPER_CHANGE.search(line):
+                    problems.append(f"{name}:{number}: a script never puts anything on this Mac's desktop: no `open`, no "
+                                    "quarantine flag on an app it then runs, no Gatekeeper change; prove a download with "
+                                    "scripts/notarized.sh (spctl and stapler) instead")
+                    break
+
+
 def loops_stop_on_setup(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         name = rel(path)
@@ -418,7 +437,7 @@ def main() -> int:
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
-                  loops_say_what_they_prove,
+                  loops_say_what_they_prove, nothing_on_the_desktop,
                   every_path_mapped, from_decima_labs):
         check(files, problems)
     for problem in problems:
