@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`. It
 # checks that Page a parent says when there are no stored messages; that an empty Messages sheet adds the Nursery page in one click and an empty Timers sheet a 30-minute Sermon countdown; that it lists them, asks for each blank and holds
-# Show until they're filled; that Show message puts the filled words over the screens and the live column shows them;
+# Show until they're filled, asking nothing for a blank named for a timer; that Show message puts the filled words over the screens and the live column shows them;
 # that Take down clears it and leaves the words under it; that Esc inside the sheet doesn't clear the screens; that
 # the Timers sheet starts, stops and resets a timer in the engine while the header shows it counting; and that the
 # Stage picture beside the program is the engine's 1920x1080 stage screen, showing the live words and following a
@@ -12,7 +12,7 @@
 # Paths: ^crates/app/
 loop=app-controls
 usage="usage: scripts/verify/app-controls.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the show controls: a message and three kinds of timer are made in their sheets, Page a parent puts a stored message up with its blanks filled and takes it down, and the Timers sheet starts, stops and resets timers the header shows; the Stage picture beside the program is the engine's stage screen"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const open=(s)=>!!($(s)&&$(s).open);return {tag,link:$("#link").dataset.state||"",pageOpen:open("#sheetPage"),timersOpen:open("#sheetTimers"),kinds:$$("#msgKinds button").map(b=>b.textContent),picked:text("#msgKinds [aria-pressed=true]"),fields:$$("#msgFields label").map(l=>l.textContent),preview:text("#msgPrev .txt"),showDisabled:($("#pageShow")||{}).disabled,msgEmpty:($("#msgEmpty")||{hidden:true}).hidden?"":text("#msgEmptyHead"),pageErr:($("#pageErr")||{hidden:true}).hidden?"":text("#pageErr"),banner:($("#msgBanner")||{hidden:true}).hidden?"":text("#msgText"),timerRows:$$("#timerList > div").map(r=>r.querySelector(".k").textContent+" / "+r.querySelector(".v").textContent),timerActs:$$("#timerList > div").map(r=>[...r.querySelectorAll("button")].map(b=>b.textContent).join("+")),timerClocks:$$("#timerList .clock").map(c=>c.textContent),timerEmpty:($("#timerEmpty")||{hidden:true}).hidden?"":text("#timerEmptyHead"),chip:($("#timerChip")||{hidden:true}).hidden?"":text("#timerName")+" "+text("#timerClock"),onair:$("#onair").textContent,stage:($("#miniStage")||{dataset:{}}).dataset.state||"",stageTail:($("#miniStage img")||{src:""}).src.slice(-48),msgNew:!!$("#msgNew")&&!$("#msgNew").hidden,msgNewBtn:!!$("#msgNewBtn")&&!$("#msgNewBtn").hidden,msgSaveOff:!!($("#msgSave")||{}).disabled,msgNewErr:($("#msgNewErr")||{hidden:true}).hidden?"":text("#msgNewErr"),msgEmptyWhy:text("#msgEmptyWhy"),timerEmptyWhy:text("#timerEmptyWhy"),timKind:text("#timKinds [aria-pressed=true]"),timValueShown:!!$("#timNewValue")&&!$("#timNewValue").hidden,timAddOff:!!($("#timAdd")||{}).disabled,timNewErr:($("#timNewErr")||{hidden:true}).hidden?"":text("#timNewErr")}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const open=(s)=>!!($(s)&&$(s).open);return {tag,link:$("#link").dataset.state||"",pageOpen:open("#sheetPage"),timersOpen:open("#sheetTimers"),kinds:$$("#msgKinds button").map(b=>b.textContent),picked:text("#msgKinds [aria-pressed=true]"),fields:$$("#msgFields label").map(l=>l.textContent),counts:text("#msgCounts"),preview:text("#msgPrev .txt"),showDisabled:($("#pageShow")||{}).disabled,msgEmpty:($("#msgEmpty")||{hidden:true}).hidden?"":text("#msgEmptyHead"),pageErr:($("#pageErr")||{hidden:true}).hidden?"":text("#pageErr"),banner:($("#msgBanner")||{hidden:true}).hidden?"":text("#msgText"),timerRows:$$("#timerList > div").map(r=>r.querySelector(".k").textContent+" / "+r.querySelector(".v").textContent),timerActs:$$("#timerList > div").map(r=>[...r.querySelectorAll("button")].map(b=>b.textContent).join("+")),timerClocks:$$("#timerList .clock").map(c=>c.textContent),timerEmpty:($("#timerEmpty")||{hidden:true}).hidden?"":text("#timerEmptyHead"),chip:($("#timerChip")||{hidden:true}).hidden?"":text("#timerName")+" "+text("#timerClock"),onair:$("#onair").textContent,stage:($("#miniStage")||{dataset:{}}).dataset.state||"",stageTail:($("#miniStage img")||{src:""}).src.slice(-48),msgNew:!!$("#msgNew")&&!$("#msgNew").hidden,msgNewBtn:!!$("#msgNewBtn")&&!$("#msgNewBtn").hidden,msgSaveOff:!!($("#msgSave")||{}).disabled,msgNewErr:($("#msgNewErr")||{hidden:true}).hidden?"":text("#msgNewErr"),msgEmptyWhy:text("#msgEmptyWhy"),timerEmptyWhy:text("#timerEmptyWhy"),timKind:text("#timKinds [aria-pressed=true]"),timValueShown:!!$("#timNewValue")&&!$("#timNewValue").hidden,timAddOff:!!($("#timAdd")||{}).disabled,timNewErr:($("#timNewErr")||{hidden:true}).hidden?"":text("#timNewErr")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -85,6 +85,15 @@ ask fire 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===
 [ "$(ui fire fields)" = '[]' ] && [ "$(ui fire showDisabled)" = False ] \
   && ok "a message with no blanks can be shown at once" || fail "a message with no blanks: $(cat "$evidence/fire.json")"
 ask fire-closed "$(close)"
+
+"$cli" timer add service "Service" --countdown 10:00 > /dev/null 2>> "$log"
+"$cli" message add soon "Service soon" "Service starts in {Service}" > /dev/null 2>> "$log"
+ask counted 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.kinds.length===3);d.$$("#msgKinds button")[2].click();await d.until(s=>s.picked==="Service soon"&&s.counts!=="")'
+[ "$(ui counted fields)" = '[]' ] && [ "$(ui counted showDisabled)" = False ] && [[ "$(ui counted counts)" == "{Service} counts with Service"* ]] \
+  && ok "a blank named for a timer asks for nothing and says it counts with that timer" || fail "a timer blank: $(cat "$evidence/counted.json")"
+ask counted-closed "$(close)"
+"$cli" message delete soon > /dev/null 2>> "$log"
+"$cli" timer delete service > /dev/null 2>> "$log"
 
 ask timers-empty 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&s.timerEmpty!=="Loading")'
 [ "$(ui timers-empty timerEmpty)" = "No timers yet" ] && [[ "$(ui timers-empty timerEmptyWhy)" == "Make one below"* ]] && [ "$(ui timers-empty chip)" = "" ] && [ "$(ui timers-empty timKind)" = "Counts down from" ] \

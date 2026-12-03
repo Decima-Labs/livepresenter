@@ -225,6 +225,23 @@ impl TryFrom<BTreeMap<String, String>> for Values {
     }
 }
 
+impl Values {
+    #[must_use]
+    pub fn has(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    /// These values with `name` filled by `value` as well, such as a timer as it reads now.
+    ///
+    /// # Errors
+    /// The name isn't a blank's name, the value isn't one showable line, or there are too many.
+    pub fn and(&self, name: &str, value: String) -> Result<Self, MessageError> {
+        let mut values = self.0.clone();
+        values.insert(name.to_owned(), value);
+        Self::try_from(values)
+    }
+}
+
 impl<'de> Deserialize<'de> for Values {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_map(ValuesVisitor)

@@ -104,6 +104,7 @@ const app = {
   pane: "screens",
   msgPick: null,
   msgValues: {},
+  msgTimers: [],
   // The playlist place the live cue went up from: { playlist, at, key }, or null.
   liveFrom: null,
   // What the playlist sheet adds to a playlist: a cue, or null when it only makes a new playlist.
@@ -237,6 +238,16 @@ function frameKey() {
 const BLANK = /\{([^{}]*)\}/g;
 function blanksOf(text) {
   return [...new Set([...text.matchAll(BLANK)].map((m) => m[1]))];
+}
+
+// The engine fills a blank named for a timer with that timer as it counts, so nobody types it.
+function blankTimer(name) {
+  const lower = name.toLowerCase();
+  return app.msgTimers.find((timer) => timer.name.toLowerCase() === lower || timer.id.toLowerCase() === lower) ?? null;
+}
+
+function typedBlanks(text) {
+  return blanksOf(text).filter((name) => !blankTimer(name));
 }
 
 function clockText(seconds) {
@@ -2469,7 +2480,7 @@ function renderPage() {
   $("#msgNewBtn").hidden = !list || !!list.fault || !$("#msgNew").hidden;
   $("#msgSave").disabled = app.link !== "up" || !$("#msgNewName").value.trim() || !$("#msgNewText").value.trim();
   const msg = pickedMessage();
-  const key = JSON.stringify([messages, app.msgPick]);
+  const key = JSON.stringify([messages, app.msgPick, app.msgTimers]);
   if (app.drawn.page !== key) {
     app.drawn.page = key;
     $("#msgKinds").hidden = !messages.length;
@@ -2483,7 +2494,10 @@ function renderPage() {
       });
       return button;
     }));
-    $("#msgFields").replaceChildren(...(msg ? blanksOf(msg.text) : []).map((name, i) => {
+    const counted = msg ? blanksOf(msg.text).filter(blankTimer) : [];
+    $("#msgCounts").hidden = !counted.length;
+    $("#msgCounts").textContent = counted.length ? `${counted.map((name) => `{${name}}`).join(", ")} counts with ${counted.map((name) => blankTimer(name).name).join(", ")}; showing it starts the timer if it isn't running.` : "";
+    $("#msgFields").replaceChildren(...(msg ? typedBlanks(msg.text) : []).map((name, i) => {
       const input = el("input", { className: "input", id: `blank${i}`, autocomplete: "off", spellcheck: false, maxLength: 60, value: app.msgValues[name] ?? "" });
       input.dataset.blank = name;
       input.addEventListener("input", () => { app.msgValues[name] = input.value; renderPageFill(); });
@@ -2497,10 +2511,10 @@ function renderPage() {
 
 function renderPageFill() {
   const msg = pickedMessage();
-  const missing = !msg || blanksOf(msg.text).some((name) => !(app.msgValues[name] ?? "").trim());
+  const missing = !msg || typedBlanks(msg.text).some((name) => !(app.msgValues[name] ?? "").trim());
   $("#pageShow").disabled = missing || app.link !== "up" || app.sending;
   if (!$("#sheetPage").open || !msg) return;
-  const filled = msg.text.replace(BLANK, (_, name) => (app.msgValues[name] ?? "").trim());
+  const filled = msg.text.replace(BLANK, (_, name) => (blankTimer(name) ? "0:00" : (app.msgValues[name] ?? "").trim()));
   if (app.drawn.pagePrev !== filled) {
     app.drawn.pagePrev = filled;
     $("#msgPrev").replaceChildren(slide(filled, null));
@@ -2518,6 +2532,11 @@ async function openPage() {
     app.messages = { list: (await invoke("messages")).messages };
   } catch (fault) {
     app.messages = { fault };
+  }
+  try {
+    app.msgTimers = (await invoke("timers")).timers ?? [];
+  } catch {
+    app.msgTimers = [];
   }
   if (!pickedMessage()) {
     app.msgPick = app.messages.list?.[0]?.id ?? null;
@@ -2561,7 +2580,7 @@ async function storeMessage(name, text) {
 async function showPage() {
   const msg = pickedMessage();
   if (!msg || $("#pageShow").disabled) return;
-  const values = Object.fromEntries(blanksOf(msg.text).map((name) => [name, app.msgValues[name].trim()]));
+  const values = Object.fromEntries(typedBlanks(msg.text).map((name) => [name, app.msgValues[name].trim()]));
   const fault = await send({ area: "live", type: "show_message", message: msg.id, values });
   sheetError($("#pageErr"), fault);
   if (fault) return;

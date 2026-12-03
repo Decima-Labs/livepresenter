@@ -5,12 +5,18 @@ use axum::extract::{Extension, Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use livepresenter_api::library::MessageId;
-use livepresenter_api::messages::{Message, MessageList};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use std::sync::PoisonError;
+
+use livepresenter_api::library::{MessageId, TimerId};
+use livepresenter_api::messages::{
+    Message, MessageError, MessageList, MessageText, ShownMessage, Values,
+};
+use livepresenter_api::timers::{Timer, TimerReading};
+use livepresenter_api::{ProblemCode, Scope, SlideText, routes};
 
 use super::song_routes::refused;
-use super::{Access, Shared, guarded, object_body, problem};
+use super::{Access, Shared, ask, guarded, object_body, problem};
+use crate::app::UserEvent;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -101,5 +107,100 @@ fn logged(caller: &Caller, what: &str, outcome: Result<Message, StoreError>) -> 
                 ProblemCode::MessageStoreFailed,
             ],
         ),
+    }
+}
+
+/// How often a shown message's timer blanks are read again, often enough that a countdown
+/// never shows the same second for two.
+const TIMER_TICK: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// A shown message whose blanks read timers, kept to fill again as they move.
+#[derive(Debug, Clone)]
+pub(super) struct Ticking {
+    pub message: MessageId,
+    pub text: MessageText,
+    pub values: Values,
+    /// Each blank that reads a timer, with that timer.
+    pub timers: Vec<(String, TimerId)>,
+}
+
+/// The message's blanks that no value fills and that are a stored timer's name or id in any
+/// case, so "Service starts in {Countdown}" counts with the timer called Countdown.
+pub(super) fn timer_blanks(
+    shared: &Shared,
+    text: &MessageText,
+    values: &Values,
+) -> Vec<(String, Timer)> {
+    let timers = shared.timers.all();
+    text.blanks()
+        .into_iter()
+        .filter(|name| !values.has(name))
+        .filter_map(|name| {
+            let timer = timers.iter().find(|timer| {
+                timer.name.as_str().eq_ignore_ascii_case(name)
+                    || timer.id.to_string().eq_ignore_ascii_case(name)
+            })?;
+            Some((name.to_owned(), timer.clone()))
+        })
+        .collect()
+}
+
+/// The message filled in with each timer as it reads; None while a timer it reads isn't running.
+pub(super) fn filled(
+    ticking: &Ticking,
+    readings: &[TimerReading],
+) -> Option<Result<SlideText, MessageError>> {
+    let mut values = ticking.values.clone();
+    for (name, id) in &ticking.timers {
+        let reading = readings.iter().find(|reading| reading.timer == *id)?;
+        values = match values.and(name, reading.text.clone()) {
+            Ok(values) => values,
+            Err(error) => return Some(Err(error)),
+        };
+    }
+    Some(ticking.text.fill(&values))
+}
+
+/// Fills the shown message's timer blanks again as the timers move. The screens take the new
+/// words only over the words it read, so a message cleared or shown again meanwhile stays as
+/// it was put.
+pub(super) async fn every_tick(shared: Shared) {
+    let mut tick = tokio::time::interval(TIMER_TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let ticking = shared
+            .ticking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(ticking) = ticking else {
+            continue;
+        };
+        let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+            continue;
+        };
+        let Some(shown) = state
+            .message
+            .filter(|shown| shown.message == ticking.message)
+        else {
+            continue;
+        };
+        let Some(Ok(text)) = filled(&ticking, &state.timers) else {
+            continue;
+        };
+        if text != shown.text {
+            let now = ShownMessage {
+                message: ticking.message,
+                text,
+            };
+            if shared
+                .proxy
+                .send_event(UserEvent::Retext(shown.text, now))
+                .is_err()
+            {
+                return;
+            }
+        }
     }
 }
