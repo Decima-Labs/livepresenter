@@ -268,8 +268,8 @@
         <h1>Sound</h1>
         <p class="lead">Choose where walk-in music and video sound play, such as the sound desk, or send video sound to the stream's desk apart from the music. A change takes effect the next time something starts playing.</p>
         <div class="kvlist boxed">
-          <div><span class="k grow">Sound output</span><span class="v small" id="soundState"></span><select class="input" id="soundOutput" aria-label="The sound output"></select></div>
-          <div><span class="k grow">Video sound</span><span class="v small" id="videoSoundState"></span><select class="input" id="videoSoundOutput" aria-label="Video sound's output"></select></div>
+          <div><span class="k grow">Sound output</span><span class="v small" id="soundState"></span><select class="input" id="soundOutput" aria-label="The sound output"></select><select class="input" id="soundPair" aria-label="The sound output's channels" hidden></select></div>
+          <div><span class="k grow">Video sound</span><span class="v small" id="videoSoundState"></span><select class="input" id="videoSoundOutput" aria-label="Video sound's output"></select><select class="input" id="videoSoundPair" aria-label="Video sound's channels" hidden></select></div>
         </div>
         <span class="err" id="soundErr" role="alert" hidden></span>
       </section>

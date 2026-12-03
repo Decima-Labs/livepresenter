@@ -3583,8 +3583,14 @@ function renderSound() {
   const sound = app.sound;
   if (!sound) return;
   const mac = sound.outputs?.find((o) => o.default);
-  const fill = (select, state, chosen, unset) => {
+  const fill = (select, pair, state, chosen, unset) => {
     select.disabled = !!sound.fault;
+    const channels = sound.outputs?.find((o) => o.device === chosen?.device)?.channels ?? 2;
+    pair.hidden = !!sound.fault || channels < 4;
+    if (!pair.hidden) {
+      pair.replaceChildren(...Array.from({ length: Math.floor(channels / 2) }, (_, i) => el("option", { value: String(2 * i + 1) }, `Channels ${2 * i + 1} and ${2 * i + 2}`)));
+      pair.value = String(chosen.pair);
+    }
     if (sound.fault) {
       select.replaceChildren();
       state.textContent = faultText(sound.fault);
@@ -3596,15 +3602,18 @@ function renderSound() {
     select.value = chosen?.device ?? "";
     state.textContent = chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "";
   };
-  fill($("#soundOutput"), $("#soundState"), sound.chosen, mac ? `The Mac's default (${mac.name})` : "The Mac's default");
-  fill($("#videoSoundOutput"), $("#videoSoundState"), sound.video, "Same as the sound output");
+  fill($("#soundOutput"), $("#soundPair"), $("#soundState"), sound.chosen, mac ? `The Mac's default (${mac.name})` : "The Mac's default");
+  fill($("#videoSoundOutput"), $("#videoSoundPair"), $("#videoSoundState"), sound.video, "Same as the sound output");
 }
 
+// A new output starts on its channels 1 and 2; a new pair keeps the output.
 async function soundChoose(event) {
   $("#soundErr").hidden = true;
-  const video = event.target.id === "videoSoundOutput";
+  const video = event.target.id.startsWith("video");
+  const output = $(video ? "#videoSoundOutput" : "#soundOutput");
+  const pair = event.target === output ? null : Number(event.target.value);
   try {
-    app.sound = await invoke("audio_output_choose", { choice: { device: event.target.value || null, video } });
+    app.sound = await invoke("audio_output_choose", { choice: { device: output.value || null, video, pair } });
   } catch (fault) {
     $("#soundErr").textContent = faultText(fault);
     $("#soundErr").hidden = false;
@@ -4760,6 +4769,8 @@ setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(fals
 $("#ndiForm").addEventListener("submit", ndiSave);
 $("#soundOutput").addEventListener("change", soundChoose);
 $("#videoSoundOutput").addEventListener("change", soundChoose);
+$("#soundPair").addEventListener("change", soundChoose);
+$("#videoSoundPair").addEventListener("change", soundChoose);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);

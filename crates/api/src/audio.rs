@@ -121,6 +121,8 @@ pub struct AudioOutput {
     pub name: String,
     /// Whether it is the Mac's default sound output.
     pub default: bool,
+    /// How many channels it plays, two to a pair.
+    pub channels: u16,
 }
 
 /// An output walk-in music or video sound is set to play through.
@@ -131,6 +133,8 @@ pub struct ChosenOutput {
     pub name: String,
     /// False while it isn't connected; the music won't start until it is, or another is chosen.
     pub connected: bool,
+    /// The first of the pair of channels it plays on, counting from 1: 3 is channels 3 and 4.
+    pub pair: u16,
 }
 
 /// The Mac's sound outputs and the one walk-in music and video sound play through.
@@ -155,6 +159,10 @@ pub struct AudioOutputChoice {
     /// Choose video sound's output rather than walk-in music's.
     #[serde(default)]
     pub video: bool,
+    /// The first of the pair of channels to play on, an odd number counting from 1; null is
+    /// channels 1 and 2. Needs a `device`.
+    #[serde(default)]
+    pub pair: Option<u16>,
 }
 
 pub(crate) fn add_paths(

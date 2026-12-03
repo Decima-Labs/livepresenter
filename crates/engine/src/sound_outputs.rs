@@ -1,7 +1,7 @@
 //! The Mac's sound outputs, the one walk-in music plays through and the one video sound plays
-//! through, kept in the home's sound.json by macOS's id for it so it's found again when plugged back in. FFmpeg lists
-//! inputs too, and playing to one never ends, so only the devices macOS reports as outputs are
-//! offered.
+//! through, each with its pair of channels, kept in the home's sound.json by macOS's id for it so
+//! it's found again when plugged back in. FFmpeg lists inputs too, and playing to one never ends,
+//! so only the devices macOS reports as outputs are offered.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -44,6 +44,9 @@ impl Kept {
 pub struct KeptOutput {
     pub device: String,
     pub name: String,
+    /// The first of the pair of channels it plays on; none is 1 and 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<u16>,
 }
 
 /// A sound output and its place in FFmpeg's list, which is how FFmpeg is told to play to it.
@@ -51,6 +54,31 @@ pub struct KeptOutput {
 pub struct Device {
     pub index: u32,
     pub output: AudioOutput,
+}
+
+/// Where sound goes: an output's place in FFmpeg's list, and the first of the pair of channels
+/// on it, counting from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Route {
+    pub index: u32,
+    pub pair: u16,
+}
+
+/// Why `pair` can't be a pair of channels on `device`, if it can't.
+pub fn pair_fault(pair: u16, device: &AudioOutput) -> Option<String> {
+    if pair.is_multiple_of(2) {
+        return Some(format!(
+            "a pair starts on an odd channel, 1, 3, 5 and on, not {pair}"
+        ));
+    }
+    (u32::from(pair) + 1 > u32::from(device.channels)).then(|| {
+        format!(
+            "{} has {} channels, so it has no channels {pair} and {}",
+            device.name,
+            device.channels,
+            u32::from(pair) + 1
+        )
+    })
 }
 
 /// The Mac's sound outputs, in FFmpeg's order.
@@ -77,35 +105,40 @@ pub fn list(tools: &Tools) -> Result<Vec<Device>> {
         .pointer("/SPAudioDataType/0/_items")
         .and_then(Value::as_array)
         .context("macOS listed no sound devices")?;
-    let outputs: Vec<(&str, bool)> = items
+    let outputs: Vec<(&str, bool, u16)> = items
         .iter()
-        .filter(|item| item.get("coreaudio_device_output").is_some())
         .filter_map(|item| {
+            let channels = item.get("coreaudio_device_output")?.as_u64()?;
             let default = item.get("coreaudio_default_audio_output_device")
                 == Some(&Value::from("spaudio_yes"));
-            Some((item.get("_name")?.as_str()?, default))
+            Some((
+                item.get("_name")?.as_str()?,
+                default,
+                u16::try_from(channels).unwrap_or(u16::MAX),
+            ))
         })
         .collect();
     Ok(ffmpeg
         .lines()
         .filter_map(device_line)
         .filter_map(|(index, name, device)| {
-            let &(_, default) = outputs.iter().find(|(output, _)| *output == name)?;
+            let &(_, default, channels) = outputs.iter().find(|(output, ..)| *output == name)?;
             Some(Device {
                 index,
                 output: AudioOutput {
                     device: device.to_owned(),
                     name: name.to_owned(),
                     default,
+                    channels,
                 },
             })
         })
         .collect())
 }
 
-/// Where the chosen output sits in FFmpeg's list now, which changes as devices come and go;
-/// None for the Mac's default.
-pub fn index(tools: &Tools, chosen: Option<&KeptOutput>) -> Result<Option<u32>> {
+/// Where the chosen output sits in FFmpeg's list now, which changes as devices come and go, and
+/// its pair of channels; None for the Mac's default.
+pub fn route(tools: &Tools, chosen: Option<&KeptOutput>) -> Result<Option<Route>> {
     let Some(chosen) = chosen else {
         return Ok(None);
     };
@@ -116,8 +149,18 @@ pub fn index(tools: &Tools, chosen: Option<&KeptOutput>) -> Result<Option<u32>> 
             chosen.name
         );
     };
-    tracing::info!(device = found.index, name = %found.output.name, "sound plays through the chosen output");
-    Ok(Some(found.index))
+    let pair = chosen.pair.unwrap_or(1);
+    if let Some(fault) = pair_fault(pair, &found.output) {
+        bail!(
+            "the chosen channels on {} won't play: {fault}; choose another pair",
+            chosen.name
+        );
+    }
+    tracing::info!(device = found.index, name = %found.output.name, pair, "sound plays through the chosen output");
+    Ok(Some(Route {
+        index: found.index,
+        pair,
+    }))
 }
 
 /// What walk-in music and video sound play through, given the Mac's outputs.
@@ -128,6 +171,7 @@ pub fn outputs(kept: &Kept, devices: &[Device]) -> AudioOutputs {
             device: chosen.device.clone(),
             name: found.map_or_else(|| chosen.name.clone(), |d| d.output.name.clone()),
             connected: found.is_some(),
+            pair: chosen.pair.unwrap_or(1),
         }
     };
     AudioOutputs {

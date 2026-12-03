@@ -395,13 +395,15 @@ impl Tools {
         command.spawn().context("starting FFmpeg")
     }
 
-    /// Starts FFmpeg sending stereo `f32` samples at [`SOUND_RATE`], written to its standard
-    /// input, to the sound output at `device` in [`Self::sound_devices`]' list, or the Mac's
-    /// default for none.
-    pub fn speaker(&self, device: Option<u32>) -> Result<Child> {
+    /// Starts FFmpeg sending `channels` of `f32` samples at [`SOUND_RATE`], written to its
+    /// standard input, to the first channels of the sound output at `device` in
+    /// [`Self::sound_devices`]' list, or the Mac's default for none.
+    pub fn speaker(&self, device: Option<u32>, channels: u16) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
         command
-            .args(["-loglevel", "error", "-f", "f32le", "-ac", "2", "-ar"])
+            .args(["-loglevel", "error", "-f", "f32le", "-ac"])
+            .arg(channels.to_string())
+            .arg("-ar")
             .arg(SOUND_RATE.to_string())
             .args(["-i", "pipe:0", "-f", "audiotoolbox"]);
         if let Some(device) = device {

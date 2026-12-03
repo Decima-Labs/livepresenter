@@ -57,8 +57,8 @@ pub struct Soundtrack {
     pub tools: Tools,
     pub media: MediaId,
     pub source: PathBuf,
-    /// The output's place in FFmpeg's list, or None for the Mac's default.
-    pub device: Option<u32>,
+    /// The output and its channels, or None for the Mac's default.
+    pub device: Option<crate::sound_outputs::Route>,
     pub levels: Arc<Levels>,
     /// The live video's loop, which hushes its sound under walk-in music while it is on.
     pub looping: Option<Arc<Looping>>,
