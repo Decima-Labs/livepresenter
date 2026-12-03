@@ -154,12 +154,14 @@
       <div class="edbar">
         <div class="seg-ctl" role="group" aria-label="Screen" id="edScreens"><button type="button" data-ls="audience" aria-pressed="true">Audience</button><button type="button" data-ls="words" aria-pressed="false">Words overlay</button></div>
         <span class="small" id="edScreenNote"></span>
+        <button class="btn sm" type="button" id="edAsText" aria-pressed="false" title="Type the whole song: a blank line starts a slide, a line like [Verse 1] starts a group">Edit as text</button>
         <span class="spacer"></span>
         <span class="small" id="edSaved" role="status"></span>
         <button class="btn primary sm" type="button" id="edDone">Done</button>
       </div>
       <div class="banner" id="edLiveNote" role="status" hidden><span class="dot live"></span><span>This slide is on screen now. Your typing shows live.</span></div>
       <div class="canvas" id="canvas"></div>
+      <textarea class="edtext" id="edText" spellcheck="false" aria-label="The whole song as text" hidden></textarea>
     </section>
     <aside class="col insp" aria-label="Slide settings">
       <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
