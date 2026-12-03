@@ -4,7 +4,7 @@
 # copies the app to a scratch home as a user does, and checks the app starts the engine beside it with no window, the
 # API, CLI and MCP answer, the engine outlives the app and runs the bundled LGPL FFmpeg, the licences, FFmpeg source
 # offer, fonts and every bundled Bible are inside, the
-# bundled engine lists each Bible and reads John 3:16 from it, the hardened engine loads the DeckLink shim and says Desktop Video
+# bundled engine lists each Bible and reads John 3:16 from it, the app says why it uses the local network, the hardened engine loads the DeckLink shim and says Desktop Video
 # is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
 # once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
 # change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
@@ -158,6 +158,12 @@ camera_reason="$(plutil -extract NSCameraUsageDescription raw "$apps/LivePresent
 [[ "$camera_grant" == *com.apple.security.device.camera* ]] && [ -n "$camera_reason" ] \
   && ok "the hardened ffmpeg may open a camera, and the app says why it asks" \
   || fail "camera access: ffmpeg entitlements '$(head -c 300 <<<"$camera_grant")', NSCameraUsageDescription '$camera_reason'"
+
+network_reason="$(plutil -extract NSLocalNetworkUsageDescription raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
+network_service="$(plutil -extract NSBonjourServices.0 raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
+[ -n "$network_reason" ] && [ "$network_service" = _ndi._tcp ] \
+  && ok "the app says why it uses the local network, and names the NDI service it announces" \
+  || fail "local network access: NSLocalNetworkUsageDescription '$network_reason', NSBonjourServices '$network_service'"
 
 licenses="$resources/licenses"
 offer="$licenses/FFmpeg-SOURCE.txt"

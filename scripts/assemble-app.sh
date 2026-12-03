@@ -83,6 +83,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>$minimum_macos</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCameraUsageDescription</key><string>LivePresenter shows a camera or capture card on the screens when a cue asks for one.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>LivePresenter sends NDI video to, and answers phone remotes on, your church's network.</string>
+  <key>NSBonjourServices</key><array><string>_ndi._tcp</string></array>
 </dict>
 </plist>
 PLIST
