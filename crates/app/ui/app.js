@@ -628,6 +628,7 @@ function renderShelf() {
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
   $("#newSongBtn").hidden = app.shelf !== "songs";
+  $("#dupesBtn").hidden = app.shelf !== "songs";
   $("#newPlBtn").hidden = app.shelf !== "playlists";
   $("#newSvcBtn").hidden = app.shelf !== "playlists" || !shelfList("playlists").length;
   const shelf = app.library[app.shelf];
@@ -1148,6 +1149,7 @@ function renderMessage() {
   $("#macrosBtn").disabled = app.link !== "up";
   $("#importBtn").disabled = app.link !== "up";
   $("#newSongBtn").disabled = app.link !== "up";
+  $("#dupesBtn").disabled = app.link !== "up";
   $("#newPlBtn").disabled = app.link !== "up";
   $("#newSvcBtn").disabled = app.link !== "up";
   renderImport();
@@ -2568,7 +2570,7 @@ async function importBatch(files) {
   const landed = rows.find((r) => r.ok)?.ok;
   if (landed) app.shelf = landed;
   await loadLibrary();
-  renderBatch();
+  await findBatchDupes(landed === "songs");
 }
 
 // A whole ProPresenter folder comes over at once: its songs, then its playlists, each row saying
@@ -2598,7 +2600,93 @@ async function bringOver() {
   const landed = app.batch.rows.find((r) => r.ok)?.ok;
   if (landed) app.shelf = landed;
   await loadLibrary();
+  await findBatchDupes(!!landed);
+}
+
+// Years of files brought over at once often hold the same song twice, so the report offers to tidy them.
+async function findBatchDupes(songsCame) {
+  const batch = app.batch;
+  const groups = songsCame ? await invoke("song_duplicates").then((body) => body.groups, () => []) : [];
+  if (app.batch === batch) batch.dupes = groups.length;
   renderBatch();
+}
+
+async function openDuplicates() {
+  if (!$("#sheetDupes").open) $("#sheetDupes").showModal();
+  $("#dupesSaid").textContent = "Looking for songs that came in more than once…";
+  $("#dupesList").replaceChildren();
+  renderDupesUndo();
+  try {
+    app.dupes = (await invoke("song_duplicates")).groups;
+  } catch (fault) {
+    app.dupes = [];
+    $("#dupesSaid").textContent = faultText(fault);
+    return;
+  }
+  renderDupes();
+}
+
+function renderDupes() {
+  const groups = app.dupes ?? [];
+  const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+  $("#dupesSaid").textContent = groups.length
+    ? `${many(groups.length, "song")} came in more than once. Pick the copy to keep in each, then Merge: playlists move over to it, and it gains the others' arrangements and translations.`
+    : "No song in the library came in more than once.";
+  $("#dupesList").replaceChildren(...groups.map((group, g) => {
+    const rows = group.songs.map((song, n) => {
+      const said = [song.ccli ? `CCLI ${song.ccli}` : null, song.cued ? `in ${many(song.cued, "playlist item")}` : "in no playlist", n ? `${song.alike}% alike` : null];
+      return el("label", {}, el("input", { type: "radio", name: `dupe-${g}`, value: song.song, checked: n === 0 }),
+        el("span", { className: "grow" }, el("span", { className: "k" }, song.title), el("br"), el("span", { className: "v" }, said.filter(Boolean).join(" · "))));
+    });
+    const merge = el("button", { className: "btn", type: "button" }, "Merge");
+    merge.addEventListener("click", () => mergeDupes(group, merge));
+    return el("div", { className: "dupes" }, el("span", { className: "v" }, group.why === "ccli" ? "Same CCLI number" : "Same title and words"), ...rows, merge);
+  }));
+}
+
+async function mergeDupes(group, button) {
+  const at = (app.dupes ?? []).indexOf(group);
+  if (at < 0) return;
+  const keep = $(`#dupesList input[name="dupe-${at}"]:checked`)?.value ?? group.songs[0].song;
+  const merge = group.songs.map((song) => song.song).filter((id) => id !== keep);
+  button.disabled = true;
+  let merged;
+  try {
+    merged = await invoke("song_merge", { merge: { keep, merge } });
+  } catch (fault) {
+    button.disabled = false;
+    $("#dupesSaid").textContent = faultText(fault);
+    return;
+  }
+  (app.mergeUndos ??= []).push(merged.undo);
+  app.dupes = app.dupes.filter((other) => other !== group);
+  renderDupes();
+  const moved = merged.moved ? `, moving ${merged.moved} playlist item${merged.moved === 1 ? "" : "s"} to it` : "";
+  $("#dupesSaid").textContent = `Merged ${merge.length === 1 ? "a copy" : `${merge.length} copies`} into ${merged.song.title}${moved}.`;
+  renderDupesUndo();
+  await loadLibrary();
+}
+
+// Undo takes back the latest merge first, as the engine refuses one a later merge built on.
+async function undoMerge() {
+  const undo = app.mergeUndos?.at(-1);
+  if (!undo) return;
+  $("#dupesUndo").disabled = true;
+  try {
+    const back = await invoke("song_merge_undo", { undo: { undo } });
+    app.mergeUndos.pop();
+    await openDuplicates();
+    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} is as it was, with its copies and playlist items.`;
+  } catch (fault) {
+    $("#dupesSaid").textContent = `The merge wasn't taken back: ${faultText(fault)}`;
+  }
+  renderDupesUndo();
+  await loadLibrary();
+}
+
+function renderDupesUndo() {
+  $("#dupesUndo").hidden = !app.mergeUndos?.length;
+  $("#dupesUndo").disabled = false;
 }
 
 // "Added playlist Sunday with 3 songs, 2 media items. Already here, so kept as they were: 1 song."
@@ -2624,6 +2712,8 @@ function renderBatch() {
     return line;
   }));
   $("#batchDone").disabled = batch.running;
+  $("#batchDupes").hidden = !batch.dupes;
+  $("#batchDupes").textContent = batch.dupes ? `Tidy ${batch.dupes} duplicate song${batch.dupes === 1 ? "" : "s"}…` : "";
 }
 
 const THEME_SAMPLE = "Holy, holy, holy\nLord God Almighty";
@@ -5294,6 +5384,9 @@ document.addEventListener("drop", (event) => {
   importFiles([...event.dataTransfer.files]);
 });
 $("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
+$("#batchDupes").addEventListener("click", () => { $("#sheetBatch").close(); openDuplicates(); });
+$("#dupesBtn").addEventListener("click", openDuplicates);
+$("#dupesUndo").addEventListener("click", undoMerge);
 $("#relinkBtn").addEventListener("click", () => {
   $("#relinkFile").value = "";
   $("#relinkFile").click();

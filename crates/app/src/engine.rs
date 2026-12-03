@@ -20,6 +20,9 @@ use livepresenter_api::bible::{
 };
 use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
+use livepresenter_api::duplicates::{
+    MergeUndo, MergeUndone, SongDuplicates, SongMerge, SongMerged,
+};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
     MEDIA_PDF_MAX_BYTES, MacroId, MediaId, MediaList, MediaSummary, MessageId, Playlist,
@@ -842,6 +845,25 @@ pub fn song(engine: tauri::State<'_, Engine>, id: SongId) -> Result<Song, Fault>
 #[tauri::command(async)]
 pub fn song_find(engine: tauri::State<'_, Engine>, find: SongFind) -> Result<SongHits, Fault> {
     Ok(engine.client()?.song_find(&find)?)
+}
+
+/// The library's songs that look like copies of one another, each group with the one to keep first.
+#[tauri::command(async)]
+pub fn song_duplicates(engine: tauri::State<'_, Engine>) -> Result<SongDuplicates, Fault> {
+    Ok(engine.client()?.song_duplicates()?)
+}
+
+#[tauri::command(async)]
+pub fn song_merge(engine: tauri::State<'_, Engine>, merge: SongMerge) -> Result<SongMerged, Fault> {
+    Ok(engine.client()?.song_merge(&merge)?)
+}
+
+#[tauri::command(async)]
+pub fn song_merge_undo(
+    engine: tauri::State<'_, Engine>,
+    undo: MergeUndo,
+) -> Result<MergeUndone, Fault> {
+    Ok(engine.client()?.song_merge_undo(&undo)?)
 }
 
 #[tauri::command(async)]
