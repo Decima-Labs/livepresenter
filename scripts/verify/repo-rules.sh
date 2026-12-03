@@ -288,7 +288,7 @@ cli_layouts='^crates/cli/src/layouts\.rs$'
 render_rs='^crates/engine/src/render\.rs$'
 picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.sh layout-draw.sh layouts.sh themes.sh " 'owns themes.sh "$cli_layouts" && echo "// planted" >> crates/cli/src/layouts.rs'
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
-picks "a helper two loops read" "app-import.sh media-pptx.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
+picks "a helper the loops that read it" "app-import.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"

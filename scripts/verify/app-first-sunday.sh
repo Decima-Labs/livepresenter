@@ -6,7 +6,6 @@
 # chorus pasted twice is stored once and sung twice. New playlist starts with the next Sunday's date as its name, written the way the Mac's
 # locale writes dates: "Sunday, December 6, 2026" in the US.
 # Paths: ^crates/app/ui/
-# Paths: ^README\.md$
 loop=app-first-sunday
 usage="usage: scripts/verify/app-first-sunday.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then follows the README's first Sunday. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
 snap='const text=(s)=>($(s)||{textContent:""}).textContent.trim();const shown=(q)=>!!$(q)&&!$(q).closest("[hidden]");return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(e=>[e.querySelector(".t").textContent,e.querySelector(".m").textContent]),ref:$("#ref").value,find:$("#find").value,slides:$$("#cueSlides .card").length,sheet:$$("dialog[open] h2").map(h=>h.textContent),wordsLab:text("label[for=newSongWords]"),plName:$("#plName").value,cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),addTo:shown("#addToBtn")?text("#addToBtn"):""}'
