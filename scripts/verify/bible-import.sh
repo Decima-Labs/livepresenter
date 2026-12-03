@@ -17,12 +17,15 @@
 # answers 413, and a second import while one uploads slowly answers 503, `bible_busy`, at once. A `library:read` token
 # exits 5. Two imports of one id at once leave one file. The import survives a restart, and the 51st translation exits
 # 4, `bible_library_full`. `bible delete` removes a translation and its file, a second delete exits 3,
-# `bible_not_found`, a malformed or path-climbing id answers 422, and the freed place takes a new import
+# `bible_not_found`, a malformed or path-climbing id answers 422, and the freed place takes a new import. A USFM
+# translation's own short book names (`\h`, `\toc2`) find its passages, as do unique starts of them, the English names
+# and Korean short names, and label its references and slides before and after a restart; a name over 60 characters or
+# holding a bidi mark is left out
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports made-up USFM, OSIS and Zefania translations through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them, and deletes one"
+usage="usage: scripts/verify/bible-import.sh [--bin <dir>]: imports made-up USFM, OSIS and Zefania translations through the CLI into a scratch engine, opens its verses, and refuses hostile and oversized files with problem JSON that quotes none of them, deletes one, and finds and labels passages by a translation's own book names"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -311,10 +314,40 @@ quick() {
 quick headings-line "a 2 MiB line of headings"
 quick notes-run "a 2 MiB run of nested notes"
 
+setup python3 -I - "$files/names.usfm" <<'PY'
+import sys
+open(sys.argv[1], "w").write("\n".join([
+    "\\id JHN made up", "\\h Juan", "\\toc1 El Evangelio de Juan", "\\toc2 Juan", "\\toc3 Jn",
+    "\\c 3", "\\v 16 Palabras de prueba para el lazo.",
+    "\\id 1CO made up", "\\h 1 Corintios", "\\c 13", "\\v 4 El amor es paciente en este lazo.",
+    "\\id PSA made up", "\\h 시편", "\\c 23", "\\v 1 시험용으로 지은 구절입니다.",
+    "\\id ROM made up", "\\h " + "A" * 61, "\\toc2 Ro\u202ema", "\\c 1", "\\v 1 Made-up words.", ""]))
+PY
+import names "$files/names.usfm" > "$evidence/import-names.json" 2> "$evidence/import-names.err" || fail "importing the named books: $(head -c 300 "$evidence/import-names.err")"
+named() {
+  local n="$1" written="$2" want="$3" what="$4"
+  "$cli" bible lookup names "$written" > "$evidence/named-$n.json" 2> "$evidence/named-$n.err"
+  grep -qF "\"reference\":\"$want\"" "$evidence/named-$n.json" && ok "$what" || fail "$what: $(head -c 300 "$evidence/named-$n.json") $(head -c 300 "$evidence/named-$n.err")"
+}
+named_label() {
+  "$cli" library slides '{"kind":"scripture","bible":"names","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":16}}}' > "$evidence/named-slides-$1.json" 2>> "$log"
+  grep -qF 'Juan 3:16 NAMES"' "$evidence/named-slides-$1.json" && ok "a slide from it is labelled Juan 3:16 NAMES$2" || fail "the slide's label$2: $(head -c 300 "$evidence/named-slides-$1.json")"
+}
+named juan "Juan 3:16" "Juan 3:16" "Juan 3:16 finds the translation's own John and is written back as Juan 3:16"
+named start "1 Cor 13:4" "1 Corintios 13:4" "1 Cor, a start of its 1 Corintios, finds 1 Corintios 13:4"
+named korean "시편 23:1" "시편 23:1" "시편 23:1, a Korean name it gives, finds Psalm 23:1 and is written back in Korean"
+named short "요 3:16" "Juan 3:16" "요 3:16, the Korean short name for John, finds it"
+named english "John 3:16" "Juan 3:16" "John 3:16 still finds it, written as the translation names it"
+named refused "Romans 1:1" "Romans 1:1" "a name over 60 characters and one holding a bidi mark are left out, so Romans keeps its English name"
+named_label before ""
+
 stop_engine
 start_engine && ok "the engine restarts with the imported translations" || fail "restart: $(tail -c 300 "$evidence/engine.log")"
 check="$(verses "$evidence/verses-restart.json")"
 [ "$check" = same ] && ok "after a restart each verse still opens the same" || fail "after restart: $check"
+named restart "Juan 3:16" "Juan 3:16" "after a restart Juan 3:16 still finds it"
+named_label after " after a restart"
+"$cli" bible delete names > /dev/null 2>> "$log"
 
 for n in $(seq 6 50); do
   python3 -I "$make" "$files/tiny.usfm" "tiny-$n"

@@ -1,6 +1,7 @@
 //! The 66 books in canon order, with the names references show them by.
 
 use livepresenter_api::library::Book;
+use unicode_normalization::UnicodeNormalization;
 
 pub struct BookInfo {
     pub book: Book,
@@ -210,15 +211,33 @@ const ALIASES: [&[&str]; 66] = [
     &["re", "rv", "revelations", "apocalypse"],
 ];
 
+/// The short names Korean churches write the books by, as in 요 3:16, in canon order.
+const KOREAN_SHORT: [&str; 66] = [
+    "창", "출", "레", "민", "신", "수", "삿", "룻", "삼상", "삼하", "왕상", "왕하", "대상", "대하",
+    "스", "느", "에", "욥", "시", "잠", "전", "아", "사", "렘", "애", "겔", "단", "호", "욜", "암",
+    "옵", "욘", "미", "나", "합", "습", "학", "슥", "말", "마", "막", "눅", "요", "행", "롬",
+    "고전", "고후", "갈", "엡", "빌", "골", "살전", "살후", "딤전", "딤후", "딛", "몬", "히", "약",
+    "벧전", "벧후", "요일", "요이", "요삼", "유", "계",
+];
+
+/// A name lowercased, without spaces, full stops or accents, so "1 Corintios", "1corintios" and
+/// "Génesis", "genesis" match.
+fn squash(text: &str) -> String {
+    text.nfkd()
+        .filter(|&c| {
+            !c.is_whitespace() && c != '.' && !unicode_normalization::char::is_combining_mark(c)
+        })
+        .flat_map(char::to_lowercase)
+        .nfc()
+        .collect()
+}
+
 /// Finds a book by any name people write it with: "1 Cor", "Jn", "Song of Solomon", "psalms",
-/// "1st John". Of names that only start a book's, one that starts just one book finds it.
-pub fn by_name(name: &str) -> Option<Book> {
-    let squash = |text: &str| -> String {
-        text.chars()
-            .filter(|c| !c.is_whitespace() && *c != '.')
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
+/// "1st John", "요", or one of the names `local` holds for each book in canon order, such as a
+/// translation's own "Juan". Of names that only start a book's, one that starts just one book
+/// finds it.
+pub fn by_name(name: &str, local: &[&[Box<str>]]) -> Option<Book> {
+    let local_names = |at: usize| local.get(at).copied().unwrap_or_default().iter();
     let mut wanted = squash(name);
     for (ordinal, digit) in [("1st", "1"), ("2nd", "2"), ("3rd", "3")] {
         if let Some(rest) = wanted.strip_prefix(ordinal) {
@@ -228,26 +247,32 @@ pub fn by_name(name: &str) -> Option<Book> {
     if wanted.is_empty() {
         return None;
     }
-    let exact = (0..CANON.len()).find(|&at| {
-        CANON
-            .get(at)
-            .is_some_and(|info| squash(info.name) == wanted)
-            || USFM_CODES
-                .get(at)
-                .is_some_and(|code| code.eq_ignore_ascii_case(&wanted))
-            || OSIS_CODES
-                .get(at)
-                .is_some_and(|code| code.eq_ignore_ascii_case(&wanted))
-            || ALIASES
-                .get(at)
-                .is_some_and(|aliases| aliases.contains(&wanted.as_str()))
-    });
+    let exact = (0..CANON.len())
+        .find(|&at| local_names(at).any(|local| squash(local) == wanted))
+        .or_else(|| {
+            (0..CANON.len()).find(|&at| {
+                CANON
+                    .get(at)
+                    .is_some_and(|info| squash(info.name) == wanted)
+                    || USFM_CODES
+                        .get(at)
+                        .is_some_and(|code| code.eq_ignore_ascii_case(&wanted))
+                    || OSIS_CODES
+                        .get(at)
+                        .is_some_and(|code| code.eq_ignore_ascii_case(&wanted))
+                    || ALIASES
+                        .get(at)
+                        .is_some_and(|aliases| aliases.contains(&wanted.as_str()))
+                    || KOREAN_SHORT.get(at).is_some_and(|short| *short == wanted)
+            })
+        });
     let at = exact.or_else(|| {
         let mut starts = (0..CANON.len()).filter(|&at| {
             wanted.chars().count() >= 3
-                && CANON
+                && (CANON
                     .get(at)
                     .is_some_and(|info| squash(info.name).starts_with(&wanted))
+                    || local_names(at).any(|local| squash(local).starts_with(&wanted)))
         });
         match (starts.next(), starts.next()) {
             (Some(only), None) => Some(only),

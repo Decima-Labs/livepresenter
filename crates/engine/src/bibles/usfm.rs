@@ -237,6 +237,16 @@ pub fn parse(source: &str) -> Result<Parsed, ImportError> {
                 let (number, part) = reader.number()?;
                 verse.number = Some((number, part, reader.line + 1));
             }
+            // The translation's own short names for the book, as "Juan" or "요한복음", which its
+            // references are read and shown by; \toc1 is a long title and \toc3 an abbreviation
+            // that a start of the short name already finds.
+            "h" | "toc2" if verse.chapter == 0 => {
+                let line = reader.rest_of_line();
+                let name = line.split('\\').next().unwrap_or_default();
+                if let Some(book) = verse.book {
+                    parsed.text.add_name(book, name);
+                }
+            }
             "esb" => reader.skip_span("esbe")?,
             _ if SPAN_MARKERS.contains(&name) => reader.skip_span(&format!("{name}*"))?,
             _ if LINE_MARKERS.contains(&stem) || (name.starts_with('i') && name != "it") => {
