@@ -29,6 +29,7 @@ use livepresenter_api::messages::{Message, MessageList, MessageText};
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistMove};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::settings::Settings;
+use livepresenter_api::song_find::{SongFind, SongHits};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
@@ -600,6 +601,13 @@ pub fn songs(engine: tauri::State<'_, Engine>) -> Result<SongList, Fault> {
 #[tauri::command(async)]
 pub fn song(engine: tauri::State<'_, Engine>, id: SongId) -> Result<Song, Fault> {
     Ok(engine.client()?.song(&id)?)
+}
+
+/// The songs whose words, title, author or CCLI number have every typed word, each with the
+/// first slide that has them, so a song opens where its words are.
+#[tauri::command(async)]
+pub fn song_find(engine: tauri::State<'_, Engine>, find: SongFind) -> Result<SongHits, Fault> {
+    Ok(engine.client()?.song_find(&find)?)
 }
 
 #[tauri::command(async)]

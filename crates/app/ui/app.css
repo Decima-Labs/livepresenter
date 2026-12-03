@@ -188,6 +188,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .arr span { display: inline-flex; align-items: center; gap: 5px; font: 600 11px var(--font); padding: 3px 7px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
 .card.is-live .slide { box-shadow: 0 0 0 3px var(--live); }
 .card.is-next .slide { box-shadow: 0 0 0 2px var(--next); }
+.card.is-found:not(.is-live):not(.is-next) .slide { box-shadow: 0 0 0 2px var(--accent); }
 .card.is-next .cap::after { content: "NEXT"; margin-left: auto; font: 700 10px var(--font); letter-spacing: .07em; color: var(--next-ink); background: var(--next); padding: 2px 6px; border-radius: 4px; }
 .card.is-live .cap::after { content: "LIVE"; margin-left: auto; font: 700 10px var(--font); letter-spacing: .07em; color: var(--live-ink); background: var(--live); padding: 2px 6px; border-radius: 4px; }
 

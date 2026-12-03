@@ -445,6 +445,13 @@ impl Client {
         self.get_json(&routes::SONG.replace("{id}", &id.to_string()))
     }
 
+    pub fn song_find(
+        &self,
+        find: &crate::song_find::SongFind,
+    ) -> Result<crate::song_find::SongHits, ClientError> {
+        self.post_json(routes::SONG_FIND, find)
+    }
+
     pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
         self.post_json(routes::SONGS, song)
     }

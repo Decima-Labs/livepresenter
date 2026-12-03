@@ -26,6 +26,7 @@ mod themes;
 mod timers;
 mod tokens;
 mod video;
+mod words;
 mod xml;
 mod zip;
 
