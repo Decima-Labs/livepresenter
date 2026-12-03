@@ -355,17 +355,85 @@ const SECTION_WORDS: [&str; 24] = [
     "descant",
 ];
 
-fn is_heading(line: &str) -> bool {
+/// The same words in the languages `SongSelect` and churches' own files write them in, each with
+/// the English one, so a section's id reads the same in any language.
+const LOCAL_SECTION_WORDS: [(&str, &str); 40] = [
+    ("verso", "verse"),
+    ("estrofa", "verse"),
+    ("coro", "chorus"),
+    ("estribillo", "chorus"),
+    ("precoro", "pre-chorus"),
+    ("pre-coro", "pre-chorus"),
+    ("postcoro", "post-chorus"),
+    ("post-coro", "post-chorus"),
+    ("puente", "bridge"),
+    ("final", "ending"),
+    ("introducción", "intro"),
+    ("interludio", "interlude"),
+    ("refrão", "chorus"),
+    ("pré-refrão", "pre-chorus"),
+    ("ponte", "bridge"),
+    ("estrofe", "verse"),
+    ("strophe", "verse"),
+    ("vers", "verse"),
+    ("brücke", "bridge"),
+    ("schluss", "ending"),
+    ("zwischenspiel", "interlude"),
+    ("couplet", "verse"),
+    ("pont", "bridge"),
+    ("pré-refrain", "pre-chorus"),
+    ("fin", "ending"),
+    ("strofa", "verse"),
+    ("ritornello", "chorus"),
+    ("벌스", "verse"),
+    ("후렴", "chorus"),
+    ("코러스", "chorus"),
+    ("프리코러스", "pre-chorus"),
+    ("브릿지", "bridge"),
+    ("브리지", "bridge"),
+    ("전주", "intro"),
+    ("간주", "interlude"),
+    ("후주", "outro"),
+    ("엔딩", "ending"),
+    ("태그", "tag"),
+    ("절", "verse"),
+    ("반복", "refrain"),
+];
+
+/// A section's heading in English, such as "verse 1" for "Verso 1" or the Korean "1절"; None for
+/// a line that isn't one.
+fn heading(line: &str) -> Option<String> {
     let lower = line.trim().to_lowercase();
     let mut words = lower.split_whitespace();
-    let Some(first) = words.next() else {
-        return false;
+    let first = words.next()?;
+    let rest: Vec<&str> = words.collect();
+    let short = |word: &str| {
+        let word = word.trim_start_matches('(').trim_end_matches(')');
+        word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric())
     };
-    SECTION_WORDS.contains(&first)
-        && words.all(|word| {
-            let word = word.trim_start_matches('(').trim_end_matches(')');
-            word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric())
-        })
+    if !rest.iter().all(|word| short(word)) {
+        return None;
+    }
+    let numbered_verse = first
+        .strip_suffix('절')
+        .filter(|number| !number.is_empty() && short(number));
+    let english = if numbered_verse.is_some() {
+        "verse"
+    } else if SECTION_WORDS.contains(&first) {
+        first
+    } else {
+        LOCAL_SECTION_WORDS
+            .iter()
+            .find(|(local, _)| *local == first)?
+            .1
+    };
+    Some(
+        std::iter::once(english)
+            .chain(numbered_verse)
+            .chain(rest)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// The lyrics `.txt`: the title, then blocks each headed like "Verse 1", then the CCLI details,
@@ -387,13 +455,10 @@ fn lyrics(text: &str) -> Result<Draft, ImportError> {
     for block in blocks {
         if details.is_empty() && !block.iter().any(|line| detail(line).is_some()) {
             let (heading, words) = block.split_first().ok_or(ImportError::NotSongSelect)?;
-            if !is_heading(heading) {
-                return Err(ImportError::Heading);
-            }
-            draft.sections.push((
-                (*heading).to_owned(),
-                words.iter().map(|w| (*w).to_owned()).collect(),
-            ));
+            let heading = self::heading(heading).ok_or(ImportError::Heading)?;
+            draft
+                .sections
+                .push((heading, words.iter().map(|w| (*w).to_owned()).collect()));
         } else {
             details.extend_from_slice(block);
         }
