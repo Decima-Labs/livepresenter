@@ -7,6 +7,7 @@ mod bibles;
 mod bundles;
 mod decklink;
 mod displays;
+mod duplicates;
 mod ffmpeg;
 mod home;
 mod inputs;

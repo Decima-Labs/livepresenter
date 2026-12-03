@@ -2577,6 +2577,80 @@
         ],
         "type": "string"
       },
+      "DuplicateGroup": {
+        "additionalProperties": false,
+        "description": "Songs that look like one song. Two songs belong together when they have the same CCLI number,\nor when neither has a different one, their titles match once case, brackets, a \" - \" tail and\na trailing \"copy\" or \"new\" are set aside, and at least half their words run alike.",
+        "properties": {
+          "songs": {
+            "description": "The song to keep first: the one most playlist items cue, then the one with the most\narrangements, then the most sections, then the shortest title.",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateSong"
+            },
+            "type": "array"
+          },
+          "why": {
+            "$ref": "#/components/schemas/DuplicateWhy"
+          }
+        },
+        "required": [
+          "why",
+          "songs"
+        ],
+        "type": "object"
+      },
+      "DuplicateSong": {
+        "additionalProperties": false,
+        "properties": {
+          "alike": {
+            "description": "How alike its words run to the first song's, 0 to 100, by pairs of words in a row.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ccli": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cued": {
+            "description": "How many playlist items cue it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "song": {
+            "$ref": "#/components/schemas/SongId"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "song",
+          "title",
+          "cued",
+          "alike"
+        ],
+        "type": "object"
+      },
+      "DuplicateWhy": {
+        "oneOf": [
+          {
+            "const": "ccli",
+            "description": "Every song in the group has the same CCLI number.",
+            "type": "string"
+          },
+          {
+            "const": "title_and_words",
+            "description": "The songs' titles match and their words run alike.",
+            "type": "string"
+          }
+        ]
+      },
       "EffectOffset": {
         "description": "Pixels on a 1920 by 1080 canvas: right or down when positive",
         "maximum": 40,
@@ -5578,6 +5652,22 @@
           "id",
           "title",
           "sections"
+        ],
+        "type": "object"
+      },
+      "SongDuplicates": {
+        "additionalProperties": false,
+        "description": "The library's likely copies, answered by `GET /v1/library/song-duplicates`, in the order of\neach group's first song's title.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateGroup"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
         ],
         "type": "object"
       },
@@ -9314,6 +9404,36 @@
         },
         "summary": "Say what slides a song, Bible passage or media item opens as, in order",
         "x-cli": "library slides",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/song-duplicates": {
+      "get": {
+        "operationId": "song_duplicates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongDuplicates"
+                }
+              }
+            },
+            "description": "The likely copies"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the songs that look like copies of each other, by CCLI number or by title and words, the one to keep first",
+        "x-cli": "song duplicates",
         "x-scope": "library:read"
       }
     },
