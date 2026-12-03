@@ -7,7 +7,11 @@
 # refused; with a song live, /next and /back step its slides as `live status` reads them, step past either end is
 # refused (409) and /clear clears the screens; a new password signs every phone out; a restart keeps the remote on and
 # signs phones out; a port another program holds is refused (`remote_port_taken`); `remote off` closes the port and
-# takes the password out of the Keychain; and five wrong passwords lock that phone out, even with the right one (429)
+# takes the password out of the Keychain; and five wrong passwords lock that phone out, even with the right one (429).
+# Against an attacker: a password with a tab is refused and trailing line endings are trimmed; a song shrunk under its
+# live slide shows no position and Back reaches its last slide, and a deleted one is refused as gone; 300 idle
+# connections leave the engine answering and are dropped once quiet; a device's token can't mint a person's; and
+# when remote.json can't be written, a new password leaves the old one kept and `remote off` still forgets it
 # Owns: ^crates/engine/src/(remote|keychain)\.rs$
 # Owns: ^crates/engine/src/server/remote_routes\.rs$
 # Owns: ^crates/engine/src/server/remote/
@@ -47,6 +51,7 @@ log="$evidence/steps.log"
 failures=0
 engine_pid=""
 holder_pid=""
+flood_pid=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
@@ -58,6 +63,7 @@ stop_engine() {
 cleanup() {
   stop_engine
   stop_pid "$holder_pid"
+  stop_pid "$flood_pid"
   [ ! -e "$keychain" ] || security delete-keychain "$keychain" 2>/dev/null
   rm -rf "${home:?}" "${scratch:?}"
 }
@@ -73,7 +79,8 @@ jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.a
 free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 
 start_engine() {
-  "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  # macOS starts an app with 256 files, which is what a flood of connections must not exhaust.
+  (ulimit -n 256; exec "$engine" --home "$home") >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home"
 }
@@ -121,10 +128,14 @@ setup_to "$scratch/other" printf 'another-password-entirely\n'
 setup_to "$scratch/other.json" printf '{"password":"another-password-entirely"}'
 setup_to "$scratch/wrong.json" printf '{"password":"not-the-password"}'
 setup_to "$scratch/short" printf 'short\n'
+setup_to "$scratch/tab" printf 'tab\tinside-password\n'
+setup_to "$scratch/crlf" printf 'another-password-entirely\r\n\r\n'
+setup_to "$scratch/third" printf 'a-third-password-here\n'
+setup_to "$scratch/third.json" printf '{"password":"a-third-password-here"}'
 setup python3 -I - "$scratch" <<'PY'
 import json, sys
 json.dump({"password": "x" * 2000}, open(f"{sys.argv[1]}/huge.json", "w"))
-json.dump({
+song = {
     "id": "harbour-lights", "title": "Harbour Lights", "ccli": 1234567,
     "author": "A. Example", "copyright": "Public domain (made up for testing)",
     "sections": [
@@ -133,7 +144,9 @@ json.dump({
         {"id": "verse-2", "text": "Morning breaks on quiet sails\nRopes are coiled and stowed"},
     ],
     "arrangement": ["verse-1", "chorus", "verse-2"],
-}, open(f"{sys.argv[1]}/song.json", "w"))
+}
+json.dump(song, open(f"{sys.argv[1]}/song.json", "w"))
+json.dump(dict(song, arrangement=["verse-1"]), open(f"{sys.argv[1]}/song-short.json", "w"))
 PY
 port="$(free_port)"
 
@@ -147,6 +160,10 @@ listening && fail "something answers on port $port while the remote is off" || o
 [ $? = 1 ] && grep -qF "(invalid_request)" "$evidence/short.err" && ! in_keychain \
   && ok "a password under 8 characters is refused and nothing is kept" \
   || fail "a short password: $(cat "$evidence/short.out" "$evidence/short.err")"
+"$cli" remote on --port "$port" < "$scratch/tab" > "$evidence/tab.out" 2> "$evidence/tab.err"
+[ $? = 1 ] && grep -qF "(invalid_request)" "$evidence/tab.err" && ! in_keychain \
+  && ok "a password with a tab, which a phone can't type, is refused" \
+  || fail "a password with a tab: $(cat "$evidence/tab.out" "$evidence/tab.err")"
 
 turn_on "$scratch/password" && grep -qF '"state":"on"' "$evidence/on.out" && grep -qF "\"port\":$port" "$evidence/on.out" \
   && grep -qF ".local:$port\"" "$evidence/on.out" \
@@ -208,17 +225,38 @@ code="$(post back /back --data-binary '{}' -H "$(with "$first")")"
 post back2 /back --data-binary '{}' -H "$(with "$first")" > /dev/null
 code="$(post back-start /back --data-binary '{}' -H "$(with "$first")")"
 [ "$code" = 409 ] && [ "$(live_slide)" = 0 ] && ok "back before the first slide is refused (409)" || fail "back at the start: $code, live slide $(live_slide)"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2 > /dev/null 2>> "$log" < /dev/null
+"$cli" song update "$scratch/song-short.json" > /dev/null 2>> "$log" < /dev/null
+code="$(lan shrunk GET /state -H "$(with "$first")")"
+[ "$code" = 200 ] && [ "$(jq_ '[v["slide"], v["slides"], v["next"]]' < "$evidence/shrunk.body")" = "[None, 1, None]" ] \
+  && ok "a song shrunk under its live slide shows no position" || fail "the state of a shrunk song: $code $(head -c 300 "$evidence/shrunk.body")"
+code="$(post back-shrunk /back --data-binary '{}' -H "$(with "$first")")"
+[ "$code" = 200 ] && [ "$(live_slide)" = 0 ] && ok "and back reaches its last slide" || fail "back on a shrunk song: $code, live slide $(live_slide)"
+"$cli" song update "$scratch/song.json" > /dev/null 2>> "$log" < /dev/null
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 1 > /dev/null 2>> "$log" < /dev/null
+"$cli" song delete harbour-lights > /dev/null 2>> "$log" < /dev/null
+code="$(post next-deleted /next --data-binary '{}' -H "$(with "$first")")"
+[ "$code" = 409 ] && grep -qF "gone from the library" "$evidence/next-deleted.body" \
+  && ok "next on a live song deleted from the library is refused as gone (409)" \
+  || fail "next on a deleted song: $code $(head -c 300 "$evidence/next-deleted.body")"
+"$cli" song add "$scratch/song.json" > /dev/null 2>> "$log" < /dev/null
 code="$(post clear /clear --data-binary '{}' -H "$(with "$first")")"
 [ "$code" = 200 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
   && ok "clear clears the screens" || fail "clear: $code, $("$cli" live status 2>&1 | head -c 300)"
 
-turn_on "$scratch/other" || fail "changing the password: $(cat "$evidence/on.err")"
+turn_on "$scratch/crlf" || fail "changing the password: $(cat "$evidence/on.err")"
 code="$(lan old GET /state -H "$(with "$first")")"
 [ "$code" = 401 ] && ok "a new password signs every phone out" || fail "the old cookie after a new password: $code"
 code="$(post old-password /login --data-binary @"$scratch/password.json")"
 [ "$code" = 401 ] && ok "and the old password no longer signs in" || fail "the old password: $code"
 second="$(sign_in again "$scratch/other.json")"
-[ -n "$second" ] && ok "the new one does" || fail "the new password didn't sign in"
+[ -n "$second" ] && ok "the new one does, with every line ending typed after it trimmed" || fail "the new password didn't sign in"
+
+setup_append "$home/remote.json" printf '\n'
+turn_on "$scratch/third"
+[ $? = 1 ] && grep -qF "(remote_store_failed)" "$evidence/on.err" && [ "$(lan kept-old GET /state -H "$(with "$second")")" = 200 ] \
+  && ok "a new password remote.json can't keep is refused and the phones signed in stay so" \
+  || fail "a new password remote.json can't keep: $(cat "$evidence/on.out" "$evidence/on.err")"
 
 stop_engine
 start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
@@ -227,6 +265,26 @@ wait_for "the remote to listen again" listening || fail "nothing listens on $por
 code="$(lan after-restart GET /state -H "$(with "$second")")"
 [ "$code" = 401 ] && ok "and every phone signs in again" || fail "a cookie from before the restart: $code"
 [ -n "$(sign_in after-restart-login "$scratch/other.json")" ] && ok "with the password kept in the Keychain" || fail "signing in after a restart"
+code="$(post refused-third /login --data-binary @"$scratch/third.json")"
+[ "$code" = 401 ] && ok "and not the one remote.json couldn't keep" || fail "the password remote.json couldn't keep: $code"
+
+python3 -I -c '
+import resource, socket, sys, signal
+resource.setrlimit(resource.RLIMIT_NOFILE, (1024, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+held = []
+for _ in range(300):
+    try:
+        held.append(socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=0.2))
+    except OSError:
+        pass
+open(sys.argv[2], "w").close()
+signal.pause()' "$port" "$scratch/flooded" &
+flood_pid=$!
+wait_for "300 idle connections to open" '[ -e "$scratch/flooded" ]'
+expect flooded 0 '"live"' "300 idle connections to the remote leave the engine answering" live status
+wait_for --within 40 "idle connections to be dropped" '[ "$(lan after-flood GET / -m 2)" = 200 ]' \
+  && ok "and are dropped once quiet, so a phone loads the page again" || fail "a phone after 300 idle connections: $(lan after-flood GET / -m 2)"
+stop_pid "$flood_pid"; flood_pid=""
 
 taken="$(free_port)"
 python3 -I -c 'import socket,sys,signal; s=socket.socket(); s.bind(("0.0.0.0", int(sys.argv[1]))); s.listen(); open(sys.argv[2], "w").close(); signal.pause()' "$taken" "$scratch/held" &
@@ -246,6 +304,15 @@ code="$(post locked /login --data-binary @"$scratch/other.json")"
 "$cli" tokens new "Booth iPad" --kind device --scope admin > "$scratch/device.json" 2>> "$log" < /dev/null
 device="$(jq_ 'v["token"]' < "$scratch/device.json" 2>/dev/null)"
 expect device-off 5 "(people_only)" "a device's admin token can't turn the remote off (exit 5)" --token "$device" remote off
+expect device-mint 5 "(people_only)" "nor mint a person's token that could" --token "$device" tokens new Minted --kind human --scope admin
+
+setup_append "$home/remote.json" printf '\n'
+"$cli" remote off > "$evidence/off-unsaved.out" 2> "$evidence/off-unsaved.err" < /dev/null
+[ $? = 1 ] && ! in_keychain && ok "remote off still takes the password out of the Keychain when remote.json can't be written" \
+  || fail "remote off with remote.json unwritable: $(cat "$evidence/off-unsaved.err")$(in_keychain && echo '; the password is still kept')"
+stop_engine
+start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+expect off-restarted 0 '"state":"off"' "so the remote stays off after a restart" remote status
 expect off-again 0 '"state":"off"' "remote off turns it off" remote off
 wait_for "port $port to close" '! listening' && ok "and closes its port" || fail "port $port still answers after remote off"
 in_keychain && fail "the password is still in the Keychain after remote off" || ok "and takes the password out of the Keychain"
