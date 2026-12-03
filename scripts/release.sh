@@ -24,7 +24,7 @@ cargo_version="$(cargo metadata --format-version 1 --no-deps --offline | python3
 [ "$cargo_version" = "$base" ] || fail "Cargo.toml's workspace version is $cargo_version; set it to $base in a PR first"
 if ! "$dry_run"; then
   git fetch -q origin main --tags
-  [ "$sha" = "$(git rev-parse origin/main)" ] || fail "release from main's head: git switch main && git pull --ff-only"
+  git merge-base --is-ancestor "$sha" origin/main || fail "release a commit on main: git switch --detach <a main commit scripts/main-run.sh passed>"
   ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "v$version is already tagged; pick the next version"
   [ "$(awk -v sha="$sha" '$2 == sha { last = $3 } END { print last }' "$(git rev-parse --path-format=absolute --git-common-dir)/../evidence/main-run/history.log" 2>/dev/null)" = green ] || fail "scripts/main-run.sh hasn't passed on ${sha:0:9}; run it first"
 fi
