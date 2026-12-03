@@ -1265,8 +1265,7 @@ async fn guard(
     if door != Door::Local || path != routes::HEALTH {
         let presented = headers
             .get(header::AUTHORIZATION)
-            .map(axum::http::HeaderValue::as_bytes)
-            .unwrap_or_default();
+            .map_or_default(axum::http::HeaderValue::as_bytes);
         let Some(caller) = shared
             .tokens
             .resolve(presented)

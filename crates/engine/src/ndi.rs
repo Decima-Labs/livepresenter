@@ -266,8 +266,7 @@ impl Ndi {
         state
             .receiving
             .as_mut()
-            .map(|(_, finder)| finder.sources())
-            .unwrap_or_default()
+            .map_or_default(|(_, finder)| finder.sources())
     }
 
     /// A receiver taking the NDI source called `name`.

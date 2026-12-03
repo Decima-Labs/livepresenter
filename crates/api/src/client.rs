@@ -72,7 +72,7 @@ pub enum ClientError {
     },
     #[error(
         "the engine refused the request with HTTP {status}{}: {detail}",
-        code.map(|code| format!(" ({})", <&str>::from(code))).unwrap_or_default()
+        code.map_or_default(|code| format!(" ({})", <&str>::from(code)))
     )]
     Refused {
         status: u16,

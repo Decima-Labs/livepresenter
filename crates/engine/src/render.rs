@@ -1732,7 +1732,7 @@ pub fn pattern_bgra(pattern: Pattern, width: u32, height: u32) -> Vec<u8> {
 }
 
 fn swap_red_blue(mut pixels: Vec<u8>) -> Vec<u8> {
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     pixels

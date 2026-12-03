@@ -112,7 +112,7 @@ impl SongUse {
 pub fn csv(uses: &[SongUse]) -> String {
     let mut out = row(&["Date", "Title", "CCLI Song Number", "Author", "Copyright"]);
     for used in uses {
-        let ccli = used.ccli.map(|ccli| ccli.to_string()).unwrap_or_default();
+        let ccli = used.ccli.map_or_default(|ccli| ccli.to_string());
         out.push('\n');
         out.push_str(&row(&[
             used.day.as_str(),
@@ -167,7 +167,7 @@ pub fn report(uses: &[SongUse]) -> String {
     });
     let mut out = row(&REPORT_HEADINGS);
     for (song, days) in songs {
-        let ccli = song.ccli.map(|ccli| ccli.to_string()).unwrap_or_default();
+        let ccli = song.ccli.map_or_default(|ccli| ccli.to_string());
         out.push('\n');
         out.push_str(&row(&[
             song.title.as_str(),

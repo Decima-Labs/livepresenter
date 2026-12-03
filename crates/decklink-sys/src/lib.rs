@@ -621,7 +621,9 @@ impl Shim {
     /// it played before.
     pub fn sound(&mut self, endpoint: u64, stereo: &[f32]) -> Result<(), OutputError> {
         let bytes: Vec<u8> = stereo
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flatten()
             .flat_map(|sample| sample.to_le_bytes())
             .collect();
@@ -804,8 +806,10 @@ impl Here {
                 let code = match needed.and_then(|n| frame.get(..n)) {
                     Some(bytes) => {
                         let stereo: Vec<f32> = bytes
-                            .chunks_exact(4)
-                            .filter_map(|b| b.try_into().ok().map(f32::from_le_bytes))
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|b| f32::from_le_bytes(*b))
                             .collect();
                         call_sound(self.sound, first, &stereo)
                     }
@@ -1041,14 +1045,15 @@ fn effective_user() -> u32 {
 /// some without close-on-exec, so a child would otherwise hold its parent's files open.
 #[allow(unsafe_code)]
 pub fn close_inherited() {
-    let held: Vec<libc::c_int> = std::fs::read_dir("/dev/fd")
-        .map(|entries| {
+    let held: Vec<libc::c_int> = std::fs::read_dir("/dev/fd").map_or_else(
+        |_| Vec::new(),
+        |entries| {
             entries
                 .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
                 .filter(|fd| *fd > 2)
                 .collect()
-        })
-        .unwrap_or_default();
+        },
+    );
     for fd in held {
         // SAFETY: called before this process makes any descriptor of its own, so each one is
         // inherited and nothing here owns it; closing one already closed only returns EBADF.

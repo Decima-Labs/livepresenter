@@ -370,7 +370,7 @@ fn shrunk(picture: Picture, width: f32, height: f32) -> Picture {
                     .rgba
                     .get(start..start + block * 4)
                     .unwrap_or_default();
-                for pixel in pixels.chunks_exact(4) {
+                for pixel in pixels.as_chunks::<4>().0 {
                     for (total, value) in sum.iter_mut().zip(pixel) {
                         *total += u32::from(*value);
                     }

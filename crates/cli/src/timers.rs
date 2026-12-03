@@ -82,7 +82,7 @@ fn timer(args: TimerArgs) -> Result<Timer> {
 /// Seconds from `90`, `1:30` or `1:01:30`.
 fn seconds_of(length: &str) -> Result<u32> {
     let parts: Vec<&str> = length.split(':').collect();
-    let mut total = Some(0u32).filter(|_| parts.len() <= 3);
+    let mut total = (parts.len() <= 3).then_some(0u32);
     for (index, part) in parts.iter().enumerate() {
         let value = part
             .parse::<u32>()

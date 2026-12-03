@@ -207,7 +207,7 @@ impl Songs {
                 let named = wanted.in_text(&format!(
                     "{} {} {}",
                     song.title.as_str(),
-                    song.ccli.map(|ccli| ccli.to_string()).unwrap_or_default(),
+                    song.ccli.map_or_default(|ccli| ccli.to_string()),
                     song.author.as_ref().map_or("", |author| author.as_str()),
                 ));
                 let slide = shown(&song, None)

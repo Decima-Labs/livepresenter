@@ -16,7 +16,7 @@ use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
-const DUE_CHECK: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+const DUE_CHECK: std::time::Duration = std::time::Duration::from_hours(1);
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()

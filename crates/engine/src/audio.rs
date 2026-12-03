@@ -133,8 +133,7 @@ impl Audio {
         let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         now.as_ref()
             .filter(|walk| !walk.thread.is_finished())
-            .map(|walk| lock(&walk.status).clone())
-            .unwrap_or_default()
+            .map_or_default(|walk| lock(&walk.status).clone())
     }
 
     /// Plays `tracks` in turn in place of anything playing, each dissolving into the next over
@@ -365,7 +364,7 @@ impl Mixer {
             mix.fill(0.0);
             let ended = self.fill(&mut mix);
             if let Some((total, left)) = fade.as_mut() {
-                for frame in mix.chunks_exact_mut(2) {
+                for frame in mix.as_chunks_mut::<2>().0 {
                     let gain = ratio(*left, *total);
                     for sample in frame {
                         *sample *= gain;
@@ -540,7 +539,7 @@ impl Voice {
                 // A new level is reached across the chunk, as a jump would click.
                 let from = self.level.unwrap_or(level);
                 self.level = Some(level);
-                let frames = mix.chunks_exact_mut(2).zip(chunk.chunks_exact(2));
+                let frames = mix.as_chunks_mut::<2>().0.iter_mut().zip(chunk.as_chunks::<2>().0);
                 for (frame, (out, sound)) in frames.enumerate() {
                     let gain =
                         gain(frame) * (from + (level - from) * ratio(frame as u64, CHUNK as u64));
@@ -586,10 +585,8 @@ fn read_chunks(mut stdout: ChildStdout, chunks: &SyncSender<[f32; SAMPLES]>) {
             rest.fill(0);
         }
         let mut chunk = [0.0_f32; SAMPLES];
-        for (sample, le) in chunk.iter_mut().zip(bytes.chunks_exact(4)) {
-            if let Ok(le) = <[u8; 4]>::try_from(le) {
-                *sample = f32::from_le_bytes(le);
-            }
+        for (sample, le) in chunk.iter_mut().zip(bytes.as_chunks::<4>().0) {
+            *sample = f32::from_le_bytes(*le);
         }
         if chunks.send(chunk).is_err() || filled < bytes.len() {
             return;
@@ -626,7 +623,7 @@ impl Output {
             return self.to.write(bytes);
         }
         self.frames.clear();
-        for frame in bytes.chunks_exact(8) {
+        for frame in bytes.as_chunks::<8>().0 {
             self.frames.resize(self.frames.len() + self.before * 4, 0);
             self.frames.extend_from_slice(frame);
         }
