@@ -42,11 +42,13 @@ log="$evidence/steps.log"
 failures=0
 pid_main=""
 pid_backup=""
+pid_watchdog=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
+  [ -z "$pid_watchdog" ] || kill "$pid_watchdog" 2> /dev/null
   [ -z "$pid_main" ] || kill -CONT "$pid_main" 2> /dev/null
   stop_pid "$pid_main"
   stop_pid "$pid_backup"
@@ -95,6 +97,27 @@ start_backup() {
   wait_engine "$pid_backup" "$backup"
 }
 
+# A keychain dialog would land on the desktop of whoever uses this Mac, so the run refuses to start under one and,
+# should one open, stops its own engines (which dismisses it) and fails at once.
+wait_for --within 30 "another keychain dialog to close" '! pgrep -x SecurityAgent > /dev/null' 'pgrep -lx SecurityAgent' || { echo "follow: a keychain dialog is open on this Mac; not starting" >&2; exit 2; }
+setup_into watchdog_out mktemp "$scratch/watchdog.XXXXXX"
+(
+  while sleep 0.2; do
+    if pgrep -x SecurityAgent > /dev/null; then
+      echo "a keychain dialog opened at $(date +%H:%M:%S)" > "$watchdog_out"
+      kill -TERM $$ 2> /dev/null
+      exit 0
+    fi
+  done
+) &
+pid_watchdog=$!
+no_dialog() {
+  [ -s "$watchdog_out" ] || return 0
+  for pid in "$pid_main" "$pid_backup"; do [ -z "$pid" ] || kill -KILL "$pid" 2> /dev/null; done
+  fail "$(cat "$watchdog_out"); stopped the engines"
+  exit 1
+}
+trap 'no_dialog; exit 1' TERM
 setup security create-keychain -p scratch "$keychain"
 setup security unlock-keychain -p scratch "$keychain"
 setup security set-keychain-settings "$keychain"
@@ -124,6 +147,10 @@ stdin="$scratch/watcher" expect "$backup" set-nowhere 1 "(follow_unreachable)" "
 
 stdin="$scratch/watcher" expect "$backup" set 0 '"state":"following"' "the watching key follows the main" follow set "$address"
 grep -qF '"main":"127.0.0.1"' "$evidence/set.out" && ok "the status names the main" || fail "follow set: $(cat "$evidence/set.out")"
+# The engine made the item, so its own binary is on the item's access list; the partition list lets the same
+# binary read it after a restart, and Apple's tools see it, without asking anyone.
+security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -k scratch -s "LivePresenter backup" -a "main key" "$keychain" > /dev/null 2>> "$log" \
+  && ok "the key's item trusts the engine without a dialog" || { fail "the key's item couldn't be trusted"; exit 1; }
 grep -qF -- "$watcher" "$backup/follow.json" && fail "follow.json holds the key" || ok "follow.json doesn't hold the key"
 security find-generic-password -s "LivePresenter backup" -a "main key" "$keychain" > /dev/null 2>&1 && ok "the key is in the backup's keychain" || fail "the key isn't in the keychain"
 
@@ -137,6 +164,8 @@ expect "$backup" stop 0 '"state":"off"' "follow stop stops following" follow sto
 security find-generic-password -s "LivePresenter backup" -a "main key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" || ok "and forgets the key"
 if grep -rqF -e "$watcher" -e "$too_much" "$evidence"; then fail "a key reached the evidence or an engine log"; else ok "no log or evidence holds a key"; fi
 
+no_dialog
+ok "no keychain dialog opened during the run"
 if [ "$failures" -eq 0 ]; then
   note "follow: passed; evidence in ${evidence#"$root"/}"
 else
