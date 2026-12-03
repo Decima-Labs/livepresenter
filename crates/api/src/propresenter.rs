@@ -21,6 +21,7 @@ use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 #[cfg(feature = "client")]
 pub mod bring;
 pub mod playlists;
+mod pro6;
 
 /// A song's `.pro` is tens of kilobytes; this leaves room for embedded album art.
 pub const PRO_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -39,13 +40,16 @@ pub struct ProImport {
     /// The id to keep it under; made from its title when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<SongId>,
+    /// The title to give it when the file names none, as a `ProPresenter` 6 file often doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ProError {
     #[error("a ProPresenter file is at most {PRO_FILE_MAX_BYTES} bytes")]
     TooBig,
-    #[error("it is a ProPresenter 6 file; open it in ProPresenter 7 and import the .pro it saves")]
+    #[error("it is a ProPresenter 6 file, but it is damaged")]
     Pro6,
     #[error("it isn't a ProPresenter 7 presentation, or it is damaged")]
     Malformed,
@@ -99,13 +103,23 @@ pub fn parse(bytes: &[u8], id: Option<SongId>) -> Result<Song, ProError> {
 /// # Errors
 /// As `parse`.
 pub fn read(bytes: &[u8], id: Option<SongId>) -> Result<ProRead, ProError> {
+    read_with(bytes, &ProImport { id, title: None })
+}
+
+/// Reads a `ProPresenter` 7 `.pro` or a `ProPresenter` 6 `.pro6` as `read` does, titled by
+/// `about.title` when the file names no title of its own.
+///
+/// # Errors
+/// As `parse`.
+pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
     if bytes.len() > PRO_FILE_MAX_BYTES {
         return Err(ProError::TooBig);
     }
-    if bytes.trim_ascii_start().starts_with(b"<") {
-        return Err(ProError::Pro6);
-    }
-    let file = Presentation::read(bytes)?;
+    let file = if bytes.trim_ascii_start().starts_with(b"<") {
+        pro6::presentation(bytes)?
+    } else {
+        Presentation::read(bytes)?
+    };
     let chosen = file
         .selected
         .as_ref()
@@ -129,7 +143,9 @@ pub fn read(bytes: &[u8], id: Option<SongId>) -> Result<ProRead, ProError> {
         .title
         .clone()
         .filter(|title| !title.trim().is_empty())
-        .unwrap_or_else(|| file.name.clone());
+        .or_else(|| Some(file.name.clone()).filter(|name| !name.trim().is_empty()))
+        .or_else(|| about.title.clone())
+        .unwrap_or_default();
     if title.trim().is_empty() {
         return Err(ProError::NoTitle);
     }
@@ -183,7 +199,7 @@ pub fn read(bytes: &[u8], id: Option<SongId>) -> Result<ProRead, ProError> {
         sections,
         chorded: false,
     };
-    let mut song = draft.into_song(id)?;
+    let mut song = draft.into_song(about.id.clone())?;
     song.notes = notes;
     Ok(ProRead { song, left_out })
 }

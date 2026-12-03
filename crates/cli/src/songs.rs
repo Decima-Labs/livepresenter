@@ -94,6 +94,7 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
         SongAction::ImportPro { file, id } => {
             let about = ProImport {
                 id: id.map(SongId::try_from).transpose()?,
+                title: None,
             };
             let bytes = read_pro(&file)?;
             let song = client.song_import_pro(&about, &bytes)?;

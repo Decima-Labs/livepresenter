@@ -4,7 +4,8 @@
 # brought, a song it can't find and a placeholder kept as placeholders, and its headers and media cues left out and
 # counted. Each file gets a row saying what happened and what it left out. A damaged song, an oversized one and a
 # damaged playlist file get a refusal that quotes nothing, while hidden files, links and FIFOs are passed over. A
-# second run leaves every song and playlist as it is.
+# second run leaves every song and playlist as it is. A ProPresenter 6 `.pro6` that names no title is brought over
+# under its file's name.
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
@@ -109,6 +110,11 @@ put(outside, ld(3, "Linked Song") + group("G-1", "V", "C-1") + cue("C-1", "Linke
 os.symlink(outside, os.path.join(songs, "linked.pro"))
 os.mkfifo(os.path.join(songs, "fifo.pro"))
 put(os.path.join(songs, "readme.txt"), b"not a song")
+put(os.path.join(songs, "Harbour Evening.pro6"), b'<?xml version="1.0"?>\n<RVPresentationDocument CCLISongTitle="" versionNumber="600">'
+    b'<array rvXMLIvarName="groups"><RVSlideGrouping name="Verse 1" uuid="G-1"><array rvXMLIvarName="slides">'
+    b'<RVDisplaySlide UUID="S-1"><array rvXMLIvarName="displayElements"><RVTextElement UUID="E-1">'
+    b'<NSString rvXMLIvarName="PlainText">QSBtYWRlLXVwIGV2ZW5pbmcgbGluZQ==</NSString></RVTextElement></array></RVDisplaySlide>'
+    b'</array></RVSlideGrouping></array></RVPresentationDocument>')
 
 def item(name, kind):
     return ld(1, uuid(1, "I-" + name) + ld(2, name) + kind)
@@ -156,6 +162,7 @@ except Exception as e:
     print("unreadable:", e); sys.exit()
 want = {
     "Libraries/Default/Lamplit Shore.pro": (True, "Added Lamplit Shore to Songs. Left out the slides' design: fonts, colours, backgrounds and layout; 1 group the arrangement doesn't use: Tag."),
+    "Libraries/Default/Harbour Evening.pro6": (True, "Added Harbour Evening to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
     "Libraries/Default/Plain Order.pro": (True, "Added Plain Order to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
     "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 3 items. Left out 1 header; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place."),
     "Playlists/Presentation › Midweek": (True, "Added playlist Midweek with 1 item"),
@@ -174,8 +181,8 @@ PY
 [ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each song and playlist gets a row saying what was added and left out; damaged and oversized files are refused quoting nothing; hidden files, links, FIFOs and other files are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
 
 "$cli" song list > "$evidence/songs.out" 2>&1
-python3 -I -c 'import json,sys; ids=sorted(s["id"] for s in json.load(open(sys.argv[1]))["songs"]); sys.exit(0 if ids == ["lamplit-shore", "plain-order"] else 1)' "$evidence/songs.out" \
-  && ok "the two songs are in the library and nothing else" || fail "the library: $(head -c 300 "$evidence/songs.out")"
+python3 -I -c 'import json,sys; ids=sorted(s["id"] for s in json.load(open(sys.argv[1]))["songs"]); sys.exit(0 if ids == ["harbour-evening", "lamplit-shore", "plain-order"] else 1)' "$evidence/songs.out" \
+  && ok "the three songs are in the library and nothing else" || fail "the library: $(head -c 300 "$evidence/songs.out")"
 "$cli" playlist show easter-morning > "$evidence/easter.out" 2>&1
 python3 -I -c '
 import json, sys

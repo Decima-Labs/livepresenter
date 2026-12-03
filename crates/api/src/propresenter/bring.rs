@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::playlists::{ProItem, playlists};
-use super::{PRO_FILE_MAX_BYTES, ProImport, read};
+use super::{PRO_FILE_MAX_BYTES, ProImport, read_with};
 use crate::client::{Client, ClientError};
 use crate::library::{Cue, Label, Playlist, PlaylistId, SongId};
 
@@ -219,7 +219,14 @@ fn song(
     stored: &mut HashSet<SongId>,
 ) -> Result<(SongId, String), String> {
     let bytes = file_bytes(path)?;
-    let read = read(&bytes, None).map_err(|error| error.to_string())?;
+    let about = ProImport {
+        id: None,
+        title: path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_owned),
+    };
+    let read = read_with(&bytes, &about).map_err(|error| error.to_string())?;
     let title = read.song.title.as_str().to_owned();
     if stored.contains(&read.song.id) {
         return Ok((
@@ -228,7 +235,7 @@ fn song(
         ));
     }
     let song = client
-        .song_import_pro(&ProImport::default(), &bytes)
+        .song_import_pro(&about, &bytes)
         .map_err(|error| error.to_string())?;
     stored.insert(song.id.clone());
     let added = format!("Added {} to Songs", song.title.as_str());
