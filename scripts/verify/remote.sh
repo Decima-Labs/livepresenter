@@ -48,12 +48,12 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 stop_engine() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   engine_pid=""
 }
 cleanup() {
   stop_engine
-  if [ -n "$holder_pid" ]; then kill "$holder_pid" 2>/dev/null; wait "$holder_pid" 2>/dev/null; fi
+  stop_pid "$holder_pid"
   [ ! -e "$keychain" ] || security delete-keychain "$keychain" 2>/dev/null
   rm -rf "${home:?}" "${scratch:?}"
 }
@@ -136,7 +136,7 @@ wait_for "port $taken to be held" '[ -e "$scratch/held" ]'
 [ $? = 4 ] && grep -qF "(remote_port_taken)" "$evidence/taken.err" && listening \
   && ok "a port another program holds is refused (remote_port_taken) and the remote stays where it was" \
   || fail "a taken port: $(cat "$evidence/taken.out" "$evidence/taken.err")"
-kill "$holder_pid" 2>/dev/null; wait "$holder_pid" 2>/dev/null; holder_pid=""
+stop_pid "$holder_pid"; holder_pid=""
 
 "$cli" tokens new "Booth iPad" --kind device --scope admin > "$scratch/device.json" 2>> "$log" < /dev/null
 device="$(jq_ 'v["token"]' < "$scratch/device.json" 2>/dev/null)"
