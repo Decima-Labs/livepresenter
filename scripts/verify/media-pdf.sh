@@ -154,8 +154,7 @@ importer=$!
 wait_for "the engine to start reading a slow PDF" '[ -n "$(reader)" ]' && pdf_reader="$(reader)"
 held="$(lsof -a -p "${pdf_reader:-0}" -d 3-65535 -Fn 2> /dev/null | grep -c '^f')"
 [ -n "${pdf_reader:-}" ] && [ "$held" = 0 ] && ok "the PDF reader holds no file of the engine's open" || fail "the PDF reader ${pdf_reader:-never started}: holds $held of the engine's files: $(lsof -a -p "${pdf_reader:-0}" -d 3-65535 2> /dev/null | tail -n +2 | tr -s ' ' | cut -d' ' -f4,9 | tr '\n' ';')"
-kill -9 "$engine_pid"
-wait "$engine_pid" 2> /dev/null
+stop_pid -KILL "$engine_pid"
 wait_for --within 5 "the PDF reader to end with the engine" '! kill -0 "${pdf_reader:-0}" 2> /dev/null' 'ps -o pid=,rss=,state= -p "${pdf_reader:-0}"' \
   && ok "the PDF reader ends within 5 s of the engine being killed mid-import" || { fail "the PDF reader outlived the killed engine"; kill -9 "${pdf_reader:-0}" 2> /dev/null; }
 wait "$importer" 2> /dev/null
