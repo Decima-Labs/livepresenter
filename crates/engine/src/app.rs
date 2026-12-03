@@ -16,7 +16,7 @@ use livepresenter_api::screens::{
     StageShows, Transition,
 };
 use livepresenter_api::stage::StageView;
-use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
+use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, Theme};
 use livepresenter_api::timers::Timer;
 use livepresenter_api::{Live, Playback, State};
 use tokio::sync::oneshot;
@@ -76,6 +76,9 @@ pub enum UserEvent {
     NdiChosen,
     /// What the stage screen shows now, to draw in its window.
     StageView(Box<StageView>),
+    /// The theme the stream screen's words and the Words Overlay are drawn in; None gives the
+    /// stream the room's words.
+    StreamTheme(Option<Box<Theme>>),
     /// A message's words filled in again, taken only while the message still shows the first.
     Retext(SlideText, ShownMessage),
     Shutdown,
@@ -1046,6 +1049,12 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::DeckLinkStarted | UserEvent::NdiChosen => self.redraw(),
             UserEvent::StageView(view) => self.show_stage_view(*view),
             UserEvent::Retext(was, shown) => self.retext(&was, shown),
+            UserEvent::StreamTheme(theme) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.renderer.set_stream(theme.map(|theme| *theme));
+                }
+                self.redraw();
+            }
             UserEvent::Shutdown => event_loop.exit(),
             UserEvent::Fail(error) => {
                 self.failure = Some(error);

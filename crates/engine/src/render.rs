@@ -34,8 +34,8 @@ use placed::TextBox;
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const BLANK: Rgb = Rgb([0, 0, 0]);
-/// The starter theme whose text style the Words Overlay always uses, so a stream's lower third
-/// stays put whatever theme the audience screen has.
+/// The starter theme whose text style the Words Overlay uses until a stream theme is chosen, so
+/// a stream's lower third stays put whatever theme the audience screen has.
 const OVERLAY_THEME: &str = "lower-third";
 /// A message sits in a band along the bottom of the screen, dark enough to read over any slide.
 const BAND: [u8; 4] = [16, 18, 24, 224];
@@ -95,8 +95,13 @@ pub struct Renderer {
     page: Option<Page>,
     /// A layout's shapes and pictures, drawn in order under the words.
     extras: Vec<Page>,
+    /// The words in the stream's style, for the Words Overlay and a stream with its own theme.
     keyed: TextBox,
-    keyed_style: TextStyle,
+    lower_third: TextStyle,
+    /// The stream theme, drawing the stream screen's words apart from the room's.
+    stream: Option<Theme>,
+    /// The live words, kept to lay out again when the stream theme changes.
+    keyed_text: Option<String>,
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
@@ -114,6 +119,17 @@ struct Page {
     bind: wgpu::BindGroup,
     texture: wgpu::Texture,
     place: wgpu::Buffer,
+}
+
+/// Which words a feed draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Words {
+    /// The live slide's, in its own theme and layout.
+    Room,
+    /// The stream theme's, on the stream screen.
+    Stream,
+    /// The stream's style alone over a clear background, for the Words Overlay.
+    Keyed,
 }
 
 /// What a capture draws: a feed showing some layers of what is live, or the stage's own view.
@@ -218,7 +234,7 @@ impl Renderer {
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let message = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
         let keyed = TextBox::new(&mut font_system);
-        let keyed_style = livepresenter_api::theme::starter_pack()
+        let lower_third = livepresenter_api::theme::starter_pack()
             .into_iter()
             .find(|theme| theme.id.as_str() == OVERLAY_THEME)
             .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
@@ -260,7 +276,9 @@ impl Renderer {
             page: None,
             extras: Vec::new(),
             keyed,
-            keyed_style,
+            lower_third,
+            stream: None,
+            keyed_text: None,
             overlay,
             message,
             band: None,
@@ -341,13 +359,15 @@ impl Renderer {
         let (Some(text), Some(look)) = (text, scene.look.as_ref()) else {
             self.background = BLANK;
             self.words.clear();
-            self.keyed.clear();
+            self.keyed_text = None;
+            self.lay_out_keyed();
             return;
         };
+        self.keyed_text = Some(text.as_str().to_owned());
+        self.lay_out_keyed();
         let style = &look.text;
         self.background = look.background;
         let fs = &mut self.font_system;
-        self.keyed.fill(fs, text.as_str(), &self.keyed_style);
         if let Live::Cue {
             slide:
                 Slide::Text {
@@ -418,6 +438,33 @@ impl Renderer {
                     .upload_at(&self.device, &self.queue, picture, *place)
             })
             .collect();
+    }
+
+    /// Draws the stream screen's words, and the Words Overlay's, in `theme`; None gives the
+    /// stream the room's words again and the overlay the starter lower third.
+    pub fn set_stream(&mut self, theme: Option<Theme>) {
+        self.stream = theme;
+        self.lay_out_keyed();
+    }
+
+    fn lay_out_keyed(&mut self) {
+        let style = self
+            .stream
+            .as_ref()
+            .map_or(&self.lower_third, |theme| &theme.text);
+        match &self.keyed_text {
+            Some(text) => self.keyed.fill(&mut self.font_system, text, style),
+            None => self.keyed.clear(),
+        }
+    }
+
+    /// Whose words a feed draws: the stream screen's own while a stream theme is chosen.
+    fn words_of(&self, screen: Option<MovingScreen>) -> Words {
+        if screen == Some(MovingScreen::Stream) && self.stream.is_some() {
+            Words::Stream
+        } else {
+            Words::Room
+        }
     }
 
     /// Each moving screen that doesn't cut, drawn as it looks now for its transition to start from.
@@ -598,7 +645,9 @@ impl Renderer {
         match what {
             Draw::Stage(stage) => self.draw_stage(view, stage, name),
             Draw::Feed(layers, screen) => self.draw(view, width, height, layers, screen, name),
-            Draw::Keyed(layers) => self.draw_layers(view, width, height, layers, true, name),
+            Draw::Keyed(layers) => {
+                self.draw_layers(view, width, height, layers, Words::Keyed, name)
+            }
         }
     }
 
@@ -760,8 +809,9 @@ impl Renderer {
             let at = self.fades.iter().position(|fade| fade.screen == screen)?;
             Some((at, self.fades.get(at)?.progress(now)?))
         });
+        let words = self.words_of(screen);
         let Some((at, progress)) = moving else {
-            return self.draw_layers(view, width, height, layers, false, name);
+            return self.draw_layers(view, width, height, layers, words, name);
         };
         let next = self.layer_texture(width, height, "next slide");
         let next_view = next.create_view(&wgpu::TextureViewDescriptor::default());
@@ -774,7 +824,7 @@ impl Renderer {
                 props: false,
                 ..layers
             },
-            false,
+            words,
             None,
         )?;
         let message = layers.message && self.band.is_some();
@@ -839,11 +889,13 @@ impl Renderer {
         width: u32,
         height: u32,
         layers: Layers,
-        keyed: bool,
+        words: Words,
         name: Option<&str>,
     ) -> Result<()> {
+        let keyed = words == Words::Keyed;
+        let own = words != Words::Room;
         let scale = f32_from(width) / canvas_width();
-        let boxes: &[TextBox] = if keyed { &[] } else { &self.boxes };
+        let boxes: &[TextBox] = if own { &[] } else { &self.boxes };
         self.viewport
             .update(&self.queue, Resolution { width, height });
         self.glyphs
@@ -853,7 +905,7 @@ impl Renderer {
                 &mut self.font_system,
                 &mut self.atlas,
                 &self.viewport,
-                std::iter::once(if keyed { &self.keyed } else { &self.words })
+                std::iter::once(if own { &self.keyed } else { &self.words })
                     .chain(boxes)
                     .flat_map(|words| words.areas(scale, width, height)),
                 &mut self.swash_cache,
@@ -869,10 +921,11 @@ impl Renderer {
         let clear = if keyed {
             wgpu::Color::TRANSPARENT
         } else {
-            clear_color(
-                if layers.slide { self.background } else { BLANK },
-                self.format,
-            )
+            let background = match (&self.stream, words) {
+                (Some(theme), Words::Stream) => theme.background,
+                _ => self.background,
+            };
+            clear_color(if layers.slide { background } else { BLANK }, self.format)
         };
         let mut encoder = self
             .device
@@ -897,7 +950,7 @@ impl Renderer {
                 pass.draw(0..4, 0..1);
             }
             if layers.slide {
-                for extra in self.extras.iter().filter(|_| !keyed) {
+                for extra in self.extras.iter().filter(|_| !own) {
                     pass.set_pipeline(&self.pages.pipeline);
                     pass.set_bind_group(0, &extra.bind, &[]);
                     pass.draw(0..4, 0..1);

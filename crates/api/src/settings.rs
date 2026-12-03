@@ -19,6 +19,11 @@ pub struct Settings {
     /// copyright line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ccli_licence: Option<LicenceNumber>,
+    /// The theme the stream screen's words and the Words Overlay are drawn in, such as a lower
+    /// third while the room has its words full screen; without it the stream shows the room's
+    /// words and the overlay the starter lower third.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_theme: Option<crate::theme::ThemeId>,
 }
 
 pub const LICENCE_NUMBER_MAX: u32 = 99_999_999;
