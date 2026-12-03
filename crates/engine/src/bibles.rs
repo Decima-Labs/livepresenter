@@ -23,7 +23,7 @@ use livepresenter_api::library::{
     BibleId, BibleList, BibleSummary, Number, Parallel, Passage, Slide, Verses,
 };
 
-use crate::tokens::read_if_present;
+use crate::tokens::read_own_file;
 use format::Text;
 
 /// The folder in the home that holds imported translations.
@@ -159,7 +159,7 @@ impl Bibles {
                 .and_then(|stem| stem.to_str())
                 .and_then(|stem| BibleId::try_from(stem.to_owned()).ok())
                 .with_context(move_aside)?;
-            let bytes = read_if_present(&path)
+            let bytes = read_own_file(&path, format::TRANSLATION_MAX_BYTES)
                 .with_context(move_aside)?
                 .with_context(move_aside)?;
             let (summary, text) = format::decode(&bytes)

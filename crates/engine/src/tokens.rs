@@ -221,7 +221,8 @@ fn load(bytes: &[u8]) -> Result<BTreeMap<String, TokenInfo>> {
     Ok(tokens)
 }
 
-pub(crate) const STORE_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// The most any of the engine's own files holds: a library of `SONGS_MAX` songs of a few KiB each.
+pub(crate) const STORE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Reads one of the engine's own files: never through a symlink, never a FIFO or device that
 /// could block the engine, and never more than it could have written.
