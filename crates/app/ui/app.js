@@ -1547,9 +1547,12 @@ function openEditor() {
     screen: "audience",
   };
   app.edit.sung = editSung();
+  const live = editLiveAt();
+  if (live) app.edit.at = live.split(",").map(Number);
   editAsText(false);
   setMode("edit");
   renderEditor();
+  $("#canvas .txt")?.focus();
 }
 
 function editRows() {
