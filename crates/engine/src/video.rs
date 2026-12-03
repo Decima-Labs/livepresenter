@@ -87,7 +87,7 @@ impl Soundtrack {
 pub struct Player {
     proxy: EventLoopProxy<UserEvent>,
     now: Mutex<Option<Playing>>,
-    sessions: AtomicU64,
+    sessions: Arc<AtomicU64>,
     on_screen: Arc<AtomicU64>,
     looping: Arc<Looping>,
     backdrop: Arc<Looping>,
@@ -120,7 +120,7 @@ impl Player {
         Self {
             proxy,
             now: Mutex::default(),
-            sessions: AtomicU64::new(0),
+            sessions: Arc::default(),
             on_screen: Arc::default(),
             looping: Arc::default(),
             backdrop: Arc::new(Looping {
@@ -134,6 +134,12 @@ impl Player {
     /// Whether a video starts again when it ends.
     pub fn looping(&self) -> Arc<Looping> {
         Arc::clone(&self.looping)
+    }
+
+    /// Moves on each time a video starts or anything else is shown, so a start still under way
+    /// can tell it has been replaced.
+    pub fn sessions(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.sessions)
     }
 
     /// The session whose frames the screen shows; 0 for none.

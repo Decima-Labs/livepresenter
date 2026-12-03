@@ -57,7 +57,7 @@ pub(super) async fn run(
         for (index, command) in steps.iter().enumerate() {
             let operation = command.kind().operation().id;
             tracing::info!(r#macro = %stored.id, step = index + 1, command = operation, token, "macro step");
-            let response = perform(&shared, command.clone()).await;
+            let response = perform(&shared, command.clone(), None).await;
             if !response.status().is_success() {
                 return step_refused(response, index + 1, steps.len(), operation).await;
             }
