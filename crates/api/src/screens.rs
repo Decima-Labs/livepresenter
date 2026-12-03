@@ -60,6 +60,28 @@ pub enum StageShows {
     Blank,
 }
 
+/// Which of a song's two languages a screen shows. A slide without a translation shows its words
+/// whichever is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Languages {
+    /// The words with their translation: under them on the audience screen when the theme has a
+    /// translation style, and after them on the stage.
+    #[default]
+    Both,
+    /// The words alone.
+    First,
+    /// The translation alone, in the words' place and style.
+    Second,
+}
+
+impl Languages {
+    #[must_use]
+    pub fn is_both(&self) -> bool {
+        *self == Self::Both
+    }
+}
+
 /// What each screen shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +89,12 @@ pub struct Look {
     pub audience: Layers,
     pub stream: Layers,
     pub stage: StageShows,
+    /// The languages the audience screen shows; the stream's words follow it.
+    #[serde(default, skip_serializing_if = "Languages::is_both")]
+    pub audience_languages: Languages,
+    /// The languages the stage screen shows.
+    #[serde(default, skip_serializing_if = "Languages::is_both")]
+    pub stage_languages: Languages,
 }
 
 /// Changes part of the look; a screen left out keeps what it shows.
@@ -79,6 +107,10 @@ pub struct SetLook {
     pub stream: Option<Layers>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<StageShows>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience_languages: Option<Languages>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_languages: Option<Languages>,
 }
 
 impl Look {
@@ -88,6 +120,8 @@ impl Look {
             audience: change.audience.unwrap_or(self.audience),
             stream: change.stream.unwrap_or(self.stream),
             stage: change.stage.unwrap_or(self.stage),
+            audience_languages: change.audience_languages.unwrap_or(self.audience_languages),
+            stage_languages: change.stage_languages.unwrap_or(self.stage_languages),
         }
     }
 }

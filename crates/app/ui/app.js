@@ -4739,6 +4739,7 @@ function renderSync() {
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props" };
 const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
+const LANGUAGES = { both: "Both languages", first: "First language only", second: "Second language only" };
 const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
 
 // A test pattern takes one screen's picture over, for lining up a projector, until it is turned off.
@@ -4830,15 +4831,23 @@ function renderSetup() {
   const stage = el("select", { className: "input", disabled: !up, ariaLabel: "The stage screen shows" },
     ...Object.entries(STAGE_SHOWS).map(([value, label]) => el("option", { value, selected: look.stage === value }, label)));
   stage.addEventListener("change", () => send({ area: "live", type: "set_look", stage: stage.value }));
+  const languages = (screen) => {
+    const key = `${screen}_languages`;
+    const pick = el("select", { className: "input", disabled: !up, ariaLabel: `The ${screen} screen shows a song's` },
+      ...Object.entries(LANGUAGES).map(([value, label]) => el("option", { value, selected: (look[key] ?? "both") === value }, label)));
+    pick.dataset.languages = screen;
+    pick.addEventListener("change", () => send({ area: "live", type: "set_look", [key]: pick.value }));
+    return pick;
+  };
   const streamPick = el("select", { className: "input", disabled: !up, ariaLabel: "The stream's words are drawn in" },
     el("option", { value: "", selected: !streamTheme }, "Words as in the room"),
     ...app.themes.map((t) => el("option", { value: t.id, selected: t.id === streamTheme }, `Words in ${t.name}`)));
   streamPick.dataset.streamTheme = "";
   streamPick.addEventListener("change", () => setStreamTheme(streamPick.value));
   $("#screenCards").replaceChildren(
-    card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"))),
+    card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"), languages("audience"))),
     card("stream", "Words overlay", "The stream's words, over a clear background for keying", el("div", { className: "places" }, streamPick, layers("stream"))),
-    card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage)),
+    card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage, languages("stage"))),
   );
 }
 

@@ -222,6 +222,8 @@ pub struct App {
     levels: Arc<crate::audio::Levels>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
+    /// What the screens last laid out, without its picture, to lay out again in other languages.
+    shown: Option<Scene>,
     /// Draws previews, made the first time one is asked for, so they never touch the screens.
     preview: Option<Renderer>,
     /// The latest identify's number and names, while they are up.
@@ -278,6 +280,7 @@ impl App {
             failure: None,
             video,
             held: None,
+            shown: None,
             preview: None,
             naming: None,
             behind: None,
@@ -485,6 +488,10 @@ impl App {
             screen
                 .renderer
                 .set_live(&self.state.live, &scene, moving.as_ref());
+            self.shown = Some(Scene {
+                picture: None,
+                ..scene
+            });
             screen.redraw(
                 &self.decklink,
                 &self.ndi,
@@ -535,13 +542,28 @@ impl App {
                         screen
                             .renderer
                             .set_live(&self.state.live, &scene, moving.as_ref());
+                        self.shown = Some(Scene {
+                            picture: None,
+                            ..scene
+                        });
                     }
                     if let Some(frame) = held.frame {
                         screen.renderer.show_picture(&frame);
                     }
                 }
             }
-            ScreenOp::Look(change) => screens.look = screens.look.with(change),
+            ScreenOp::Look(change) => {
+                screens.look = screens.look.with(change);
+                if let Some(screen) = &mut self.screen
+                    && screen
+                        .renderer
+                        .set_languages(screens.look.audience_languages)
+                    && self.held.is_none()
+                    && let Some(scene) = &self.shown
+                {
+                    screen.renderer.lay_out_words(&self.state.live, scene);
+                }
+            }
             ScreenOp::Transition(change) => {
                 let transition = Transition {
                     kind: change.kind,

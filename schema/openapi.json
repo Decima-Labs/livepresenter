@@ -1465,10 +1465,30 @@
                       }
                     ]
                   },
+                  "audience_languages": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Languages"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "stage": {
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/StageShows"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stage_languages": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Languages"
                       },
                       {
                         "type": "null"
@@ -2841,6 +2861,26 @@
         "minLength": 1,
         "type": "string"
       },
+      "Languages": {
+        "description": "Which of a song's two languages a screen shows. A slide without a translation shows its words\nwhichever is chosen.",
+        "oneOf": [
+          {
+            "const": "both",
+            "description": "The words with their translation: under them on the audience screen when the theme has a\ntranslation style, and after them on the stage.",
+            "type": "string"
+          },
+          {
+            "const": "first",
+            "description": "The words alone.",
+            "type": "string"
+          },
+          {
+            "const": "second",
+            "description": "The translation alone, in the words' place and style.",
+            "type": "string"
+          }
+        ]
+      },
       "Layers": {
         "additionalProperties": false,
         "description": "Which parts of what is live a screen draws.",
@@ -3056,8 +3096,16 @@
           "audience": {
             "$ref": "#/components/schemas/Layers"
           },
+          "audience_languages": {
+            "$ref": "#/components/schemas/Languages",
+            "description": "The languages the audience screen shows; the stream's words follow it."
+          },
           "stage": {
             "$ref": "#/components/schemas/StageShows"
+          },
+          "stage_languages": {
+            "$ref": "#/components/schemas/Languages",
+            "description": "The languages the stage screen shows."
           },
           "stream": {
             "$ref": "#/components/schemas/Layers"
@@ -4900,10 +4948,30 @@
               }
             ]
           },
+          "audience_languages": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Languages"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stage": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/StageShows"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage_languages": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Languages"
               },
               {
                 "type": "null"
