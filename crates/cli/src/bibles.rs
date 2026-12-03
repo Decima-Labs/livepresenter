@@ -132,6 +132,7 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 theme,
                 parallel,
                 transition: None,
+                advance_s: None,
             };
             serde_json::to_string(&client.send(&Command::Live(LiveCmd::ShowCue(ShowCue {
                 cue,

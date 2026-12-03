@@ -205,6 +205,7 @@ fn match_items(
                 theme: None,
                 background: None,
                 transition: None,
+                advance_s: None,
                 track: None,
             });
             matched.push(PlanningCenterMatched {

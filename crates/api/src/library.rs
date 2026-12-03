@@ -278,6 +278,10 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
+        /// item after the last and round to its first after its last, as an announcement loop runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advance_s: Option<AdvanceSeconds>,
         /// A sound item the slides follow: it starts as the first slide goes up.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<Box<BackingTrack>>,
@@ -298,6 +302,10 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
+        /// item after the last and round to its first after its last, as an announcement loop runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advance_s: Option<AdvanceSeconds>,
     },
     Media {
         media: MediaId,
@@ -305,6 +313,10 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
+        /// item after the last and round to its first after its last, as an announcement loop runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advance_s: Option<AdvanceSeconds>,
         /// A video plays as soon as it goes up, rather than holding its first frame for Play.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         play: bool,
@@ -319,6 +331,10 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
+        /// item after the last and round to its first after its last, as an announcement loop runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advance_s: Option<AdvanceSeconds>,
     },
     /// An item pulled from a Planning Center plan with nothing in the library to show; it keeps
     /// its place in the playlist and opens no slides until its song is added and the plan pulled again.
@@ -330,10 +346,27 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
+        /// item after the last and round to its first after its last, as an announcement loop runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advance_s: Option<AdvanceSeconds>,
     },
 }
 
 impl Cue {
+    /// How long each of this item's slides holds before the next goes up on its own, if it does.
+    #[must_use]
+    pub fn advance(&self) -> Option<AdvanceSeconds> {
+        match self {
+            Self::Song { advance_s, .. }
+            | Self::Scripture { advance_s, .. }
+            | Self::Media { advance_s, .. }
+            | Self::Input { advance_s, .. }
+            | Self::Layout { advance_s, .. } => *advance_s,
+            Self::Placeholder { .. } => None,
+        }
+    }
+
     /// The transition this item asks for in place of each screen's own, if any.
     #[must_use]
     pub fn transition(&self) -> Option<crate::screens::Transition> {
@@ -347,8 +380,8 @@ impl Cue {
         }
     }
 
-    /// Whether the two are the same item, whatever transition, slide times or way of playing
-    /// each asks for.
+    /// Whether the two are the same item, whatever transition, slide times, advance or way of
+    /// playing each asks for.
     #[must_use]
     pub fn same_item(&self, other: &Self) -> bool {
         let bare = |cue: &Self| {
@@ -361,16 +394,81 @@ impl Cue {
                 _ => {}
             }
             match &mut cue {
-                Self::Song { transition, .. }
-                | Self::Scripture { transition, .. }
-                | Self::Media { transition, .. }
-                | Self::Input { transition, .. }
-                | Self::Layout { transition, .. } => *transition = None,
+                Self::Song {
+                    transition,
+                    advance_s,
+                    ..
+                }
+                | Self::Scripture {
+                    transition,
+                    advance_s,
+                    ..
+                }
+                | Self::Media {
+                    transition,
+                    advance_s,
+                    ..
+                }
+                | Self::Input {
+                    transition,
+                    advance_s,
+                    ..
+                }
+                | Self::Layout {
+                    transition,
+                    advance_s,
+                    ..
+                } => (*transition, *advance_s) = (None, None),
                 Self::Placeholder { .. } => {}
             }
             cue
         };
         bare(self) == bare(other)
+    }
+}
+
+/// How long an announcement slide holds: 1 second to an hour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct AdvanceSeconds(u16);
+
+impl JsonSchema for AdvanceSeconds {
+    fn schema_name() -> Cow<'static, str> {
+        "AdvanceSeconds".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600,
+            "description": "Seconds each slide holds before the next goes up on its own",
+        })
+    }
+}
+
+impl AdvanceSeconds {
+    #[must_use]
+    pub fn duration(self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(self.0))
+    }
+}
+
+impl TryFrom<u16> for AdvanceSeconds {
+    type Error = &'static str;
+
+    fn try_from(seconds: u16) -> Result<Self, Self::Error> {
+        if (1..=3600).contains(&seconds) {
+            Ok(Self(seconds))
+        } else {
+            Err("a slide holds 1 to 3600 seconds before the next goes up")
+        }
+    }
+}
+
+impl From<AdvanceSeconds> for u16 {
+    fn from(seconds: AdvanceSeconds) -> Self {
+        seconds.0
     }
 }
 

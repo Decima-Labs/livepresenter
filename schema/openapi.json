@@ -1,6 +1,12 @@
 {
   "components": {
     "schemas": {
+      "AdvanceSeconds": {
+        "description": "Seconds each slide holds before the next goes up on its own",
+        "maximum": 3600,
+        "minimum": 1,
+        "type": "integer"
+      },
       "AgentScope": {
         "enum": [
           "library:read",
@@ -1653,6 +1659,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "advance_s": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AdvanceSeconds"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
+              },
               "background": {
                 "anyOf": [
                   {
@@ -1714,6 +1731,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "advance_s": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AdvanceSeconds"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
+              },
               "bible": {
                 "$ref": "#/components/schemas/BibleId"
               },
@@ -1778,6 +1806,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "advance_s": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AdvanceSeconds"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
+              },
               "kind": {
                 "const": "media",
                 "type": "string"
@@ -1815,6 +1854,17 @@
             "additionalProperties": false,
             "description": "A camera or capture card, shown live from the moment its slide is.",
             "properties": {
+              "advance_s": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AdvanceSeconds"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
+              },
               "input": {
                 "$ref": "#/components/schemas/InputId"
               },
@@ -1862,6 +1912,17 @@
             "additionalProperties": false,
             "description": "A stored layout's pictures, shapes and text, such as an announcement, as one slide.",
             "properties": {
+              "advance_s": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AdvanceSeconds"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
+              },
               "kind": {
                 "const": "layout",
                 "type": "string"

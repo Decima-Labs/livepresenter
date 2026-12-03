@@ -48,6 +48,7 @@ use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
 use crate::video::Player;
 
+mod announce;
 mod audio_routes;
 mod backing;
 mod backup_routes;
@@ -306,6 +307,7 @@ async fn serve(
     let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
     let stage = tokio::spawn(stage_routes::every_view(shared.clone()));
     let ticks = tokio::spawn(message_routes::every_tick(shared.clone()));
+    let announcing = tokio::spawn(announce::every_slide(shared.clone()));
     remote_routes::open_kept(&shared).await;
     network_routes::open_kept(&shared).await;
     settings_routes::send_stream_theme(&shared);
@@ -320,6 +322,7 @@ async fn serve(
     backups.abort();
     stage.abort();
     ticks.abort();
+    announcing.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -1777,10 +1780,10 @@ async fn perform_now(
     let autoplay = matches!(
         &live,
         Live::Cue {
-            cue: Cue::Media { play: true, .. },
+            cue: cue @ Cue::Media { play, .. },
             slide: Slide::Video { .. },
             ..
-        }
+        } if *play || cue.advance().is_some()
     );
     let backdrop = moving_background(&shared, &live);
     let carried = backdrop

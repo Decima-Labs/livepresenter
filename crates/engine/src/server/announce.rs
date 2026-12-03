@@ -1,0 +1,127 @@
+//! An announcement loop: a playlist item set to advance holds each slide its seconds, then the
+//! next goes up on its own, on through the playlist's next items and round to its first, as the
+//! slides before a service run with nobody at the desk. A video in it plays to its end instead.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use livepresenter_api::Live;
+use livepresenter_api::command::{Command, LiveCmd, ShowCue};
+use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
+
+use super::{Shared, UserEvent, ask, cue_slides, item_at, perform, placed};
+
+/// How often what is live is looked at, so a slide holds at most this much past its seconds.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// Holds each advancing slide from when it was first seen live, then puts the next one up.
+pub(super) async fn every_slide(shared: Shared) {
+    let mut seen: Option<(Live, Instant)> = None;
+    loop {
+        tokio::time::sleep(LOOK).await;
+        let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+            continue;
+        };
+        let Some((live, since)) = seen.as_ref().filter(|(live, _)| *live == state.live) else {
+            seen = Some((state.live, Instant::now()));
+            continue;
+        };
+        let due = held(&shared, live).is_some_and(|hold| since.elapsed() >= hold);
+        if due {
+            step(&shared, live).await;
+            seen = None;
+        }
+    }
+}
+
+/// How long the live slide holds before the next goes up, when it is a picture or words from an
+/// advancing playlist item.
+fn held(shared: &Shared, live: &Live) -> Option<Duration> {
+    let Live::Cue {
+        cue,
+        slide,
+        from: Some(from),
+        ..
+    } = live
+    else {
+        return None;
+    };
+    if matches!(slide, Slide::Video { .. }) {
+        return None;
+    }
+    let (_, item) = advancing(shared, cue, from)?;
+    Some(item.advance()?.duration())
+}
+
+/// Puts the slide after the live one up, unless something else went up meanwhile.
+async fn step(shared: &Shared, was: &Live) {
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+        return;
+    };
+    let Live::Cue {
+        cue,
+        index,
+        from: Some(from),
+        ..
+    } = &state.live
+    else {
+        return;
+    };
+    if state.live != *was {
+        return;
+    }
+    let Some(show) = advancing(shared, cue, from)
+        .and_then(|(place, item)| onward(shared, &place, &item, *index))
+    else {
+        return;
+    };
+    let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "the announcement loop's next slide didn't go up");
+    }
+}
+
+/// The live item's place and its playlist item as it stands now, when that item advances.
+pub(super) fn advancing(
+    shared: &Shared,
+    cue: &Cue,
+    from: &PlaylistPlace,
+) -> Option<(PlaylistPlace, Cue)> {
+    let place = placed(shared, from.clone(), cue)?;
+    let item = item_at(shared, &place)?;
+    item.advance().map(|_| (place, item))
+}
+
+/// The slide after `index` of the item at `place`: its next slide, else the first of the
+/// playlist's next item, else of its first.
+pub(super) fn onward(
+    shared: &Shared,
+    place: &PlaylistPlace,
+    item: &Cue,
+    index: u32,
+) -> Option<ShowCue> {
+    let next = index.checked_add(1)?;
+    if usize::try_from(next).ok()? < cue_slides(shared, item).ok()?.len() {
+        return Some(ShowCue {
+            cue: item.clone(),
+            slide: next,
+            from: Some(place.clone()),
+        });
+    }
+    let items = shared.songs.playlist(&place.playlist)?.items;
+    let after = place
+        .at
+        .checked_add(1)
+        .filter(|at| usize::try_from(*at).is_ok_and(|at| at < items.len()))
+        .unwrap_or(0);
+    let cue = items.get(usize::try_from(after).ok()?)?.clone();
+    Some(ShowCue {
+        cue,
+        slide: 0,
+        from: Some(PlaylistPlace {
+            at: after,
+            ..place.clone()
+        }),
+    })
+}
