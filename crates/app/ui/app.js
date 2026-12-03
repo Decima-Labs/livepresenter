@@ -3372,7 +3372,7 @@ function displayPicker(screen, up) {
   select.addEventListener("change", () => place(select.value, true));
   full.addEventListener("click", () => place(select.value, !(chosen.to === "display" && chosen.full_screen)));
   const why = chosen.to === "display" && !chosen.connected ? "Not connected. Nothing shows until it's plugged back in or you choose another display."
-    : displays.windows ? "" : "This engine opens no windows, so this is where it would go.";
+    : displays.windows || chosen.to === "off" ? "" : "This engine opens no windows, so this is where it would go.";
   return el("div", { className: "shows-on" },
     el("div", { className: "pattern" }, el("span", { className: "k small" }, "Shows on"), select, full),
     ...(why ? [el("p", { className: "small", role: "status" }, why)] : []),
@@ -4088,7 +4088,7 @@ function renderSetup() {
   $("#screenCards").replaceChildren(
     card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"))),
     card("stream", "Words overlay", "The stream's words, over a clear background for keying", layers("stream")),
-    card("stage", "Stage", "What the people on stage see", stage),
+    card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage)),
   );
 }
 

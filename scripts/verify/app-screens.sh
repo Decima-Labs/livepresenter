@@ -6,7 +6,8 @@
 # puts the audience picture on the stage, and off gives it its slides view again; and that clicking a screen's picture
 # opens Setup › Screens, where the stage can be set to show slides with chords and the audience screen's Shows on lists
 # the Mac's displays from a made-up list, puts it full screen on the projector picked, and says when that projector is
-# unplugged that nothing shows until it's back
+# unplugged that nothing shows until it's back; the stage card's Shows on starts at Not shown and puts the stage screen
+# full screen on the display picked
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/engine/src/server/identify_routes\.rs$
 # Paths: ^crates/engine/
@@ -83,6 +84,11 @@ ask shows-on "$on"'await d.until(()=>pick()&&pick().options.length===4);const op
 [ -z "$(ui shows-on error)" ] && python3 -I -c 'import json,sys; a=json.load(open(sys.argv[1]))["screens"][0]; sys.exit(0 if a["on"] == "2" and a["full_screen"] else 1)' "$evidence/displays.json" \
   && ok "Shows on lists the Mac's displays, marks its own screen, and picking the projector puts the audience screen full screen on it" \
   || fail "Shows on: app $(cat "$evidence/shows-on.json"), engine $(head -c 400 "$evidence/displays.json")"
+ask stage-on 'const pick=d.$("[data-screen=stage] .shows-on select");if(pick.value!=="off")throw new Error("the stage starts on "+pick.value);pick.value="display:2";pick.dispatchEvent(new Event("change"));await d.until(()=>d.$("[data-screen=stage] .shows-on .check[aria-pressed=true]"))'
+"$cli" screens displays > "$evidence/stage-displays.json" 2>> "$log"
+[ -z "$(ui stage-on error)" ] && python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["screens"][1]; sys.exit(0 if s["screen"] == "stage" and s["on"] == "2" and s["full_screen"] else 1)' "$evidence/stage-displays.json" \
+  && ok "the stage card's Shows on starts at Not shown, and picking a display puts the stage screen full screen on it" \
+  || fail "the stage's Shows on: app $(cat "$evidence/stage-on.json"), engine $(head -c 600 "$evidence/stage-displays.json")"
 setup_to "$scratch/displays.json" printf '[%s]\n' "$mac"
 ask unplugged "$on"'const end=Date.now()+30000;while(!said().includes("Not connected")&&Date.now()<end){d.$(".snav [data-pane=look]").click();d.$(".snav [data-pane=screens]").click();await d.hold(300)}if(!said().includes("Not connected"))throw new Error("said: "+said());if(pick().selectedOptions[0].textContent!=="EPSON PJ (not connected)")throw new Error("picked: "+pick().selectedOptions[0].textContent)'
 [ -z "$(ui unplugged error)" ] && ok "with the projector unplugged, Shows on keeps it picked as not connected and says nothing shows until it's back" \

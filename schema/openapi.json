@@ -2105,10 +2105,19 @@
       },
       "DisplayScreen": {
         "description": "A screen that can go to one of the Mac's displays.",
-        "enum": [
-          "audience"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "audience"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "stage",
+            "description": "The stage screen: the words, what's next, notes and the clock, for those up front.",
+            "type": "string"
+          }
+        ]
       },
       "Displays": {
         "additionalProperties": false,
