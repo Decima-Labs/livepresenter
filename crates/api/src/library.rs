@@ -278,6 +278,9 @@ pub enum Cue {
         /// The theme the slides are set in, and fitted to; bible-verse unless given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         theme: Option<ThemeId>,
+        /// A second translation of the same verses on each slide.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parallel: Option<Parallel>,
     },
     Media {
         media: MediaId,
@@ -291,6 +294,25 @@ pub enum Cue {
     Placeholder {
         title: Label,
     },
+}
+
+/// A second translation shown with the first, and how the two share a slide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Parallel {
+    pub bible: BibleId,
+    #[serde(default)]
+    pub layout: ParallelLayout,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ParallelLayout {
+    /// The first translation on the left and the second on the right.
+    #[default]
+    SideBySide,
+    /// The first translation above the second.
+    Stacked,
 }
 
 /// One slide of a cue, as the audience screens show it.
@@ -307,6 +329,9 @@ pub enum Slide {
         /// for the stage screen. Left out when the song has no chords.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chords: Option<SlideText>,
+        /// Words set in a column to the right of `text`'s, such as a second translation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        beside: Option<SlideText>,
         /// The song's copyright line, along the bottom of the slide, when its theme shows one here.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copyright: Option<SlideText>,

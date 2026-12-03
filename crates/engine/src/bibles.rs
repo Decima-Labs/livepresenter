@@ -20,7 +20,7 @@ use livepresenter_api::bible::{
     BibleHit, BibleHits, BibleImport, BibleImported, BibleVerse, BibleVerses,
 };
 use livepresenter_api::library::{
-    BibleId, BibleList, BibleSummary, Number, Passage, Slide, Verses,
+    BibleId, BibleList, BibleSummary, Number, Parallel, Passage, Slide, Verses,
 };
 
 use crate::tokens::read_if_present;
@@ -91,8 +91,8 @@ impl Entry {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Missing {
-    Bible,
-    Passage,
+    Bible(BibleId),
+    Passage(BibleId),
 }
 
 /// Why a lookup or search found nothing to answer with.
@@ -208,13 +208,38 @@ impl Bibles {
         passage: &Passage,
         per_slide: Option<std::num::NonZeroU8>,
         theme: &livepresenter_api::theme::Theme,
+        parallel: Option<&Parallel>,
     ) -> Result<Vec<Slide>, Missing> {
-        let entry = self.lock().get(id).cloned().ok_or(Missing::Bible)?;
-        let text = entry.text().ok_or(Missing::Bible)?;
-        let verses = text
+        let chapter = |id: &BibleId| {
+            let entry = self.lock().get(id).cloned();
+            let text = entry
+                .and_then(|entry| entry.text())
+                .ok_or_else(|| Missing::Bible(id.clone()))?;
+            text.chapter(passage.book, passage.chapter.get())
+                .is_some()
+                .then_some(text)
+                .ok_or_else(|| Missing::Passage(id.clone()))
+        };
+        let first = chapter(id)?;
+        let first = first
             .chapter(passage.book, passage.chapter.get())
-            .ok_or(Missing::Passage)?;
-        slides::slides(id, passage, per_slide, theme, verses).ok_or(Missing::Passage)
+            .unwrap_or_default();
+        let Some(parallel) = parallel else {
+            return slides::slides(id, passage, per_slide, theme, first)
+                .ok_or_else(|| Missing::Passage(id.clone()));
+        };
+        let second = chapter(&parallel.bible)?;
+        let second = second
+            .chapter(passage.book, passage.chapter.get())
+            .unwrap_or_default();
+        slides::parallel(
+            [(id, first), (&parallel.bible, second)],
+            passage,
+            per_slide,
+            theme,
+            parallel.layout,
+        )
+        .ok_or_else(|| Missing::Passage(parallel.bible.clone()))
     }
 
     fn text(&self, id: &BibleId) -> Result<Arc<Text>, FindError> {

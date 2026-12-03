@@ -140,6 +140,13 @@ async fn view(
 
 fn words(slide: &Slide) -> Option<SlideText> {
     match slide {
+        Slide::Text {
+            text,
+            beside: Some(beside),
+            ..
+        } => SlideText::try_from(format!("{}\n\n{}", text.as_str(), beside.as_str()))
+            .ok()
+            .or_else(|| Some(text.clone())),
         Slide::Text { text, .. } => Some(text.clone()),
         Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
     }

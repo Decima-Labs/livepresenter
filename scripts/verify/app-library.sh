@@ -19,7 +19,8 @@
 # the monitor was seen blank without the fix); that a Bible asks for a reference and says when one isn't a passage,
 # words typed in its place list the verses that have them, clicking one opens that passage and words no verse has say
 # so, and Per slide 1 verse opens a slide per verse and puts that live, Theme Bible Large puts the passage live in
-# bible-large, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
+# bible-large, Second translation offers only the other Bible, sets it beside the first on each slide card and
+# live, and Stacked puts it under the first, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
 # fit clears it; that a playlist item whose picture was deleted is badged Missing on the shelf and on its playlist,
 # opening it says the file is missing and warns once about the playlist, and Relink… with a picked file brings it back
 # under its own id; that a Planning Center placeholder is badged Not in library and opening it says what it needs
@@ -28,9 +29,10 @@
 # one scroll under each item's name with the live slide marked, a slide clicked there goes live, Page Up runs back
 # through the playlist on it, and an item's name opens that item; that adding to a playlist from the sheet puts the item
 # in after the playlist item last opened, and Replace puts it in that item's place, as a last-minute song swap does;
-# that the Playlists shelf lists each folder by name above the loose playlists, clicking a folder folds it away and
-# stays folded, and dragging a playlist onto a folder or onto the drop zone files it in or takes it out of its folder in
-# the engine; and that a token without `library:read` still connects with the shelf saying why it's empty
+# that dragging a playlist item onto another moves it there; that the Playlists shelf lists each folder by name above
+# the loose playlists, clicking a folder folds it away and stays folded, and dragging a playlist onto a folder or onto
+# the drop zone files it in or takes it out of its folder in the engine; and that a token without `library:read` still
+# connects with the shelf saying why it's empty
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -45,6 +47,7 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL 
 files="$scratch/files"
 setup mkdir -p "$home/bibles" "$files"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/two.lpb" second
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 # Made-up words, so the loop never carries a copyrighted lyric.
 setup python3 -I - "$files" <<'PY'
@@ -270,6 +273,14 @@ grep -m1 '"tag":"pl-swap-sheet"' "$report" > "$evidence/pl-swap-sheet.json"
   || fail "Replace: sheet $(ui pl-swap-sheet plSwap), engine $(pl_items youth-night), toast $(ui pl-swap toast)"
 "$cli" playlist remove youth-night 2 > /dev/null 2>> "$log"
 "$cli" playlist remove youth-night 1 > /dev/null 2>> "$log"
+"$cli" playlist add youth-night '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
+yn='at=>d.$(`#shelf .item[data-playlist="youth-night"][data-at="${at}"]`)'
+ask pl-drag-pick "$(shelf playlists)"'const yn='"$yn"';await d.until(()=>yn(1));yn(0).click();await d.until(s=>s.title==="Harbour Lights"&&s.plCtl&&s.plUpOff)'
+ask pl-drag "${drag}"'const yn='"$yn"';drag(yn(1),yn(0));await d.until(s=>!s.plUpOff&&s.plDownOff)'
+[ "$(pl_items youth-night)" = '["red", "harbour-lights"]' ] && [ "$(ui pl-drag title)" = "Harbour Lights" ] \
+  && ok "dragging a playlist item onto another moves it to that place, and the open item keeps up with its new place" \
+  || fail "dragging Red card onto Harbour Lights: engine $(pl_items youth-night), app $(cat "$evidence/pl-drag.json")"
+"$cli" playlist remove youth-night 0 > /dev/null 2>> "$log"
 ask pl-back "$(shelf playlists)"
 
 search() { printf 'd.type("#find",%s);' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
@@ -327,7 +338,7 @@ ask no-words 'd.type("#ref","lighthouse harbour");await d.until(s=>s.cueEmpty===
   && ok "words typed in the reference box list the verses that have them, clicking one opens that passage, and words no verse has say so" \
   || fail "word search: $(cat "$evidence/word-hits.json") $(cat "$evidence/word-pick.json") $(cat "$evidence/no-words.json")"
 ask ref 'd.type("#ref","John 3:16-18");await d.until(s=>s.slides.length>0)'
-[ "$(ui bibles rows)" = '["Loop Made-Up Translation / Made up for this loop"]' ] && [ "$(ui bible cueEmpty)" = "Type a reference" ] && [ "$(ui bad-ref cueEmpty)" = "Not a passage" ] \
+[ "$(ui bibles rows)" = '["Loop Made-Up Translation / Made up for this loop", "Second Made-Up Translation / Made up for this loop"]' ] && [ "$(ui bible cueEmpty)" = "Type a reference" ] && [ "$(ui bad-ref cueEmpty)" = "Not a passage" ] \
   && [[ "$(ui bad-ref cueWhy)" == "no book of the 66-book canon"* ]] \
   && ok "the Bible shelf lists the translation, which asks for a reference and says, in the engine's words, why one isn't a passage" \
   || fail "Bible: rows $(ui bibles rows), before typing $(ui bible cueEmpty), bad reference $(ui bad-ref cueEmpty): $(ui bad-ref cueWhy)"
@@ -360,6 +371,18 @@ ask look-large 'd.$("#bibleLook [data-look=\"bible-large\"]").click();await d.un
 [[ "$(field "$evidence/after-look.json" live cue)" == *'"theme": "bible-large", "verses_per_slide": 1}' ]] && [ "$(field "$evidence/after-look.json" live slide theme)" = bible-large ] \
   && ok "Theme Bible Large sets the passage in bible-large and puts it live that way" \
   || fail "Bible Large: the engine shows $(field "$evidence/after-look.json" live cue) in $(field "$evidence/after-look.json" live slide theme), the app $(cat "$evidence/look-large.json")"
+columns='d.$$("#cueSlides .card .slide").map(b=>b.children.length).join()'
+ask second 'const o=[...d.$("#bibleWith").options].map(o=>o.value).join();if(o!==",two")throw new Error("second translation offers "+o);d.$("#bibleWith").value="two";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.live===-1&&s.slides.length>=3&&/^2(,2)*$/.test('"$columns"')&&!d.$("#bibleLayout").hidden);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
+"$cli" live status > "$evidence/after-second.json" 2>> "$log"
+[[ "$(field "$evidence/after-second.json" live cue)" == *'"parallel": {"bible": "two", "layout": "side_by_side"}, '* ]] && [[ "$(field "$evidence/after-second.json" live slide beside)" == "Second verse 16 "*"John 3:16 TWO" ]] && [[ "$(field "$evidence/after-second.json" live slide text)" == "Made-up verse 16 "*"John 3:16 LOOP" ]] \
+  && ok "Second translation Two sets it beside the first on each slide card and puts John 3:16 live in both, each column labelled" \
+  || fail "Second translation: the engine shows $(field "$evidence/after-second.json" live cue) beside $(field "$evidence/after-second.json" live slide beside), the app $(cat "$evidence/second.json")"
+ask stacked 'd.$("#bibleLayout [data-layout=\"stacked\"]").click();await d.until(s=>s.live===-1&&s.slides.length>=3&&/^1(,1)*$/.test('"$columns"'));d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
+"$cli" live status > "$evidence/after-stacked.json" 2>> "$log"
+[[ "$(field "$evidence/after-stacked.json" live cue)" == *'"parallel": {"bible": "two", "layout": "stacked"}, '* ]] && [[ "$(field "$evidence/after-stacked.json" live slide text)" == "Made-up verse 16"*"Second verse 16"*"John 3:16 LOOP · TWO" ]] \
+  && ok "Stacked puts the second translation under the first, on the cards and live" \
+  || fail "Stacked: the engine shows $(field "$evidence/after-stacked.json" live cue): $(field "$evidence/after-stacked.json" live slide text), the app $(cat "$evidence/stacked.json")"
+ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===6&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
 
 ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words")'
 [ "$(ui words pane)" = words ] && ok "Type words brings the words composer back" || fail "Type words: $(cat "$evidence/words.json")"
