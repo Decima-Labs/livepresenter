@@ -24,6 +24,12 @@ const MAX_NAME_BYTES: usize = 253;
 const MAX_VERSION_BYTES: usize = 128;
 const PROGRESSIVE: i32 = 1;
 const SYNTHESIZE_TIMECODE: i64 = i64::MAX;
+/// The most sources a list takes, so a runtime claiming millions can't run the engine off.
+const MAX_SOURCES: usize = 256;
+const COLOR_BGRX_BGRA: i32 = 0;
+const BANDWIDTH_HIGHEST: i32 = 100;
+const FRAME_VIDEO: i32 = 1;
+const FRAME_ERROR: i32 = 4;
 
 const fn fourcc(code: [u8; 4]) -> u32 {
     u32::from_le_bytes(code)
@@ -36,6 +42,14 @@ type SendCreateFn = unsafe extern "C" fn(*const RawSendCreate) -> *mut c_void;
 type SendDestroyFn = unsafe extern "C" fn(*mut c_void);
 type SendVideoFn = unsafe extern "C" fn(*mut c_void, *const RawVideoFrame);
 type ConnectionsFn = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type FindCreateFn = unsafe extern "C" fn(*const RawFindCreate) -> *mut c_void;
+type FindDestroyFn = unsafe extern "C" fn(*mut c_void);
+type FindSourcesFn = unsafe extern "C" fn(*mut c_void, *mut u32) -> *const RawSource;
+type RecvCreateFn = unsafe extern "C" fn(*const RawRecvCreate) -> *mut c_void;
+type RecvDestroyFn = unsafe extern "C" fn(*mut c_void);
+type RecvCaptureFn =
+    unsafe extern "C" fn(*mut c_void, *mut RawVideoFrame, *mut c_void, *mut c_void, u32) -> i32;
+type RecvFreeVideoFn = unsafe extern "C" fn(*mut c_void, *const RawVideoFrame);
 
 /// `NDIlib_send_create_t`.
 #[repr(C)]
@@ -44,6 +58,31 @@ struct RawSendCreate {
     groups: *const c_char,
     clock_video: bool,
     clock_audio: bool,
+}
+
+/// `NDIlib_find_create_t`.
+#[repr(C)]
+struct RawFindCreate {
+    show_local_sources: bool,
+    groups: *const c_char,
+    extra_ips: *const c_char,
+}
+
+/// `NDIlib_source_t`.
+#[repr(C)]
+struct RawSource {
+    name: *const c_char,
+    url_address: *const c_char,
+}
+
+/// `NDIlib_recv_create_v3_t`.
+#[repr(C)]
+struct RawRecvCreate {
+    source: RawSource,
+    color_format: i32,
+    bandwidth: i32,
+    allow_video_fields: bool,
+    name: *const c_char,
 }
 
 /// `NDIlib_video_frame_v2_t`.
@@ -77,6 +116,14 @@ pub enum NdiError {
     Name,
     #[error("the NDI runtime couldn't make a sender")]
     Sender,
+    #[error("the NDI runtime couldn't look for sources")]
+    Finder,
+    #[error("the NDI runtime couldn't make a receiver")]
+    Receiver,
+    #[error("the NDI source went away")]
+    Lost,
+    #[error("the NDI source sent a frame that isn't 8-bit BGRA within 8K")]
+    Frame,
     #[error(
         "a frame of {bytes} bytes doesn't hold {width}x{height} pixels in rows {row_bytes} bytes apart"
     )]
@@ -95,6 +142,13 @@ struct Runtime {
     send_destroy: SendDestroyFn,
     send_video: SendVideoFn,
     connections: ConnectionsFn,
+    find_create: FindCreateFn,
+    find_destroy: FindDestroyFn,
+    find_sources: FindSourcesFn,
+    recv_create: RecvCreateFn,
+    recv_destroy: RecvDestroyFn,
+    recv_capture: RecvCaptureFn,
+    recv_free_video: RecvFreeVideoFn,
     _library: Library,
 }
 
@@ -160,6 +214,15 @@ impl Ndi {
         let send_destroy: SendDestroyFn = symbol(&library, &real, "NDIlib_send_destroy")?;
         let send_video: SendVideoFn = symbol(&library, &real, "NDIlib_send_send_video_v2")?;
         let connections: ConnectionsFn = symbol(&library, &real, "NDIlib_send_get_no_connections")?;
+        let find_create: FindCreateFn = symbol(&library, &real, "NDIlib_find_create_v2")?;
+        let find_destroy: FindDestroyFn = symbol(&library, &real, "NDIlib_find_destroy")?;
+        let find_sources: FindSourcesFn =
+            symbol(&library, &real, "NDIlib_find_get_current_sources")?;
+        let recv_create: RecvCreateFn = symbol(&library, &real, "NDIlib_recv_create_v3")?;
+        let recv_destroy: RecvDestroyFn = symbol(&library, &real, "NDIlib_recv_destroy")?;
+        let recv_capture: RecvCaptureFn = symbol(&library, &real, "NDIlib_recv_capture_v2")?;
+        let recv_free_video: RecvFreeVideoFn =
+            symbol(&library, &real, "NDIlib_recv_free_video_v2")?;
         if !call_initialize(initialize) {
             return Err(NdiError::Unsupported);
         }
@@ -171,6 +234,13 @@ impl Ndi {
                 send_destroy,
                 send_video,
                 connections,
+                find_create,
+                find_destroy,
+                find_sources,
+                recv_create,
+                recv_destroy,
+                recv_capture,
+                recv_free_video,
                 _library: library,
             }),
             path: real,
@@ -208,6 +278,205 @@ impl Ndi {
             })
             .ok_or(NdiError::Sender)
     }
+}
+
+impl Ndi {
+    /// Starts looking for NDI sources on the network, this Mac's own included. It finds them over
+    /// the next second or so, so make one early and keep it.
+    pub fn finder(&self) -> Result<Finder, NdiError> {
+        let create = RawFindCreate {
+            show_local_sources: true,
+            groups: std::ptr::null(),
+            extra_ips: std::ptr::null(),
+        };
+        let instance = call_find_create(self.runtime.find_create, &create);
+        NonNull::new(instance)
+            .map(|instance| Finder {
+                runtime: Arc::clone(&self.runtime),
+                instance,
+            })
+            .ok_or(NdiError::Finder)
+    }
+
+    /// A receiver taking the source called `name` as 8-bit BGRA frames.
+    pub fn receiver(&self, name: &str) -> Result<Receiver, NdiError> {
+        if name.is_empty() || name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
+            return Err(NdiError::Name);
+        }
+        let name = CString::new(name).map_err(|_| NdiError::Name)?;
+        let create = RawRecvCreate {
+            source: RawSource {
+                name: name.as_ptr(),
+                url_address: std::ptr::null(),
+            },
+            color_format: COLOR_BGRX_BGRA,
+            bandwidth: BANDWIDTH_HIGHEST,
+            allow_video_fields: false,
+            name: std::ptr::null(),
+        };
+        let instance = call_recv_create(self.runtime.recv_create, &create);
+        NonNull::new(instance)
+            .map(|instance| Receiver {
+                runtime: Arc::clone(&self.runtime),
+                instance,
+            })
+            .ok_or(NdiError::Receiver)
+    }
+}
+
+/// Looks for NDI sources until dropped.
+#[derive(Debug)]
+pub struct Finder {
+    runtime: Arc<Runtime>,
+    instance: NonNull<c_void>,
+}
+
+// SAFETY: NDI's finder calls may come from any thread; Finder takes `&mut self` for the one call
+// whose list the next call frees, so two threads never read it at once.
+#[allow(unsafe_code)]
+unsafe impl Send for Finder {}
+
+impl Finder {
+    /// The names of the sources found so far, leaving out any that aren't 1 to 253 bytes of
+    /// printable text.
+    pub fn sources(&mut self) -> Vec<String> {
+        let mut count = 0;
+        let list = call_find_sources(self.runtime.find_sources, self.instance, &mut count);
+        if list.is_null() {
+            return Vec::new();
+        }
+        (0..usize::try_from(count).unwrap_or(0).min(MAX_SOURCES))
+            .filter_map(|index| {
+                let raw = source_name(list, index);
+                if raw.is_null() {
+                    return None;
+                }
+                let name = c_str_bounded(raw, MAX_NAME_BYTES + 1);
+                let fits = !name.is_empty()
+                    && name.len() <= MAX_NAME_BYTES
+                    && name.trim() == name
+                    && !name.contains(char::REPLACEMENT_CHARACTER)
+                    && !name.chars().any(|c| c.is_control() || is_format(c));
+                fits.then_some(name)
+            })
+            .collect()
+    }
+}
+
+impl Drop for Finder {
+    fn drop(&mut self) {
+        call_destroy_instance(self.runtime.find_destroy, self.instance);
+    }
+}
+
+/// Bidi controls and invisible format characters, which would let a source pass as another.
+fn is_format(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// A frame from an NDI source: BGRA rows with no padding.
+#[derive(Debug)]
+pub struct Picture {
+    pub bgra: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Frames a second, as NDI gives it: numerator and denominator.
+    pub rate: (u32, u32),
+}
+
+/// Takes one NDI source until dropped.
+#[derive(Debug)]
+pub struct Receiver {
+    runtime: Arc<Runtime>,
+    instance: NonNull<c_void>,
+}
+
+// SAFETY: an NDI receiver may be used from any thread, one call at a time, which `&mut self` on
+// every call makes sure of.
+#[allow(unsafe_code)]
+unsafe impl Send for Receiver {}
+
+impl Receiver {
+    /// The next frame, waiting up to `within_ms`; None if none came.
+    ///
+    /// # Errors
+    /// The source went away, or sent a frame that isn't 8-bit BGRA within 8K.
+    pub fn capture(&mut self, within_ms: u32) -> Result<Option<Picture>, NdiError> {
+        let mut frame = RawVideoFrame {
+            xres: 0,
+            yres: 0,
+            fourcc: 0,
+            frame_rate_n: 0,
+            frame_rate_d: 0,
+            picture_aspect_ratio: 0.0,
+            frame_format_type: 0,
+            timecode: 0,
+            data: std::ptr::null(),
+            line_stride_in_bytes: 0,
+            metadata: std::ptr::null(),
+            timestamp: 0,
+        };
+        match call_recv_capture(
+            self.runtime.recv_capture,
+            self.instance,
+            &mut frame,
+            within_ms,
+        ) {
+            FRAME_VIDEO => {}
+            FRAME_ERROR => return Err(NdiError::Lost),
+            _ => return Ok(None),
+        }
+        let picture = copy_picture(&frame);
+        call_recv_free_video(self.runtime.recv_free_video, self.instance, &frame);
+        picture.map(Some)
+    }
+}
+
+impl Drop for Receiver {
+    fn drop(&mut self) {
+        call_destroy_instance(self.runtime.recv_destroy, self.instance);
+    }
+}
+
+fn copy_picture(frame: &RawVideoFrame) -> Result<Picture, NdiError> {
+    let (Ok(width), Ok(height), Ok(stride)) = (
+        u32::try_from(frame.xres),
+        u32::try_from(frame.yres),
+        usize::try_from(frame.line_stride_in_bytes),
+    ) else {
+        return Err(NdiError::Frame);
+    };
+    let bgra = [fourcc(*b"BGRA"), fourcc(*b"BGRX")].contains(&frame.fourcc);
+    let row = usize::try_from(width).map_err(|_| NdiError::Frame)? * 4;
+    let rows = usize::try_from(height).map_err(|_| NdiError::Frame)?;
+    if !bgra
+        || frame.data.is_null()
+        || !(1..=MAX_WIDTH).contains(&width)
+        || !(1..=MAX_HEIGHT).contains(&height)
+        || stride < row
+    {
+        return Err(NdiError::Frame);
+    }
+    let mut out = Vec::with_capacity(row * rows);
+    for line in 0..rows {
+        out.extend_from_slice(frame_row(frame, line * stride, row));
+    }
+    if frame.fourcc == fourcc(*b"BGRX") {
+        out.iter_mut()
+            .skip(3)
+            .step_by(4)
+            .for_each(|alpha| *alpha = 255);
+    }
+    let rate = (
+        u32::try_from(frame.frame_rate_n).unwrap_or(0),
+        u32::try_from(frame.frame_rate_d).unwrap_or(0),
+    );
+    Ok(Picture {
+        bgra: out,
+        width,
+        height,
+        rate,
+    })
 }
 
 /// One NDI source on the network. Dropping it takes the source away.
@@ -287,7 +556,7 @@ fn read_version(function: VersionFn) -> String {
     if raw.is_null() {
         return "unknown".into();
     }
-    let text = c_str_bounded(raw);
+    let text = c_str_bounded(raw, MAX_VERSION_BYTES * 2);
     let printable: String = text
         .chars()
         .filter(|c| c.is_ascii_graphic() || *c == ' ')
@@ -342,9 +611,9 @@ fn call_version(function: VersionFn) -> *const c_char {
 
 /// Reads at most a few hundred bytes of a C string the runtime owns, so one with no end can't
 /// run the engine off into memory.
-fn c_str_bounded(raw: *const c_char) -> String {
+fn c_str_bounded(raw: *const c_char, limit: usize) -> String {
     let mut bytes = Vec::new();
-    for offset in 0..MAX_VERSION_BYTES * 2 {
+    for offset in 0..limit {
         let byte = read_byte(raw, offset);
         if byte == 0 {
             break;
@@ -357,8 +626,9 @@ fn c_str_bounded(raw: *const c_char) -> String {
 #[allow(unsafe_code)]
 fn read_byte(raw: *const c_char, offset: usize) -> u8 {
     let at = raw.wrapping_add(offset);
-    // SAFETY: `raw` is NDIlib_version's non-null static string, and c_str_bounded stops at its
-    // terminator, so `at` never passes the end of it.
+    // SAFETY: `raw` is a non-null string the runtime owns and keeps while the caller reads it:
+    // NDIlib_version's, or a source name from NDIlib_find_get_current_sources. c_str_bounded stops
+    // at its terminator, so `at` never passes the end of it.
     let byte = unsafe { at.read() };
     u8::from_ne_bytes(byte.to_ne_bytes())
 }
@@ -387,4 +657,80 @@ fn call_send_video(function: SendVideoFn, instance: NonNull<c_void>, frame: &Raw
 fn call_connections(function: ConnectionsFn, instance: NonNull<c_void>) -> i32 {
     // SAFETY: `instance` is a live sender; a timeout of 0 makes the call return at once.
     unsafe { function(instance.as_ptr(), 0) }
+}
+
+#[allow(unsafe_code)]
+fn call_find_create(function: FindCreateFn, create: &RawFindCreate) -> *mut c_void {
+    // SAFETY: `create` is a live NDIlib_find_create_t with null groups and addresses.
+    unsafe { function(create) }
+}
+
+#[allow(unsafe_code)]
+fn call_find_sources(
+    function: FindSourcesFn,
+    instance: NonNull<c_void>,
+    count: &mut u32,
+) -> *const RawSource {
+    // SAFETY: `instance` is a live finder; the list it returns stays valid until the next call on
+    // it, and Finder::sources copies the names out before returning.
+    unsafe { function(instance.as_ptr(), count) }
+}
+
+#[allow(unsafe_code)]
+fn source_name(list: *const RawSource, index: usize) -> *const c_char {
+    let at = list.wrapping_add(index);
+    // SAFETY: `list` holds the count NDIlib_find_get_current_sources gave, and `index` is below it.
+    unsafe { (*at).name }
+}
+
+#[allow(unsafe_code)]
+fn call_destroy_instance(function: unsafe extern "C" fn(*mut c_void), instance: NonNull<c_void>) {
+    // SAFETY: `instance` came from the matching create call and is destroyed once, by its drop.
+    unsafe { function(instance.as_ptr()) }
+}
+
+#[allow(unsafe_code)]
+fn call_recv_create(function: RecvCreateFn, create: &RawRecvCreate) -> *mut c_void {
+    // SAFETY: `create` is a live NDIlib_recv_create_v3_t whose source name is a CString the caller
+    // holds until this returns; the runtime copies it.
+    unsafe { function(create) }
+}
+
+#[allow(unsafe_code)]
+fn call_recv_capture(
+    function: RecvCaptureFn,
+    instance: NonNull<c_void>,
+    frame: &mut RawVideoFrame,
+    within_ms: u32,
+) -> i32 {
+    // SAFETY: `instance` is a live receiver and `frame` a frame it may fill; null audio and
+    // metadata frames tell it to skip those.
+    unsafe {
+        function(
+            instance.as_ptr(),
+            frame,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            within_ms,
+        )
+    }
+}
+
+#[allow(unsafe_code)]
+fn call_recv_free_video(
+    function: RecvFreeVideoFn,
+    instance: NonNull<c_void>,
+    frame: &RawVideoFrame,
+) {
+    // SAFETY: `frame` was filled by NDIlib_recv_capture_v2 on `instance` and is freed once.
+    unsafe { function(instance.as_ptr(), frame) }
+}
+
+#[allow(unsafe_code)]
+fn frame_row(frame: &RawVideoFrame, start: usize, len: usize) -> &[u8] {
+    let at = frame.data.wrapping_add(start);
+    // SAFETY: copy_picture checked the frame has yres rows of line_stride bytes, each holding
+    // xres BGRA pixels, so start..start+len lies inside the frame the runtime keeps until it's
+    // freed, which happens only after the copy.
+    unsafe { std::slice::from_raw_parts(at, len) }
 }

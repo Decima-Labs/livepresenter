@@ -2124,7 +2124,7 @@
         "type": "object"
       },
       "InputId": {
-        "maxLength": 255,
+        "maxLength": 257,
         "minLength": 1,
         "type": "string"
       },
