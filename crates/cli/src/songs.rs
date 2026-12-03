@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::library::SongId;
+use livepresenter_api::library::{Label, SongId};
 use livepresenter_api::propresenter::{PRO_FILE_MAX_BYTES, ProImport};
+use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SongFind};
 use livepresenter_api::songs::{Song, file_fault};
 use livepresenter_api::songselect::{self, SONGSELECT_MAX_BYTES, SongImport};
 
@@ -29,6 +30,16 @@ pub enum SongAction {
         id: String,
         #[arg(allow_negative_numbers = true)]
         steps: i8,
+    },
+    /// Print, as JSON, the songs whose words, title, author or CCLI number have every one of some
+    /// words, each with the first slide that has them
+    Find {
+        /// Up to 8 words, in any order and case; each matches words starting with it
+        #[arg(required = true)]
+        words: Vec<String>,
+        /// How many songs to print, 1 to 200
+        #[arg(long, default_value_t = SONG_HITS_DEFAULT)]
+        limit: u16,
     },
     /// Add a song from a CCLI lyrics .txt or .usr file, as CCLI gives them to download, a `ChordPro`
     /// song or an `OpenLyrics` .xml song
@@ -65,6 +76,12 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
             let mut song = client.song(&SongId::try_from(id)?)?;
             song.transpose = steps;
             serde_json::to_string(&client.song_update(&song)?)?
+        }
+        SongAction::Find { words, limit } => {
+            serde_json::to_string(&client.song_find(&SongFind {
+                words: Label::try_from(words.join(" "))?,
+                limit: Some(limit),
+            })?)?
         }
         SongAction::Import { file, id, preview } => {
             let import = SongImport {

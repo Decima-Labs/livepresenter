@@ -105,7 +105,7 @@ pub enum FindError {
     #[error(transparent)]
     Reference(#[from] reference::ReferenceError),
     #[error(transparent)]
-    Search(#[from] search::SearchError),
+    Search(#[from] crate::words::SearchError),
 }
 
 #[derive(Debug, thiserror::Error)]

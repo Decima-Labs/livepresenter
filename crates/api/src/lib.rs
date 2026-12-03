@@ -22,11 +22,14 @@ pub mod looks;
 pub mod macros;
 pub mod messages;
 pub mod openapi;
+#[cfg(feature = "client")]
+pub mod picture_folder;
 pub mod playlists;
 pub mod problem;
 pub mod propresenter;
 pub mod screens;
 pub mod settings;
+pub mod song_find;
 pub mod songs;
 pub mod songselect;
 pub mod stage;
@@ -91,6 +94,7 @@ pub mod routes {
     pub const THEME: &str = "/v1/library/themes/{id}";
     pub const SONGS: &str = "/v1/library/songs";
     pub const SONG: &str = "/v1/library/songs/{id}";
+    pub const SONG_FIND: &str = "/v1/library/song-find";
     pub const SONGSELECT_IMPORT: &str = "/v1/library/imports/songselect";
     pub const PROPRESENTER_IMPORT: &str = "/v1/library/imports/propresenter";
     pub const PLAYLISTS: &str = "/v1/library/playlists";

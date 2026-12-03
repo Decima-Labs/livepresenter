@@ -34,7 +34,7 @@ engine_pid="" app_pid="" proxy_pid=""
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
-stop() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && { kill "$1" 2>/dev/null; wait "$1" 2>/dev/null; }; }
+stop() { stop_pid "$1"; }
 cleanup() {
   exec 3>&-
   stop "$app_pid"

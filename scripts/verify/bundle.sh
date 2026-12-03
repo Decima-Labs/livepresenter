@@ -201,7 +201,7 @@ shim_said() {
   pid=$!
   wait_engine "$pid" "$own"
   HOME="$user" LIVEPRESENTER_HOME="$own" "$cli" output decklink list > "$evidence/decklink-$name.json" 2>> "$log"
-  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  stop_pid "$pid"
   field "$evidence/decklink-$name.json" unavailable 2>/dev/null
 }
 setup cp "$macos/liblivepresenter_decklink.dylib" "$swapped/"
@@ -215,7 +215,7 @@ if [ -n "$team" ] && [ "$team" != "not set" ]; then
   [[ "$adhoc" == *"isn't signed by the team that signed this engine"* ]] && ok "the engine signed by team $team refuses its shim re-signed ad hoc" || fail "a shim re-signed ad hoc beside the $team engine: $adhoc"
 fi
 
-kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
+stop_pid "$app_pid"
 hold 1
 as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running after the app quits, so the screens never blank" || fail "the engine stopped with the app"
 HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app-again.log" 2>&1 &
@@ -223,7 +223,7 @@ app_pid=$!
 hold 4
 count="$(pgrep -f "^$macos/livepresenterd( |$)" | while read -r pid; do ps -o command= -p "$pid"; done | grep -vc -- " --decklink-host")"
 [ "$count" = 1 ] && [ "$(field "$home/engine.json" pid)" = "$engine_pid" ] && ok "opening the app again uses the running engine and starts no second one" || fail "$count engines run after reopening the app"
-kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
+stop_pid "$app_pid"
 
 links="$scratch/bin"
 setup mkdir -p "$links"

@@ -51,7 +51,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   rm -rf "${scratch:?}"
 }
 trap cleanup EXIT
@@ -146,7 +146,7 @@ started_drawing() {
   echo "$caller"
 }
 caller="$(started_drawing hung-up)"
-kill "$caller" 2>/dev/null; wait "$caller" 2>/dev/null
+stop_pid "$caller"
 ! drawing 5 && [ ! -e "$home/media/hung-up" ] \
   && ok "a deck still being drawn when its caller hangs up stops within 5s and is not kept" || fail "a hung-up import was still drawing 5s later"
 

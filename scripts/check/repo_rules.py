@@ -335,6 +335,33 @@ def loops_wait_for_conditions(files: list[pathlib.Path], problems: list[str]) ->
                                 "`await d.until(s => ...)` or `await d.hold(ms)`, not a timer of its own")
 
 
+STEP = re.compile(r";|&&|\|\||\n|[{}]|\b(?:then|do|else)\b")
+PID = re.compile(r'"?\$\{?[\w@:\[\]]+\}?"?')
+KILL = re.compile(r"kill(?:\s+-(?!0\b)\w+)?\s+(?P<pids>.*)")
+WAIT = re.compile(r"wait\s+(?P<pids>.*)")
+
+
+def loops_stop_with_stop_pid(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or not name.startswith("scripts/verify/") or name in (SETUP_HELPER, PLANTER):
+            continue
+        killed: dict[str, int] = {}
+        for number, masked, _ in shell_commands(path.read_text()):
+            for step in STEP.split(masked):
+                step = re.sub(r"^\s*(?:!\s*)?(?:if|while|until|elif)?\s*", "", step).strip()
+                stopped, waited = KILL.fullmatch(step), WAIT.fullmatch(step)
+                pids = [found.strip('"') for found in PID.findall(step)]
+                if waited and any(pid in killed for pid in pids):
+                    problems.append(f"{name}:{number}: a bare `wait` returns at once for a process this shell didn't "
+                                    "start, such as one started inside $( ), so the next step races one still running; "
+                                    f"stop it with `stop_pid <pid>` from {SETUP_HELPER}, which polls until it has exited")
+                for pid in pids:
+                    killed.pop(pid, None)
+                if stopped:
+                    killed.update((pid, number) for pid in pids)
+
+
 PROVES = re.compile(r"\A#![^\n]*\n# Proves: \S")
 LOOP_ROW = re.compile(r"(?m)^\|\s*`?(?:scripts/verify/)?[\w-]+\.sh\b")
 LOOP_HELPERS = {"app_drive.sh", SETUP_HELPER.rsplit("/", 1)[1]}
@@ -375,7 +402,7 @@ def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_name_their_build,
-                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions,
+                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
                   loops_say_what_they_prove,
                   every_path_mapped, from_decima_labs):
         check(files, problems)

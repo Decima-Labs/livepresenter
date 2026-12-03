@@ -144,7 +144,7 @@ enum Action {
 enum MediaAction {
     /// List them as JSON
     List,
-    /// Add a video or image to the library
+    /// Add a video, image, sound or presentation to the library; a folder's pictures become one presentation, a page per picture in name order
     Import {
         file: PathBuf,
         /// Its id, such as welcome-loop
@@ -548,9 +548,14 @@ fn media_import(
             .map(str::to_owned)
             .context("the file's name isn't readable; pass --name")?,
     };
+    let (id, name) = (MediaId::try_from(id)?, Label::try_from(name)?);
+    if file.is_dir() {
+        let pictures = livepresenter_api::picture_folder::pictures(file)?;
+        return Ok(client.media_import_pictures(&id, &name, pictures)?);
+    }
     let opened =
         std::fs::File::open(file).with_context(|| format!("opening {}", file.display()))?;
-    Ok(client.media_import(&MediaId::try_from(id)?, &Label::try_from(name)?, opened)?)
+    Ok(client.media_import(&id, &name, opened)?)
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {

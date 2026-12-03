@@ -6,13 +6,23 @@ use std::path::Path;
 use anyhow::Result;
 use livepresenter_api::library::{Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList};
 use livepresenter_api::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistMove};
-use livepresenter_api::songs::{SONGS_MAX, Song, transposed};
+use livepresenter_api::song_find::{SongHit, SongHits};
+use livepresenter_api::songs::{SONGS_MAX, Section, Song, transposed};
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
 
 use crate::shelf::{Shelf, Shelved, StoreError};
+use crate::words::Wanted;
 
 const LYRICS_THEME: &str = "lyrics";
+
+/// Each slide's words and chords in the order the song is sung, leaving out any a slide can't
+/// hold, so a found slide's number is the one the song opens at.
+fn shown(song: &Song) -> impl Iterator<Item = (SlideText, Option<&str>)> {
+    song.sung()
+        .flat_map(Section::chorded_slides)
+        .filter_map(|(words, chords)| Some((SlideText::try_from(words.to_owned()).ok()?, chords)))
+}
 
 #[derive(Debug)]
 pub struct Songs {
@@ -113,21 +123,61 @@ impl Songs {
         let song = self.find(id)?;
         let theme = song.theme.clone().unwrap_or_else(|| self.lyrics.clone());
         Some(
-            song.sung()
-                .flat_map(livepresenter_api::songs::Section::chorded_slides)
-                .filter_map(|(words, chords)| {
-                    Some(Slide::Text {
-                        text: SlideText::try_from(words.to_owned()).ok()?,
-                        theme: theme.clone(),
-                        background: song.background.clone(),
-                        chords: chords.and_then(|chords| {
-                            SlideText::try_from(transposed(chords, song.transpose)).ok()
-                        }),
-                        beside: None,
-                    })
+            shown(&song)
+                .map(|(text, chords)| Slide::Text {
+                    text,
+                    theme: theme.clone(),
+                    background: song.background.clone(),
+                    chords: chords.and_then(|chords| {
+                        SlideText::try_from(transposed(chords, song.transpose)).ok()
+                    }),
+                    beside: None,
                 })
                 .collect(),
         )
+    }
+
+    /// The first `limit` songs whose title, author and CCLI number, or one of whose slides, have
+    /// every wanted word, and whether more do.
+    pub fn find_words(&self, wanted: &Wanted, limit: usize) -> SongHits {
+        let mut found: Vec<(bool, String, SongHit)> = self
+            .library
+            .all()
+            .into_iter()
+            .filter_map(|song| {
+                let named = wanted.in_text(&format!(
+                    "{} {} {}",
+                    song.title.as_str(),
+                    song.ccli.map(|ccli| ccli.to_string()).unwrap_or_default(),
+                    song.author.as_ref().map_or("", |author| author.as_str()),
+                ));
+                let slide = shown(&song)
+                    .zip(0u32..)
+                    .find(|((text, _), _)| wanted.in_text(text.as_str()))
+                    .map(|((text, _), at)| (at, text.as_str().to_owned()));
+                (named || slide.is_some()).then(|| {
+                    let (slide, words) = slide.unzip();
+                    let hit = SongHit {
+                        song: song.id,
+                        title: song.title,
+                        ccli: song.ccli,
+                        slide,
+                        words,
+                    };
+                    (!named, hit.title.as_str().to_lowercase(), hit)
+                })
+            })
+            .collect();
+        found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        let more = found.len() > limit;
+        SongHits {
+            hits: found
+                .into_iter()
+                .take(limit)
+                .map(|(_, _, hit)| hit)
+                .collect(),
+            more,
+        }
     }
 
     /// The shelves a shared library syncs; the usage log stays with the Mac that showed the songs.

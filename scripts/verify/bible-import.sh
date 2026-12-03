@@ -56,7 +56,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 stop_engine() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   engine_pid=""
 }
 cleanup() {
@@ -275,7 +275,7 @@ code="$(raw busy "id=busy&name=Busy&license=x" "$files/good.usfm")"
 took="$(python3 -I -c 'import sys, time; print(round(time.time() - float(sys.argv[1]), 1))' "$start")"
 [ "$code" = 503 ] && grep -qF bible_busy "$evidence/raw-busy.json" && python3 -I -c 'import sys; sys.exit(float(sys.argv[1]) > 2)' "$took" \
   && ok "a second import while one uploads slowly is refused in ${took}s: 503 bible_busy" || fail "a second import during a slow one: $code in ${took}s $(head -c 300 "$evidence/raw-busy.json")"
-kill "$slow" 2>/dev/null; wait "$slow" 2>/dev/null
+stop_pid "$slow"
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"

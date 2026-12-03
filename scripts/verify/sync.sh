@@ -49,7 +49,7 @@ ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 stop() {
   local pid="$1"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; wait_gone "$pid"; fi
+  stop_pid "$pid"
 }
 cleanup() {
   stop "$pid_a"
@@ -65,14 +65,12 @@ trap cleanup EXIT
 
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[int(k) if isinstance(v, list) else k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 
-# Starts an engine on home $2, logging as $1, and prints its pid once it serves.
+# Starts an engine on home $3, logging as $2, keeps its pid in the variable named $1, and waits until it serves.
 start_engine() {
-  local name="$1" home="$2" pid
+  local into="$1" name="$2" home="$3"
   "$engine" --home "$home" > "$evidence/engine-$name.log" 2>&1 &
-  pid=$!
-  wait_engine "$pid" "$home" && { echo "$pid"; return 0; }
-  echo "$pid"
-  return 1
+  printf -v "$into" '%s' "$!"
+  wait_engine "$!" "$home"
 }
 
 # Runs the CLI on home $1 as step $2, expecting exit $3 and, when $4 isn't empty, that text in
@@ -90,8 +88,8 @@ expect() {
 }
 mode() { stat -f %Lp "$1" 2>/dev/null || echo none; }
 
-pid_a="$(start_engine a "$home_a")" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
-pid_b="$(start_engine b "$home_b")" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
+start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
+start_engine pid_b b "$home_b" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
 
 expect "$home_a" status-off 0 '{"state":"off"}' "a new engine shares nothing" sync status
 expect "$home_a" create-nowhere 1 "(sync_folder_refused)" "a folder that doesn't exist is refused" sync create --folder "$shared/not-here"
@@ -170,7 +168,7 @@ device_b="$(field "$evidence/join.out" device 2>/dev/null)"
 stdin="$files/code-lower" expect "$home_b" join-twice 4 "(sync_on)" "an engine that shares a library can't join again (exit 4)" sync join --folder "$shared"
 
 stop "$pid_b"
-pid_b="$(start_engine b-again "$home_b")" && ok "engine B restarts" || fail "engine B didn't restart; $(tail -c 300 "$evidence/engine-b-again.log")"
+start_engine pid_b b-again "$home_b" && ok "engine B restarts" || fail "engine B didn't restart; $(tail -c 300 "$evidence/engine-b-again.log")"
 expect "$home_b" status-restarted 0 "\"device\":\"$device_b\"" "engine B still shares the library after a restart" sync status
 expect "$home_b" leave 0 '{"state":"off"}' "sync leave stops sharing" sync leave
 [ -e "$home_b/sync.json" ] && fail "leave left sync.json" || ok "leave removes the key file"
@@ -179,7 +177,7 @@ expect "$home_b" leave-twice 4 "(sync_off)" "leaving when not sharing says so (e
 
 stop "$pid_b"
 setup_to "$home_b/sync.json" printf '{"library":"x"}'
-if pid_b="$(start_engine b-bad "$home_b")"; then fail "the engine started with a sync file it didn't write"; else grep -qF "move it aside" "$evidence/engine-b-bad.log" && ok "a sync file the engine can't read stops it, saying to move it aside" || fail "the engine stopped without saying why; $(tail -c 300 "$evidence/engine-b-bad.log")"; fi
+if start_engine pid_b b-bad "$home_b"; then fail "the engine started with a sync file it didn't write"; else grep -qF "move it aside" "$evidence/engine-b-bad.log" && ok "a sync file the engine can't read stops it, saying to move it aside" || fail "the engine stopped without saying why; $(tail -c 300 "$evidence/engine-b-bad.log")"; fi
 
 if grep -rqiF -e "$key" -e "$bare" -e "$code" "$evidence"; then fail "the key or the code reached the evidence or an engine log"; else ok "no log or evidence holds the key or the code"; fi
 
