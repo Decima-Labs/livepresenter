@@ -3,18 +3,18 @@
 # and hands made-up files to Import as the file picker would, without opening it. It checks that a SongSelect file
 # shows its title, CCLI number, groups and slides before anything is stored, then imports into Songs; that picking
 # it again offers to replace it; that an OpenLyrics file previews the same way, read by the engine; that a
-# ProPresenter file imports the same way and a batch of them says what each left out; that a text file that isn't a
-# song says why and can't be imported; that a PowerPoint goes to Media under its own name; and that a playlist
-# bundle from another Mac brings back its playlist and media, keeps the song the library already holds, says so, and
-# is refused a second time. Bring over from ProPresenter takes a picked ProPresenter folder's songs and playlists in
-# one go and says what each left out
+# ProPresenter file, 7's .pro or 6's .pro6, imports the same way, the editor's own import takes both, and a batch of
+# them says what each left out; that a text file that isn't a song says why and can't be imported; that a PowerPoint
+# goes to Media under its own name; and that a playlist bundle from another Mac brings back its playlist and media,
+# keeps the song the library already holds, says so, and is refused a second time. Bring over from ProPresenter
+# takes a picked ProPresenter folder's songs and playlists in one go and says what each left out
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-import
-usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file imports the same way, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, a PowerPoint goes to Media under its own name, and a playlist bundle adds its playlist and media, keeps a song already stored and is refused a second time, and Bring over from ProPresenter takes a picked folder's songs and playlists in one go"
+usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file, .pro or .pro6, imports the same way and the editor's import takes both, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, a PowerPoint goes to Media under its own name, and a playlist bundle adds its playlist and media, keeps a song already stored and is refused a second time, and Bring over from ProPresenter takes a picked folder's songs and playlists in one go"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,song:!!($("#sheetSong")||{}).open,pptx:!!($("#sheetPptx")||{}).open,heading:text("#songH"),file:text("#songFileName"),kind:text("#songFileKind"),facts:[...document.querySelectorAll("#songFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),empty:shown("#songEmpty"),songBtn:text("#songImport"),songBtnOff:!!($("#songImport")||{}).disabled,songErr:shown("#songErr"),pptxFile:text("#pptxFileName"),pptxSize:text("#pptxFileSize"),pptxErr:shown("#pptxErr"),pptxH:text("#pptxH"),pptxWhy:text("#pptxWhy"),chooser:!!($("#sheetImportPick")||{}).open,kinds:[...document.querySelectorAll("#impKinds .k")].map(e=>e.textContent).join(" | "),batch:!!($("#sheetBatch")||{}).open,batchH:text("#batchH"),batchDoneOff:!!($("#batchDone")||{}).disabled,batchRows:[...document.querySelectorAll("#batchList > div")].map(r=>r.querySelector(".k").textContent+"="+r.dataset.state+":"+r.querySelector(".v").textContent).join(" | "),emptyWhy:text("#shelf .empty-state span"),shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",cue:text("#cueTitle")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -62,6 +62,11 @@ def group(gid, name, cid):
     return ld(12, ld(1, uuid(1, gid) + ld(2, name) + ld(3, varint(1 << 3 | 5) + bytes(4))) + uuid(2, cid))
 put("second.pro", ld(3, "Second Song") + group("G-9", "Verse 1", "C-9") + cue("C-9", "Another made-up line") + cue("C-8", ""))
 put("broken.pro", b"this is not a presentation")
+put("evening.pro6", b'<?xml version="1.0"?>\n<RVPresentationDocument CCLISongTitle="Evening Shore" versionNumber="600">'
+    b'<array rvXMLIvarName="groups"><RVSlideGrouping name="Verse 1" uuid="G-1"><array rvXMLIvarName="slides">'
+    b'<RVDisplaySlide UUID="S-1"><array rvXMLIvarName="displayElements"><RVTextElement UUID="E-1">'
+    b'<NSString rvXMLIvarName="PlainText">QSBtYWRlLXVwIGV2ZW5pbmcgbGluZQ==</NSString></RVTextElement></array></RVDisplaySlide>'
+    b'</array></RVSlideGrouping></array></RVPresentationDocument>')
 put("plain.pro", ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + group("G-2", "Chorus", "C-2")
     + cue("C-1", "First made-up line") + cue("C-2", "A made-up refrain"))
 library = os.path.join(d, "ProPresenter")
@@ -103,8 +108,8 @@ ask first-media 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.s
 ask chooser 'const i=d.$("#importFile");let got=null;i.click=()=>{got={accept:i.accept,multiple:i.multiple}};d.$("#importBtn").click();await d.until(s=>s.chooser);d.report(d.snap("chooser-open"));d.$("#impKinds [data-import=pro]").click();await d.until(()=>got);delete i.click;d.report({tag:"chooser-picked",...got})'
 grep -m1 '"tag":"chooser-open"' "$report" > "$evidence/chooser-open.json"
 grep -m1 '"tag":"chooser-picked"' "$report" > "$evidence/chooser-picked.json"
-[ "$(ui chooser-open kinds)" = "Your whole ProPresenter library | Songs from ProPresenter | Songs from SongSelect, ChordPro or OpenLyrics | PowerPoint | PDF | A folder of pictures | Pictures and video | Playlist bundle" ] && [ "$(ui chooser-picked accept)" = .pro ] && [ "$(ui chooser-picked multiple)" = True ] && [ "$(ui chooser chooser)" = False ] \
-  && ok "Import offers the whole ProPresenter library first, then Songs from ProPresenter, which opens the picker for many .pro files at once" || fail "the Import chooser: $(cat "$evidence/chooser-open.json") $(cat "$evidence/chooser-picked.json")"
+[ "$(ui chooser-open kinds)" = "Your whole ProPresenter library | Songs from ProPresenter | Songs from SongSelect, ChordPro or OpenLyrics | PowerPoint | PDF | A folder of pictures | Pictures and video | Playlist bundle" ] && [ "$(ui chooser-picked accept)" = .pro,.pro6 ] && [ "$(ui chooser-picked multiple)" = True ] && [ "$(ui chooser chooser)" = False ] \
+  && ok "Import offers the whole ProPresenter library first, then Songs from ProPresenter, which opens the picker for many .pro and .pro6 files at once" || fail "the Import chooser: $(cat "$evidence/chooser-open.json") $(cat "$evidence/chooser-picked.json")"
 
 ask usr "$(pick "$files/quiet.usr" "Quiet Sails.usr")"'await d.until(s=>s.song&&s.facts!=="")'
 [ "$(ui usr facts)" = "Title=Quiet Sails; Groups found=Verse 1ChorusVerse 2Chorus; Slides=3 slides; Already in library?=No. It comes in as a new song." ] \
@@ -132,6 +137,16 @@ ask xml 'd.$("#sheetSong").close();'"$(pick "$files/harbour.xml" "Harbour Light.
 ask pro 'd.$("#sheetSong").close();'"$(pick "$files/plain.pro" "Plain Order.pro")"'await d.until(s=>s.song&&s.facts!=="");d.$("#songImport").click();await d.until(s=>!s.song&&s.cue==="Plain Order")'
 [ "$(stored song list)" = "plain-order quiet-sails" ] && [ "$(ui pro heading)" = "Import a ProPresenter file" ] && [ -z "$(ui pro error)" ] \
   && ok "a ProPresenter file previews and imports the same way" || fail "the ProPresenter import: engine $(stored song list), app $(cat "$evidence/pro.json")"
+
+ask pro6 'd.$("#sheetSong").close();'"$(pick "$files/evening.pro6" "Evening Shore.pro6")"'await d.until(s=>s.song&&s.facts!=="");d.report(d.snap("pro6-sheet"));d.$("#songImport").click();await d.until(s=>!s.song&&s.cue==="Evening Shore")'
+grep -m1 '"tag":"pro6-sheet"' "$report" > "$evidence/pro6-sheet.json"
+[ "$(ui pro6-sheet heading)" = "Import a ProPresenter file" ] && [ "$(stored song list)" = "evening-shore plain-order quiet-sails" ] \
+  && ok "a ProPresenter 6 file is read as ProPresenter, previews and imports" || fail "the .pro6 import: engine $(stored song list), app $(cat "$evidence/pro6-sheet.json" "$evidence/pro6.json")"
+"$cli" song delete evening-shore > /dev/null 2>> "$log" < /dev/null
+ask edfile 'd.report({tag:"edfile-accept",accept:d.$("#edFile").accept})'
+grep -m1 '"tag":"edfile-accept"' "$report" > "$evidence/edfile-accept.json"
+[[ ",$(ui edfile-accept accept)," == *",.pro,"* && ",$(ui edfile-accept accept)," == *",.pro6,"* ]] \
+  && ok "the editor's Import into this song takes .pro and .pro6 files" || fail "the editor's import accepts: $(cat "$evidence/edfile-accept.json")"
 
 ask notes "$(pick "$files/notes.txt" "notes.txt")"'await d.until(s=>s.song&&s.empty.includes("import it"))'
 [[ "$(ui notes empty)" == "Can't import it"?* ]] && [ "$(ui notes songBtnOff)" = True ] && [ "$(stored song list)" = "plain-order quiet-sails" ] \
