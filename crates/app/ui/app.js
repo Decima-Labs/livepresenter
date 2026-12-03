@@ -99,6 +99,11 @@ const app = {
   // What a new timer counts, and whether the Messages sheet shows its New message form.
   timKind: "countdown",
   msgNew: false,
+  // The Macros sheet's draft: name, steps, and the id being edited (null when adding).
+  macDraft: { name: "", steps: [], edit: null },
+  // Timers and messages for the draft's step pickers, loaded with the macros list.
+  macTimers: [],
+  macMessages: [],
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -997,28 +1002,199 @@ const PINNED_MACROS = [
   { id: "all-screens", name: "All screens", what: "Slides go to Stage as well", on: () => app.screens.look.stage === "audience", tog: "#allTog" },
 ];
 
+// Steps a volunteer can stack when making a macro in the sheet.
+const MACRO_STEP_KINDS = [
+  { type: "clear", label: "Clear all" },
+  { type: "clear_message", label: "Clear message" },
+  { type: "freeze", label: "Freeze" },
+  { type: "unfreeze", label: "Unfreeze" },
+  { type: "start_timer", label: "Start timer", needs: "timer" },
+  { type: "stop_timer", label: "Stop timer", needs: "timer" },
+  { type: "show_message", label: "Show message", needs: "message" },
+  { type: "show_text", label: "Show words", needs: "text" },
+];
+
+function macroStepKind(type) {
+  return MACRO_STEP_KINDS.find((kind) => kind.type === type) ?? { type, label: type.replaceAll("_", " ") };
+}
+
+function stepCommand(step) {
+  const command = { area: "live", type: step.type };
+  if (step.timer) command.timer = step.timer;
+  if (step.message) command.message = step.message;
+  if (step.text != null) command.text = step.text;
+  return command;
+}
+
+function resetMacDraft() {
+  app.macDraft = { name: "", steps: [], edit: null };
+  $("#macNewName").value = "";
+  sheetError($("#macNewErr"), null);
+}
+
+function macroDraftReady() {
+  const draft = app.macDraft;
+  return !!draft.name.trim() && draft.steps.length > 0
+    && draft.steps.every((step) => {
+      const needs = macroStepKind(step.type).needs;
+      if (needs === "timer") return !!step.timer;
+      if (needs === "message") return !!step.message;
+      if (needs === "text") return !!(step.text && step.text.trim());
+      return true;
+    });
+}
+
+function renderMacroDraft() {
+  const draft = app.macDraft;
+  const editing = !!draft.edit;
+  $("#macNewLab").textContent = editing ? "Edit macro" : "New macro";
+  $("#macCancel").hidden = !editing;
+  $("#macSave").textContent = editing ? "Save changes" : "Save macro";
+  const kind = $("#macStepKind");
+  if (kind.options.length !== MACRO_STEP_KINDS.length) {
+    kind.replaceChildren(...MACRO_STEP_KINDS.map((k) => el("option", { value: k.type }, k.label)));
+  }
+  const busy = app.link !== "up";
+  $("#macSave").disabled = busy || !macroDraftReady();
+  $("#macStepAdd").disabled = busy;
+  $("#macSteps").replaceChildren(...draft.steps.map((step, index) => {
+    const kindInfo = macroStepKind(step.type);
+    const remove = el("button", { className: "btn sm", type: "button", disabled: busy }, "Remove");
+    remove.addEventListener("click", () => {
+      app.macDraft.steps = draft.steps.filter((_, i) => i !== index);
+      app.drawn.macros = "";
+      renderMacros();
+    });
+    const row = el("div", {},
+      el("div", { className: "grow" }, el("div", { className: "k" }, `${index + 1}. ${kindInfo.label}`)),
+      remove);
+    row.dataset.step = String(index);
+    if (kindInfo.needs === "timer" || kindInfo.needs === "message" || kindInfo.needs === "text") {
+      const field = kindInfo.needs === "text"
+        ? el("input", { className: "input", type: "text", value: step.text ?? "", placeholder: "The words to show", autocomplete: "off", spellcheck: "false" })
+        : el("select", { className: "input" },
+          el("option", { value: "" }, kindInfo.needs === "timer" ? "Pick a timer" : "Pick a message"),
+          ...(kindInfo.needs === "timer" ? app.macTimers : app.macMessages).map((item) => {
+            const option = el("option", { value: item.id }, item.name);
+            if (item.id === (step.timer ?? step.message)) option.selected = true;
+            return option;
+          }));
+      field.addEventListener("input", () => {
+        if (kindInfo.needs === "text") step.text = field.value;
+        else if (kindInfo.needs === "timer") step.timer = field.value || undefined;
+        else step.message = field.value || undefined;
+        $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
+      });
+      field.addEventListener("change", () => field.dispatchEvent(new Event("input")));
+      row.append(field);
+    }
+    return row;
+  }));
+}
+
 function renderMacros() {
   if (!$("#sheetMacros").open) return;
   const list = app.macroList;
   const macros = list?.list ?? [];
   emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
-    : !macros.length ? ["No macros of your own yet", "Add one with livepresenter macro add, its commands as JSON on standard input."] : null);
+    : !macros.length ? ["No macros of your own yet", "Make one below, like Clear all then start the sermon timer."] : null);
   const busy = app.link !== "up" || app.sending || app.live === null;
-  const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy]);
+  const draftKey = JSON.stringify([app.macDraft, app.macTimers.map((t) => t.id), app.macMessages.map((m) => m.id)]);
+  const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
   if (app.drawn.macros === key) return;
   app.drawn.macros = key;
-  const line = (id, name, what, run, note) => {
-    const button = el("button", { className: "btn sm", type: "button", disabled: busy }, "Run");
-    button.addEventListener("click", run);
-    const row = el("div", {},
+  const line = (id, name, what, run, note, stored) => {
+    const runBtn = el("button", { className: "btn sm", type: "button", disabled: busy }, "Run");
+    runBtn.dataset.act = "run";
+    runBtn.addEventListener("click", run);
+    const kids = [
       el("div", { className: "grow" }, el("div", { className: "k" }, name, ...(note ? [el("span", { className: "small" }, ` · ${note}`)] : [])), el("div", { className: "v" }, what)),
-      button);
+      runBtn,
+    ];
+    if (stored) {
+      const edit = el("button", { className: "btn sm", type: "button", disabled: app.link !== "up" }, "Edit");
+      edit.dataset.act = "edit";
+      edit.addEventListener("click", () => editMacro(stored));
+      const del = el("button", { className: "btn sm", type: "button", disabled: app.link !== "up" }, "Delete");
+      del.dataset.act = "delete";
+      del.addEventListener("click", () => deleteMacro(stored.id));
+      kids.push(edit, del);
+    }
+    const row = el("div", {}, ...kids);
     row.dataset.macro = id;
     return row;
   };
   $("#macroList").replaceChildren(
     ...PINNED_MACROS.map((m) => line(m.id, m.name, m.what, () => { $(m.tog).click(); $("#sheetMacros").close(); }, m.on() ? "pinned · on" : "pinned")),
-    ...macros.map((m) => line(m.id, m.name, m.commands.map(stepWords).join(", "), () => runMacro(m.id))));
+    ...macros.map((m) => line(m.id, m.name, m.commands.map(stepWords).join(", "), () => runMacro(m.id), null, m)));
+  if ($("#macNewName").value !== app.macDraft.name) $("#macNewName").value = app.macDraft.name;
+  renderMacroDraft();
+}
+
+function editMacro(stored) {
+  app.macDraft = {
+    name: stored.name,
+    edit: stored.id,
+    steps: stored.commands.map((command) => {
+      const step = { type: command.type };
+      if (command.timer) step.timer = command.timer;
+      if (command.message) step.message = command.message;
+      if (command.text != null) step.text = command.text;
+      return step;
+    }),
+  };
+  $("#macNewName").value = stored.name;
+  sheetError($("#macNewErr"), null);
+  app.drawn.macros = "";
+  renderMacros();
+  $("#macNewName").focus();
+}
+
+async function addMacroStep() {
+  const type = $("#macStepKind").value;
+  const kind = macroStepKind(type);
+  const step = { type };
+  if (kind.needs === "timer") step.timer = app.macTimers[0]?.id;
+  if (kind.needs === "message") step.message = app.macMessages[0]?.id;
+  if (kind.needs === "text") step.text = "";
+  app.macDraft.steps = [...app.macDraft.steps, step];
+  app.drawn.macros = "";
+  renderMacros();
+}
+
+async function saveMacro() {
+  if ($("#macSave").disabled) return;
+  const name = $("#macNewName").value.trim();
+  const commands = app.macDraft.steps.map(stepCommand);
+  let made;
+  try {
+    made = app.macDraft.edit
+      ? await invoke("macro_update", { id: app.macDraft.edit, name, commands })
+      : await invoke("macro_add", { name, commands });
+  } catch (fault) {
+    sheetError($("#macNewErr"), fault);
+    return;
+  }
+  sheetError($("#macNewErr"), null);
+  const rest = (app.macroList?.list ?? []).filter((m) => m.id !== made.id);
+  app.macroList = { list: [...rest, made].sort((a, b) => a.id.localeCompare(b.id)) };
+  resetMacDraft();
+  app.drawn.macros = "";
+  renderMacros();
+}
+
+async function deleteMacro(id) {
+  sheetError($("#macroErr"), null);
+  try {
+    await invoke("macro_delete", { id });
+  } catch (fault) {
+    sheetError($("#macroErr"), fault);
+    return;
+  }
+  app.macroList = { list: (app.macroList?.list ?? []).filter((m) => m.id !== id) };
+  if (app.macDraft.edit === id) resetMacDraft();
+  app.drawn.macros = "";
+  renderMacros();
 }
 
 async function runMacro(id) {
@@ -1030,7 +1206,10 @@ async function runMacro(id) {
 async function openMacros() {
   if (app.link !== "up") return;
   app.macroList = null;
+  app.macTimers = [];
+  app.macMessages = [];
   app.drawn.macros = "";
+  resetMacDraft();
   sheetError($("#macroErr"), null);
   $("#sheetMacros").showModal();
   renderMacros();
@@ -1038,6 +1217,16 @@ async function openMacros() {
     app.macroList = { list: (await invoke("macros")).macros };
   } catch (fault) {
     app.macroList = { fault };
+  }
+  try {
+    app.macTimers = (await invoke("timers")).timers ?? [];
+  } catch {
+    app.macTimers = [];
+  }
+  try {
+    app.macMessages = (await invoke("messages")).messages ?? [];
+  } catch {
+    app.macMessages = [];
   }
   renderMacros();
 }
@@ -3585,6 +3774,20 @@ document.addEventListener("click", (event) => {
   if (!$("#syncPop").hidden && !event.target.closest("#syncPop, #syncChip")) closeSyncPop();
 });
 $("#macrosBtn").addEventListener("click", openMacros);
+$("#macNewName").addEventListener("input", () => {
+  app.macDraft.name = $("#macNewName").value;
+  $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
+});
+$("#macNewName").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); saveMacro(); }
+});
+$("#macStepAdd").addEventListener("click", addMacroStep);
+$("#macSave").addEventListener("click", saveMacro);
+$("#macCancel").addEventListener("click", () => {
+  resetMacDraft();
+  app.drawn.macros = "";
+  renderMacros();
+});
 $("#newPlBtn").addEventListener("click", () => openPlaylistSheet(null));
 $("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); });
 $("#plName").addEventListener("input", renderPlaylistSheet);

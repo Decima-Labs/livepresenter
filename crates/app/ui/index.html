@@ -459,6 +459,15 @@
     <div class="body">
       <div class="kvlist" id="macroList"></div>
       <div class="empty-state" id="macroEmpty" hidden><b id="macroEmptyHead"></b><span id="macroEmptyWhy"></span></div>
+      <div id="macNew">
+        <div class="lab" id="macNewLab">New macro</div>
+        <div class="row"><input class="input grow" id="macNewName" aria-label="Macro name" placeholder="Sermon starts" autocomplete="off" spellcheck="false"></div>
+        <div class="lab">Steps</div>
+        <div class="kvlist" id="macSteps"></div>
+        <div class="row"><select class="input grow" id="macStepKind" aria-label="Add a step"></select><button class="btn" type="button" id="macStepAdd">Add step</button></div>
+        <div class="row" id="macStepExtra" hidden></div>
+        <div class="row"><span class="err" id="macNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="macCancel" hidden>Cancel</button><button class="btn primary" type="button" id="macSave" disabled>Save macro</button></div>
+      </div>
     </div>
     <footer><span class="err" id="macroErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></footer>
   </dialog>
