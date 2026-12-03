@@ -47,9 +47,13 @@ const app = {
   warnedPlaylist: null,
   libraryLoading: false,
   shelf: "playlists",
-  // What the middle column shows: typed words, a cue's slides, or a Bible to pick a passage from.
+  // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
+  // playlist's run sheet.
   pick: { kind: "words" },
   slides: null,
+  // The run sheet's items with their slides, and the items they were loaded for.
+  sheet: null,
+  sheetFor: null,
   slidesTicket: 0,
   refTicket: 0,
   refFault: null,
