@@ -30,6 +30,13 @@ impl Item {
         imp::store(self, secret)
     }
 
+    /// The secret, or None when none is kept.
+    /// # Errors
+    /// The keychain can't be opened or read.
+    pub fn find(&self) -> Result<Option<Vec<u8>>> {
+        imp::find(self)
+    }
+
     /// # Errors
     /// The keychain can't be opened, or the secret can't be removed.
     pub fn forget(&self) -> Result<()> {
@@ -61,6 +68,17 @@ mod imp {
             .with_context(|| format!("saving {} in the Keychain", item.service))
     }
 
+    pub(super) fn find(item: &Item) -> Result<Option<Vec<u8>>> {
+        let keychain = open(item)?;
+        match find_generic_password(Some(&[keychain]), item.service, item.account) {
+            Ok((secret, _)) => Ok(Some(secret.as_ref().to_vec())),
+            Err(error) if error.code() == NOT_FOUND => Ok(None),
+            Err(error) => {
+                Err(error).with_context(|| format!("reading {} from the Keychain", item.service))
+            }
+        }
+    }
+
     pub(super) fn forget(item: &Item) -> Result<()> {
         let keychain = open(item)?;
         match find_generic_password(Some(&[keychain]), item.service, item.account) {
@@ -84,6 +102,10 @@ mod imp {
 
     pub(super) fn store(item: &Item, _: &[u8]) -> Result<()> {
         bail!("{} needs the macOS Keychain", item.service)
+    }
+
+    pub(super) fn find(_: &Item) -> Result<Option<Vec<u8>>> {
+        Ok(None)
     }
 
     pub(super) fn forget(_: &Item) -> Result<()> {

@@ -450,7 +450,7 @@ fn router(shared: Shared, door: Door) -> Router {
                 axum::routing::delete(token_revoke),
             ),
         );
-    router = playlist_routes::routes(song_routes::routes(library_routes(router)));
+    router = playlist_routes::routes(library_routes(router).merge(song_routes::routes()));
     router = router.merge(media_routes::routes());
     router = router.merge(pattern_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));

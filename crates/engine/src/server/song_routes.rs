@@ -20,9 +20,9 @@ use crate::words::Wanted;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
-pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
+pub(super) fn routes() -> Router<Shared> {
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
-    router
+    Router::new()
         .route(routes::SONGS, write(post(add)))
         .route(routes::SONGSELECT_IMPORT, write(post(import)))
         .route(
