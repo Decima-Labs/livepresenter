@@ -3,7 +3,10 @@
 //! network: a phone can step the live cue on and back and clear the screens, and nothing else.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Request, State};
@@ -11,6 +14,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::serve::ListenerExt;
 use axum::{Json, Router};
 use livepresenter_api::library::Slide;
 use livepresenter_api::remote::{
@@ -18,8 +22,10 @@ use livepresenter_api::remote::{
 };
 use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, ShowCue, routes};
 use serde::{Deserialize, Serialize};
-use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::time::{Instant, Sleep};
 
 use super::{Access, Shared, ask, cue_slides, guarded, object_body, perform, problem};
 use crate::app::UserEvent;
@@ -27,6 +33,11 @@ use crate::remote::Login;
 use crate::tokens::Caller;
 
 const COOKIE: &str = "lp_remote";
+/// Every open connection holds a file the engine shares with its own API, so a flood of idle
+/// connections from the network could otherwise leave this Mac's apps unable to reach it.
+const CONNECTIONS_MAX: usize = 32;
+/// A phone polls every 1.5 s, so a connection quiet for this long has been left behind.
+const IDLE_FOR: Duration = Duration::from_secs(20);
 const BODY_MAX_BYTES: usize = 1024;
 const PAGE: &str = include_str!("remote/index.html");
 const SCRIPT: &str = include_str!("remote/remote.js");
@@ -96,6 +107,12 @@ async fn turn_on(
             &format!(
                 "the password must be {PASSWORD_MIN_CHARS} to {PASSWORD_MAX_CHARS} characters"
             ),
+        );
+    }
+    if on.password.chars().any(char::is_control) {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the password can't hold a line break, tab or other control character, which a phone can't type",
         );
     }
     let port = on.port.unwrap_or(DEFAULT_PORT);
@@ -175,6 +192,12 @@ async fn bind(port: u16) -> Result<TcpListener, Response> {
 fn start(shared: &Shared, listener: TcpListener, port: u16) -> Lan {
     let (stop, stopped) = oneshot::channel::<()>();
     let app = lan_router(shared.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let listener = Capped {
+        listener,
+        open: Arc::new(Semaphore::new(CONNECTIONS_MAX)),
+    }
+    // axum gives peer addresses only to its own listeners and to tapped ones.
+    .tap_io(|_| {});
     tokio::spawn(async move {
         let served = axum::serve(listener, app)
             .with_graceful_shutdown(async move {
@@ -460,15 +483,19 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
         },
         Live::Cue { cue, index, slide } => {
             let slides = cue_slides(shared, &cue).ok();
+            let count = slides.as_ref().map(Vec::len);
+            let within =
+                count.is_some_and(|count| usize::try_from(index).is_ok_and(|at| at < count));
             let next = slides
                 .as_ref()
+                .filter(|_| within)
                 .and_then(|slides| slides.get(usize::try_from(index).ok()?.checked_add(1)?))
                 .map(words);
             Showing {
                 live: Some(words(&slide)),
                 next,
-                slide: Some(index),
-                slides: slides.map(|slides| u32::try_from(slides.len()).unwrap_or(u32::MAX)),
+                slide: within.then_some(index),
+                slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
             }
         }
     })
@@ -498,12 +525,16 @@ async fn step(shared: Shared, peer: SocketAddr, step: Step) -> Response {
     let Live::Cue { cue, index, .. } = state.live else {
         return refused(StatusCode::CONFLICT, "nothing with slides is live");
     };
-    let count = match cue_slides(&shared, &cue) {
-        Ok(slides) => slides.len(),
-        Err(response) => return *response,
+    let Ok(count) = cue_slides(&shared, &cue).map(|slides| slides.len()) else {
+        return refused(
+            StatusCode::CONFLICT,
+            "the live item is gone from the library; pick it again on the Mac",
+        );
     };
+    let last = u32::try_from(count).unwrap_or(u32::MAX).checked_sub(1);
     let to = match step {
         Step::Next => index.checked_add(1),
+        Step::Back if last.is_some_and(|last| index > last) => last,
         Step::Back => index.checked_sub(1),
     }
     .filter(|to| usize::try_from(*to).is_ok_and(|to| to < count));
@@ -535,4 +566,80 @@ async fn answered(shared: &Shared, shown: Response) -> Response {
         return shown;
     }
     now(State(shared.clone())).await
+}
+
+/// The LAN listener, holding at most [`CONNECTIONS_MAX`] connections open at once and closing any more.
+struct Capped {
+    listener: TcpListener,
+    open: Arc<Semaphore>,
+}
+
+impl axum::serve::Listener for Capped {
+    type Io = Quiet;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Quiet, SocketAddr) {
+        loop {
+            let (stream, peer) = axum::serve::Listener::accept(&mut self.listener).await;
+            // Closed at once rather than queued, so a phone gets in as soon as idle ones are dropped.
+            let Ok(held) = Arc::clone(&self.open).try_acquire_owned() else {
+                continue;
+            };
+            let quiet = Quiet {
+                stream,
+                deadline: Box::pin(tokio::time::sleep(IDLE_FOR)),
+                _held: held,
+            };
+            return (quiet, peer);
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+/// A connection that ends once its peer has sent nothing for [`IDLE_FOR`].
+struct Quiet {
+    stream: TcpStream,
+    deadline: Pin<Box<Sleep>>,
+    _held: OwnedSemaphorePermit,
+}
+
+impl AsyncRead for Quiet {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let filled = buf.filled().len();
+        match Pin::new(&mut self.stream).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) if buf.filled().len() > filled => {
+                self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
+                Poll::Ready(Ok(()))
+            }
+            Poll::Pending if self.deadline.as_mut().poll(cx).is_ready() => {
+                Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::TimedOut)))
+            }
+            read => read,
+        }
+    }
+}
+
+impl AsyncWrite for Quiet {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
 }

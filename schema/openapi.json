@@ -778,6 +778,17 @@
           "kind": {
             "$ref": "#/components/schemas/MediaKind"
           },
+          "looping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetLoop"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether a video loops when it ends; absent when it follows the last `live loop`."
+          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
@@ -988,7 +999,7 @@
                 "type": "object"
               },
               {
-                "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again.",
+                "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again, and a video live as it's set keeps it for itself: it\nloops or stops as set each time it goes live after.",
                 "properties": {
                   "on": {
                     "type": "boolean"
@@ -3881,7 +3892,7 @@
       },
       "SetLoop": {
         "additionalProperties": false,
-        "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again.",
+        "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again, and a video live as it's set keeps it for itself: it\nloops or stops as set each time it goes live after.",
         "properties": {
           "on": {
             "type": "boolean"
