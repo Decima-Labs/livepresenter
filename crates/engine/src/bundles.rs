@@ -550,6 +550,7 @@ fn check(
                 .filter(|id| !has_theme(id))
                 .map(|id| format!("the theme {}", id.as_str())),
             Cue::Media { media: id } => (!has_media(id)).then(|| format!("the media item {id}")),
+            Cue::Input { .. } => None,
         };
         if let Some(missing) = missing {
             return Err(invalid(format!(
