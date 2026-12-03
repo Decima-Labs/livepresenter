@@ -126,6 +126,7 @@
         <h2>On screen now</h2>
         <span class="onair off" id="onair">UNKNOWN</span>
       </div>
+      <div class="banner follow" id="followBanner" role="status" hidden><span class="dot" id="followDot"></span><span class="grow"><span id="followText"></span><span class="small" id="followMore"></span></span><button class="btn sm" type="button" id="followAct"></button></div>
       <div class="program clear" id="program"></div>
       <div class="whatson" id="whatson"></div>
       <div class="minis">
@@ -207,6 +208,7 @@
       <button type="button" data-pane="pco" aria-current="false">Planning Center</button>
       <button type="button" data-pane="cloud" aria-current="false">Cloud sync</button>
       <button type="button" data-pane="backups" aria-current="false">Backups</button>
+      <button type="button" data-pane="follow" aria-current="false">Backup Mac</button>
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
@@ -344,6 +346,24 @@
         <div class="empty-state" id="backupEmpty" hidden><b id="backupEmptyHead"></b><span id="backupEmptyWhy"></span></div>
         <div class="kvlist boxed" id="backupList"></div>
         <span class="err" id="backupErr" role="alert" hidden></span>
+      </section>
+      <section class="spane" id="pane-follow" hidden>
+        <h1>Backup Mac</h1>
+        <p class="lead">Make this Mac a backup to the one that runs the service. It shows what the main Mac shows, on its own screens. If the main fails, take over here with one click or <kbd>⇧⌘T</kbd> and carry on from the same slide. It never takes over on its own.</p>
+        <p class="small">On the main Mac, open its network with <code>livepresenter network on</code>. Then, in Setup › Remote &amp; Companion, add a remote that only watches. Both Macs need the same songs and media, so turn on Cloud sync on both.</p>
+        <div class="empty-state" id="followEmpty" hidden><b id="followEmptyHead"></b><span id="followEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="followFacts" hidden>
+          <div><span class="k grow">Status</span><span class="v" id="followState"></span></div>
+          <div><span class="k grow">Main Mac</span><code id="followAddress"></code></div>
+          <div><span class="grow"></span><button class="btn sm" type="button" id="followStop">Stop being a backup</button></div>
+        </div>
+        <form class="kvlist boxed" id="followForm" hidden>
+          <div><span class="k grow">Follow a main Mac</span></div>
+          <div><input class="input grow" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Its address, such as http://booth-mac.local:1026" aria-label="The main Mac's address">
+            <input class="input grow" type="password" id="followKey" autocomplete="off" spellcheck="false" maxlength="200" required placeholder="Its key that only watches" aria-label="The main Mac's key">
+            <button class="btn sm primary" type="submit" id="followGo">Follow</button></div>
+        </form>
+        <span class="err" id="followErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-remote" hidden>
         <h1>Remote &amp; Companion</h1>
