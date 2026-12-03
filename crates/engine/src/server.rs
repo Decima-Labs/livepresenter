@@ -64,8 +64,8 @@ mod timer_routes;
 
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
-const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
-const UPLOADS_AT_ONCE: usize = 4;
+pub(super) const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
+pub(super) const UPLOADS_AT_ONCE: usize = 4;
 
 #[derive(Debug)]
 pub struct Config {
@@ -501,7 +501,7 @@ impl Drop for HangUp {
 }
 
 /// Writes the body to `file`, refusing one larger than the library takes.
-async fn receive(body: Body, file: &mut std::fs::File) -> Result<(), Box<Response>> {
+pub(super) async fn receive(body: Body, file: &mut std::fs::File) -> Result<(), Box<Response>> {
     use http_body_util::BodyExt as _;
     use std::io::Write as _;
     let mut body = body;
@@ -544,7 +544,7 @@ fn too_large() -> Response {
     )
 }
 
-fn import_refused(error: media::ImportError) -> Response {
+pub(super) fn import_refused(error: media::ImportError) -> Response {
     match error {
         error @ media::ImportError::Exists(_) => {
             problem(ProblemCode::MediaExists, &error.to_string())

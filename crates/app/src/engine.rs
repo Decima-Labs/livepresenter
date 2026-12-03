@@ -17,6 +17,7 @@ use livepresenter_api::auth::{
 use livepresenter_api::bible::{
     BIBLE_FILE_MAX_BYTES, BibleImport, BibleImported, BibleLookup, BibleVerses,
 };
+use livepresenter_api::bundles::{BUNDLE_MAX_BYTES, BundleImported};
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES, MediaId, MediaList,
@@ -1044,6 +1045,21 @@ pub fn media_file_import(
     Ok(stored?)
 }
 
+/// Imports the playlist bundle the web view sent in pieces, with its songs, themes and media.
+#[tauri::command(async)]
+pub fn bundle_import(engine: tauri::State<'_, Engine>) -> Result<BundleImported, Fault> {
+    let client = engine.client()?;
+    let upload = engine
+        .upload
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .ok_or_else(|| unreadable("the app sent no file"))?;
+    let file = std::fs::File::open(&upload.path)
+        .map_err(|error| unreadable(format!("couldn't read the file back: {error}")))?;
+    Ok(client.playlist_import(file)?)
+}
+
 /// The largest file of each kind the engine takes, so the web view can refuse a bigger one
 /// before reading it into memory.
 #[derive(Debug, Serialize)]
@@ -1053,6 +1069,7 @@ pub struct ImportLimits {
     pptx: u64,
     theme: u64,
     bible: usize,
+    bundle: u64,
 }
 
 #[tauri::command]
@@ -1063,6 +1080,7 @@ pub fn import_limits() -> ImportLimits {
         pptx: MEDIA_FILE_MAX_BYTES,
         theme: THEME_FILE_MAX_BYTES,
         bible: BIBLE_FILE_MAX_BYTES,
+        bundle: BUNDLE_MAX_BYTES,
     }
 }
 

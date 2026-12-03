@@ -932,13 +932,14 @@ const IMPORT_KINDS = {
   usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
   pro: "propresenter", pptx: "pptx",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
-  mp4: "video", mov: "video", m4v: "video",
+  mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle",
 };
 // What each choice under Import lets the file picker show.
 const IMPORT_ACCEPT = {
   pro: ".pro",
   songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml",
   pptx: ".pptx",
+  bundle: ".lpbundle",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
 };
 const MEDIA_SHEET = {
@@ -1365,6 +1366,7 @@ function mediaIdFor(stem) {
 
 async function importPicked(file) {
   const kind = importKind(file.name);
+  if (kind === "bundle") return importBatch([file]);
   app.importLimits ??= await invoke("import_limits");
   const limit = importLimit(kind);
   const tooBig = file.size > limit
@@ -1466,6 +1468,9 @@ async function importBatch(files) {
       if (row.kind in MEDIA_SHEET) {
         await importDeck(row);
         Object.assign(row, { said: "Added to Media", ok: "media" });
+      } else if (row.kind === "bundle") {
+        await sendPicked(row.file);
+        Object.assign(row, { said: bundleSaid(await invoke("bundle_import")), ok: "playlists" });
       } else {
         const bytes = new Uint8Array(await row.file.arrayBuffer());
         const headers = { headers: { "x-format": row.kind } };
@@ -1483,6 +1488,15 @@ async function importBatch(files) {
   if (landed) app.shelf = landed;
   await loadLibrary();
   renderBatch();
+}
+
+// "Added playlist Sunday with 3 songs, 2 media items. Already here, so kept as they were: 1 song."
+function bundleSaid({ playlist, added, kept }) {
+  const count = (items) => [["song", items.songs], ["theme", items.themes], ["media item", items.media]]
+    .filter(([, ids]) => ids.length).map(([what, ids]) => `${ids.length} ${what}${ids.length === 1 ? "" : "s"}`).join(", ");
+  const brought = count(added);
+  const had = count(kept);
+  return `Added playlist ${playlist.name}${brought ? ` with ${brought}` : ""}.${had ? ` Already here, so kept as they were: ${had}.` : ""}`;
 }
 
 function renderBatch() {

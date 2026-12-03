@@ -96,6 +96,7 @@ pub enum ProblemCode {
     InputListFailed,
     BundleIncomplete,
     BundleTooLarge,
+    BundleInvalid,
 }
 
 impl ProblemCode {
@@ -160,7 +161,8 @@ impl ProblemCode {
             | Self::SyncWrongCode
             | Self::NdiChoiceRefused
             | Self::BundleTooLarge
-            | Self::BackupInvalid => 422,
+            | Self::BackupInvalid
+            | Self::BundleInvalid => 422,
             Self::FrameFailed
             | Self::TokenStoreFailed
             | Self::ThemeStoreFailed
@@ -283,7 +285,8 @@ impl ProblemCode {
             | Self::BackupInvalid
             | Self::BackupFailed
             | Self::BundleIncomplete
-            | Self::BundleTooLarge => self.copy_title(),
+            | Self::BundleTooLarge
+            | Self::BundleInvalid => self.copy_title(),
             Self::DecklinkChoiceRefused
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
@@ -355,7 +358,8 @@ impl ProblemCode {
             Self::BundleIncomplete => {
                 "The playlist names a song or media item the library doesn't hold; relink or remove it first"
             }
-            _ => "The playlist's media is more than a bundle holds, 4 GB",
+            Self::BundleTooLarge => "The playlist's media is more than a bundle holds, 4 GB",
+            _ => "That isn't a bundle this LivePresenter can import",
         }
     }
 

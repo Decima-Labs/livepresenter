@@ -795,6 +795,23 @@ impl Client {
         std::io::copy(&mut body, out).map_err(|error| ClientError::from(ureq::Error::Io(error)))
     }
 
+    /// Sends a bundle file to import; waits longer than other requests.
+    ///
+    /// # Errors
+    /// The engine refused the bundle, or it couldn't be sent.
+    pub fn playlist_import(
+        &self,
+        file: std::fs::File,
+    ) -> Result<crate::bundles::BundleImported, ClientError> {
+        Ok(accept(
+            self.authorized(importer().post(format!("{}{}", self.base, routes::BUNDLES)))
+                .header("Content-Type", "application/zip")
+                .send(file)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn slides(&self, cue: &Cue) -> Result<SlideList, ClientError> {
         self.post_json(routes::SLIDES, cue)
     }
