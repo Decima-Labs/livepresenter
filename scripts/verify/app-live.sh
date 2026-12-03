@@ -2,7 +2,7 @@
 # Proves: Launches the engine on a scratch home and the operator app headless against it, then drives the app's UI
 # through a debug-only script hook. It checks the app connects with the engine's token and lists its themes, that the
 # top bar names LivePresenter in words to the eye and to a screen reader, that typing words, picking a theme and
-# pressing Show puts them on the engine, that Esc clears it and says so with an Undo, that Z puts it back in its theme
+# pressing Show puts them on the engine, that one Esc only says to press it again and a second clears it and says so with an Undo, that Z puts it back in its theme
 # but leaves anything shown since, that it follows changes another client makes and themes imported after it
 # connected, that a live read answered late (through `slow_engine.py`) never puts LIVE back after a Clear, that a
 # token without `library:read` still runs the screens, that a token that isn't valid UTF-8 or carries a newline is
@@ -58,10 +58,14 @@ python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if "l
   && ok "a theme imported after the app connected joins its list, and words shown in it say so" \
   || fail "after importing a theme and showing words in it the app shows $(cat "$evidence/late.json")"
 
+ask armed 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.toast!=="")'
+"$cli" live status > "$evidence/after-esc.json" 2>> "$log"
+[ "$(ui armed onair)" = LIVE ] && [ "$(ui armed toast)" = "Press Esc again to clear all" ] && [ "$(field "$evidence/after-esc.json" live type)" = text ] \
+  && ok "one Esc clears nothing and says to press it again" || fail "after one Esc the engine shows $(cat "$evidence/after-esc.json") and the app $(cat "$evidence/armed.json")"
 ask cleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR")'
 "$cli" live status > "$evidence/after-clear.json" 2>> "$log"
 [ "$(field "$evidence/after-clear.json" live type)" = nothing ] && [ "$(ui cleared onair)" = CLEAR ] && [ "$(ui cleared clearDisabled)" = True ] \
-  && ok "Esc sent live clear: the engine shows nothing and the app says CLEAR" \
+  && ok "a second Esc soon after sent live clear: the engine shows nothing and the app says CLEAR" \
   || fail "after Esc the engine shows $(field "$evidence/after-clear.json" live) and the app $(cat "$evidence/cleared.json")"
 [ "$(ui cleared toast)" = "Every screen cleared +undo" ] && ok "clearing says so with an Undo" || fail "the toast after clearing: $(cat "$evidence/cleared.json")"
 
@@ -70,7 +74,7 @@ ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bub
 [ "$(field "$evidence/after-undo.json" live text)" = "In a theme added later" ] && [ "$(field "$evidence/after-undo.json" live theme)" = late-theme ] && [ -z "$(ui undone toast)" ] \
   && ok "Z puts the cleared words back in their theme and the toast goes" || fail "after Z the engine shows $(field "$evidence/after-undo.json" live) and the app $(cat "$evidence/undone.json")"
 
-ask recleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR")'
+ask recleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR")'
 "$cli" live show "Shown after the clear" > /dev/null 2>> "$log"
 ask moved 'await d.until(s=>s.program==="Shown after the clear");document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.hold(600)'
 [ "$("$cli" live status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("text"))')" = "Shown after the clear" ] && [ -z "$(ui moved toast)" ] \

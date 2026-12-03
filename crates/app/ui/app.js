@@ -3458,6 +3458,19 @@ function showWords() {
 
 // Clear all keeps what it took off, so Undo or Z can put it back until something else goes live.
 // Clear all takes the message and prop off too, as ProPresenter's does; Undo puts back the slide.
+// A clicker's Esc is easy to hit by accident, so it clears everything only when pressed again soon after; F1 clears at once.
+let escArmed = 0;
+function escClear() {
+  if ($("#clearAll").disabled) return;
+  if (Date.now() - escArmed < 1500) {
+    escArmed = 0;
+    clearAll();
+    return;
+  }
+  escArmed = Date.now();
+  toast("Press Esc again to clear all");
+}
+
 async function clearAll(layers = "all") {
   if ($("#clearAll").disabled) return;
   const was = { live: app.live, video: app.video };
@@ -4696,7 +4709,8 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", (
 // clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first.
 const KEYS = [
   // ProPresenter's clear keys.
-  { group: "Clear", keys: ["Escape", "F1"], label: "Clear all", run: () => clearAll(), anywhere: true, live: ["F1"] },
+  { group: "Clear", keys: ["F1"], label: "Clear all", run: () => clearAll(), anywhere: true, live: ["F1"] },
+  { group: "Clear", keys: ["Escape"], label: "Clear all, pressed twice", run: escClear, anywhere: true },
   { group: "Clear", keys: ["F2"], label: "Clear slide", run: toggleWords, anywhere: true, live: ["F2"] },
   { group: "Clear", keys: ["F3"], label: "Clear media", run: clearMedia, anywhere: true, live: ["F3"] },
   { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },

@@ -28,7 +28,7 @@ If you've used ProPresenter, most of this will feel familiar.
 1. **Screens.** Plug in the projector or TV before you open LivePresenter. The audience screen fills it straight away. To pick a different display, go to **Setup › Screens & outputs** and change **Shows on** on the audience card. A display you plug in later shows up there within a second. **Identify screens** puts each screen's name on it so you can tell which is which.
 2. **Songs.** Click **Import** to bring in your ProPresenter library (every song and playlist at once), SongSelect or ChordPro files, a PowerPoint, pictures or video. Or click **New song** on the Songs shelf and type or paste the words. Leave a blank line between slides.
 3. **Playlist.** Click **New playlist** and name it for the date. Then select a song and click **Add to playlist**. Bible passages go in the same way: search for one, such as *Rom 8:28-30*, then **Add the passage to a playlist**.
-4. **Go live.** Switch to **Run**, then click a slide to put it on the screens. **Next** and **Back** step through the slides (the arrow keys and space bar work too), and **Clear slide** takes the words off while the background stays. **Clear all** (or Esc) blanks every screen.
+4. **Go live.** Switch to **Run**, then click a slide to put it on the screens. **Next** and **Back** step through the slides (the arrow keys and space bar work too), and **Clear slide** takes the words off while the background stays. **Clear all** (F1, or Esc pressed twice) blanks every screen.
 
 Before you hand the Mac to a volunteer, **Setup › Volunteer lock** hides editing and Setup behind a password.
 
