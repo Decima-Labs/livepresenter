@@ -49,6 +49,7 @@ evidence="$root/evidence/bundle/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into scratch mktemp -d "${TMPDIR:-/tmp}/bundle.XXXXXX"
 scratch="$(cd "$scratch" && pwd -P)"
+no_cameras "$scratch/no-cameras"
 log="$evidence/steps.log"
 failures=0
 app_pid=""

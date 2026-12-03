@@ -17,7 +17,7 @@ use livepresenter_api::library::MediaId;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
-use crate::audio::{Audio, Track};
+use crate::audio::{Audio, Levels, Track};
 use crate::ffmpeg::Tools;
 use crate::media::ImportError;
 use crate::render::Picture;
@@ -59,6 +59,7 @@ pub struct Soundtrack {
     pub source: PathBuf,
     /// The output's place in FFmpeg's list, or None for the Mac's default.
     pub device: Option<u32>,
+    pub levels: Arc<Levels>,
 }
 
 impl Soundtrack {
@@ -73,7 +74,14 @@ impl Soundtrack {
             from,
             video: true,
         };
-        match audio.play(&self.tools, vec![track], Duration::ZERO, false, self.device) {
+        match audio.play(
+            &self.tools,
+            vec![track],
+            Duration::ZERO,
+            false,
+            self.device,
+            &self.levels,
+        ) {
             Ok(_) => Some(audio),
             Err(error) => {
                 tracing::warn!(media = %self.media, "the video plays without its sound: {error:#}");
