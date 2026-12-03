@@ -1785,6 +1785,14 @@
               "media": {
                 "$ref": "#/components/schemas/MediaId"
               },
+              "play": {
+                "description": "A video plays as soon as it goes up, rather than holding its first frame for Play.",
+                "type": "boolean"
+              },
+              "then_next": {
+                "description": "When a video put up from a playlist plays to its end, the playlist's next item goes up.",
+                "type": "boolean"
+              },
               "transition": {
                 "anyOf": [
                   {

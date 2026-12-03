@@ -66,6 +66,7 @@ mod pattern_routes;
 mod planning_center_routes;
 mod playlist_routes;
 mod remote_routes;
+mod run_on;
 mod settings_routes;
 mod song_routes;
 mod stage_routes;
@@ -160,6 +161,7 @@ struct Shared {
     player: Arc<Player>,
     audio: Arc<crate::audio::Audio>,
     backing: Arc<backing::Backing>,
+    run_on: Arc<run_on::RunOn>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
     importing: Arc<tokio::sync::Mutex<()>>,
@@ -193,6 +195,7 @@ pub fn spawn(
         .context("reading the API port")?
         .port();
     let (backing, follows) = backing::Backing::new();
+    let (run_on, watches) = run_on::RunOn::new();
     let shared = Shared {
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
@@ -222,6 +225,7 @@ pub fn spawn(
         player: config.player,
         audio: Arc::default(),
         backing: Arc::new(backing),
+        run_on: Arc::new(run_on),
         live: Arc::default(),
         importing: Arc::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
@@ -238,6 +242,7 @@ pub fn spawn(
         .name("api".into())
         .spawn(move || {
             runtime.spawn(backing::run(shared.clone(), follows));
+            runtime.spawn(run_on::run(shared.clone(), watches));
             runtime.block_on(serve(
                 listener,
                 shared,
@@ -914,6 +919,30 @@ fn bible_theme(theme: Option<&ThemeId>) -> Result<ThemeId, Box<Response>> {
     )
 }
 
+/// A media item's slides; sound is refused, and so is a picture asked to play.
+fn media_slides(
+    shared: &Shared,
+    media: &MediaId,
+    plays: bool,
+) -> Result<Vec<Slide>, Box<Response>> {
+    let (code, detail) = match shared.media.slides(media) {
+        Some(slides) if slides.is_empty() => (
+            ProblemCode::InvalidRequest,
+            format!("{media} is sound; play it with livepresenter audio play"),
+        ),
+        Some(slides) if plays && !matches!(slides.as_slice(), [Slide::Video { .. }]) => (
+            ProblemCode::InvalidRequest,
+            format!("{media} is a picture; only a video plays"),
+        ),
+        Some(slides) => return Ok(slides),
+        None => (
+            ProblemCode::MediaNotFound,
+            format!("nothing in the media library is called {media}; see livepresenter media list"),
+        ),
+    };
+    Err(Box::new(problem(code, &detail)))
+}
+
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
         Cue::Song {
@@ -980,19 +1009,12 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 input: input.clone(),
             }]);
         }
-        Cue::Media { media, .. } => match shared.media.slides(media) {
-            Some(slides) if slides.is_empty() => (
-                ProblemCode::InvalidRequest,
-                format!("{media} is sound; play it with livepresenter audio play"),
-            ),
-            Some(slides) => return Ok(slides),
-            None => (
-                ProblemCode::MediaNotFound,
-                format!(
-                    "nothing in the media library is called {media}; see livepresenter media list"
-                ),
-            ),
-        },
+        Cue::Media {
+            media,
+            play,
+            then_next,
+            ..
+        } => return media_slides(shared, media, *play || *then_next),
         Cue::Layout { layout, .. } => {
             return layout_routes::find(shared, layout).map(|_| {
                 vec![Slide::Layout {
@@ -1752,6 +1774,14 @@ async fn perform_now(
         _ => None,
     };
     let track = backing::wanted(&shared, &live).await;
+    let autoplay = matches!(
+        &live,
+        Live::Cue {
+            cue: Cue::Media { play: true, .. },
+            slide: Slide::Video { .. },
+            ..
+        }
+    );
     let backdrop = moving_background(&shared, &live);
     let carried = backdrop
         .as_ref()
@@ -1776,6 +1806,9 @@ async fn perform_now(
             }
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
+            }
+            if autoplay {
+                return play_now(&shared).await;
             }
             input_routes::start(&shared, input, turn)
                 .await
@@ -2056,8 +2089,8 @@ async fn play(shared: Shared, turn: OwnedMutexGuard<()>) -> Response {
 }
 
 async fn play_now(shared: &Shared) -> Response {
-    let media = match live_video(shared).await {
-        Ok((_, media)) => media,
+    let (live, media) = match live_video(shared).await {
+        Ok(live) => live,
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
@@ -2069,8 +2102,9 @@ async fn play_now(shared: &Shared) -> Response {
                 "starting a video stopped: {error}"
             )))
         });
-    if let Err(error) = started {
-        return import_refused(error);
+    match started {
+        Ok(session) => run_on::watch(shared, &live, session),
+        Err(error) => return import_refused(error),
     }
     playback(shared, Some(true), Rewind::Hold).await
 }
@@ -2088,8 +2122,8 @@ async fn seek(shared: Shared, turn: OwnedMutexGuard<()>, at_ms: u64) -> Response
 }
 
 async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
-    let media = match live_video(shared).await {
-        Ok((_, media)) => media,
+    let (live, media) = match live_video(shared).await {
+        Ok(live) => live,
         Err(response) => return response,
     };
     let player = Arc::clone(&shared.player);
@@ -2103,7 +2137,14 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
             )))
         });
     match started {
-        Ok(playing) => playback(shared, Some(playing), Rewind::To(at_ms)).await,
+        Ok(playing) => {
+            run_on::watch(
+                shared,
+                &live,
+                shared.player.on_screen().load(Ordering::Acquire),
+            );
+            playback(shared, Some(playing), Rewind::To(at_ms)).await
+        }
         Err(error) => import_refused(error),
     }
 }

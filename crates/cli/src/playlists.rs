@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId};
+use livepresenter_api::command::{Command, LiveCmd, ShowCue};
+use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, PlaylistPlace};
 use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
 
 #[derive(Debug, Subcommand)]
@@ -27,6 +28,15 @@ pub enum PlaylistAction {
         /// Where it goes, counting from 0; the end when left out
         #[arg(long)]
         at: Option<u32>,
+    },
+    /// Put the cue at a place, counting from 0, on every audience screen from the playlist, so
+    /// Next runs on into the playlist's next item
+    Go {
+        id: String,
+        at: u32,
+        /// Which slide, counting from 0
+        #[arg(long, default_value_t = 0)]
+        slide: u32,
     },
     /// Take the cue at a place, counting from 0, out of a playlist
     Remove { id: String, at: u32 },
@@ -71,6 +81,25 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
             let cue: Cue =
                 serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
             client.playlist_add(&id(name)?, &PlaylistAdd { cue, at })?
+        }
+        PlaylistAction::Go {
+            id: name,
+            at,
+            slide,
+        } => {
+            let playlist = id(name)?;
+            let cue = client
+                .playlist(&playlist)?
+                .items
+                .get(usize::try_from(at)?)
+                .cloned()
+                .with_context(|| format!("{playlist} has no item at {at}"))?;
+            let command = Command::Live(LiveCmd::ShowCue(ShowCue {
+                cue,
+                slide,
+                from: Some(PlaylistPlace { playlist, at }),
+            }));
+            return Ok(serde_json::to_string(&client.send(&command)?)?);
         }
         PlaylistAction::Remove { id: name, at } => client.playlist_remove(&id(name)?, at)?,
         PlaylistAction::Move { id: name, from, to } => {
