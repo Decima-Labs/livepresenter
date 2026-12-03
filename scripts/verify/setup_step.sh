@@ -118,10 +118,10 @@ no_cameras() {
 #       read the keychain refuses fails at once rather than asking.
 #   keychain_item <keychain> <binary> <service> <account> <secret>   adds a password item that <binary> reads
 #       without a dialog: trusted for <binary> by -T, and by the partition list for its code signature.
-#   no_keychain_dialogs   waits up to 30 s for a dialog already up to close, else stops this shell, then
-#       watches for a dialog while this shell runs. One that comes up fails the run: it stops this shell's own
-#       children, such as the engine that asked, which closes the dialog (KILL for any still up after 2 s),
-#       then this shell with TERM, so its EXIT trap runs.
+#   no_keychain_dialogs   watches for a Keychain dialog while this shell runs. Stopping the program that asked
+#       doesn't close one, so it KILLs each SecurityAgent that wasn't running when it started, which closes the
+#       window (launchd starts another with none), then fails the run: TERM to this shell's own children, KILL
+#       for any still up after 2 s, then TERM to this shell, so its EXIT trap runs.
 scratch_keychain() {
   no_keychain_dialogs
   setup security create-keychain -p scratch "$1"
@@ -137,21 +137,25 @@ keychain_item() {
 }
 no_keychain_dialogs() {
   [ -z "${keychain_watcher:-}" ] || return 0
-  wait_for --within 30 "a Keychain dialog already on the screen to close" '! pgrep -x SecurityAgent > /dev/null' 'pgrep -lx SecurityAgent' \
-    || { printf '%s\n' "a Keychain dialog is on the screen; not starting" >&2; exit 2; }
   # Its own bash, so $$ there is the watcher, which it leaves out when it stops this shell's children
   bash -c '
+    before=" $(pgrep -x SecurityAgent | tr "\n" " ") "
+    new() { for agent in $(pgrep -x SecurityAgent); do [[ "$before" == *" $agent "* ]] || echo "$agent"; done; }
+    close() { for agent in $(new); do kill -KILL "$agent" 2> /dev/null; done; }
     while kill -0 "$1" 2> /dev/null; do
-      if pgrep -x SecurityAgent > /dev/null; then
-        line="$(date +%H:%M:%S) FAIL a Keychain dialog came up on the screen; stopping the run so it closes"
+      agents="$(new)"
+      if [ -n "$agents" ]; then
+        close
+        line="$(date +%H:%M:%S) FAIL a Keychain dialog came up on the screen; killed SecurityAgent $(echo $agents) to close it and stopped the run"
         printf "%s\n" "$line" >&2
         [ -z "$2" ] || printf "%s\n" "$line" >> "$2" 2> /dev/null
         children="$(pgrep -P "$1" | grep -vx $$)"
         [ -z "$children" ] || kill -TERM $children 2> /dev/null
-        for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(pgrep -P "$1" | grep -vx $$)" ] || break; sleep 0.2; done
+        for _ in 1 2 3 4 5 6 7 8 9 10; do close; [ -n "$(pgrep -P "$1" | grep -vx $$)" ] || break; sleep 0.2; done
         children="$(pgrep -P "$1" | grep -vx $$)"
         [ -z "$children" ] || kill -KILL $children 2> /dev/null
         kill -TERM "$1" 2> /dev/null
+        close
         exit 1
       fi
       sleep 0.2

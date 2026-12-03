@@ -435,12 +435,23 @@ def from_decima_labs(files: list[pathlib.Path], problems: list[str]) -> None:
 KEYCHAIN_ITEM = re.compile(r"\badd-(generic|internet)-password\b|\bsecurity\b.*\bimport\b")
 KEYCHAIN_OPENED = re.compile(r"(^|\s)(create|unlock)-keychain\b")
 KEYCHAIN_WATCH = re.compile(r"^\s*(no_keychain_dialogs\s*$|scratch_keychain\s)")
+ENGINE_KEYCHAIN = "crates/engine/src/keychain.rs"
+ENGINE_OPENS_KEYCHAIN = re.compile(r"\bSecKeychain::(open|default|create|default_for_domain)\b|\bSecItem(CopyMatching|Add|Update|Delete)\b|\bpasswords::(get|set|delete)_generic_password\b")
+KEYCHAIN_LOCKED = re.compile(r"(^|\s)lock-keychain\b")
+# The only scripts that may lock a keychain, and why nothing reads it while locked
+KEYCHAIN_LOCKERS = {
+    "scripts/release.sh": "locks the real signing keychain in finish, after its last signing step",
+    "scripts/verify/signing.sh": "locks its scratch keychain before release.sh, which unlocks it from a password file, ever reads it",
+}
 KEYCHAIN_HELPER_DEFINED = re.compile(r"\b(no_keychain_dialogs|scratch_keychain|keychain_item)\s*\(\s*\)")
 
 
 def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         name = rel(path)
+        if name.startswith("crates/") and path.suffix == ".rs" and name != ENGINE_KEYCHAIN and ENGINE_OPENS_KEYCHAIN.search(path.read_text()):
+            problems.append(f"{name}: the engine opens a keychain only through {ENGINE_KEYCHAIN}'s open_at, which turns "
+                            "Keychain dialogs off first; call crate::keychain::imp::open_at")
         if path.suffix != ".sh" or not name.startswith("scripts/") or name in (SETUP_HELPER, PLANTER):
             continue
         text = path.read_text()
@@ -455,6 +466,10 @@ def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
                                 "then puts a password dialog on this Mac's screen; add it with `keychain_item <keychain> "
                                 f"<binary> <service> <account> <secret>` from {SETUP_HELPER}")
             opened = opened or bool(KEYCHAIN_OPENED.search(masked))
+            if KEYCHAIN_LOCKED.search(masked) and name not in KEYCHAIN_LOCKERS:
+                problems.append(f"{name}:{number}: a locked keychain asks for its password in a dialog on this Mac's "
+                                "screen when anything reads it, such as show-keychain-info or an engine still running; "
+                                "leave a scratch keychain unlocked and delete it when done")
         if opened and not watched:
             problems.append(f"{name}: it makes or unlocks a keychain, so a Keychain dialog could land on this Mac's screen; "
                             f"make a scratch one with `scratch_keychain <path>` from {SETUP_HELPER}, or call "
