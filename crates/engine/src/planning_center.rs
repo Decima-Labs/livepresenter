@@ -1,5 +1,6 @@
-//! Planning Center Services: a personal access token kept in the macOS Keychain. The token's
-//! secret lives only in the Keychain and in the Authorization header of a request to Planning Center; it is never logged or answered.
+//! Planning Center Services: a personal access token kept in the macOS Keychain, the next plans
+//! of each service type, and a plan's items. The token's secret lives only in the Keychain and
+//! in the Authorization header of a request to Planning Center; it is never logged or answered.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -7,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use livepresenter_api::library::Label;
-use livepresenter_api::planning_center::PlanningCenterStatus;
+use livepresenter_api::planning_center::{PlanningCenterPlan, PlanningCenterStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::home::{parse_own_file, remove_if_present, write_private};
@@ -23,9 +24,15 @@ pub const KEYCHAIN_ENV: &str = "LIVEPRESENTER_KEYCHAIN";
 const API_VERSION: &str = "2018-11-01";
 const BODY_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const TOKEN_PART_MAX: usize = 200;
+const SERVICE_TYPES_MAX: usize = 25;
+const PLANS_PER_TYPE: usize = 5;
+const ITEM_PAGES_MAX: usize = 3;
+const PAGE: usize = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
+    #[error("this engine isn't connected to Planning Center; connect it first")]
+    Off,
     #[error("{0}")]
     Refused(String),
     #[error("{0}")]
@@ -40,6 +47,20 @@ pub enum Refusal {
 #[serde(deny_unknown_fields)]
 struct Saved {
     organization: Label,
+}
+
+/// One item of a plan, in its order.
+#[derive(Debug)]
+pub enum Item {
+    Song {
+        title: String,
+        ccli: Option<u32>,
+    },
+    /// A header, which only divides the plan.
+    Header,
+    Other {
+        title: String,
+    },
 }
 
 #[derive(Debug)]
@@ -115,6 +136,110 @@ impl PlanningCenter {
         remove_if_present(&self.file).map_err(Refusal::Store)?;
         *organization = None;
         Ok(PlanningCenterStatus::Off)
+    }
+
+    /// The next few plans of each service type, soonest first.
+    ///
+    /// # Errors
+    /// Not connected, the token was refused, or Planning Center can't be reached.
+    pub fn plans(&self) -> Result<Vec<PlanningCenterPlan>, Refusal> {
+        let credential = self.credential()?;
+        let types: List<Named> = self.get(
+            &credential,
+            &format!("/services/v2/service_types?per_page={SERVICE_TYPES_MAX}&order=sequence"),
+        )?;
+        let mut plans = Vec::new();
+        for service_type in types.data {
+            let id = numeric(&service_type.id)?;
+            let Some(type_name) = label_or(&service_type.attributes.name, "Service") else {
+                continue;
+            };
+            let found: List<PlanAttributes> = self.get(
+                &credential,
+                &format!("/services/v2/service_types/{id}/plans?filter=future&order=sort_date&per_page={PLANS_PER_TYPE}"),
+            )?;
+            for plan in found.data {
+                let a = plan.attributes;
+                let title = a.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+                let dates = a.dates.as_deref().unwrap_or("No date");
+                let name =
+                    title.map_or_else(|| dates.to_owned(), |title| format!("{dates} · {title}"));
+                let Some(name) = label_or(&name, "Untitled plan") else {
+                    continue;
+                };
+                plans.push(PlanningCenterPlan {
+                    service_type: id.clone(),
+                    service_type_name: type_name.clone(),
+                    plan: numeric(&plan.id)?,
+                    name,
+                    sort_date: a.sort_date.unwrap_or_default(),
+                });
+            }
+        }
+        plans.sort_by(|a, b| a.sort_date.cmp(&b.sort_date));
+        Ok(plans)
+    }
+
+    /// A plan's title and its items in order.
+    ///
+    /// # Errors
+    /// Not connected, the token was refused, the plan isn't there, or Planning Center can't be
+    /// reached.
+    pub fn plan(&self, service_type: &str, plan: &str) -> Result<(Label, Vec<Item>), Refusal> {
+        let credential = self.credential()?;
+        let (service_type, plan) = (numeric(service_type)?, numeric(plan)?);
+        let base = format!("/services/v2/service_types/{service_type}/plans/{plan}");
+        let found: One<PlanAttributes> = self.get(&credential, &base)?;
+        let a = found.data.attributes;
+        let name = match (a.dates.as_deref(), a.title.as_deref().map(str::trim)) {
+            (Some(dates), Some(title)) if !title.is_empty() => format!("{dates} · {title}"),
+            (Some(dates), _) => dates.to_owned(),
+            (None, Some(title)) if !title.is_empty() => title.to_owned(),
+            _ => "Planning Center plan".to_owned(),
+        };
+        let mut raw = Vec::new();
+        for page in 0..ITEM_PAGES_MAX {
+            let items: Items = self.get(
+                &credential,
+                &format!(
+                    "{base}/items?include=song&per_page={PAGE}&offset={}",
+                    page * PAGE
+                ),
+            )?;
+            let full = items.data.len() == PAGE;
+            raw.push(items);
+            if !full {
+                break;
+            }
+        }
+        let mut items: Vec<(i64, Item)> = Vec::new();
+        for page in &raw {
+            for item in &page.data {
+                items.push((item.attributes.sequence.unwrap_or(0), page.item(item)));
+            }
+        }
+        items.sort_by_key(|(sequence, _)| *sequence);
+        Ok((
+            label_or(&name, "Planning Center plan").ok_or_else(|| {
+                Refusal::Unreachable(
+                    "Planning Center gave a plan name the engine can't show".into(),
+                )
+            })?,
+            items.into_iter().map(|(_, item)| item).collect(),
+        ))
+    }
+
+    fn credential(&self) -> Result<Credential, Refusal> {
+        if self.lock().is_none() {
+            return Err(Refusal::Off);
+        }
+        let bytes = keychain::load(self.keychain.as_deref())
+            .map_err(Refusal::Store)?
+            .ok_or(Refusal::Off)?;
+        let joined = String::from_utf8(bytes).map_err(|_| {
+            Refusal::Refused("the Keychain item isn't one this engine wrote; connect again".into())
+        })?;
+        Ok(Credential { joined })
     }
 
     fn get<T: serde::de::DeserializeOwned>(
@@ -215,6 +340,29 @@ fn is_loopback(url: &str) -> bool {
         .is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
+fn numeric(id: &str) -> Result<String, Refusal> {
+    if (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(id.to_owned())
+    } else {
+        Err(Refusal::NotFound(format!(
+            "{id:?} isn't a Planning Center id; ids are digits, as livepresenter planning-center plans lists them"
+        )))
+    }
+}
+
+/// The text tidied onto one line and cut to a label's length, or the fallback when nothing of it
+/// can be shown.
+pub fn label_or(text: &str, fallback: &str) -> Option<Label> {
+    let one_line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = one_line
+        .chars()
+        .take(livepresenter_api::library::LABEL_MAX_CHARS)
+        .collect();
+    Label::try_from(short)
+        .or_else(|_| Label::try_from(fallback.to_owned()))
+        .ok()
+}
+
 /// `app_id:secret`, as HTTP Basic sends it. Never Debug-printed.
 struct Credential {
     joined: String,
@@ -276,7 +424,117 @@ struct Named {
 
 #[derive(Deserialize)]
 struct Resource<A> {
+    id: String,
     attributes: A,
+}
+
+#[derive(Deserialize)]
+struct List<A> {
+    data: Vec<Resource<A>>,
+}
+
+#[derive(Deserialize)]
+struct One<A> {
+    data: Resource<A>,
+}
+
+#[derive(Deserialize)]
+struct PlanAttributes {
+    title: Option<String>,
+    dates: Option<String>,
+    sort_date: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Items {
+    data: Vec<RawItem>,
+    #[serde(default)]
+    included: Vec<Included>,
+}
+
+#[derive(Deserialize)]
+struct RawItem {
+    attributes: ItemAttributes,
+    #[serde(default)]
+    relationships: Option<ItemRelationships>,
+}
+
+#[derive(Deserialize)]
+struct ItemAttributes {
+    title: Option<String>,
+    item_type: Option<String>,
+    sequence: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct ItemRelationships {
+    song: Option<Link>,
+}
+
+#[derive(Deserialize)]
+struct Link {
+    data: Option<Linked>,
+}
+
+#[derive(Deserialize)]
+struct Linked {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct Included {
+    #[serde(rename = "type")]
+    kind: String,
+    id: String,
+    attributes: SongAttributes,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SongAttributes {
+    title: Option<String>,
+    ccli_number: Option<u64>,
+}
+
+impl Items {
+    fn item(&self, item: &RawItem) -> Item {
+        let title = item.attributes.title.clone().unwrap_or_default();
+        match item.attributes.item_type.as_deref() {
+            Some("header") => Item::Header,
+            Some("song") => {
+                let song = item
+                    .relationships
+                    .as_ref()
+                    .and_then(|r| r.song.as_ref())
+                    .and_then(|link| link.data.as_ref())
+                    .and_then(|linked| {
+                        self.included
+                            .iter()
+                            .find(|inc| inc.kind == "Song" && inc.id == linked.id)
+                    });
+                Item::Song {
+                    title: song
+                        .and_then(|s| s.attributes.title.clone())
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or(title),
+                    ccli: song
+                        .and_then(|s| s.attributes.ccli_number)
+                        .and_then(|n| u32::try_from(n).ok()),
+                }
+            }
+            _ => Item::Other { title },
+        }
+    }
+}
+
+/// Tidies a title for matching: lower case, letters and digits only, single spaces.
+pub fn title_key(title: &str) -> String {
+    title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(target_os = "macos")]
@@ -305,6 +563,15 @@ mod keychain {
             .context("saving the Planning Center token in the Keychain")
     }
 
+    pub(super) fn load(path: Option<&Path>) -> Result<Option<Vec<u8>>> {
+        let keychain = open(path)?;
+        match find_generic_password(Some(&[keychain]), SERVICE, ACCOUNT) {
+            Ok((password, _)) => Ok(Some(password.to_owned())),
+            Err(error) if error.code() == NOT_FOUND => Ok(None),
+            Err(error) => Err(error).context("reading the Planning Center token from the Keychain"),
+        }
+    }
+
     pub(super) fn forget(path: Option<&Path>) -> Result<()> {
         let keychain = open(path)?;
         match find_generic_password(Some(&[keychain]), SERVICE, ACCOUNT) {
@@ -328,6 +595,10 @@ mod keychain {
 
     pub(super) fn store(_: Option<&Path>, _: &[u8]) -> Result<()> {
         bail!("Planning Center needs the macOS Keychain")
+    }
+
+    pub(super) fn load(_: Option<&Path>) -> Result<Option<Vec<u8>>> {
+        Ok(None)
     }
 
     pub(super) fn forget(_: Option<&Path>) -> Result<()> {

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::planning_center::PlanningCenterConnect;
+use livepresenter_api::planning_center::{PlanningCenterConnect, PlanningCenterImport};
 
 #[derive(Debug, Subcommand)]
 pub enum PlanningCenterAction {
@@ -15,6 +15,17 @@ pub enum PlanningCenterAction {
     },
     /// Forget the token, taking its secret out of the Keychain; playlists already pulled stay
     Disconnect,
+    /// List the next plans of each service type, soonest first
+    Plans,
+    /// Pull a plan into a playlist; songs match the library by CCLI number, then by title, and anything else becomes a placeholder
+    Import {
+        /// The service type's id, as plans lists it
+        #[arg(long)]
+        service_type: String,
+        /// The plan's id, as plans lists it
+        #[arg(long)]
+        plan: String,
+    },
 }
 
 pub fn run(action: PlanningCenterAction, client: &Client) -> Result<String> {
@@ -30,5 +41,9 @@ pub fn run(action: PlanningCenterAction, client: &Client) -> Result<String> {
         PlanningCenterAction::Disconnect => {
             serde_json::to_string(&client.planning_center_disconnect()?)?
         }
+        PlanningCenterAction::Plans => serde_json::to_string(&client.planning_center_plans()?)?,
+        PlanningCenterAction::Import { service_type, plan } => serde_json::to_string(
+            &client.planning_center_import(&PlanningCenterImport { service_type, plan })?,
+        )?,
     })
 }

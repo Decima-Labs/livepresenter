@@ -894,6 +894,13 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 ),
             ),
         },
+        Cue::Placeholder { title } => (
+            ProblemCode::PlaceholderCue,
+            format!(
+                "{} isn't in the song library yet; add it, then pull the plan again",
+                title.as_str()
+            ),
+        ),
     };
     Err(Box::new(problem(code, &detail)))
 }
