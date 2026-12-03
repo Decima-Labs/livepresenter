@@ -77,7 +77,7 @@ pub fn gather(
             Cue::Media { media } => {
                 media_ids.insert(media.clone());
             }
-            Cue::Input { .. } => {}
+            Cue::Input { .. } | Cue::Placeholder { .. } => {}
         }
     }
     let themes: Vec<_> = themes
@@ -550,7 +550,7 @@ fn check(
                 .filter(|id| !has_theme(id))
                 .map(|id| format!("the theme {}", id.as_str())),
             Cue::Media { media: id } => (!has_media(id)).then(|| format!("the media item {id}")),
-            Cue::Input { .. } => None,
+            Cue::Input { .. } | Cue::Placeholder { .. } => None,
         };
         if let Some(missing) = missing {
             return Err(invalid(format!(

@@ -1,17 +1,21 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and a scratch keychain, pointed at a stand-in Planning Center on
-# loopback, and checks that `planning-center status` starts off, that a token Planning Center refuses or a malformed
-# one is never kept (`planning_center_refused`), that an assistant's or a device's admin token can't connect, that a
-# good token connects with the church's name, its secret going into the Keychain and into no file, log or answer,
-# that every request sends a User-Agent and the API version, that `disconnect` takes the token out of the Keychain,
-# and that the engine won't start pointed at a Planning Center that isn't loopback
+# loopback, and checks that `planning-center status` starts off and `plans` is refused while off (`planning_center_off`),
+# that a token Planning Center refuses or a malformed one is never kept (`planning_center_refused`), that an assistant's
+# or a device's admin token can't connect, that a good token connects with the church's name, its secret going into the
+# Keychain and into no file, log or answer, that every request sends the token, a User-Agent and the API version, that
+# `plans` lists the next plans, that `import` makes a playlist matching songs by CCLI number and then by title, skipping
+# headers and adding the rest as placeholders in plan order, that cueing a placeholder is refused (`placeholder_cue`),
+# that importing again replaces that playlist, that a plan id that isn't digits exits 3, that `disconnect` takes the
+# token out of the Keychain and keeps the playlist, and that the engine won't start pointed at a Planning Center that
+# isn't loopback
 # Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_routes\.rs)$
 # Owns: ^crates/cli/src/planning_center\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/planning-center.sh [--bin <dir>]: launches the built engine against a stand-in Planning Center and drives connecting a token and disconnecting"
+usage="usage: scripts/verify/planning-center.sh [--bin <dir>]: launches the built engine against a stand-in Planning Center and drives connecting a token, listing plans, importing one into a playlist with placeholders, and disconnecting"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -124,6 +128,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = url.path
         if path == "/services/v2":
             return self.answer(200, {"data": res("Organization", "1", name="Grace Church")})
+        if path == "/services/v2/service_types":
+            return self.answer(200, {"data": [res("ServiceType", "111", name="Sunday Morning")]})
+        if path == "/services/v2/service_types/111/plans":
+            return self.answer(200, {"data": [
+                res("Plan", "9002", title=None, dates="April 12, 2026", sort_date="2026-04-12T10:00:00Z"),
+                res("Plan", "9001", title="Easter", dates="April 5, 2026", sort_date="2026-04-05T10:00:00Z"),
+            ]})
+        if path == "/services/v2/service_types/111/plans/9001":
+            return self.answer(200, {"data": res("Plan", "9001", title="Easter", dates="April 5, 2026", sort_date="2026-04-05T10:00:00Z")})
+        if path == "/services/v2/service_types/111/plans/9001/items":
+            with open(f"{scratch}/items.json") as items:
+                return self.answer(200, json.load(items))
         return self.answer(404, {"errors": [{"status": "404", "title": "Not Found"}]})
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -131,6 +147,36 @@ with open(f"{scratch}/port.tmp", "w") as port:
     port.write(str(server.server_address[1]))
 os.rename(f"{scratch}/port.tmp", f"{scratch}/port")
 server.serve_forever()
+PY
+
+# A plan out of order by sequence: a header, a song known by CCLI under another title, a welcome, a song known by
+# title alone, and a song the library hasn't got.
+setup python3 -I - "$scratch" <<'PY'
+import json, sys
+def item(id, sequence, title, kind, song=None):
+    rel = {"song": {"data": {"type": "Song", "id": song} if song else None}}
+    return {"type": "Item", "id": id, "attributes": {"title": title, "item_type": kind, "sequence": sequence}, "relationships": rel}
+def song(id, title, ccli):
+    return {"type": "Song", "id": id, "attributes": {"title": title, "ccli_number": ccli}}
+plan = {
+    "data": [
+        item("5", 5, "Unknown Hymn", "song", "s3"),
+        item("1", 1, "Worship", "header"),
+        item("3", 3, "Welcome & announcements", "item"),
+        item("2", 2, "Harbour Lights", "song", "s1"),
+        item("4", 4, "morning sails!", "song", "s2"),
+    ],
+    "included": [song("s1", "Harbour Lights", 1234567), song("s2", "Morning Sails!", 7777777), song("s3", "Unknown Hymn", 555)],
+}
+json.dump(plan, open(f"{sys.argv[1]}/items.json", "w"))
+plan["data"] = [i for i in plan["data"] if i["id"] != "3"]
+json.dump(plan, open(f"{sys.argv[1]}/items-again.json", "w"))
+for id, title, ccli in [("lanterns", "Lanterns", 1234567), ("morning-sails", "Morning Sails", None)]:
+    s = {"id": id, "title": title, "author": "A. Example", "copyright": "Public domain (made up for testing)",
+         "sections": [{"id": "verse-1", "text": "Made-up words for testing"}], "arrangement": ["verse-1"]}
+    if ccli:
+        s["ccli"] = ccli
+    json.dump(s, open(f"{sys.argv[1]}/{id}.json", "w"))
 PY
 
 python3 -I "$scratch/pco.py" "$scratch" "$app_id" "$secret" 2>> "$log" &
@@ -150,6 +196,7 @@ engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 expect status-off 0 '{"state":"off"}' "planning-center status starts off" planning-center status
+expect plans-off 4 "(planning_center_off)" "listing plans while off is refused (exit 4)" planning-center plans
 
 stdin="$scratch/wrong" expect wrong 1 "(planning_center_refused)" "a token Planning Center refuses isn't kept" planning-center connect --app-id "$app_id"
 stdin="$scratch/secret" expect malformed 1 "(planning_center_refused)" "an application id with a space is refused" planning-center connect --app-id "bad id"
@@ -168,13 +215,45 @@ expect status-on 0 '"state":"on"' "planning-center status says it's on" planning
 in_keychain && ok "the token is in the Keychain" || fail "no Keychain item after connecting"
 [ "$(stat -f %Lp "$home/planning-center.json")" = 600 ] && ok "planning-center.json is private" || fail "planning-center.json: $(stat -f '%Lp' "$home/planning-center.json")"
 
-[ "$(python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print(len(r) > 1 and all(x["agent"].startswith("LivePresenter/") and x["version"] == "2018-11-01" for x in r))' "$scratch/requests.log")" = True ] \
+expect plans 0 '"plan":"9001"' "plans lists the next plans" planning-center plans
+[ "$(jq_ '" ".join(p["plan"] for p in v["plans"])' < "$evidence/plans.out")" = "9001 9002" ] \
+  && [ "$(jq_ 'v["plans"][0]["name"]' < "$evidence/plans.out")" = "April 5, 2026 · Easter" ] \
+  && [ "$(jq_ 'v["plans"][0]["service_type_name"]' < "$evidence/plans.out")" = "Sunday Morning" ] \
+  && ok "soonest first, each with its dates, title and service type" \
+  || fail "plans: $(cat "$evidence/plans.out")"
+
+"$cli" song add "$scratch/lanterns.json" > /dev/null 2>> "$log" < /dev/null
+"$cli" song add "$scratch/morning-sails.json" > /dev/null 2>> "$log" < /dev/null
+expect import 0 '"id":"planning-center-9001"' "import pulls the plan into a playlist" planning-center import --service-type 111 --plan 9001
+items='[(c["kind"], c.get("song") or c.get("title")) for c in v["items"]]'
+want="[('song', 'lanterns'), ('placeholder', 'Welcome & announcements'), ('song', 'morning-sails'), ('placeholder', 'Unknown Hymn')]"
+got="$(field "$evidence/import.out" playlist | jq_ "$items")"
+[ "$got" = "$want" ] && ok "in plan order, headers left out, songs matched and the rest placeholders" || fail "imported items: $got"
+[ "$(jq_ '[(m["song"], m["by"]) for m in v["matched"]]' < "$evidence/import.out")" = "[('lanterns', 'ccli'), ('morning-sails', 'title')]" ] \
+  && ok "a song matches by CCLI number first, then by title" \
+  || fail "matched: $(jq_ 'v["matched"]' < "$evidence/import.out")"
+[ "$(jq_ 'v["playlist"]["name"]' < "$evidence/import.out")" = "April 5, 2026 · Easter" ] && [ "$(jq_ 'v["replaced"]' < "$evidence/import.out")" = False ] \
+  && ok "the playlist is named for the plan" || fail "playlist name or replaced: $(head -c 300 "$evidence/import.out")"
+
+expect cue-placeholder 4 "(placeholder_cue)" "cueing a placeholder is refused, telling the operator to add the song (exit 4)" live cue '{"kind":"placeholder","title":"Unknown Hymn"}'
+grep -qF "isn't in the song library yet" "$evidence/cue-placeholder.err" && ok "and says how to fix it" || fail "placeholder detail: $(cat "$evidence/cue-placeholder.err")"
+
+setup cp "$scratch/items-again.json" "$scratch/items.json"
+expect again 0 '"replaced":true' "importing the plan again replaces its playlist" planning-center import --service-type 111 --plan 9001
+[ "$("$cli" playlist list < /dev/null | jq_ '[(p["id"], len(p["items"])) for p in v["playlists"] if p["id"].startswith("planning-center")]')" = "[('planning-center-9001', 3)]" ] \
+  && ok "one playlist for the plan, now without the welcome" \
+  || fail "playlists after a second import: $("$cli" playlist list 2>&1 | head -c 300)"
+expect not-digits 3 "isn't a Planning Center id" "a plan id that isn't digits exits 3" planning-center import --service-type 111 --plan ../9001
+expect no-plan 3 "" "a plan Planning Center hasn't got exits 3" planning-center import --service-type 111 --plan 404
+
+[ "$(python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print(len(r) > 3 and all(x["agent"].startswith("LivePresenter/") and x["version"] == "2018-11-01" for x in r))' "$scratch/requests.log")" = True ] \
   && ok "every request sent a LivePresenter User-Agent and the API version" \
   || fail "requests: $(cat "$scratch/requests.log")"
 
 expect disconnect 0 '{"state":"off"}' "disconnect turns it off" planning-center disconnect
 in_keychain && fail "the token is still in the Keychain after disconnecting" || ok "and takes the token out of the Keychain"
 [ -e "$home/planning-center.json" ] && fail "planning-center.json is still there" || ok "and removes planning-center.json"
+"$cli" playlist show planning-center-9001 > /dev/null 2>&1 < /dev/null && ok "the pulled playlist stays" || fail "disconnecting removed the playlist"
 
 stop_engine
 leaks="$(grep -rlF -- "$secret" "$home" "$evidence" 2>/dev/null)"

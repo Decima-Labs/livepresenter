@@ -1,16 +1,24 @@
-//! Planning Center: connecting a personal access token and forgetting it. Connecting and disconnecting take a person's admin token, because the token
+//! Planning Center: connecting a personal access token, listing the next plans, and pulling one
+//! into a playlist. Connecting and disconnecting take a person's admin token, because the token
 //! reads the church's whole Planning Center; its secret is never logged or answered.
+
+use std::collections::HashMap;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use livepresenter_api::planning_center::PlanningCenterConnect;
+use livepresenter_api::library::{Cue, Playlist, PlaylistId, SongId};
+use livepresenter_api::planning_center::{
+    PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterMatch,
+    PlanningCenterMatched, PlanningCenterPlans,
+};
+use livepresenter_api::playlists::PLAYLIST_ITEMS_MAX;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
-use crate::planning_center::Refusal;
+use crate::planning_center::{Item, Refusal, label_or, title_key};
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -24,6 +32,14 @@ pub(super) fn routes() -> Router<Shared> {
                 .merge(admin(delete(disconnect))),
         )
         .route(routes::PLANNING_CENTER_CONNECT, admin(post(connect)))
+        .route(
+            routes::PLANNING_CENTER_PLANS,
+            guarded(Access::Scope(Scope::LibraryRead), get(plans)),
+        )
+        .route(
+            routes::PLANNING_CENTER_IMPORT,
+            guarded(Access::Scope(Scope::LibraryWrite), post(import)),
+        )
 }
 
 async fn status(State(shared): State<Shared>) -> Response {
@@ -60,6 +76,153 @@ async fn disconnect(
     answer(outcome)
 }
 
+async fn plans(State(shared): State<Shared>) -> Response {
+    answer(
+        off_thread(shared, |shared| {
+            shared
+                .planning_center
+                .plans()
+                .map(|plans| PlanningCenterPlans { plans })
+        })
+        .await,
+    )
+}
+
+async fn import(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let PlanningCenterImport { service_type, plan } = match object_body(body) {
+        Ok(import) => import,
+        Err(response) => return *response,
+    };
+    let fetched = off_thread(shared.clone(), move |shared| {
+        let (name, items) = shared.planning_center.plan(&service_type, &plan)?;
+        Ok((plan, name, items))
+    })
+    .await;
+    let (plan, name, items) = match fetched {
+        Ok(fetched) => fetched,
+        Err(refusal) => return refused(refusal),
+    };
+    let Ok(id) = PlaylistId::try_from(format!("planning-center-{plan}")) else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "that plan id makes no playlist id",
+        );
+    };
+    let (cues, matched, placeholders) = match_items(&shared, items);
+    if cues.len() > PLAYLIST_ITEMS_MAX {
+        return problem(
+            ProblemCode::PlaylistLibraryFull,
+            &format!(
+                "a playlist holds at most {PLAYLIST_ITEMS_MAX} items; that plan has {}",
+                cues.len()
+            ),
+        );
+    }
+    let replaced = shared.songs.playlist(&id).is_some();
+    let saved = if replaced {
+        shared.songs.playlist_change(&id, |playlist| {
+            playlist.name = name.clone();
+            playlist.items = cues;
+            Ok(())
+        })
+    } else {
+        shared.songs.playlist_create(Playlist {
+            id,
+            name,
+            items: cues,
+        })
+    };
+    match saved {
+        Ok(playlist) => {
+            tracing::info!(
+                by = caller.id,
+                playlist = %playlist.id,
+                matched = matched.len(),
+                placeholders = placeholders.len(),
+                "pulled a plan from Planning Center"
+            );
+            Json(PlanningCenterImported {
+                playlist,
+                replaced,
+                matched,
+                placeholders,
+            })
+            .into_response()
+        }
+        Err(error) => super::song_routes::refused(
+            &error,
+            [
+                ProblemCode::PlaylistExists,
+                ProblemCode::PlaylistNotFound,
+                ProblemCode::PlaylistLibraryFull,
+                ProblemCode::PlaylistStoreFailed,
+            ],
+        ),
+    }
+}
+
+/// Turns a plan's items into cues: a song matches the library by CCLI number, then by title;
+/// headers are left out; everything else becomes a placeholder.
+fn match_items(
+    shared: &Shared,
+    items: Vec<Item>,
+) -> (
+    Vec<Cue>,
+    Vec<PlanningCenterMatched>,
+    Vec<livepresenter_api::library::Label>,
+) {
+    let songs = shared.songs.list().songs;
+    let mut by_ccli: HashMap<u32, SongId> = HashMap::new();
+    let mut by_title: HashMap<String, SongId> = HashMap::new();
+    for song in songs {
+        if let Some(ccli) = song.ccli {
+            by_ccli.entry(ccli).or_insert_with(|| song.id.clone());
+        }
+        by_title
+            .entry(title_key(song.title.as_str()))
+            .or_insert(song.id);
+    }
+    let (mut cues, mut matched, mut placeholders) = (Vec::new(), Vec::new(), Vec::new());
+    for item in items {
+        let (title, found) = match item {
+            Item::Header => continue,
+            Item::Song { title, ccli } => {
+                let found = ccli
+                    .and_then(|ccli| by_ccli.get(&ccli))
+                    .map(|song| (song.clone(), PlanningCenterMatch::Ccli))
+                    .or_else(|| {
+                        by_title
+                            .get(&title_key(&title))
+                            .map(|song| (song.clone(), PlanningCenterMatch::Title))
+                    });
+                (title, found)
+            }
+            Item::Other { title } => (title, None),
+        };
+        let Some(label) = label_or(&title, "Untitled item") else {
+            continue;
+        };
+        if let Some((song, by)) = found {
+            cues.push(Cue::Song { song: song.clone() });
+            matched.push(PlanningCenterMatched {
+                item: label,
+                song,
+                by,
+            });
+        } else {
+            cues.push(Cue::Placeholder {
+                title: label.clone(),
+            });
+            placeholders.push(label);
+        }
+    }
+    (cues, matched, placeholders)
+}
+
 async fn off_thread<T: Send + 'static>(
     shared: Shared,
     work: impl FnOnce(&Shared) -> Result<T, Refusal> + Send + 'static,
@@ -82,6 +245,10 @@ fn answer<T: serde::Serialize>(outcome: Result<T, Refusal>) -> Response {
 
 fn refused(refusal: Refusal) -> Response {
     match refusal {
+        Refusal::Off => problem(
+            ProblemCode::PlanningCenterOff,
+            "connect it with livepresenter planning-center connect, or in Setup › Planning Center",
+        ),
         Refusal::Refused(why) => problem(ProblemCode::PlanningCenterRefused, &why),
         Refusal::NotFound(why) => problem(ProblemCode::NotFound, &why),
         Refusal::Unreachable(why) => problem(ProblemCode::PlanningCenterUnreachable, &why),

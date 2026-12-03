@@ -135,6 +135,8 @@ pub mod routes {
     pub const SYNC_CODE: &str = "/v1/sync/code";
     pub const PLANNING_CENTER: &str = "/v1/planning-center";
     pub const PLANNING_CENTER_CONNECT: &str = "/v1/planning-center/connect";
+    pub const PLANNING_CENTER_PLANS: &str = "/v1/planning-center/plans";
+    pub const PLANNING_CENTER_IMPORT: &str = "/v1/planning-center/import";
 }
 
 pub mod home {
