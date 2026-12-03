@@ -63,7 +63,8 @@ ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 stop() {
   local pid="$1"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
+  # Engines start inside $(...), so they aren't this shell's children and `wait` returns at once.
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; wait_gone "$pid"; fi
 }
 cleanup() {
   stop "$pid_a"
@@ -309,6 +310,7 @@ expect "$home_b" copies-b 0 "$(passed 0 0 0)" "on both engines" sync now
 
 [ "$(mode "$home_a/sync-state.json")" = 600 ] && ok "the sync state file is 0600" || fail "sync-state.json mode is $(mode "$home_a/sync-state.json")"
 stop "$pid_a"
+kill -0 "$pid_a" 2>/dev/null && fail "engine A is still running once stop returns, so its restart races it"
 pid_a="$(start_engine a-again "$home_a")" && ok "engine A restarts" || fail "engine A didn't restart; $(tail -c 300 "$evidence/engine-a-again.log")"
 expect "$home_a" restarted 0 "$(passed 0 0 0)" "after a restart a pass writes nothing again" sync now
 
