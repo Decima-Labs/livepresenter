@@ -246,6 +246,9 @@ pub struct Screens {
     /// The note for the stage; absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<NoteText>,
+    /// The test pattern each screen shows in place of what it draws; absent when none does.
+    #[serde(default, skip_serializing_if = "Patterns::is_none")]
+    pub patterns: Patterns,
 }
 
 impl Screens {
@@ -253,6 +256,71 @@ impl Screens {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// A picture for lining up a projector or checking a feed end to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Pattern {
+    /// White lines on black every sixteenth of the width, a border and a circle in the middle,
+    /// for focus, keystone and the edges of the picture.
+    Grid,
+    /// Colour bars at 75% over a grey ramp from black to white, for colour and levels.
+    Bars,
+    /// Full white, for brightness and an even picture.
+    White,
+}
+
+/// A screen a test pattern can go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenName {
+    Audience,
+    Stream,
+    Stage,
+}
+
+/// The test pattern on each screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Patterns {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Pattern>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<Pattern>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Pattern>,
+}
+
+impl Patterns {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    #[must_use]
+    pub fn on(&self, screen: ScreenName) -> Option<Pattern> {
+        match screen {
+            ScreenName::Audience => self.audience,
+            ScreenName::Stream => self.stream,
+            ScreenName::Stage => self.stage,
+        }
+    }
+
+    pub fn set(&mut self, screen: ScreenName, pattern: Option<Pattern>) {
+        *match screen {
+            ScreenName::Audience => &mut self.audience,
+            ScreenName::Stream => &mut self.stream,
+            ScreenName::Stage => &mut self.stage,
+        } = pattern;
+    }
+}
+
+/// Puts a test pattern on one screen in place of what it draws, until it is taken off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShowPattern {
+    pub pattern: Pattern,
 }
 
 pub(crate) const FREEZE: Operation = Operation {
@@ -382,6 +450,34 @@ pub(crate) fn add_paths(
     generator: &mut SchemaGenerator,
     problems: &Value,
 ) {
+    let state = generator.subschema_for::<crate::State>().to_value();
+    let screen = json!([{ "name": "screen", "in": "path", "required": true, "schema": generator.subschema_for::<ScreenName>().to_value() }]);
+    let ok = json!({
+        "200": { "description": "How the screens stand now", "content": { "application/json": { "schema": state } } },
+        "default": problems,
+    });
+    paths.insert(
+        routes::SCREEN_PATTERN.into(),
+        json!({
+            "post": {
+                "operationId": "screen_pattern",
+                "summary": "Put a test pattern on one screen in place of what it draws: grid, bars or white; the other screens carry on",
+                "x-scope": "live:control",
+                "x-cli": "screens pattern",
+                "parameters": screen,
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<ShowPattern>().to_value() } } },
+                "responses": ok,
+            },
+            "delete": {
+                "operationId": "screen_pattern_off",
+                "summary": "Take the test pattern off one screen, so it draws what is live again",
+                "x-scope": "live:control",
+                "x-cli": "screens pattern",
+                "parameters": screen,
+                "responses": ok,
+            },
+        }),
+    );
     paths.insert(
         routes::SCREENS_IDENTIFY.into(),
         json!({ "post": {

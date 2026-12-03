@@ -1,9 +1,10 @@
-//! The themes' and layouts' tools: projections of their routes, so an assistant can style words
-//! and place what sits on a slide as the slide editor does.
+//! The themes', layouts' and test patterns' tools: projections of their routes, so an assistant
+//! can style words and place what sits on a slide as the slide editor does, and line up a screen.
 
 use livepresenter_api::client::Client;
 use livepresenter_api::layouts::{Layout, LayoutPreview};
 use livepresenter_api::library::LayoutId;
+use livepresenter_api::screens::{Pattern, ScreenName};
 use livepresenter_api::{Theme, ThemeId};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -23,6 +24,21 @@ pub(crate) enum LookTool {
     LayoutUpdate,
     LayoutDelete,
     LayoutPreview,
+    ScreenPattern,
+    ScreenPatternOff,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OnScreen {
+    screen: ScreenName,
+    pattern: Pattern,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OffScreen {
+    screen: ScreenName,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -50,7 +66,7 @@ struct WithLayout {
 }
 
 impl LookTool {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Theme,
         Self::ThemeAdd,
         Self::ThemeUpdate,
@@ -60,6 +76,8 @@ impl LookTool {
         Self::LayoutUpdate,
         Self::LayoutDelete,
         Self::LayoutPreview,
+        Self::ScreenPattern,
+        Self::ScreenPatternOff,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -73,6 +91,8 @@ impl LookTool {
             Self::LayoutUpdate => "layout_update",
             Self::LayoutDelete => "layout_delete",
             Self::LayoutPreview => "layout_preview",
+            Self::ScreenPattern => "screen_pattern",
+            Self::ScreenPatternOff => "screen_pattern_off",
         }
     }
 
@@ -111,6 +131,14 @@ impl LookTool {
             Self::LayoutPreview => (
                 "See a layout drawn as the audience would see it, as a PNG image, without saving it or changing what is live",
                 generator.root_schema_for::<LayoutPreview>(),
+            ),
+            Self::ScreenPattern => (
+                "Put a test pattern on one screen in place of what it draws: grid, bars or white; the other screens carry on. This changes what the congregation sees, so it works only while a person in the booth has let AI run the screens",
+                generator.root_schema_for::<OnScreen>(),
+            ),
+            Self::ScreenPatternOff => (
+                "Take the test pattern off one screen, so it draws what is live again. This changes what the congregation sees, so it works only while a person in the booth has let AI run the screens",
+                generator.root_schema_for::<OffScreen>(),
             ),
         };
         let read_only = matches!(self, Self::Theme | Self::Layout | Self::LayoutPreview);
@@ -152,6 +180,12 @@ impl LookTool {
             }),
             Self::LayoutPreview => given::<LayoutPreview>(name, &text, |preview| {
                 as_image(client.layout_preview(&preview))
+            }),
+            Self::ScreenPattern => given::<OnScreen>(name, &text, |on| {
+                as_text(client.screen_pattern(on.screen, Some(on.pattern)))
+            }),
+            Self::ScreenPatternOff => given::<OffScreen>(name, &text, |off| {
+                as_text(client.screen_pattern(off.screen, None))
             }),
         }
     }

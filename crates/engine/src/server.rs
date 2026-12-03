@@ -49,10 +49,12 @@ mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
 mod identify_routes;
+mod input_routes;
 mod layout_routes;
 mod macro_routes;
 mod media_routes;
 mod message_routes;
+mod pattern_routes;
 mod playlist_routes;
 mod settings_routes;
 mod song_routes;
@@ -62,8 +64,8 @@ mod timer_routes;
 
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
-const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
-const UPLOADS_AT_ONCE: usize = 4;
+pub(super) const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
+pub(super) const UPLOADS_AT_ONCE: usize = 4;
 
 #[derive(Debug)]
 pub struct Config {
@@ -342,6 +344,7 @@ fn router(shared: Shared) -> Router {
         );
     router = playlist_routes::routes(song_routes::routes(library_routes(router)));
     router = router.merge(media_routes::routes());
+    router = router.merge(pattern_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router).merge(layout_routes::routes());
     router = router
@@ -351,6 +354,7 @@ fn router(shared: Shared) -> Router {
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
     router = router.merge(audio_routes::routes());
+    router = router.merge(input_routes::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -497,7 +501,7 @@ impl Drop for HangUp {
 }
 
 /// Writes the body to `file`, refusing one larger than the library takes.
-async fn receive(body: Body, file: &mut std::fs::File) -> Result<(), Box<Response>> {
+pub(super) async fn receive(body: Body, file: &mut std::fs::File) -> Result<(), Box<Response>> {
     use http_body_util::BodyExt as _;
     use std::io::Write as _;
     let mut body = body;
@@ -540,7 +544,7 @@ fn too_large() -> Response {
     )
 }
 
-fn import_refused(error: media::ImportError) -> Response {
+pub(super) fn import_refused(error: media::ImportError) -> Response {
     match error {
         error @ media::ImportError::Exists(_) => {
             problem(ProblemCode::MediaExists, &error.to_string())
@@ -849,6 +853,11 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 format!("{bible} has no such passage"),
             ),
         },
+        Cue::Input { input } => {
+            return Ok(vec![Slide::Input {
+                input: input.clone(),
+            }]);
+        }
         Cue::Media { media } => match shared.media.slides(media) {
             Some(slides) if slides.is_empty() => (
                 ProblemCode::InvalidRequest,
@@ -1298,6 +1307,10 @@ async fn perform(shared: &Shared, command: Command) -> Response {
         Ok(shown) => shown,
         Err(response) => return *response,
     };
+    let input = match input_routes::check(&shared, &live).await {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
     let picture = match picture(&shared, &live).await {
         Ok(picture) => picture,
         Err(response) => return *response,
@@ -1338,7 +1351,9 @@ async fn perform(shared: &Shared, command: Command) -> Response {
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
-            Json::<State>(state).into_response()
+            input_routes::start(&shared, input)
+                .await
+                .unwrap_or_else(|| Json::<State>(state).into_response())
         }
         Err(response) => response,
     }
@@ -1448,7 +1463,7 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
     };
     let look = match slide {
         Slide::Text { theme, .. } => Some(find_theme(shared, theme)?),
-        Slide::Page { .. } | Slide::Video { .. } => None,
+        Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => None,
     };
     let live = Live::Cue {
         cue: show.cue,

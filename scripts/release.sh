@@ -83,6 +83,7 @@ for binary in "$app/Contents/MacOS/"*; do
   [ "$(basename "$binary")" = livepresenter-app ] && continue
   entitlements=()
   [ "$(basename "$binary")" = livepresenterd ] && entitlements=(--entitlements scripts/engine.entitlements)
+  [ "$(basename "$binary")" = ffmpeg ] && entitlements=(--entitlements scripts/ffmpeg.entitlements)
   codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp ${entitlements[@]+"${entitlements[@]}"} "$binary"
 done
 codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$app"

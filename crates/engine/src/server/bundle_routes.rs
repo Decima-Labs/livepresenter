@@ -1,28 +1,39 @@
-//! A playlist's bundle, sent as it's written so a bundle of large videos is never held whole.
+//! A playlist's bundle, sent as it's written so a bundle of large videos is never held whole, and
+//! taken in as a file staged beside the media library before any of it is added.
 
 use std::sync::Arc;
 
+use axum::Extension;
+use axum::Json;
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use http_body_util::channel::Channel;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::playlist_routes::playlist_id;
-use super::{Access, Shared, guarded, problem};
-use crate::bundles::{self, GatherError};
+use super::{
+    Access, Caller, Shared, UPLOAD_WITHIN, UPLOADS_AT_ONCE, guarded, import_refused, problem,
+    receive,
+};
+use crate::bundles::{self, GatherError, ImportError};
 
 const CHUNKS_AHEAD: usize = 4;
 
 pub(super) fn routes() -> Router<Shared> {
-    Router::new().route(
-        routes::PLAYLIST_BUNDLE,
-        guarded(Access::Scope(Scope::LibraryRead), get(export)),
-    )
+    Router::new()
+        .route(
+            routes::PLAYLIST_BUNDLE,
+            guarded(Access::Scope(Scope::LibraryRead), get(export)),
+        )
+        .route(
+            routes::BUNDLES,
+            guarded(Access::Scope(Scope::LibraryWrite), post(import)),
+        )
 }
 
 async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejection>) -> Response {
@@ -80,4 +91,64 @@ async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejec
         Body::new(body),
     )
         .into_response()
+}
+
+async fn import(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let Ok(arriving) = Arc::clone(&shared.uploads).try_acquire_owned() else {
+        return problem(
+            ProblemCode::MediaBusy,
+            &format!("{UPLOADS_AT_ONCE} files are already arriving; try again once one finishes"),
+        );
+    };
+    let mut staging = match shared.media.stage() {
+        Ok(staging) => staging,
+        Err(error) => return import_refused(error),
+    };
+    match tokio::time::timeout(UPLOAD_WITHIN, receive(body, &mut staging.file)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(response)) => return *response,
+        Err(_) => {
+            return problem(
+                ProblemCode::InvalidRequest,
+                "the bundle didn't arrive within 10 minutes",
+            );
+        }
+    }
+    let one_at_a_time = Arc::clone(&shared.importing).lock_owned().await;
+    let library = shared.clone();
+    let imported = tokio::task::spawn_blocking(move || {
+        let _held = (one_at_a_time, arriving);
+        bundles::import(
+            &staging.path(),
+            &library.songs,
+            &library.themes,
+            &library.media,
+        )
+    })
+    .await;
+    match imported {
+        Ok(Ok(imported)) => {
+            tracing::info!(by = caller.id, playlist = %imported.playlist.id, "imported a bundle");
+            Json(imported).into_response()
+        }
+        Ok(Err(error @ ImportError::Invalid(_))) => {
+            problem(ProblemCode::BundleInvalid, &error.to_string())
+        }
+        Ok(Err(error @ ImportError::PlaylistExists(_))) => {
+            problem(ProblemCode::PlaylistExists, &error.to_string())
+        }
+        Ok(Err(ImportError::Media(error))) => import_refused(error),
+        Ok(Err(ImportError::Failed(error))) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't import a bundle");
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+        Err(error) => {
+            tracing::error!(error = %error, "importing a bundle stopped");
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
 }
