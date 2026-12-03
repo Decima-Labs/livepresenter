@@ -72,7 +72,7 @@ ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d
 [ "$(ui mini setup)" = True ] && [ "$(ui mini pane)" = screens ] \
   && ok "clicking a screen's picture opens Setup › Screens" || fail "clicking the Stage picture: $(cat "$evidence/mini.json")"
 
-ask chords 'const pick=d.$("[data-screen=stage] select");const option=[...pick.options].find(o=>o.value==="chords");if(!option)throw new Error("no chords choice: "+[...pick.options].map(o=>o.value));pick.value="chords";pick.dispatchEvent(new Event("change"))'
+ask chords 'const pick=d.$("[data-screen=stage] select:not([data-shows-on])");const option=[...pick.options].find(o=>o.value==="chords");if(!option)throw new Error("no chords choice: "+[...pick.options].map(o=>o.value));pick.value="chords";pick.dispatchEvent(new Event("change"))'
 for _ in $(seq 50); do [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] && break; hold 0.2; done
 [ -z "$(ui chords error)" ] && [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] \
   && ok "Setup › Screens offers slides with chords for the stage, and picking it sets the stage's look" || fail "the stage's chords choice: engine $(status 's.get("screens")'), app $(cat "$evidence/chords.json")"

@@ -3289,13 +3289,13 @@ function displayPicker(screen, up) {
   const at = displays?.screens?.find((s) => s.screen === screen);
   if (!at) return displays?.fault ? el("p", { className: "fault", role: "status" }, faultText(displays.fault)) : "";
   const chosen = at.chosen;
-  const select = el("select", { className: "input", disabled: !up, ariaLabel: `The ${screen} screen shows on` },
+  const select = el("select", { className: "input", disabled: !up, "data-shows-on": screen, ariaLabel: `The ${screen} screen shows on` },
     el("option", { value: "window" }, "A window"),
     ...displays.displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
     ...(chosen.to === "display" && !chosen.connected ? [el("option", { value: `display:${chosen.display}` }, `${chosen.name} (not connected)`)] : []),
     el("option", { value: "off" }, "Not shown"));
   select.value = chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
-  const full = el("button", { type: "button", className: "check", disabled: !up || chosen.to !== "display" }, "Full screen");
+  const full = el("button", { type: "button", className: "check", "data-full-screen": screen, disabled: !up || chosen.to !== "display" }, "Full screen");
   full.setAttribute("aria-pressed", String(chosen.to === "display" && chosen.full_screen));
   const place = (value, fullScreen) => displayChoose(screen, value.startsWith("display:")
     ? { to: "display", display: value.slice("display:".length), full_screen: fullScreen }
