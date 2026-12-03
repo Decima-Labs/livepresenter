@@ -1,4 +1,5 @@
 mod fade;
+mod pattern;
 mod placed;
 
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use livepresenter_api::SlideText;
 use livepresenter_api::layouts::Content;
 use livepresenter_api::library::Slide;
 use livepresenter_api::screens::{
-    Layers, Look, MovingScreen, NoteText, Screens, StageShows, Transition, TransitionKind,
+    Layers, Look, MovingScreen, NoteText, Pattern, Screens, StageShows, Transition, TransitionKind,
     TransitionMs,
 };
 
@@ -452,7 +453,13 @@ impl Renderer {
         }
     }
 
-    pub fn present(&mut self, layers: Layers, name: Option<&str>) -> Result<()> {
+    /// Draws what is live in the window, or `pattern` in its place.
+    pub fn present(
+        &mut self,
+        layers: Layers,
+        pattern: Option<Pattern>,
+        name: Option<&str>,
+    ) -> Result<()> {
         let Some(target) = &self.window else {
             return Ok(());
         };
@@ -468,16 +475,50 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = (target.config.width, target.config.height);
-        self.draw(
-            &view,
-            width,
-            height,
-            layers,
-            Some(MovingScreen::Audience),
-            name,
-        )?;
+        match pattern {
+            Some(pattern) => self.draw_pattern(&view, pattern, width, height),
+            None => self.draw(
+                &view,
+                width,
+                height,
+                layers,
+                Some(MovingScreen::Audience),
+                name,
+            )?,
+        }
         self.queue.present(frame);
         Ok(())
+    }
+
+    fn draw_pattern(&self, view: &wgpu::TextureView, pattern: Pattern, width: u32, height: u32) {
+        let picture = Picture {
+            width,
+            height,
+            rgba: pattern::rgba(pattern, width, height),
+        };
+        let page = self.pages.upload(&self.device, &self.queue, &picture);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("test pattern"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pages.pipeline);
+            pass.set_bind_group(0, &page.bind, &[]);
+            pass.draw(0..4, 0..1);
+        }
+        self.queue.submit([encoder.finish()]);
     }
 
     pub fn capture(&mut self, what: Draw<'_>, name: Option<&str>) -> Result<Capture> {
@@ -1388,6 +1429,13 @@ impl std::fmt::Debug for Capture {
 }
 
 impl Capture {
+    pub fn pattern(pattern: Pattern) -> Self {
+        Self {
+            pixels: pattern::rgba(pattern, CANVAS_WIDTH, CANVAS_HEIGHT),
+            bgra: false,
+        }
+    }
+
     pub fn png(self) -> Result<Vec<u8>> {
         let rgba = if self.bgra {
             swap_red_blue(self.pixels)
@@ -1408,6 +1456,11 @@ pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>
         .and_then(|mut writer| writer.write_image_data(rgba))
         .context("encoding the frame as PNG")?;
     Ok(png_bytes)
+}
+
+/// `pattern` drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
+pub fn pattern_bgra(pattern: Pattern, width: u32, height: u32) -> Vec<u8> {
+    swap_red_blue(pattern::rgba(pattern, width, height))
 }
 
 fn swap_red_blue(mut pixels: Vec<u8>) -> Vec<u8> {

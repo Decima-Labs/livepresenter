@@ -10,7 +10,9 @@
 # nothing and changing nothing. `live:view` can capture the stream but not freeze or note, `library:read` can't
 # capture it, an unarmed assistant can't freeze, and an armed one sees the stream frame, freezes, notes the stage,
 # sets its look and unfreezes over MCP. Builds and runs the Freeze, All Screens and Stage Notes macros and checks what
-# each leaves on the screens, and refuses a macro whose note holds a bidi override
+# each leaves on the screens, and refuses a macro whose note holds a bidi override. Puts a grid, bars and white on
+# one screen each with `screens pattern` and reads the frames while the others carry on, takes each off back to the live
+# words, refuses an unknown screen or pattern, and keeps `live:view` tokens and an unarmed assistant from putting one up
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
@@ -18,7 +20,7 @@
 # Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/screens.sh [--bin <dir>]: launches the built engine on a scratch home, freezes the audience and stream screens while the stage follows, sets what the audience, stream and stage screens each show and reads their frames, puts a note on the stage, builds and runs the Freeze, All Screens and Stage Notes macros, and proves bad notes and looks, unscoped tokens and an assistant over MCP are handled"
+usage="usage: scripts/verify/screens.sh [--bin <dir>]: launches the built engine on a scratch home, freezes the audience and stream screens while the stage follows, sets what the audience, stream and stage screens each show and reads their frames, puts a note on the stage, builds and runs the Freeze, All Screens and Stage Notes macros, and puts a test pattern on each screen alone and takes it off, and proves bad notes, looks and patterns, unscoped tokens and an assistant over MCP are handled"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -215,10 +217,57 @@ refused /v1/live/set-look "{\"audience\":{\"slide\":true,\"media\":true,\"messag
 refused /v1/live/freeze '{"hold":true}' "freeze with a field is refused" 10
 [ "$(live after-refusals)" = "Hold the last chorus|free|slide|media,message|blank|-" ] && ok "no refused request changed a screen" || fail "after refusals: $(live after-refusals)"
 
+# Prints what screen $2 shows as step $1: white, bars, grid, or picture for anything else.
+pattern_on() {
+  local out="$evidence/frame-$1.png"
+  case "$2" in
+    stage) "$cli" stage frame --out "$out" > /dev/null 2>> "$log" ;;
+    *) "$cli" frame --screen "$2" --out "$out" > /dev/null 2>> "$log" ;;
+  esac
+  python3 -I -B - "$root/scripts/verify" "$out" 2>> "$log" <<'PY' || echo none
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+w, h, rows = decode(open(sys.argv[2], "rb").read())
+px = lambda x, y: tuple(rows[y][x * 4:x * 4 + 3])
+white = (255, 255, 255)
+if all(px(x, y) == white for x, y in [(0, 0), (w // 2, h // 2), (w - 1, h - 1), (w // 32, h // 18)]):
+    print("white")
+elif (px(w // 14, h // 3), px(w // 2, h // 3), px(w * 13 // 14, h // 3)) == ((191, 191, 191), (0, 191, 0), (0, 0, 191)):
+    print("bars")
+elif (px(0, 0), px(w // 32, h // 18), px(w // 16, h // 18)) == (white, (0, 0, 0), white):
+    print("grid")
+else:
+    print("picture")
+PY
+}
+patterns() { printf '%s %s %s' "$(pattern_on "$1-audience" audience)" "$(pattern_on "$1-stream" stream)" "$(pattern_on "$1-stage" stage)"; }
+quiet live look --audience slide,media,message --stream slide,media,message --stage slides
+quiet live show "Line up the projector"
+unpatterned="$(top "$(shot unpatterned audience)")"
+expect pattern-grid 0 '"patterns":{"audience":"grid"}' "screens pattern audience grid" screens pattern audience grid
+[ "$(patterns grid)" = "grid picture picture" ] && ok "the audience screen shows the grid while stream and stage carry on" || fail "with a grid on the audience: $(patterns grid)"
+quiet screens pattern stage bars
+quiet screens pattern stream white
+[ "$(patterns all)" = "grid white bars" ] && ok "each screen holds its own pattern: grid, white and bars" || fail "with a pattern on each: $(patterns all)"
+expect pattern-off 0 '"patterns":{"stream":"white","stage":"bars"}' "screens pattern audience --off" screens pattern audience --off
+[ "$(top "$(shot repatterned audience)")" = "$unpatterned" ] && ok "takes the audience screen back to the live words" || fail "the audience after its pattern went off: $(shot repatterned audience)"
+quiet screens pattern stream --off
+quiet screens pattern stage --off
+[ "$(patterns off)" = "picture picture picture" ] && ok "with every pattern off, every screen draws what is live" || fail "with every pattern off: $(patterns off)"
+expect pattern-gone 0 "" "live status after every pattern is off" live status
+grep -qF '"patterns"' "$evidence/pattern-gone.out" && fail "patterns stayed in the state: $(head -c 300 "$evidence/pattern-gone.out")" || ok "and the live state leaves patterns out again"
+expect pattern-neither 2 "" "screens pattern with neither a pattern nor --off is refused" screens pattern audience
+refused /v1/screens/projector/pattern '{"pattern":"grid"}' "a pattern on a screen it doesn't know is refused" 12
+refused /v1/screens/audience/pattern "{\"pattern\":\"$marker\"}" "a pattern it doesn't know is refused, unquoted" 13
+refused /v1/screens/audience/pattern '{"pattern":"grid","extra":1}' "an unknown field beside a pattern is refused" 14
+[ "$(patterns after-refusals)" = "picture picture picture" ] && ok "no refused pattern reached a screen" || fail "after refused patterns: $(patterns after-refusals)"
+
 "$cli" tokens new "Stage display" --kind device --scope live:view > "$evidence/mint-viewer.out" 2>&1
 viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 expect viewer-freeze 5 "(scope_missing)" "a live:view token can't freeze (exit 5)" --token "$viewer" live freeze
 expect viewer-note 5 "(scope_missing)" "nor put a note on the stage (exit 5)" --token "$viewer" stage note "Hi"
+expect viewer-pattern 5 "(scope_missing)" "nor put a test pattern on a screen (exit 5)" --token "$viewer" screens pattern audience grid
 expect viewer-stream 0 "" "but can capture the stream screen" --token "$viewer" frame --screen stream --out "$files/viewer.png"
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"
@@ -228,6 +277,7 @@ expect reader-stream 5 "(scope_missing)" "a library:read token can't capture the
 agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
 quiet mcp disarm
 expect agent-unarmed 5 "(ai_not_armed)" "an assistant can't freeze the screens before a person arms AI (exit 5)" --token "$agent" live freeze
+expect agent-unarmed-pattern 5 "(ai_not_armed)" "nor put a test pattern up (exit 5)" --token "$agent" screens pattern stage grid
 quiet mcp arm --seconds 120
 python3 -I - > "$evidence/mcp.in" <<'PY'
 import json
@@ -240,6 +290,8 @@ for message in [
     call(4, "live_stage_note", {"text": "Two minutes"}),
     call(5, "live_set_look", {"stage": "notes"}),
     call(6, "live_unfreeze", {}),
+    call(7, "screen_pattern", {"screen": "stage", "pattern": "grid"}),
+    call(8, "screen_pattern_off", {"screen": "stage"}),
 ]:
     print(json.dumps(message))
 PY
@@ -251,17 +303,19 @@ tools = {t["name"] for t in r[1]["result"]["tools"]}
 image = r[2]["result"]["content"][0]
 state = lambda i: json.loads(r[i]["result"]["content"][0]["text"]).get("screens", {})
 checks = [
-    {"stream_frame", "live_freeze", "live_unfreeze", "live_set_look", "live_stage_note", "live_clear_stage_note"} <= tools,
+    {"stream_frame", "live_freeze", "live_unfreeze", "live_set_look", "live_stage_note", "live_clear_stage_note", "screen_pattern", "screen_pattern_off"} <= tools,
     image["type"] == "image" and base64.b64decode(image["data"])[:4] == b"\x89PNG",
     state(3).get("frozen") is True,
     state(4).get("note") == "Two minutes",
     state(5)["look"]["stage"] == "notes",
     state(6).get("frozen") is not True,
+    state(7).get("patterns") == {"stage": "grid"},
+    "patterns" not in state(8),
 ]
 print("ok" if all(checks) else json.dumps(checks))
 PY
 )"
-[ "$mcp" = ok ] && ok "an assistant sees the stream screen, freezes, notes the stage and unfreezes through MCP" || fail "MCP screens: $mcp $(head -c 300 "$evidence/mcp.err")"
+[ "$mcp" = ok ] && ok "an assistant sees the stream screen, freezes, notes the stage, unfreezes and puts up and takes down a test pattern through MCP" || fail "MCP screens: $mcp $(head -c 300 "$evidence/mcp.err")"
 quiet stage clear-note
 
 store() {

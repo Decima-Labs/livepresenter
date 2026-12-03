@@ -7,10 +7,10 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::library::{Label, MediaId, MediaKind, Playlist, PlaylistId};
+use crate::library::{Label, MediaId, MediaKind, Playlist, PlaylistId, SongId};
 use crate::routes;
 use crate::songs::Song;
-use crate::theme::Theme;
+use crate::theme::{Theme, ThemeId};
 
 /// The bundle format this engine writes and reads.
 pub const BUNDLE_FORMAT: u32 = 1;
@@ -48,6 +48,24 @@ pub struct BundledMedia {
     pub duration_ms: Option<u64>,
 }
 
+/// What importing a bundle did: the playlist it made, and of the songs, themes and media the
+/// bundle carried, which the library took and which it already held and kept as they were.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BundleImported {
+    pub playlist: Playlist,
+    pub added: BundleItems,
+    pub kept: BundleItems,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BundleItems {
+    pub songs: Vec<SongId>,
+    pub themes: Vec<ThemeId>,
+    pub media: Vec<MediaId>,
+}
+
 /// The bundle part holding one of a media item's files.
 #[must_use]
 pub fn media_part(id: &MediaId, file: &str) -> String {
@@ -60,6 +78,20 @@ pub(crate) fn add_paths(
     problems: &Value,
 ) {
     generator.subschema_for::<BundleManifest>();
+    paths.insert(
+        routes::BUNDLES.into(),
+        json!({ "post": {
+            "operationId": "playlist_import",
+            "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
+            "x-scope": "library:write",
+            "x-cli": "playlist import",
+            "requestBody": { "required": true, "content": { "application/zip": { "schema": { "type": "string", "contentMediaType": "application/zip", "maxLength": BUNDLE_MAX_BYTES } } } },
+            "responses": {
+                "200": { "description": "What the import added and kept", "content": { "application/json": { "schema": generator.subschema_for::<BundleImported>().to_value() } } },
+                "default": problems,
+            },
+        }}),
+    );
     paths.insert(
         routes::PLAYLIST_BUNDLE.into(),
         json!({ "get": {

@@ -45,6 +45,10 @@ pub struct Stream {
     pub period: Duration,
     /// Its soundtrack, for a video that has one and plays with sound.
     pub sound: Option<Soundtrack>,
+    /// A frame already read off the decoder, shown first.
+    pub first: Option<Vec<u8>>,
+    /// A camera or capture card, whose frames are shown as they come: it keeps its own time.
+    pub live: bool,
 }
 
 /// A video's soundtrack and the sound output it plays through.
@@ -87,12 +91,16 @@ pub struct Player {
     on_screen: Arc<AtomicU64>,
     looping: Arc<Looping>,
     backdrop: Arc<Looping>,
+    /// Never on: an input that stops has been unplugged or refused, and starting it again would
+    /// only fail again.
+    input: Arc<Looping>,
 }
 
 #[derive(Debug)]
 struct Playing {
     session: u64,
-    media: MediaId,
+    /// None for a camera or capture card.
+    media: Option<MediaId>,
     paused: bool,
     /// Plays behind a slide's words rather than as the live video.
     behind: bool,
@@ -119,6 +127,7 @@ impl Player {
                 on: AtomicBool::new(true),
                 soft: AtomicBool::new(false),
             }),
+            input: Arc::default(),
         }
     }
 
@@ -137,7 +146,7 @@ impl Player {
         {
             let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(playing) = now.as_mut()
-                && playing.media == *media
+                && playing.media.as_ref() == Some(media)
                 && !playing.thread.is_finished()
                 && playing.control.send(Control::Play).is_ok()
             {
@@ -146,7 +155,7 @@ impl Player {
             }
         }
         self.begin(
-            media,
+            Some(media),
             Duration::ZERO,
             false,
             start,
@@ -157,7 +166,7 @@ impl Player {
     /// Plays `media` behind a slide's words, always on a loop.
     pub fn play_backdrop(&self, media: &MediaId, start: Starter) -> Result<u64, ImportError> {
         self.begin(
-            media,
+            Some(media),
             Duration::ZERO,
             false,
             start,
@@ -165,12 +174,17 @@ impl Player {
         )
     }
 
+    /// Shows a camera or capture card live until something else is shown.
+    pub fn play_input(&self, start: Starter) -> Result<u64, ImportError> {
+        self.begin(None, Duration::ZERO, false, start, Arc::clone(&self.input))
+    }
+
     /// Whether `media` is playing behind a slide's words now, so the next slide with the same
     /// background can carry it on rather than start it again.
     pub fn behind(&self, media: &MediaId) -> bool {
         let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         now.as_ref().is_some_and(|playing| {
-            playing.behind && playing.media == *media && !playing.thread.is_finished()
+            playing.behind && playing.media.as_ref() == Some(media) && !playing.thread.is_finished()
         })
     }
 
@@ -180,10 +194,12 @@ impl Player {
         let playing = {
             let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
             now.as_ref().is_some_and(|playing| {
-                playing.media == *media && !playing.paused && !playing.thread.is_finished()
+                playing.media.as_ref() == Some(media)
+                    && !playing.paused
+                    && !playing.thread.is_finished()
             })
         };
-        self.begin(media, at, !playing, start, Arc::clone(&self.looping))?;
+        self.begin(Some(media), at, !playing, start, Arc::clone(&self.looping))?;
         Ok(playing)
     }
 
@@ -192,7 +208,7 @@ impl Player {
     /// start is undone.
     fn begin(
         &self,
-        media: &MediaId,
+        media: Option<&MediaId>,
         at: Duration,
         hold: bool,
         start: Starter,
@@ -224,6 +240,7 @@ impl Player {
             offset: at,
             hold,
             sound: stream.sound.take(),
+            live: stream.live,
         };
         let behind = Arc::ptr_eq(&looping, &self.backdrop);
         let restart = Restart { start, looping };
@@ -258,18 +275,19 @@ impl Player {
 
     fn spawn(
         mut stream: Stream,
-        media: &MediaId,
+        media: Option<&MediaId>,
         shown: Shown,
         restart: Restart,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<Playing> {
         let session = shown.session;
         let stdout = stream.child.stdout.take();
+        let first = stream.first.take();
         let child = Arc::new(Mutex::new(stream.child));
-        match Self::start(stdout, shown, restart, Arc::clone(&child), proxy) {
+        match Self::start(stdout, first, shown, restart, Arc::clone(&child), proxy) {
             Ok((control, thread)) => Ok(Playing {
                 session,
-                media: media.clone(),
+                media: media.cloned(),
                 paused: false,
                 behind: false,
                 control,
@@ -287,12 +305,13 @@ impl Player {
 
     fn start(
         stdout: Option<ChildStdout>,
+        first: Option<Vec<u8>>,
         mut shown: Shown,
         restart: Restart,
         decoder: Arc<Mutex<Child>>,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<(Sender<Control>, JoinHandle<()>)> {
-        let mut frames = read(stdout, &shown)?;
+        let mut frames = read(stdout, first, &shown)?;
         let (control, controls) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("video".into())
@@ -343,18 +362,26 @@ impl Restart {
         shown.offset = Duration::ZERO;
         shown.hold = false;
         shown.sound = stream.sound.take();
-        read(stdout, shown)
+        read(stdout, stream.first.take(), shown)
     }
 }
 
 /// Reads the decoder's frames on a thread of their own, one waiting at most.
-fn read(stdout: Option<ChildStdout>, shown: &Shown) -> Result<Receiver<Vec<u8>>> {
+fn read(
+    stdout: Option<ChildStdout>,
+    first: Option<Vec<u8>>,
+    shown: &Shown,
+) -> Result<Receiver<Vec<u8>>> {
     let stdout = stdout.ok_or_else(|| anyhow!("FFmpeg has no output to read"))?;
     let frame_bytes = usize::try_from(u64::from(shown.width) * u64::from(shown.height) * 4)?;
     let (frames_tx, frames) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("video-read".into())
-        .spawn(move || read_frames(stdout, frame_bytes, &frames_tx))
+        .spawn(move || {
+            if first.is_none_or(|frame| frames_tx.send(frame).is_ok()) {
+                read_frames(stdout, frame_bytes, &frames_tx);
+            }
+        })
         .context("starting the video reader")?;
     Ok(frames)
 }
@@ -376,6 +403,8 @@ struct Shown {
     /// Holds the first frame rather than playing on.
     hold: bool,
     sound: Option<Soundtrack>,
+    /// Shows each frame as it comes rather than at its time.
+    live: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -405,7 +434,11 @@ impl Shown {
         let mut voice = if hold { None } else { self.sound_at(0) };
         loop {
             let control = if playing {
-                let due = since + self.period * (shown - from);
+                let due = if self.live {
+                    Instant::now()
+                } else {
+                    since + self.period * (shown - from)
+                };
                 controls.recv_timeout(due.saturating_duration_since(Instant::now()))
             } else {
                 controls.recv().map_err(|_| RecvTimeoutError::Disconnected)

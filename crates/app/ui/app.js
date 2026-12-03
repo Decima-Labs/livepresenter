@@ -242,6 +242,7 @@ function cueLabel(cue) {
     case "song": return named("songs", cue.song)?.title ?? cue.song;
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
+    case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Camera";
     default: return "Cue";
   }
 }
@@ -249,7 +250,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme].join("|");
 }
 
 function liveCue() {
@@ -258,6 +259,7 @@ function liveCue() {
 
 function slideFace(s) {
   if (s.kind === "text") return { text: s.text, theme: s.theme };
+  if (s.kind === "input") return { text: "Camera · live", theme: null };
   const name = named("media", s.media)?.name ?? s.media;
   return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
 }
@@ -419,6 +421,11 @@ function foundRow(hit) {
   });
 }
 
+// Cameras and capture cards sit on the Media shelf, since a live input goes on screen like a picture.
+function inputRows() {
+  return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => cueRow({ kind: "input", input: input.input }, "Live input"));
+}
+
 function renderShelf() {
   const find = $("#find").value.trim();
   findSongs(find);
@@ -430,7 +437,7 @@ function renderShelf() {
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
-  else if (!shelf.list.length) rows = [emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
+  else if (!shelf.list.length) rows = [...(app.shelf === "media" ? inputRows() : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
   else if (app.shelf === "playlists") {
     rows = shelf.list.flatMap((playlist) => {
       const all = playlist.items.map((cue, at) => ({ cue, at }));
@@ -442,7 +449,7 @@ function renderShelf() {
       return [
         head,
         ...(items.length
-          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : "Media", { playlist: playlist.id, at }))
+          ? items.map(({ cue, at }) => cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : "Media", { playlist: playlist.id, at }))
           : [el("div", { className: "small seg" }, "Nothing in it yet")]),
       ];
     });
@@ -451,8 +458,8 @@ function renderShelf() {
     rows = found ? found.map(foundRow) : shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
   } else if (app.shelf === "media") {
-    rows = shelf.list.filter((item) => matches(item.name))
-      .map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)));
+    rows = [...inputRows(), ...shelf.list.filter((item) => matches(item.name))
+      .map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)))];
   } else {
     rows = shelf.list.filter((bible) => matches(bible.name, bible.id)).map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
       current: app.pick.kind === "bible" && app.pick.bible === bible.id,
@@ -577,6 +584,13 @@ function pickWords() {
   app.slidesTicket += 1;
   renderShelf();
   renderPick();
+}
+
+// Read apart from the library: listing the Mac's cameras asks FFmpeg, too slow to hold up every shelf.
+async function loadInputs() {
+  app.inputs = await invoke("inputs").then((body) => body.inputs, () => []);
+  app.loaded += 1;
+  renderShelf();
 }
 
 async function loadLibrary() {
@@ -961,13 +975,14 @@ const IMPORT_KINDS = {
   usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
   pro: "propresenter", pptx: "pptx",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
-  mp4: "video", mov: "video", m4v: "video",
+  mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle",
 };
 // What each choice under Import lets the file picker show.
 const IMPORT_ACCEPT = {
   pro: ".pro",
   songselect: ".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml",
   pptx: ".pptx",
+  bundle: ".lpbundle",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
 };
 const MEDIA_SHEET = {
@@ -1394,6 +1409,7 @@ function mediaIdFor(stem) {
 
 async function importPicked(file) {
   const kind = importKind(file.name);
+  if (kind === "bundle") return importBatch([file]);
   app.importLimits ??= await invoke("import_limits");
   const limit = importLimit(kind);
   const tooBig = file.size > limit
@@ -1495,6 +1511,9 @@ async function importBatch(files) {
       if (row.kind in MEDIA_SHEET) {
         await importDeck(row);
         Object.assign(row, { said: "Added to Media", ok: "media" });
+      } else if (row.kind === "bundle") {
+        await sendPicked(row.file);
+        Object.assign(row, { said: bundleSaid(await invoke("bundle_import")), ok: "playlists" });
       } else {
         const bytes = new Uint8Array(await row.file.arrayBuffer());
         const headers = { headers: { "x-format": row.kind } };
@@ -1512,6 +1531,15 @@ async function importBatch(files) {
   if (landed) app.shelf = landed;
   await loadLibrary();
   renderBatch();
+}
+
+// "Added playlist Sunday with 3 songs, 2 media items. Already here, so kept as they were: 1 song."
+function bundleSaid({ playlist, added, kept }) {
+  const count = (items) => [["song", items.songs], ["theme", items.themes], ["media item", items.media]]
+    .filter(([, ids]) => ids.length).map(([what, ids]) => `${ids.length} ${what}${ids.length === 1 ? "" : "s"}`).join(", ");
+  const brought = count(added);
+  const had = count(kept);
+  return `Added playlist ${playlist.name}${brought ? ` with ${brought}` : ""}.${had ? ` Already here, so kept as they were: ${had}.` : ""}`;
 }
 
 function renderBatch() {
@@ -2595,6 +2623,47 @@ async function ndiSave(event) {
   loadOutputs();
 }
 
+async function loadSound() {
+  try {
+    app.sound = await invoke("audio_outputs");
+  } catch (fault) {
+    app.sound = { fault };
+  }
+  renderSound();
+}
+
+// A chosen output that is unplugged stays in the list, so the operator sees what is set and why nothing plays.
+function renderSound() {
+  const sound = app.sound;
+  const select = $("#soundOutput");
+  if (!sound) return;
+  select.disabled = !!sound.fault;
+  if (sound.fault) {
+    select.replaceChildren();
+    $("#soundState").textContent = faultText(sound.fault);
+    return;
+  }
+  const mac = sound.outputs.find((o) => o.default);
+  const options = [el("option", { value: "" }, mac ? `The Mac's default (${mac.name})` : "The Mac's default"),
+    ...sound.outputs.map((o) => el("option", { value: o.device }, o.name))];
+  const chosen = sound.chosen;
+  if (chosen && !chosen.connected) options.push(el("option", { value: chosen.device }, `${chosen.name} (not connected)`));
+  select.replaceChildren(...options);
+  select.value = chosen?.device ?? "";
+  $("#soundState").textContent = chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "";
+}
+
+async function soundChoose() {
+  $("#soundErr").hidden = true;
+  try {
+    app.sound = await invoke("audio_output_choose", { choice: { device: $("#soundOutput").value || null } });
+  } catch (fault) {
+    $("#soundErr").textContent = faultText(fault);
+    $("#soundErr").hidden = false;
+  }
+  renderSound();
+}
+
 // The words overlay card is the engine's stream screen; NDI sends it whole and as words alone.
 const OUTPUT_SCREENS = {
   audience: { name: "Audience", decklink: ["audience"], ndi: ["audience"] },
@@ -2760,6 +2829,7 @@ function showPane(pane) {
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);
+  if (pane === "sound") loadSound();
   if (pane === "decklink") loadDecklink(true);
   hideCode();
   if (pane === "cloud") loadSync();
@@ -3069,16 +3139,28 @@ function renderSync() {
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages" };
+const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
 const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
+
+// A test pattern takes one screen's picture over, for lining up a projector, until it is turned off.
+async function showPattern(screen, pattern) {
+  showError(null);
+  try {
+    took(await invoke("screen_pattern", { screen, pattern }));
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+  renderSetup();
+}
 
 // What each of the engine's three screens shows, with the picture it sends now.
 function renderSetup() {
   if (app.mode !== "setup") return;
   const up = app.link === "up";
-  const { look } = app.screens;
+  const { look, patterns = {} } = app.screens;
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
-  if (unchanged("setup", JSON.stringify([up, look, pictures, sends]))) return;
+  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends]))) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -3092,11 +3174,20 @@ function renderSetup() {
         return button;
       })));
   };
+  const pattern = (screen) => el("div", { className: "pattern" }, el("span", { className: "k small" }, "Test pattern"),
+    el("div", { className: "seg-ctl", role: "group", ariaLabel: `The ${screen} screen's test pattern` },
+      ...[...Object.entries(PATTERNS), [null, "Off"]].map(([value, label]) => {
+        const button = el("button", { type: "button", disabled: !up }, label);
+        button.dataset.pattern = value ?? "off";
+        button.setAttribute("aria-pressed", String((patterns[screen] ?? null) === value));
+        button.addEventListener("click", () => showPattern(screen, value));
+        return button;
+      })));
   const card = (screen, name, what, controls) => {
     const picture = slide(null, null, up ? "" : "Not connected");
     if (up && pictures[screen]) picture.append(el("img", { className: "frame", src: pictures[screen], alt: "" }));
     const article = el("article", { className: "scard" }, picture,
-      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls));
+      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls, pattern(screen)));
     article.dataset.screen = screen;
     return article;
   };
@@ -3126,6 +3217,7 @@ for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
     app.shelf = button.dataset.shelf;
     renderShelf();
     if (app.link === "up") loadLibrary();
+    if (app.link === "up" && app.shelf === "media") loadInputs();
   });
 }
 $("#find").addEventListener("input", renderShelf);
@@ -3418,6 +3510,7 @@ poll();
 setInterval(poll, POLL_MS);
 setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
 $("#ndiForm").addEventListener("submit", ndiSave);
+$("#soundOutput").addEventListener("change", soundChoose);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);
