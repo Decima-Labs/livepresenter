@@ -5,8 +5,8 @@
 # meter in `live status` reads it, `media volume 50` turns it to a quarter at once, and stop ends it with the picture; set
 # to loop it falls silent under walk-in music and comes back when the music stops, while a video that doesn't loop
 # still plays over the music; `audio video-output` sends video sound to an output of its own while the music keeps its
-# own, and `--same-as-music` sends it back; a video without a
-# soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
+# own, and `--same-as-music` sends it back; `--pair 3` plays it on channels 3 and 4 with 1 and 2 silent, and a pair
+# starting on an even channel or past the output's channels is refused; a video without a soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
 # engine says why
 # Owns: ^crates/engine/src/video\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|sound_outputs\.rs)$
@@ -199,7 +199,7 @@ through() {
   grep 'sound plays through the chosen output' "$evidence/engine.log" | tail -n 1 | sed -E 's/.*device=([0-9]+).*/\1/'
 }
 "$cli" audio video-output "$stream" > "$evidence/video-output.json" 2>> "$log"
-holds "$evidence/video-output.json" "r['video'] == {'device': '$stream', 'name': 'Stream', 'connected': True} and r['chosen']['name'] == 'Desk'" \
+holds "$evidence/video-output.json" "r['video'] == {'device': '$stream', 'name': 'Stream', 'connected': True, 'pair': 1} and r['chosen']['name'] == 'Desk'" \
   && ok "audio video-output chooses the stream's desk for video sound, leaving the music on the desk" || fail "audio video-output: $(head -c 400 "$evidence/video-output.json")"
 cue talk
 [ "$(through "the video" "$cli" live play)" = 2 ] && ok "video sound plays through its own output, at place 2 in FFmpeg's list" \
@@ -213,6 +213,29 @@ cue talk
 holds "$evidence/video-same.json" "r['video'] is None" && [ "$(through "the video again" "$cli" live play)" = 1 ] \
   && ok "--same-as-music sends video sound through the music's output again" || fail "video sound back with the music: $(head -c 300 "$evidence/video-same.json") $(grep 'chosen output' "$evidence/engine.log" | tail -n 1)"
 "$cli" live stop > /dev/null 2>> "$log"
+wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
+
+desk="AppleUSBAudioEngine:Behringer:X32:0002:1"
+"$cli" audio video-output "$desk" --pair 2 > /dev/null 2> "$evidence/pair-even.txt"; even=$?
+"$cli" audio video-output "$stream" --pair 3 > /dev/null 2> "$evidence/pair-over.txt"; over=$?
+[ "$even" != 0 ] && grep -q "odd channel" "$evidence/pair-even.txt" && [ "$over" != 0 ] && grep -q "Stream has 2 channels" "$evidence/pair-over.txt" \
+  && ok "a pair that starts on an even channel, or runs past the output's channels, is refused with why" \
+  || fail "bad pairs: exit $even $(cat "$evidence/pair-even.txt"); exit $over $(cat "$evidence/pair-over.txt")"
+"$cli" audio video-output "$desk" --pair 3 > "$evidence/pair.json" 2>> "$log"
+cue talk
+start="$(size)"
+"$cli" live play > /dev/null 2>> "$log" || fail "playing on channels 3 and 4: $(tail -n 2 "$log")"
+wait_for "a second on channels 3 and 4" '[ "$(size)" -ge $((start + 768000)) ]' 'size'
+setup_to "$evidence/pair-peaks.json" python3 -I -c 'import array,json,sys
+b=open(sys.argv[1],"rb").read()[int(sys.argv[2]):]
+a=array.array("f"); a.frombytes(b[:len(b)//16*16])
+print(json.dumps({"ch%d" % (c+1): max(map(abs,a[c::4])) for c in range(4)}))' "$sink" "$start"
+holds "$evidence/pair.json" "r['video']['pair'] == 3" \
+  && holds "$evidence/pair-peaks.json" "r['ch1'] == 0 and r['ch2'] == 0 and r['ch3'] > 0.3 and r['ch4'] > 0.3" \
+  && ok "--pair 3 plays video sound on the desk's channels 3 and 4, with 1 and 2 silent" \
+  || fail "channels 3 and 4: $(cat "$evidence/pair.json" "$evidence/pair-peaks.json" | head -c 600)"
+"$cli" live stop > /dev/null 2>> "$log"
+"$cli" audio video-output --same-as-music > /dev/null 2>> "$log"
 wait_for "the decoders to go" '[ -z "$(soundtracks)" ] && [ -z "$(pictures)" ]' 'echo sound $(soundtracks) picture $(pictures)'
 
 cue quiet

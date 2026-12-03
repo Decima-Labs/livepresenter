@@ -40,6 +40,9 @@ pub enum AudioAction {
         /// Play through the Mac's default sound output
         #[arg(long)]
         default: bool,
+        /// The first of the pair of channels to play on, such as 3 for channels 3 and 4
+        #[arg(long, requires = "device")]
+        pair: Option<u16>,
     },
     /// Choose a sound output for video sound apart from walk-in music, such as the stream's desk,
     /// from the next video played
@@ -53,6 +56,9 @@ pub enum AudioAction {
         /// Play video sound through walk-in music's output again
         #[arg(long)]
         same_as_music: bool,
+        /// The first of the pair of channels to play on, such as 3 for channels 3 and 4
+        #[arg(long, requires = "device")]
+        pair: Option<u16>,
     },
 }
 
@@ -81,16 +87,18 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.audio_stop(&stop)?)?
         }
         AudioAction::Outputs => serde_json::to_string(&client.audio_outputs()?)?,
-        AudioAction::Output { device, .. } => {
+        AudioAction::Output { device, pair, .. } => {
             serde_json::to_string(&client.audio_output_choose(&AudioOutputChoice {
                 device,
                 video: false,
+                pair,
             })?)?
         }
-        AudioAction::VideoOutput { device, .. } => {
+        AudioAction::VideoOutput { device, pair, .. } => {
             serde_json::to_string(&client.audio_output_choose(&AudioOutputChoice {
                 device,
                 video: true,
+                pair,
             })?)?
         }
     })

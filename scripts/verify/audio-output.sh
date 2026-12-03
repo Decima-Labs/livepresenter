@@ -99,7 +99,7 @@ setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequ
 start_engine
 "$cli" media import "$scratch/tone.flac" --id tone > /dev/null 2>> "$log" || { fail "importing the tone: $(tail -n 2 "$log")"; exit 1; }
 
-outputs first "r['chosen'] is None and r['outputs'] == [{'device': 'AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11', 'name': 'Studio Display Speakers', 'default': True}, {'device': '$desk', 'name': 'Desk, Booth Mixer', 'default': False}]" \
+outputs first "r['chosen'] is None and r['outputs'] == [{'device': 'AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11', 'name': 'Studio Display Speakers', 'default': True, 'channels': 8}, {'device': '$desk', 'name': 'Desk, Booth Mixer', 'default': False, 'channels': 32}]" \
   && ok "the outputs are listed with macOS's default marked, the input-only microphone left out and a comma in a name kept" \
   || fail "audio outputs: $(head -c 600 "$evidence/outputs-first.json")"
 
@@ -107,18 +107,18 @@ play_once default && [ "$(chosen_lines)" = 0 ] && ok "with no choice the music p
   || fail "playing with no choice: $(head -c 300 "$evidence/play-default.err") $(chosen_lines) chosen-output lines"
 
 "$cli" audio output "$desk" > "$evidence/choose.json" 2> "$evidence/choose.err"
-holds "$evidence/choose.json" "r['chosen'] == {'device': '$desk', 'name': 'Desk, Booth Mixer', 'connected': True}" && ok "the desk is chosen" \
+holds "$evidence/choose.json" "r['chosen'] == {'device': '$desk', 'name': 'Desk, Booth Mixer', 'connected': True, 'pair': 1}" && ok "the desk is chosen" \
   || fail "audio output $desk: $(head -c 300 "$evidence/choose.json") $(head -c 300 "$evidence/choose.err")"
 play_once chosen && grep -q 'device=2 .*sound plays through the chosen output\|sound plays through the chosen output.*device=2' "$evidence/engine.log" \
   && ok "the music plays through the desk, at place 2 in FFmpeg's list" || fail "playing through the desk: $(head -c 300 "$evidence/play-chosen.err") $(grep 'chosen output' "$evidence/engine.log" | tail -n 2)"
 
 stop_engine
 start_engine
-outputs restart "r['chosen'] == {'device': '$desk', 'name': 'Desk, Booth Mixer', 'connected': True}" && ok "the choice survives a restart" \
+outputs restart "r['chosen'] == {'device': '$desk', 'name': 'Desk, Booth Mixer', 'connected': True, 'pair': 1}" && ok "the choice survives a restart" \
   || fail "after a restart: $(head -c 600 "$evidence/outputs-restart.json")"
 
 devices no
-outputs unplugged "r['chosen'] == {'device': '$desk', 'name': 'Desk, Booth Mixer', 'connected': False} and [o['name'] for o in r['outputs']] == ['Studio Display Speakers']" \
+outputs unplugged "r['chosen'] == {'device': '$desk', 'name': 'Desk, Booth Mixer', 'connected': False, 'pair': 1} and [o['name'] for o in r['outputs']] == ['Studio Display Speakers']" \
   && ok "an unplugged desk shows as chosen but not connected, by name" || fail "with the desk unplugged: $(head -c 600 "$evidence/outputs-unplugged.json")"
 play_once unplugged
 code=$?

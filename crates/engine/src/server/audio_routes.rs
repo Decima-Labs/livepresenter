@@ -91,7 +91,7 @@ async fn play(
     let kept = shared.sound.get();
     let levels = shared.media.levels();
     let started = tokio::task::spawn_blocking(move || {
-        let device = sound_outputs::index(&tools, kept.chosen.as_ref())?;
+        let device = sound_outputs::route(&tools, kept.chosen.as_ref())?;
         audio.play(&tools, tracks, crossfade, request.repeat, device, &levels)
     })
     .await;
@@ -185,12 +185,27 @@ async fn choose(
         }
     };
     let chosen = match request.device {
+        None if request.pair.is_some() => {
+            return problem(
+                ProblemCode::InvalidRequest,
+                "a pair of channels needs a device; choose one from livepresenter audio outputs",
+            );
+        }
         None => None,
         Some(device) => match devices.iter().find(|d| d.output.device == device) {
-            Some(found) => Some(KeptOutput {
-                device,
-                name: found.output.name.clone(),
-            }),
+            Some(found) => {
+                if let Some(fault) = request
+                    .pair
+                    .and_then(|pair| sound_outputs::pair_fault(pair, &found.output))
+                {
+                    return problem(ProblemCode::InvalidRequest, &fault);
+                }
+                Some(KeptOutput {
+                    device,
+                    name: found.output.name.clone(),
+                    pair: request.pair.filter(|&pair| pair != 1),
+                })
+            }
             None => {
                 return problem(
                     ProblemCode::AudioNoOutput,

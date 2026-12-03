@@ -4,7 +4,7 @@
 # camera, capture card and an NDI source by name beside the media, that picking the camera and clicking its card puts
 # it live on the screens, that an NDI source's card is named for it and puts it live, that Setup › Sound offers the Mac's default and each output and starts on the default, that choosing the
 # desk reaches the engine and Default goes back, that Video sound can take an output of its own and go back to the
-# music's, and that a chosen desk that is unplugged stays chosen, named as not
+# music's, that a 32-channel desk offers its 16 pairs and channels 3 and 4 reach the engine, and that a chosen desk that is unplugged stays chosen, named as not
 # connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -89,5 +89,12 @@ ask video-desk "{const p=d.\$(\"#videoSoundOutput\");if(p.options[0].textContent
   || fail "choosing video sound's output: engine video $(video_chosen) music $(chosen), app $(cat "$evidence/video-desk.json")"
 ask video-same '{const p=d.$("#videoSoundOutput");p.value="";p.dispatchEvent(new Event("change"));}await d.until(()=>d.$("#videoSoundOutput").value==="");await d.hold(300)'
 [ "$(video_chosen)" = None ] && ok "Same as the sound output clears video sound's own output" || fail "video sound back: engine $(video_chosen), app $(cat "$evidence/video-same.json")"
+
+video_pair() { "$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["video"]; print(c and c["pair"])'; }
+ask video-pair "{const p=d.\$(\"#videoSoundOutput\");p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(()=>!d.$("#videoSoundPair").hidden);const q=d.$("#videoSoundPair");if(q.options.length!==16||q.options[1].textContent!=="Channels 3 and 4")throw new Error("pairs: "+q.options.length+" "+q.options[1].textContent);q.value="3";q.dispatchEvent(new Event("change"));await d.until(()=>d.$("#videoSoundPair").value==="3");await d.hold(300)'
+[ "$(video_pair)" = 3 ] && [ "$(video_chosen)" = "$desk" ] && [ -z "$(ui video-pair error)" ] \
+  && ok "a 32-channel desk offers its 16 pairs, and choosing channels 3 and 4 for video sound reaches the engine" \
+  || fail "video sound's channels: engine $(video_chosen) pair $(video_pair), app $(cat "$evidence/video-pair.json")"
+"$cli" audio video-output --same-as-music > /dev/null 2>> "$log"
 
 finish

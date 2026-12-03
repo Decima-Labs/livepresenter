@@ -63,6 +63,13 @@
         "additionalProperties": false,
         "description": "A sound output on this Mac that walk-in music can play through.",
         "properties": {
+          "channels": {
+            "description": "How many channels it plays, two to a pair.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
           "default": {
             "description": "Whether it is the Mac's default sound output.",
             "type": "boolean"
@@ -78,7 +85,8 @@
         "required": [
           "device",
           "name",
-          "default"
+          "default",
+          "channels"
         ],
         "type": "object"
       },
@@ -90,6 +98,17 @@
             "description": "A `device` from the list of outputs; null is the Mac's default output for walk-in music,\nand for video sound follows walk-in music's.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "pair": {
+            "default": null,
+            "description": "The first of the pair of channels to play on, an odd number counting from 1; null is\nchannels 1 and 2. Needs a `device`.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -909,12 +928,20 @@
           },
           "name": {
             "type": "string"
+          },
+          "pair": {
+            "description": "The first of the pair of channels it plays on, counting from 1: 3 is channels 3 and 4.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "device",
           "name",
-          "connected"
+          "connected",
+          "pair"
         ],
         "type": "object"
       },

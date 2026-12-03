@@ -21,6 +21,7 @@ use livepresenter_api::audio::{AudioStatus, AudioTrack};
 use livepresenter_api::library::{MediaId, Volume};
 
 use crate::ffmpeg::{SOUND_RATE, Tools};
+use crate::sound_outputs::Route;
 use crate::video::Looping;
 
 pub const SINK_ENV: &str = "LIVEPRESENTER_AUDIO_SINK";
@@ -137,16 +138,15 @@ impl Audio {
     }
 
     /// Plays `tracks` in turn in place of anything playing, each dissolving into the next over
-    /// `crossfade`, from the first again after the last when `repeat`, through the sound output at
-    /// `device` in FFmpeg's list, or the Mac's default for none, each track at its volume in
-    /// `levels`.
+    /// `crossfade`, from the first again after the last when `repeat`, through the sound output and
+    /// channels of `device`, or the Mac's default for none, each track at its volume in `levels`.
     pub fn play(
         &self,
         tools: &Tools,
         tracks: Vec<Track>,
         crossfade: Duration,
         repeat: bool,
-        device: Option<u32>,
+        device: Option<Route>,
         levels: &Arc<Levels>,
     ) -> Result<AudioStatus> {
         let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
@@ -484,15 +484,53 @@ fn read_chunks(mut stdout: ChildStdout, chunks: &SyncSender<[f32; SAMPLES]>) {
     }
 }
 
-enum Output {
+/// Where the mix goes, with the silent channels written before its pair.
+struct Output {
+    to: Sink,
+    before: usize,
+    frames: Vec<u8>,
+}
+
+enum Sink {
     Speaker(Child),
     File(File),
 }
 
 impl Output {
-    fn open(tools: &Tools, device: Option<u32>) -> Result<Self> {
+    fn open(tools: &Tools, device: Option<Route>) -> Result<Self> {
+        let pair = device.map_or(1, |route| route.pair);
+        let to = Sink::open(tools, device, pair + 1)?;
+        Ok(Self {
+            to,
+            before: usize::from(pair.saturating_sub(1)),
+            frames: Vec::new(),
+        })
+    }
+
+    /// Writes stereo frames on the output's pair, every channel before it silent.
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        if self.before == 0 {
+            return self.to.write(bytes);
+        }
+        self.frames.clear();
+        for frame in bytes.chunks_exact(8) {
+            self.frames.resize(self.frames.len() + self.before * 4, 0);
+            self.frames.extend_from_slice(frame);
+        }
+        self.to.write(&self.frames)
+    }
+
+    fn finish(self) {
+        self.to.finish();
+    }
+}
+
+impl Sink {
+    fn open(tools: &Tools, device: Option<Route>, channels: u16) -> Result<Self> {
         let Some(path) = std::env::var_os(SINK_ENV).map(PathBuf::from) else {
-            return Ok(Self::Speaker(tools.speaker(device)?));
+            return Ok(Self::Speaker(
+                tools.speaker(device.map(|route| route.index), channels)?,
+            ));
         };
         if !path.is_absolute() {
             bail!("{SINK_ENV} is {}, not a full path", path.display());
