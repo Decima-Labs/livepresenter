@@ -15,6 +15,7 @@ mod media;
 mod messages;
 mod ndi;
 mod openlyrics;
+mod pictures;
 mod pptx;
 mod render;
 mod server;

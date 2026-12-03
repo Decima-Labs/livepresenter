@@ -1015,6 +1015,7 @@ const MEDIA_SHEET = {
   pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist."],
   image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
   video: ["Import a video", "Video", "It goes in Media, ready to play or add to a playlist."],
+  pictures: ["Import a folder of pictures", "Pictures", "Each picture becomes a slide, in name order, fitted to the screen. It goes in Media, ready to add to a playlist."],
 };
 
 function importKind(name) {
@@ -1412,11 +1413,12 @@ async function sendPicked(file) {
 // Adds the picked deck under a free id, reloading the library and trying the next id when
 // something else took it meanwhile.
 async function importDeck(imp) {
-  await sendPicked(imp.file);
-  const stem = imp.name.replace(/\.[^.]*$/, "");
+  if (!imp.folder) await sendPicked(imp.file);
+  const stem = imp.folder ? imp.name : imp.name.replace(/\.[^.]*$/, "");
   const name = labelFor(stem);
   for (let tries = 1; ; tries += 1) {
     try {
+      if (imp.folder) return await invoke("media_folder_import", { id: mediaIdFor(stem), name, folder: imp.folder });
       return await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
     } catch (fault) {
       if (fault?.code !== "media_exists" || tries >= 5) throw fault;
@@ -1493,7 +1495,8 @@ function renderImport() {
     const [head, what, why] = MEDIA_SHEET[imp.kind];
     $("#pptxH").textContent = head;
     $("#pptxWhy").textContent = why;
-    $("#pptxFileSize").textContent = `${what} · ${megabytes(imp.size)}`;
+    const count = imp.pictures === undefined ? what : `${imp.pictures} picture${imp.pictures === 1 ? "" : "s"}`;
+    $("#pptxFileSize").textContent = `${count} · ${megabytes(imp.size)}`;
     $("#pptxImport").disabled = !ready || !imp.file;
     $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
   }
@@ -1516,6 +1519,34 @@ function renderImport() {
   ] : []));
   $("#songImport").disabled = !ready || !song;
   $("#songImport").textContent = imp.busy ? "Importing…" : imp.preview?.exists ? "Replace song" : "Import song";
+}
+
+// A folder's pictures come in as one presentation. A loop drives the app headless, so the
+// debug-only drive harness may stand in for the picker.
+async function importFolder() {
+  $("#sheetImportPick").close();
+  let folder = null;
+  let fault = null;
+  try {
+    folder = await (window.__drive?.pickFolder ?? (() => invoke("pick_picture_folder")))();
+  } catch (error) {
+    fault = error;
+  }
+  if (!folder && !fault) return;
+  const name = folder?.replace(/\/+$/, "").split("/").pop() || "Pictures";
+  app.importing = { name, size: 0, kind: "pictures", folder, file: null, bytes: null, preview: null, fault, busy: false };
+  sheetError($("#pptxErr"), fault);
+  $("#sheetPptx").showModal();
+  renderImport();
+  if (fault) return;
+  const picked = app.importing;
+  try {
+    const found = await invoke("picture_folder", { folder });
+    Object.assign(picked, { size: found.bytes, pictures: found.pictures, file: folder });
+  } catch (error) {
+    sheetError($("#pptxErr"), error);
+  }
+  renderImport();
 }
 
 // Imports the picked file, then shows what it became in the library.
@@ -3497,6 +3528,7 @@ for (const button of document.querySelectorAll("#impKinds [data-import]")) {
     input.click();
   });
 }
+$("#impFolder").addEventListener("click", importFolder);
 $("#importFile").addEventListener("change", () => {
   const files = [...$("#importFile").files];
   if (files.length > 1) importBatch(files);

@@ -140,6 +140,11 @@ impl Zip {
         })
     }
 
+    /// Every file's name, lower-cased, in order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.keys().map(String::as_str)
+    }
+
     pub fn contains(&self, name: &str) -> bool {
         self.entries.contains_key(&name.to_lowercase())
     }

@@ -477,8 +477,8 @@ impl Media {
         )
     }
 
-    /// Draws each slide of the staged .pptx file as a page and keeps them as `id`; the file
-    /// itself isn't kept.
+    /// Draws each slide of the staged .pptx file, or each picture of a zip of pictures, as a
+    /// page and keeps them as `id`; the file itself isn't kept.
     fn import_presentation(
         &self,
         staging: &Staging,
@@ -488,30 +488,38 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let source = staging.dir.join(SOURCE);
         let mut unsaved = None;
-        let tools = self.tools().ok();
+        let picture_set = crate::zip::Zip::open(&source)
+            .is_ok_and(|zip| crate::pictures::is_picture_set(&zip));
+        let tools = if picture_set {
+            Some(self.tools()?)
+        } else {
+            self.tools().ok()
+        };
         let picture = staging.dir.join(".picture");
-        let drawn = crate::pptx::render(
-            &source,
-            tools.as_ref(),
-            &picture,
-            &|| abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed),
-            |number, rgba, width, height| {
-                crate::render::encode_png(rgba, width, height)
-                    .and_then(|png| {
-                        crate::home::write_private(&staging.dir.join(page_file(number)), &png)
-                    })
-                    .map_err(|error| {
-                        unsaved = Some(error);
-                        anyhow::anyhow!("a page couldn't be saved")
-                    })
-            },
-        );
+        let stop = || abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed);
+        let save = |number, rgba: &[u8], width, height| {
+            crate::render::encode_png(rgba, width, height)
+                .and_then(|png| {
+                    crate::home::write_private(&staging.dir.join(page_file(number)), &png)
+                })
+                .map_err(|error| {
+                    unsaved = Some(error);
+                    anyhow::anyhow!("a page couldn't be saved")
+                })
+        };
+        let drawn = match (&tools, picture_set) {
+            (Some(tools), true) => {
+                crate::pictures::render(&source, tools, &picture, &stop, save)
+            }
+            _ => crate::pptx::render(&source, tools.as_ref(), &picture, &stop, save),
+        };
         let _ = fs::remove_file(&picture);
         if let Some(error) = unsaved {
             return Err(ImportError::Save(error));
         }
         let (pages, width, height) = drawn.map_err(|error| {
-            ImportError::Unreadable(format!("that presentation can't be imported: {error:#}"))
+            let what = if picture_set { "those pictures" } else { "that presentation" };
+            ImportError::Unreadable(format!("{what} can't be imported: {error:#}"))
         })?;
         fs::remove_file(&source)
             .context("removing a presentation's original")
