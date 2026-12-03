@@ -145,22 +145,31 @@ pushing="$(shot pushing audience)"
 [ "$(cut -d' ' -f1,3 <<< "$pushing")" = "blue red" ] && ok "part way through a push, the blue picture is going off to the left as red comes in from the right" || fail "the audience screen part way through a push: $pushing"
 wait_for "the push to end" '[ "$(shot pushed audience)" = "red red red" ]' && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
 
-# Prints the middle colour of the audience screen for each of 30 frames read back to back, about
-# four seconds that cross the clip's loop point at least once.
+# watch_loop <name> <colour>...: reads the audience screen's middle colour, at least 30 times, until
+# it has seen every colour named. A busy Mac can pace the reads with the 2 s clip so that they keep
+# landing on the same part of it, so the gaps vary and it reads up to 150 times.
 watch_loop() {
-  local i
-  for i in $(seq 1 30); do middle "$(shot "$1-$i" audience)"; done | sort | uniq -c | tr -s ' \n' ' '
+  local name="$1" i want missing seen=""
+  shift
+  for i in $(seq 1 150); do
+    seen+="$(middle "$(shot "$name-$i" audience)")"$'\n'
+    missing=""
+    for want in "$@"; do [[ "$seen" == *"$want"* ]] || missing=yes; done
+    [ -z "$missing" ] && [ "$i" -ge 30 ] && break
+    hold "0.0$((i % 7))"
+  done
+  printf '%s' "$seen" | sort | uniq -c | tr -s ' \n' ' '
 }
 quiet live cue '{"kind":"media","media":"clip"}'
 expect soft 0 '"soft_loop":true' "live loop on --soft turns on a loop that dissolves into the first frame" live loop on --soft
 quiet live play
-soft="$(watch_loop soft)"
+soft="$(watch_loop soft mixed)"
 [[ "$soft" == *mixed* ]] && ok "a soft loop dissolves from the clip's blue end into its red start ($soft)" || fail "the soft loop never mixed blue into red: $soft"
 expect hard 0 '"looping":true' "live loop on turns the soft loop off" live loop on
 # A soft dissolve begun just before the switch still plays for 400 ms, so watch from the clip's next start.
 wait_for "the clip to reach its blue end" '[ "$(middle "$(shot to-blue audience)")" = blue ]'
 wait_for "the clip to start again" '[ "$(middle "$(shot to-red audience)")" = red ]'
-hard="$(watch_loop hard)"
+hard="$(watch_loop hard blue red)"
 [[ "$hard" == *blue* && "$hard" == *red* && "$hard" != *mixed* ]] && ok "a plain loop cuts from blue straight to red ($hard)" || fail "the plain loop: $hard"
 quiet live stop
 
