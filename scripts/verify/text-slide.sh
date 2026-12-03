@@ -41,7 +41,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   if [ -n "${squatter_pid:-}" ]; then kill "$squatter_pid" 2>/dev/null; fi
   rm -rf "${home:?}" "${outside:?}"
 }
@@ -246,7 +246,7 @@ engine_pid=""
 engine_pid=$!
 if wait_for_engine; then ok "engine restarted on the same home"; else fail "engine didn't restart; see engine-killed.log"; fi
 stale_port="$(port_of)"
-kill -KILL "$engine_pid"; wait "$engine_pid" 2>/dev/null
+stop_pid -KILL "$engine_pid"
 engine_pid=""
 python3 -I -c '
 import socket, sys
@@ -273,7 +273,7 @@ if [ -s "$evidence/squatter.bin" ]; then fail "a process on the dead engine's po
 engine_pid=$!
 if wait_for_engine && "$cli" --home "$home" live status > /dev/null 2>>"$log"; then ok "a new engine starts over the stale engine.json and answers"; else fail "a new engine didn't take over the stale home; see engine-after-kill.log"; fi
 kill "$squatter_pid" 2>/dev/null; squatter_pid=""
-kill -TERM "$engine_pid"; wait "$engine_pid" 2>/dev/null
+stop_pid "$engine_pid"
 engine_pid=""
 rm -f "$evidence/squatter.bin"
 

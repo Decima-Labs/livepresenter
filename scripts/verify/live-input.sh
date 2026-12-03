@@ -50,7 +50,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
-  if [ -n "$engine_pid" ] && kill -0 "$engine_pid" 2>/dev/null; then kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null; fi
+  stop_pid "$engine_pid"
   rm -rf "${scratch:?}"
 }
 trap cleanup EXIT
@@ -164,8 +164,7 @@ show quitting STUCK-4 &
 quitting_pid=$!
 wait_for "the stuck camera's FFmpeg" '[ -n "$(feeding 4)" ]' 'feeding 4'
 started="$(perl -MTime::HiRes=time -e 'print time')"
-kill "$engine_pid"
-wait "$engine_pid"
+stop_pid "$engine_pid"
 took="$(perl -MTime::HiRes=time -e "printf '%.1f', time - $started")"
 wait "$quitting_pid"
 perl -e "exit($took < 3 ? 0 : 1)" && [ -z "$(feeding 4)" ] \
