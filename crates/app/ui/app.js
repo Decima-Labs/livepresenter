@@ -981,6 +981,7 @@ function drawPick() {
   const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
   const groups = slideGroups(app.slides?.song, list, cue);
+  const labels = groups ? slideLabels(app.slides.song, cue) : [];
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
   $("#addToBtn").hidden = !cue;
@@ -1032,7 +1033,7 @@ function drawPick() {
     const chip = groups ? groupChip(groups[i], "grp", "span", app.slides.song.sections) : null;
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slideCard(s),
-      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
+      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
@@ -2522,6 +2523,14 @@ function slideGroups(song, list, cue) {
   return groups.length === list.length ? groups : null;
 }
 
+// Each shown slide's own label, or null, in the order the cue sings the song.
+function slideLabels(song, cue) {
+  return arrangement(song, cue).flatMap((id) => {
+    const section = song.sections.find((s) => s.id === id);
+    return section ? slideSlots(section, "labels", "label") : [];
+  });
+}
+
 function sectionSlides(song, id) {
   const text = song.sections.find((s) => s.id === id)?.text ?? "";
   return text.split("\n\n").filter((chunk) => chunk.trim()).length;
@@ -2591,7 +2600,7 @@ function openEditor(shown) {
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: lookSlots(s), color: s.color ?? null })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), moves: slideSlots(s, "transitions", "transition"), color: s.color ?? null })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -2629,15 +2638,18 @@ function shownTheme(e) {
   return e.theme ?? app.settings?.song_theme ?? "lyrics";
 }
 
-// Each slide's own boxes, or null, beside its words.
-function lookSlots(section) {
+// Each slide's own boxes, label or transition, or null, beside its words.
+function slideSlots(section, list, field) {
   const slots = [];
-  for (const look of section.looks ?? []) slots[look.slide] = look.items;
+  for (const own of section[list] ?? []) slots[own.slide] = own[field];
   return Array.from(section.text.split("\n\n").filter((chunk) => chunk.trim()), (_, i) => slots[i] ?? null);
 }
 
+// What each slide has of its own besides its words, kept in step with them as slides come and go.
+const SLIDE_OWN = ["looks", "labels", "moves"];
+
 function editRows() {
-  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text })));
+  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null })));
 }
 
 function editedSong() {
@@ -2645,10 +2657,13 @@ function editedSong() {
   // A blank line would split a slide in two, so one slide's words never hold one.
   const sections = e.sections
     .map((s) => {
-      // Each slide keeps its own boxes as emptied slides drop out before it.
-      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i] })).filter((k) => k.text);
-      const looks = kept.flatMap((k, slide) => (k.items ? [{ slide, items: k.items }] : []));
-      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: looks.length ? looks : undefined, color: s.color || undefined };
+      // Each slide keeps its own boxes, label and transition as emptied slides drop out before it.
+      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], transition: s.moves?.[i] })).filter((k) => k.text);
+      const own = (field) => {
+        const list = kept.flatMap((k, slide) => (k[field] ? [{ slide, [field]: k[field] }] : []));
+        return list.length ? list : undefined;
+      };
+      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), transitions: own("transition"), color: s.color || undefined };
     })
     .filter((s) => s.text)
     .map((s) => {
@@ -2891,7 +2906,7 @@ function renderEditor() {
   $("#edSub").textContent = `Song · ${rows.length} slide${rows.length === 1 ? "" : "s"}`;
   $("#elist").replaceChildren(...rows.map((r, i) => {
     const row = el("button", { className: "erow", type: "button", "aria-current": String(i === cur) },
-      slide(r.text, theme), el("span", {}, groupChip(r.id, "grp", "span", e.sections), el("span", { className: "t" }, r.text)));
+      slide(r.text, theme), el("span", {}, groupChip(r.id, "grp", "span", e.sections), ...(r.label ? [el("span", { className: "lbl" }, r.label)] : []), el("span", { className: "t" }, r.text)));
     row.addEventListener("click", () => { e.at = r.at; e.box = null; renderEditor(); });
     return row;
   }));
@@ -2951,7 +2966,8 @@ function renderEditor() {
   $("#edTrLabel").textContent = here ? `${sectionLabel(here.id)} in a second language` : "Second language";
   $("#edTr").disabled = !here;
   if (document.activeElement !== $("#edTr")) $("#edTr").value = here ? e.sections[here.at[0]].translation ?? "" : "";
-  $("#addSlide").disabled = $("#dupSlide").disabled = !here;
+  $("#addSlide").disabled = $("#dupSlide").disabled = $("#edLabel").disabled = !here;
+  if (document.activeElement !== $("#edLabel")) $("#edLabel").value = here?.label ?? "";
   $("#edSaved").textContent = e.saved;
   renderEditLive();
 }
@@ -2994,7 +3010,7 @@ function addSlide(copy) {
   const [si, i] = e.at;
   const section = e.sections[si];
   section.slides.splice(i + 1, 0, copy ? section.slides[i] : "New slide");
-  section.looks?.splice(i + 1, 0, copy && section.looks[i] ? structuredClone(section.looks[i]) : null);
+  for (const list of SLIDE_OWN) section[list]?.splice(i + 1, 0, copy && section[list][i] ? structuredClone(section[list][i]) : null);
   e.at = [si, i + 1];
   renderEditor();
   saveEdit();
@@ -3007,15 +3023,15 @@ function moveSlide(id) {
   if (e.sections[si].id === id) return;
   remember(e);
   const [text] = e.sections[si].slides.splice(i, 1);
-  const [look] = e.sections[si].looks?.splice(i, 1) ?? [];
+  const own = SLIDE_OWN.map((list) => e.sections[si][list]?.splice(i, 1)[0] ?? null);
   let to = e.sections.findIndex((s) => s.id === id);
   if (to < 0) {
-    e.sections.push({ id, slides: [], looks: [] });
+    e.sections.push({ id, slides: [], looks: [], labels: [], moves: [] });
     to = e.sections.length - 1;
     if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
   }
   e.sections[to].slides.push(text);
-  (e.sections[to].looks ??= [])[e.sections[to].slides.length - 1] = look ?? null;
+  SLIDE_OWN.forEach((list, n) => { (e.sections[to][list] ??= [])[e.sections[to].slides.length - 1] = own[n]; });
   if (!e.sections[si].slides.length) {
     e.sections.splice(si, 1);
     if (e.arrangement) e.arrangement = e.arrangement.filter((a) => e.sections.some((s) => s.id === a));
@@ -3075,10 +3091,10 @@ function textTyped() {
   const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
   const ids = sections.map((s) => s.id);
   if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
-  // Typed as text, a group keeps its slides' own boxes in order.
+  // Typed as text, a group keeps its slides' own boxes, labels and transitions in order.
   e.sections = sections.map((s) => {
     const was = e.sections.find((o) => o.id === s.id);
-    return { ...s, translation: was?.translation, looks: was?.looks?.slice(0, s.slides.length), color: was?.color ?? null };
+    return { ...s, translation: was?.translation, ...Object.fromEntries(SLIDE_OWN.map((list) => [list, was?.[list]?.slice(0, s.slides.length)])), color: was?.color ?? null };
   });
   e.at = [0, 0];
   renderEditor();
@@ -6861,6 +6877,19 @@ $("#edTr").addEventListener("input", () => {
   if (!section) return;
   if (e.typing !== `tr:${e.at}`) remember(e, `tr:${e.at}`);
   section.translation = $("#edTr").value;
+  saveEdit(400);
+});
+// A slide's label, such as "Bridge ×2", is the operator's alone: it shows on the slide in Run.
+$("#edLabel").addEventListener("input", () => {
+  const e = app.edit;
+  const [si, i] = e.at;
+  const section = e.sections[si];
+  if (!section) return;
+  if (e.typing !== `label:${e.at}`) remember(e, `label:${e.at}`);
+  (section.labels ??= [])[i] = $("#edLabel").value.trim() || null;
+  const row = $("#elist .erow[aria-current=true] > span");
+  row?.querySelector(".lbl")?.remove();
+  if (section.labels[i]) row?.querySelector(".t").before(el("span", { className: "lbl" }, section.labels[i]));
   saveEdit(400);
 });
 $("#addSlide").addEventListener("click", () => addSlide(false));
