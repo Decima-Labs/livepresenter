@@ -1,10 +1,13 @@
 #!/bin/bash
-# Proves: A made-up ProPresenter 7 `.pro` whose slides carry their own design imports with its layout. Written field
-# by field in python, it holds text boxes placed on 1920 and 1280 wide slides, a slide's own background colour, a
-# presentation background behind the slides with none, a coloured shape and group label colours, with styled words,
-# a picture and a media cue the import doesn't read yet. The imported song must carry each slide's background, shape
-# and words box, frames scaled to the 1920 canvas, exactly as written, and each group's colour; each slide is cued and
-# its audience frame rendered headless, and the background, shape and words must be drawn where the file put them
+# Proves: A made-up ProPresenter 7 `.pro` whose slides carry their own design imports looking as it did. Written
+# field by field in python, it holds fonts, sizes, colours, bold and italic, a text shadow and outline, text boxes
+# placed on 1920 and 1280 wide slides, a slide's own background colour, a presentation background behind the slides
+# with none, a coloured shape, group label colours, a slide label, a picture on a slide and a media cue. The imported
+# song must carry each slide's boxes, frames scaled to the 1920 canvas, style and effects exactly as written, and each
+# group's colour; each slide is cued and its audience frame rendered headless, and the background, shape, words,
+# shadow and outline colours must be drawn where the file put them. What can't come in, the pictures and media by
+# file name, the slide label, fonts drawn in our nearest family and a size past our largest, is named in the
+# left-out report, and the old blanket "design left out" line is gone
 # Paths: ^crates/api/src/propresenter
 # Paths: ^crates/engine/src/server/song_routes\.rs$
 # Paths: ^crates/engine/src/render
@@ -12,7 +15,7 @@
 # Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/propresenter-look.sh [--bin <dir>]: imports a made-up ProPresenter 7 .pro with designed slides on a scratch home, renders each slide headless and fails on any drift from the file's text box positions, shapes, backgrounds and label colours"
+usage="usage: scripts/verify/propresenter-look.sh [--bin <dir>]: imports a made-up ProPresenter 7 .pro with designed slides on a scratch home, renders each slide headless and fails on any drift from the file's fonts, sizes, colours, effects, positions, backgrounds and label colours, or on anything dropped without a line in the left-out report"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -173,8 +176,9 @@ open(os.path.join(d, "look.pro"), "wb").write(pro)
 canvas = {"x": 0, "y": 0, "width": 1920, "height": 1080}
 def fill(rgb, frame=canvas):
     return {"frame": frame, "content": {"kind": "shape", "shape": "rectangle", "fill": hexed(rgb), "opacity": 100}}
-def words(frame):
-    return {"frame": frame, "content": {"kind": "words"}}
+def words(frame, **style):
+    return {"frame": frame, "content": {"kind": "words", "style": style}}
+none = {}
 expect = {
     "colours": {"verse-1": hexed(verse_colour), "chorus": hexed(chorus_colour)},
     "looks": {
@@ -182,25 +186,31 @@ expect = {
             {"slide": 0, "items": [
                 fill(green),
                 fill(red, {"x": 1600, "y": 60, "width": 200, "height": 100}),
-                words({"x": 100, "y": 600, "width": 1720, "height": 400}),
+                words({"x": 100, "y": 600, "width": 1720, "height": 400}, color=hexed(yellow), font="serif", size=72,
+                      align="center", position="top", bold=True, italic=False,
+                      effects={"shadow": {"color": hexed(magenta), "x": 7, "y": 7}, "outline": {"color": hexed(cyan), "width": 4}}),
             ]},
             {"slide": 1, "items": [
                 fill(navy),
-                words({"x": 60, "y": 60, "width": 900, "height": 300}),
+                words({"x": 60, "y": 60, "width": 900, "height": 300}, color=hexed(white), font="monospace", size=72,
+                      align="left", position="top", bold=False, italic=True, effects=none),
             ]},
         ],
         "chorus": [
             {"slide": 0, "items": [
                 fill(navy),
-                words(canvas),
+                words(canvas, color=hexed(white), font="sans", size=240, align="right", position="middle",
+                      bold=False, italic=False, effects=none),
             ]},
         ],
     },
     "frames": [
-        {"slide": 0, "background": green, "at": [20, 20], "shape": [red, [1700, 110]], "words": [white, [100, 600, 1820, 1000]]},
-        {"slide": 1, "background": navy, "at": [1900, 1060], "words": [white, [60, 60, 960, 360]]},
-        {"slide": 2, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]]},
+        {"slide": 0, "background": green, "at": [20, 20], "shape": [red, [1700, 110]], "words": [yellow, [100, 600, 1820, 1000]],
+         "align": "center", "shadow": magenta, "outline": cyan, "size": 72},
+        {"slide": 1, "background": navy, "at": [1900, 1060], "words": [white, [60, 60, 960, 360]], "align": "left", "size": 72},
+        {"slide": 2, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]], "align": "right", "size": 240},
     ],
+    "left_out": ["made-up-sunrise.jpg", "made-up-texture.png", "Intro", "Georgia", "Menlo", "Avenir Next", "240"],
 }
 json.dump(expect, open(os.path.join(d, "expect.json"), "w"), indent=1)
 PY
@@ -226,7 +236,7 @@ for id, looks in expect["looks"].items():
     for want in looks:
         have = next((look for look in got if look["slide"] == want["slide"]), None)
         same = have == want
-        print(("ok   " if same else "FAIL ") + f"{id} slide {want['slide']} keeps its background, shapes and words box"
+        print(("ok   " if same else "FAIL ") + f"{id} slide {want['slide']} keeps its boxes, frames, style and effects"
               + ("" if same else f": want {json.dumps(want['items'])} got {json.dumps(have and have['items'])}"))
 PY
 while IFS= read -r line; do
@@ -235,6 +245,13 @@ while IFS= read -r line; do
     *) fail "${line#FAIL }" ;;
   esac
 done < "$evidence/song-check.txt"
+
+left="$(grep '^left out: ' "$evidence/import.err")"
+printf '%s\n' "$left" > "$evidence/left-out.txt"
+for name in $(python3 -I -c 'import json,sys; print("\n".join(n.replace(" ", "_") for n in json.load(open(sys.argv[1]))["left_out"]))' "$evidence/expect.json"); do
+  grep -qF -- "${name//_/ }" <<< "$left" && ok "the left-out report names ${name//_/ }" || fail "the left-out report doesn't name ${name//_/ }: $left"
+done
+grep -qF "the slides' design" <<< "$left" && fail "the left-out report still says the whole design was left out: $left" || ok "the design isn't left out wholesale"
 
 # Reads frame $1: the colour at a point, the box of each colour asked for, and whether each pixel matched.
 measure() {
@@ -260,6 +277,9 @@ def box(rgb, by=6):
 out = {"size": [width, height], "background": pixel(*want["at"]), "words": box(want["words"][0])}
 if "shape" in want:
     out["shape"] = pixel(*want["shape"][1])
+for effect in ("shadow", "outline"):
+    if effect in want:
+        out[effect] = box(want[effect], 30)
 print(json.dumps(out))
 PY
 }
@@ -279,6 +299,23 @@ if words is None:
 else:
     if not (words[0] >= x0 - 4 and words[1] >= y0 - 4 and words[2] <= x1 + 4 and words[3] <= y1 + 4):
         bad.append(f"words at {words} outside their box {want['words'][1]}")
+    middle = (words[0] + words[2]) / 2
+    if want["align"] == "center" and abs(middle - (x0 + x1) / 2) > 12:
+        bad.append(f"words centred on {middle}, not {(x0 + x1) / 2}")
+    if want["align"] == "left" and words[0] > x0 + 60:
+        bad.append(f"left-aligned words start at {words[0]}")
+    if want["align"] == "right" and words[2] < x1 - 80:
+        bad.append(f"right-aligned words end at {words[2]}")
+    tall = words[3] - words[1]
+    if not 0.55 * want["size"] <= tall <= 1.15 * want["size"]:
+        bad.append(f"words {tall} tall for size {want['size']}")
+    for effect, dx in (("shadow", 1), ("outline", 0)):
+        if effect in want:
+            seen = got.get(effect)
+            if seen is None:
+                bad.append(f"no {effect}")
+            elif effect == "shadow" and seen[2] <= words[2]:
+                bad.append(f"shadow at {seen} not down and right of the words at {words}")
 print("ok" if not bad else "; ".join(bad))
 PY
 }
@@ -287,7 +324,7 @@ slides="$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))
 for ((n = 0; n < slides; n++)); do
   "$cli" live cue '{"kind":"song","song":"harbour-made-up"}' --slide "$n" > /dev/null 2>> "$log" || fail "cueing slide $n: $(tail -n 2 "$log")"
   wait_for --within 10 "slide $n drawn as its file has it" "measure $n && [ \"\$(frame_check $n)\" = ok ]" "frame_check $n" \
-    && ok "slide $n renders with its file's background, shapes and words box" \
+    && ok "slide $n renders with its file's background, shapes, words, size, alignment and effects" \
     || fail "slide $n render drifts from its file: $(frame_check "$n" | head -c 400)"
 done
 

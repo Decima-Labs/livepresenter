@@ -191,7 +191,7 @@ pick_many() {
 kind_of() { "$cli" media list | python3 -I -c 'import json,sys; print(" ".join(m["kind"] for m in json.load(sys.stdin)["media"] if m["id"]==sys.argv[1]))' "$1"; }
 ask batch "$(pick_many "$files/plain.pro" "Plain Order.pro" "$files/second.pro" "Second Song.pro" "$files/broken.pro" "Broken.pro" "$files/clip.mp4" "Announcements.mp4")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
 rows="$(ui batch batchRows)"
-[[ "$rows" == "Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is | Second Song.pro=done:Added Second Song to Songs. Left out the slides' design: fonts, colours, backgrounds and layout; 1 slide with no words, such as a picture or video. | Broken.pro=failed:"?*" | Announcements.mp4=done:Added to Media" ]] \
+[[ "$rows" == "Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is | Second Song.pro=done:Added Second Song to Songs. Left out 1 slide with no words, such as a picture or video. | Broken.pro=failed:"?*" | Announcements.mp4=done:Added to Media" ]] \
   && [ "$(ui batch batchH)" = "Imported 3 of 4 files" ] && [ "$(stored song list)" = "plain-order quiet-sails second-song" ] \
   && [[ " $(media) " == *" announcements:13:Announcement "* ]] && [ "$(kind_of announcements)" = video ] \
   && ok "several files picked at once each go in and say how it went: a new song is added, one already stored is left alone, a broken one says why, and a video goes to Media" \
@@ -222,7 +222,7 @@ ask bundle-again 'd.$("#batchDone").click();'"$(pick "$files/evening.lpbundle" "
   && ok "the same bundle picked again is refused, saying why, and changes nothing" || fail "the second bundle import: $(ui bundle-again batchRows); playlists $(playlists)"
 
 ask bring 'd.$("#batchDone").click();d.pickFolder=async()=>'"$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$files/ProPresenter")"';try{d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impProLibrary").click();await d.until(s=>s.batch&&!s.batchDoneOff)}finally{delete d.pickFolder}'
-[ "$(ui bring batchRows)" = "Libraries/Default/Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is | Libraries/Default/Third Song.pro=done:Added Third Song to Songs. Left out the slides' design: fonts, colours, backgrounds and layout. | Playlists/Presentation › Sunday Morning=done:Added playlist Sunday Morning with 2 items" ] \
+[ "$(ui bring batchRows)" = "Libraries/Default/Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is | Libraries/Default/Third Song.pro=done:Added Third Song to Songs. | Playlists/Presentation › Sunday Morning=done:Added playlist Sunday Morning with 2 items." ] \
   && [ "$(ui bring batchH)" = "Brought over 3 of 3" ] && [ "$(stored song list)" = "plain-order quiet-sails second-song third-song" ] && [ "$(playlists)" = "evening sunday-morning" ] \
   && ok "Bring over from ProPresenter takes the picked folder's songs and playlists in one go, leaves a stored song as it is and says what each left out" \
   || fail "bringing the library over: $(ui bring batchRows); $(ui bring batchH); songs $(stored song list); playlists $(playlists)"

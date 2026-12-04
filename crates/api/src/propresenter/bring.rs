@@ -257,7 +257,7 @@ fn song(
     stored.insert(song.id.clone());
     let added = format!("Added {} to Songs", song.title.as_str());
     let text = if read.left_out.is_empty() {
-        added
+        format!("{added}.")
     } else {
         format!("{added}. Left out {}.", read.left_out.join("; "))
     };
@@ -376,7 +376,7 @@ fn playlist(
             (
                 true,
                 if left.is_empty() {
-                    added
+                    format!("{added}.")
                 } else {
                     format!("{added}. Left out {}.", left.join("; "))
                 },

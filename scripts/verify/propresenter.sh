@@ -3,7 +3,7 @@
 # the title, CCLI number, author and copyright, that the presentation's and each slide's notes become the song's notes
 # and stay off its slides, that each group becomes a section in the chosen arrangement's order, that each named
 # arrangement becomes one of the song's, bringing the groups only it sings, that slides and text boxes keep their breaks
-# and RTF quotes and Unicode escapes are read, and that fonts and unused groups are left out and named on stderr with
+# and RTF quotes and Unicode escapes are read, and that unused groups are left out and named on stderr with
 # the arrangements whose name is used already or that name a missing group, and the stray and wordless slides.
 # A file with no arrangement keeps its groups' order and one with no groups imports each slide as a part. It refuses
 # truncated files, lengths past the end, wrong or deprecated wire types, long varints, RTF nested 100 deep, bidi and
@@ -279,12 +279,11 @@ print("ok" if not bad else "wrong: " + " ".join(bad) + " " + everything)
 PY
 [ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, named arrangements with the groups only they sing, curly quotes, line breaks and notes are read, notes stay off the slides, and fonts and unused groups are left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
 left="$(grep '^left out: ' "$evidence/import.err")"
-[ "$left" = "left out: the slides' design: fonts, colours, backgrounds and layout
-left out: 2 arrangements it couldn't bring in: sunday, Broken
+[ "$left" = "left out: 2 arrangements it couldn't bring in: sunday, Broken
 left out: 1 group no arrangement uses: Ending
 left out: 1 slide in no group
 left out: 1 slide with no words, such as a picture or video" ] \
-  && ok "the import says what it left out: the design, the arrangements with a name used already or a group the file lacks and the unused group by name, and the stray and wordless slides" \
+  && ok "the import says what it left out: the arrangements with a name used already or a group the file lacks and the unused group by name, and the stray and wordless slides" \
   || fail "the left-out report: $left"
 expect import-again 4 "(song_exists)" "importing the same .pro again exits 4" song import-pro "$files/lamplit.pro"
 expect import-id 0 '"id":"lamplit-2"' "--id keeps it under another id" song import-pro "$files/lamplit.pro" --id lamplit-2

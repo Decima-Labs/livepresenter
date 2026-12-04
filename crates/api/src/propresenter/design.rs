@@ -1,15 +1,60 @@
-//! A `ProPresenter` 7 slide's look: its background colour, its shapes and where its text box
-//! sits, placed on the 1920 by 1080 canvas as the slide's own boxes. The words keep the theme's
-//! style for now.
+//! A `ProPresenter` 7 slide's look: its background colour, its shapes and its text box's frame,
+//! font, size, colour, alignment, shadow and outline, placed on the 1920 by 1080 canvas as the
+//! slide's own boxes. What a song can't hold, the pictures and media a slide uses, slide labels,
+//! fonts we draw in our nearest family and sizes past ours, is counted for the left-out report.
 //!
 //! The design is read leniently: a field of an unexpected wire type is passed over, since a look
 //! drawn without it beats refusing a song whose words read fine.
 
-use super::{Field, ProError, each, plain};
-use crate::layouts::{BoxStyle, Content, Frame, Item, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
-use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, Rgb};
+use std::iter::Peekable;
 
-/// One cue's look.
+use super::{Control, Field, HIDDEN, ProError, RTF_DEPTH_MAX, control, each, plain, text};
+use crate::layouts::{BoxStyle, Content, Frame, Item, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
+use crate::theme::{
+    Align, CANVAS_HEIGHT, CANVAS_WIDTH, EffectOffset, EffectSize, FONT_SIZE_MAX, FONT_SIZE_MIN,
+    FontFamily, FontSize, Outline, Position, Rgb, Shadow, TextEffects,
+};
+
+/// Our own fonts, as a file might name them, which need no line in the report.
+const OURS: [&str; 6] = [
+    "monasans",
+    "sourceserif4",
+    "dmmono",
+    "sans",
+    "serif",
+    "monospace",
+];
+const MONO: [&str; 7] = [
+    "mono",
+    "menlo",
+    "courier",
+    "consol",
+    "monaco",
+    "inconsolata",
+    "code",
+];
+const SERIF: [&str; 18] = [
+    "serif",
+    "georgia",
+    "times",
+    "garamond",
+    "baskerville",
+    "palatino",
+    "cambria",
+    "didot",
+    "bodoni",
+    "minion",
+    "caslon",
+    "hoefler",
+    "antiqua",
+    "constantia",
+    "merriweather",
+    "playfair",
+    "lora",
+    "charter",
+];
+
+/// One cue's look and what it holds that the song can't.
 #[derive(Debug, Default)]
 pub(super) struct Look {
     /// The slide's own background colour, when it draws one.
@@ -17,13 +62,63 @@ pub(super) struct Look {
     /// Its shapes and its words box, in the file's order, without the background.
     pub items: Vec<Item>,
     pub has_words: bool,
+    pub left: Left,
 }
 
-/// Reads one of a cue's actions into `look` when it is a slide.
+#[derive(Debug, Default)]
+pub(super) struct Left {
+    /// The file name of each picture or video the slide shows or cues.
+    pub media: Vec<String>,
+    pub labels: Vec<String>,
+    /// Fonts drawn in our nearest family.
+    pub fonts: Vec<String>,
+    /// Text sizes past our smallest or largest, drawn at it.
+    pub sizes: usize,
+    /// Text boxes past the slide's first, whose words go in the first.
+    pub boxes: usize,
+    /// Shapes other than rectangles and ellipses, drawn as rectangles.
+    pub shapes: usize,
+    /// Boxes past what a slide holds.
+    pub crowded: usize,
+    /// Text boxes placed off the canvas, whose words are shown in the theme's layout.
+    pub unplaced: usize,
+}
+
+impl Left {
+    pub fn add(&mut self, other: &Self) {
+        self.media.extend(other.media.iter().cloned());
+        self.labels.extend(other.labels.iter().cloned());
+        self.fonts.extend(other.fonts.iter().cloned());
+        self.sizes += other.sizes;
+        self.boxes += other.boxes;
+        self.shapes += other.shapes;
+        self.crowded += other.crowded;
+        self.unplaced += other.unplaced;
+    }
+}
+
+/// Reads one of a cue's actions into `look`: a slide's design, a media cue's file or a label.
 pub(super) fn action(bytes: &[u8], look: &mut Look) -> Result<(), ProError> {
     each(bytes, |field, value| {
-        if let (23, Field::Bytes(kind)) = (field, value) {
-            each(kind, |field, value| {
+        match (field, value) {
+            (3, Field::Bytes(label)) => each(label, |field, value| {
+                if let (2, Field::Bytes(words)) = (field, value) {
+                    let words = text(words)?;
+                    if !words.trim().is_empty() {
+                        look.left.labels.push(words.trim().to_owned());
+                    }
+                }
+                Ok(())
+            })?,
+            (20, Field::Bytes(media)) => each(media, |field, value| {
+                if let (5, Field::Bytes(element)) = (field, value)
+                    && let Some(name) = media_name(element)?
+                {
+                    look.left.media.push(name);
+                }
+                Ok(())
+            })?,
+            (23, Field::Bytes(kind)) => each(kind, |field, value| {
                 if let (2, Field::Bytes(presentation)) = (field, value) {
                     each(presentation, |field, value| {
                         if let (1, Field::Bytes(slide_bytes)) = (field, value) {
@@ -33,7 +128,8 @@ pub(super) fn action(bytes: &[u8], look: &mut Look) -> Result<(), ProError> {
                     })?;
                 }
                 Ok(())
-            })?;
+            })?,
+            _ => {}
         }
         Ok(())
     })
@@ -122,6 +218,8 @@ struct Element<'a> {
     opacity: Option<f64>,
     shape: Option<u64>,
     fill: Option<Rgb>,
+    media: Option<String>,
+    shadow: Option<&'a [u8]>,
     text: Option<&'a [u8]>,
     hidden: bool,
 }
@@ -146,9 +244,11 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
             (9, Field::Bytes(fill)) => {
                 let mut on = false;
                 let mut colour = None;
+                let mut media = None;
                 each(fill, |field, value| {
                     match (field, value) {
                         (1, Field::Bytes(value)) => colour = rgb(value)?,
+                        (3, Field::Bytes(value)) => media = media_name(value)?,
                         (4, Field::Varint(value)) => on = value != 0,
                         _ => {}
                     }
@@ -156,8 +256,10 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
                 })?;
                 if on {
                     found.fill = colour;
+                    found.media = media;
                 }
             }
+            (11, Field::Bytes(value)) => found.shadow = Some(value),
             (13, Field::Bytes(value)) => found.text = Some(value),
             (16, Field::Varint(value)) => found.hidden = value != 0,
             _ => {}
@@ -167,10 +269,22 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
     if found.hidden {
         return Ok(());
     }
+    if let Some(name) = found.media.take() {
+        look.left.media.push(name);
+    }
     let Some(frame) = found.bounds.and_then(|bounds| frame(bounds, canvas)) else {
+        if found.bounds.is_some()
+            && let Some(text_bytes) = found.text
+            && shows_words(text_bytes)?
+        {
+            look.left.unplaced += 1;
+        }
         return Ok(());
     };
     if let Some(fill) = found.fill {
+        if !matches!(found.shape, None | Some(0..=2 | 11)) {
+            look.left.shapes += 1;
+        }
         let shape = if found.shape == Some(2) {
             ShapeKind::Ellipse
         } else {
@@ -194,7 +308,11 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
     let Some(text_bytes) = found.text else {
         return Ok(());
     };
-    if look.has_words || !shows_words(text_bytes)? {
+    let Some(style) = words_style(text_bytes, found.shadow, canvas, &mut look.left)? else {
+        return Ok(());
+    };
+    if look.has_words {
+        look.left.boxes += 1;
         return Ok(());
     }
     look.has_words = true;
@@ -202,9 +320,7 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
         look,
         Item {
             frame,
-            content: Content::Words {
-                style: BoxStyle::default(),
-            },
+            content: Content::Words { style },
         },
     );
     Ok(())
@@ -224,9 +340,401 @@ fn shows_words(bytes: &[u8]) -> Result<bool, ProError> {
 
 /// Adds an item, keeping a place for the background under the slide's boxes.
 fn place(look: &mut Look, item: Item) {
-    if look.items.len() + 1 < LAYOUT_ITEMS_MAX {
+    if look.items.len() + 1 >= LAYOUT_ITEMS_MAX {
+        look.left.crowded += 1;
+    } else {
         look.items.push(item);
     }
+}
+
+/// The style of a text element that shows words: its RTF's first run, falling back to the
+/// element's text attributes, with its shadow and outline.
+fn words_style(
+    bytes: &[u8],
+    element_shadow: Option<&[u8]>,
+    canvas: &Canvas,
+    left: &mut Left,
+) -> Result<Option<BoxStyle>, ProError> {
+    let mut rtf_bytes = None;
+    let mut attributes = Attributes::default();
+    let mut shadow = None;
+    let mut vertical = 0;
+    each(bytes, |field, value| {
+        match (field, value) {
+            (3, Field::Bytes(value)) => attributes = attributes_of(value)?,
+            (4, Field::Bytes(value)) => shadow = Some(value),
+            (5, Field::Bytes(value)) => rtf_bytes = Some(value),
+            (6, Field::Varint(value)) => vertical = value,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    let Some(rtf_bytes) = rtf_bytes else {
+        return Ok(None);
+    };
+    if plain(rtf_bytes)?.is_empty() {
+        return Ok(None);
+    }
+    let run = first_run(rtf_bytes)?;
+    let font = run.font.or(attributes.font);
+    let (family, bold_named, italic_named) =
+        font.as_deref()
+            .map_or((FontFamily::Sans, false, false), |name| {
+                let (family, plain_name, bold, italic) = nearest(name);
+                let squashed: String = plain_name
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect::<String>()
+                    .to_lowercase();
+                if !OURS.contains(&squashed.as_str()) && !left.fonts.contains(&plain_name) {
+                    left.fonts.push(plain_name);
+                }
+                (family, bold, italic)
+            });
+    let points = run
+        .half_points
+        .map(|half| f64::from(half) / 2.0)
+        .or(attributes.size)
+        .unwrap_or(72.0);
+    let pixels = whole(points * canvas.sy, u16::MAX);
+    if !(FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&pixels) {
+        left.sizes += 1;
+    }
+    let size = FontSize::try_from(pixels.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX))
+        .map_err(|_| ProError::Malformed)?;
+    let scale = canvas.sx.min(canvas.sy);
+    let shadow = match shadow_of(shadow, scale)? {
+        Some(shadow) => Some(shadow),
+        None => shadow_of(element_shadow, scale)?,
+    };
+    let outline = match (attributes.stroke_width, attributes.stroke_color) {
+        (Some(width), Some(color)) if width.abs() * scale >= 0.5 => Some(Outline {
+            color,
+            width: EffectSize::try_from(whole(width.abs() * scale, 40).max(1))
+                .map_err(|_| ProError::Malformed)?,
+        }),
+        _ => None,
+    };
+    Ok(Some(BoxStyle {
+        color: Some(
+            run.color
+                .or(attributes.color)
+                .unwrap_or(Rgb([255, 255, 255])),
+        ),
+        font: Some(family),
+        size: Some(size),
+        align: Some(run.align.or(attributes.align).unwrap_or(Align::Left)),
+        position: Some(match vertical {
+            1 => Position::Middle,
+            2 => Position::Bottom,
+            _ => Position::Top,
+        }),
+        bold: Some(run.bold.or(attributes.bold).unwrap_or(false) || bold_named),
+        italic: Some(run.italic.or(attributes.italic).unwrap_or(false) || italic_named),
+        line_spacing: None,
+        effects: Some(TextEffects {
+            shadow,
+            outline,
+            glow: None,
+        }),
+    }))
+}
+
+#[derive(Default)]
+struct Attributes {
+    font: Option<String>,
+    size: Option<f64>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    color: Option<Rgb>,
+    align: Option<Align>,
+    stroke_width: Option<f64>,
+    stroke_color: Option<Rgb>,
+}
+
+fn attributes_of(bytes: &[u8]) -> Result<Attributes, ProError> {
+    let mut found = Attributes::default();
+    each(bytes, |field, value| {
+        match (field, value) {
+            (1, Field::Bytes(font)) => each(font, |field, value| {
+                match (field, value) {
+                    (1, Field::Bytes(name)) => {
+                        found.font = Some(text(name)?).filter(|name| !name.trim().is_empty());
+                    }
+                    (2, Field::Fixed64(bits)) => {
+                        found.size = Some(f64::from_bits(bits)).filter(|size| *size > 0.0);
+                    }
+                    (4, Field::Varint(value)) => found.italic = Some(value != 0),
+                    (8, Field::Varint(value)) => found.bold = Some(value != 0),
+                    _ => {}
+                }
+                Ok(())
+            })?,
+            (3, Field::Bytes(value)) => found.color = rgb(value)?,
+            (6, Field::Bytes(paragraph)) => each(paragraph, |field, value| {
+                if let (1, Field::Varint(value)) = (field, value) {
+                    found.align = Some(match value {
+                        1 => Align::Right,
+                        2 => Align::Center,
+                        _ => Align::Left,
+                    });
+                }
+                Ok(())
+            })?,
+            (11, Field::Fixed64(bits)) => found.stroke_width = Some(f64::from_bits(bits)),
+            (12, Field::Bytes(value)) => found.stroke_color = rgb(value)?,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// A turned-on `rv.data.Graphics.Shadow` as our shadow, moved `offset` along `angle` degrees
+/// counted anticlockwise from the right, scaled to the canvas.
+fn shadow_of(bytes: Option<&[u8]>, scale: f64) -> Result<Option<Shadow>, ProError> {
+    let Some(bytes) = bytes else {
+        return Ok(None);
+    };
+    let (mut angle, mut offset, mut color, mut on) = (0.0_f64, 0.0_f64, None, false);
+    each(bytes, |field, value| {
+        match (field, value) {
+            (2, Field::Fixed64(bits)) => angle = f64::from_bits(bits),
+            (3, Field::Fixed64(bits)) => offset = f64::from_bits(bits),
+            (5, Field::Bytes(value)) => color = rgb(value)?,
+            (7, Field::Varint(value)) => on = value != 0,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    let Some(color) = color.filter(|_| on && angle.is_finite() && offset.is_finite()) else {
+        return Ok(None);
+    };
+    let x = offset * scale * angle.to_radians().cos();
+    let y = -offset * scale * angle.to_radians().sin();
+    let (x, y) = (signed(x), signed(y));
+    if x == 0 && y == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Shadow {
+        color,
+        x: EffectOffset::try_from(x).map_err(|_| ProError::Malformed)?,
+        y: EffectOffset::try_from(y).map_err(|_| ProError::Malformed)?,
+    }))
+}
+
+/// Our family nearest a font, the font's name without its PostScript face, and whether that
+/// face is bold or italic.
+fn nearest(name: &str) -> (FontFamily, String, bool, bool) {
+    let (family_name, face) = name.split_once('-').unwrap_or((name, ""));
+    let lower = family_name.to_lowercase();
+    let family = if MONO.iter().any(|word| lower.contains(word)) {
+        FontFamily::Monospace
+    } else if lower.contains("sans") || !SERIF.iter().any(|word| lower.contains(word)) {
+        FontFamily::Sans
+    } else {
+        FontFamily::Serif
+    };
+    let face = face.to_lowercase();
+    (
+        family,
+        family_name.trim().to_owned(),
+        face.contains("bold") || face.contains("black") || face.contains("heavy"),
+        face.contains("italic") || face.contains("oblique"),
+    )
+}
+
+/// The style in force at the first character an RTF shows.
+#[derive(Default, Clone)]
+struct Run {
+    font: Option<String>,
+    half_points: Option<u16>,
+    color: Option<Rgb>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    align: Option<Align>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Destination {
+    Shown,
+    Fonts,
+    Colours,
+    Hidden,
+}
+
+#[derive(Clone, Copy)]
+struct State {
+    destination: Destination,
+    font: Option<i64>,
+    half_points: Option<i64>,
+    color: Option<i64>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    align: Option<Align>,
+}
+
+fn first_run(rtf: &[u8]) -> Result<Run, ProError> {
+    let mut stack = vec![State {
+        destination: Destination::Shown,
+        font: None,
+        half_points: None,
+        color: None,
+        bold: None,
+        italic: None,
+        align: None,
+    }];
+    let mut fonts: Vec<(i64, String)> = Vec::new();
+    let mut colours: Vec<Option<Rgb>> = Vec::new();
+    let mut font_at = 0_i64;
+    let mut name = String::new();
+    let mut parts: [Option<u8>; 3] = [None; 3];
+    let mut bytes = rtf.iter().copied().peekable();
+    while let Some(byte) = bytes.next() {
+        let depth = stack.len();
+        let Some(state) = stack.last_mut() else {
+            break;
+        };
+        let shown = match byte {
+            b'{' => {
+                if depth >= RTF_DEPTH_MAX {
+                    return Err(ProError::Nested);
+                }
+                let inner = *state;
+                stack.push(inner);
+                continue;
+            }
+            b'}' => {
+                stack.pop();
+                continue;
+            }
+            b'\r' | b'\n' => continue,
+            b'\\' => match word(&mut bytes, state, &mut font_at, &mut parts)? {
+                Some(c) => c,
+                None => continue,
+            },
+            byte => char::from(byte),
+        };
+        match state.destination {
+            Destination::Fonts if shown == ';' => {
+                fonts.push((font_at, name.trim().to_owned()));
+                name.clear();
+            }
+            Destination::Fonts => {
+                if name.len() < 128 {
+                    name.push(shown);
+                }
+            }
+            Destination::Colours if shown == ';' => {
+                colours.push(match parts {
+                    [Some(r), Some(g), Some(b)] => Some(Rgb([r, g, b])),
+                    _ => None,
+                });
+                parts = [None; 3];
+            }
+            Destination::Shown if !shown.is_whitespace() => {
+                let state = *state;
+                let pick = |index: Option<i64>| index.and_then(|i| usize::try_from(i).ok());
+                return Ok(Run {
+                    font: state.font.and_then(|f| {
+                        fonts
+                            .iter()
+                            .find(|(at, _)| *at == f)
+                            .map(|(_, name)| name.clone())
+                            .filter(|name| !name.is_empty())
+                    }),
+                    half_points: state.half_points.and_then(|h| u16::try_from(h).ok()),
+                    color: pick(state.color).and_then(|i| colours.get(i).copied().flatten()),
+                    bold: state.bold,
+                    italic: state.italic,
+                    align: state.align,
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(Run::default())
+}
+
+/// Reads one control after a backslash into `state`, returning the character it shows, if any.
+fn word(
+    bytes: &mut Peekable<impl Iterator<Item = u8>>,
+    state: &mut State,
+    font_at: &mut i64,
+    parts: &mut [Option<u8>; 3],
+) -> Result<Option<char>, ProError> {
+    Ok(match control(bytes)? {
+        Control::Shown(c) => Some(c),
+        Control::Hide => {
+            state.destination = Destination::Hidden;
+            None
+        }
+        Control::Ignored => None,
+        Control::Word(word, number) => {
+            let on = number != Some(0);
+            let component = number.and_then(|n| u8::try_from(n).ok());
+            match (state.destination, word.as_str()) {
+                (_, "fonttbl") => state.destination = Destination::Fonts,
+                (_, "colortbl") => state.destination = Destination::Colours,
+                (_, word) if HIDDEN.contains(&word) => state.destination = Destination::Hidden,
+                (Destination::Fonts, "f") => *font_at = number.unwrap_or(0),
+                (Destination::Colours, "red") => parts[0] = component,
+                (Destination::Colours, "green") => parts[1] = component,
+                (Destination::Colours, "blue") => parts[2] = component,
+                (Destination::Shown, "f") => state.font = number,
+                (Destination::Shown, "fs") => state.half_points = number,
+                (Destination::Shown, "cf") => state.color = number,
+                (Destination::Shown, "b") => state.bold = Some(on),
+                (Destination::Shown, "i") => state.italic = Some(on),
+                (Destination::Shown, "ql" | "qj") => state.align = Some(Align::Left),
+                (Destination::Shown, "qc") => state.align = Some(Align::Center),
+                (Destination::Shown, "qr") => state.align = Some(Align::Right),
+                (Destination::Shown, "pard") => state.align = None,
+                (Destination::Shown, "plain") => {
+                    state.bold = None;
+                    state.italic = None;
+                    state.half_points = None;
+                }
+                (Destination::Shown, "u") => return Ok(Some('?')),
+                _ => {}
+            }
+            None
+        }
+    })
+}
+
+/// The file name a `rv.data.Media` points at.
+fn media_name(bytes: &[u8]) -> Result<Option<String>, ProError> {
+    let mut name = None;
+    each(bytes, |field, value| {
+        if let (2, Field::Bytes(url)) = (field, value) {
+            each(url, |field, value| {
+                match (field, value) {
+                    (1 | 2, Field::Bytes(value)) => {
+                        let path = text(value)?;
+                        let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+                        if !file.trim().is_empty() {
+                            name = Some(file.trim().to_owned());
+                        }
+                    }
+                    (4, Field::Bytes(local)) if name.is_none() => each(local, |field, value| {
+                        if let (2, Field::Bytes(value)) = (field, value) {
+                            let path = text(value)?;
+                            let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+                            if !file.trim().is_empty() {
+                                name = Some(file.trim().to_owned());
+                            }
+                        }
+                        Ok(())
+                    })?,
+                    _ => {}
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })?;
+    Ok(name.or_else(|| Some("a picture or video".to_owned())))
 }
 
 /// A `rv.data.Graphics.Rect` as its left, top, width and height.
@@ -279,6 +787,17 @@ fn frame((x, y, width, height): (f64, f64, f64, f64), canvas: &Canvas) -> Option
 fn whole(value: f64, max: u16) -> u16 {
     if value.is_finite() {
         value.round().clamp(0.0, f64::from(max)) as u16
+    } else {
+        0
+    }
+}
+
+/// `value` rounded into a shadow's reach.
+#[allow(clippy::cast_possible_truncation)]
+fn signed(value: f64) -> i16 {
+    let reach = f64::from(crate::theme::EFFECT_OFFSET_MAX);
+    if value.is_finite() {
+        value.round().clamp(-reach, reach) as i16
     } else {
         0
     }
