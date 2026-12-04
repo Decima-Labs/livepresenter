@@ -318,7 +318,8 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .audiobar .prog { grid-column: 1 / -1; height: 4px; border-radius: var(--r-pill); background: var(--line-2); overflow: hidden; }
 .audiobar .prog i { display: block; width: 0; height: 100%; background: var(--live); transition: width 1s linear; }
 .audiobar.is-paused .prog i { background: var(--text-3); }
-.audiobar .ctl { grid-column: 1 / -1; display: flex; gap: var(--gap); }
+.audiobar .ctl { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--gap); }
+#audioAdd { flex-basis: 100%; }
 .audiobar .ctl .btn { flex: 1; }
 .item.track { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s-6); min-height: 40px; }
 .track .m { font-family: var(--mono); font-variant-numeric: tabular-nums; }
