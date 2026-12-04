@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a made-up 4:3 projector filling the audience screen, and the
 # operator app headless against it, then opens a song in the editor and checks its slide is drawn 4:3 with the words
-# box where the engine sets the words; picks the box, sizes it by its corner handle and drags it near the middle,
+# box where the engine sets the words, and that the box, the song as text and a new song's words are spell checked; picks the box, sizes it by its corner handle and drags it near the middle,
 # where it snaps centred with a guide showing; clicks it again and types; reads the song back from the engine with
 # that slide's own box and words and no box on the slide after it; puts the slide live and reads the audience frame
 # with the words inside the box; and checks a drag past the edge stays on the canvas
@@ -12,7 +12,7 @@
 # Paths: ^scripts/verify/png_stats\.py$
 loop=app-slide-editor
 usage="usage: scripts/verify/app-slide-editor.sh [--bin <dir>]: starts the engine on a scratch home with a made-up 4:3 projector filling the audience screen and the operator app headless against it, then opens a song in the editor and checks its slide is drawn 4:3 with the words box where the engine sets the words; picks the box, sizes it by its corner handle and drags it near the middle, where it snaps centred with a guide showing; clicks it again and types; reads the song back from the engine with that slide's own box and words and no box on the slide after it; puts the slide live and reads the audience frame with the words inside the box; and checks a drag past the edge stays on the canvas"
-snap='const f=$("#canvas .boxes");const r=f?f.getBoundingClientRect():null;const e=typeof app!=="undefined"?app.edit:null;return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),slides:$$("#cueSlides .card").length,canvas:f?f.dataset.canvas:"",ratio:r&&r.height?Math.round(r.width/r.height*1000)/1000:0,boxes:$$("#canvas .bx").map(b=>b.className+"="+b.getAttribute("aria-selected")),handles:$$("#canvas .hd").length,guides:$$("#canvas .guide").filter(g=>!g.hidden).map(g=>g.className+"@"+(g.style.left||g.style.top)),look:e?JSON.stringify(e.sections[e.at[0]].looks?.[e.at[1]]??null):"",typing:!!document.activeElement?.closest?.("#canvas .bx"),saved:($("#edSaved")||{}).textContent||"",words:($("#canvas .bx.words .txt")||{}).textContent||""}'
+snap='const f=$("#canvas .boxes");const r=f?f.getBoundingClientRect():null;const e=typeof app!=="undefined"?app.edit:null;return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),slides:$$("#cueSlides .card").length,canvas:f?f.dataset.canvas:"",ratio:r&&r.height?Math.round(r.width/r.height*1000)/1000:0,boxes:$$("#canvas .bx").map(b=>b.className+"="+b.getAttribute("aria-selected")),handles:$$("#canvas .hd").length,guides:$$("#canvas .guide").filter(g=>!g.hidden).map(g=>g.className+"@"+(g.style.left||g.style.top)),look:e?JSON.stringify(e.sections[e.at[0]].looks?.[e.at[1]]??null):"",typing:!!document.activeElement?.closest?.("#canvas .bx"),saved:($("#edSaved")||{}).textContent||"",words:($("#canvas .bx.words .txt")||{}).textContent||"",spell:["#canvas .bx.words .txt","#edText","#newSongWords"].map(q=>($(q)||{}).spellcheck??null)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 export LIVEPRESENTER_DISPLAYS="$scratch/displays.json"
@@ -42,6 +42,8 @@ look() { ui "$1" look | python3 -I -c 'import json,sys; v=json.load(sys.stdin); 
 ask opened 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Harbour Song"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.until(s=>s.slides===3);d.$("#editBtn").click();await d.until(s=>s.canvas==="1440x1080"&&s.boxes.length===1)'
 [ "$(ui opened canvas)" = 1440x1080 ] && [ "$(ui opened ratio)" = 1.333 ] && [ "$(ui opened boxes)" = '["bx words=false"]' ] && [ "$(ui opened words)" = "First line" ] \
   && ok "the editor draws the slide 4:3, the projector's canvas, with one words box" || fail "opening the editor: $(cat "$evidence/opened.json")"
+[ "$(ui opened spell)" = '[true, true, true]' ] \
+  && ok "the slide's words, the song as text and a new song's words are spell checked, so a typo is underlined" || fail "spell check in the editor: $(ui opened spell)"
 
 ask picked "$(press '#canvas .bx' 0 0)"'await d.until(s=>s.handles===8)'
 [ "$(ui picked boxes)" = '["bx words=true"]' ] && [ "$(ui picked typing)" = False ] && [ "$(ui picked look)" = null ] \
