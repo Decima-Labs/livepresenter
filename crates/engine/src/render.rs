@@ -1115,6 +1115,8 @@ impl Renderer {
         };
         let step = fade.step(progress);
         let next = self.pages.page(&self.device, &self.queue, next, step.next);
+        self.queue
+            .write_buffer(&next.place, 0, &place_bytes(step.next, step.next_opacity));
         self.queue.write_buffer(
             &fade.from.place,
             0,
@@ -1143,8 +1145,11 @@ impl Renderer {
                 .as_ref()
                 .map(|(prop, _)| prop)
                 .filter(|_| layers.props && !whole);
-            for page in [Some(&next), Some(&fade.from), prop].into_iter().flatten() {
-                pass.set_bind_group(0, &page.bind, &[]);
+            pass.set_bind_group(0, &next.bind, &[]);
+            pass.draw(0..4, 0..1);
+            draw_from(&mut pass, &fade.from, step.uncovered, (width, height));
+            if let Some(prop) = prop {
+                pass.set_bind_group(0, &prop.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
             if lower {
@@ -2093,6 +2098,21 @@ pub(crate) fn bundled_fonts() -> FontSystem {
 
 /// A render pass clears in linear light when the target is sRGB, so a theme's sRGB colour is
 /// decoded first; otherwise the screen would show a lighter shade than the theme names.
+/// Draws the last slide over the next, except the `uncovered` share of the screen from its left
+/// edge that a wipe has reached.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn draw_from(pass: &mut wgpu::RenderPass<'_>, from: &Page, uncovered: f32, size: (u32, u32)) {
+    let (width, height) = size;
+    let left = width.min((uncovered.clamp(0.0, 1.0) * f32_from(width)).round() as u32);
+    if left == width {
+        return;
+    }
+    pass.set_scissor_rect(left, 0, width - left, height);
+    pass.set_bind_group(0, &from.bind, &[]);
+    pass.draw(0..4, 0..1);
+    pass.set_scissor_rect(0, 0, width, height);
+}
+
 fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
     let decode = |channel: u8| {
         let value = f64::from(channel) / 255.0;

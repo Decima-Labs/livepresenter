@@ -1300,15 +1300,19 @@ fn background(live: &Live) -> Option<&MediaId> {
 }
 
 /// The screens as the live item moves them: the item's own transition, when it asks for one, on
-/// every moving screen in place of each screen's own.
+/// every moving screen in place of each screen's own, and Clear's own when nothing comes next.
 fn moved_by(screens: &Screens, live: &Live) -> Screens {
     let mut moved = screens.clone();
-    if let Live::Cue { cue, .. } = live
-        && let Some(transition) = cue.transition()
-    {
+    let both = match live {
+        Live::Cue { cue, .. } => cue.transition(),
+        Live::Nothing => Some(screens.transitions.clear),
+        Live::Text { .. } => None,
+    };
+    if let Some(transition) = both {
         moved.transitions = Transitions {
             audience: transition,
             stream: transition,
+            ..moved.transitions
         };
     }
     moved

@@ -1697,7 +1697,7 @@
                     "description": "How long it takes, in milliseconds; 500 when left out, and ignored by a cut."
                   },
                   "screen": {
-                    "$ref": "#/components/schemas/MovingScreen"
+                    "$ref": "#/components/schemas/TransitionScreen"
                   },
                   "type": {
                     "const": "set_transition",
@@ -4190,14 +4190,6 @@
         ],
         "type": "object"
       },
-      "MovingScreen": {
-        "description": "The screens that move between slides; the stage always cuts, so the people on stage read\nthe next words at once.",
-        "enum": [
-          "audience",
-          "stream"
-        ],
-        "type": "string"
-      },
       "NamedArrangement": {
         "additionalProperties": false,
         "description": "Another order the song can be sung in, such as V1 C V2 C B C, which a playlist item picks by name.",
@@ -5653,6 +5645,10 @@
                 "kind": "dissolve",
                 "ms": 500
               },
+              "clear": {
+                "kind": "dissolve",
+                "ms": 500
+              },
               "stream": {
                 "kind": "dissolve",
                 "ms": 500
@@ -5865,7 +5861,7 @@
             "description": "How long it takes, in milliseconds; 500 when left out, and ignored by a cut."
           },
           "screen": {
-            "$ref": "#/components/schemas/MovingScreen"
+            "$ref": "#/components/schemas/TransitionScreen"
           }
         },
         "required": [
@@ -7887,6 +7883,16 @@
             "const": "push",
             "description": "The next slides in from the right, pushing the last off to the left.",
             "type": "string"
+          },
+          {
+            "const": "fade_through_black",
+            "description": "The last fades to black over the first half, then the next fades up from black.",
+            "type": "string"
+          },
+          {
+            "const": "wipe",
+            "description": "An edge sweeps from left to right, uncovering the next where it has passed.",
+            "type": "string"
           }
         ]
       },
@@ -7895,12 +7901,37 @@
         "minimum": 0,
         "type": "integer"
       },
+      "TransitionScreen": {
+        "description": "Whose transition `set_transition` changes: a moving screen's, or Clear's own.",
+        "oneOf": [
+          {
+            "enum": [
+              "audience",
+              "stream"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "clear",
+            "description": "How Clear takes both moving screens to nothing.",
+            "type": "string"
+          }
+        ]
+      },
       "Transitions": {
         "additionalProperties": false,
         "description": "Each screen's transition.",
         "properties": {
           "audience": {
             "$ref": "#/components/schemas/Transition"
+          },
+          "clear": {
+            "$ref": "#/components/schemas/Transition",
+            "default": {
+              "kind": "dissolve",
+              "ms": 500
+            },
+            "description": "How Clear takes the audience and stream screens to nothing, in its own time."
           },
           "stream": {
             "$ref": "#/components/schemas/Transition"

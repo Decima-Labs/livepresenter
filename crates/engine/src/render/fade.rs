@@ -25,6 +25,10 @@ pub(super) struct Step {
     pub(super) from: [f32; 4],
     pub(super) from_opacity: f32,
     pub(super) next: [f32; 4],
+    pub(super) next_opacity: f32,
+    /// The share of the screen's width, from its left edge, where the last no longer covers the
+    /// next.
+    pub(super) uncovered: f32,
 }
 
 impl Fade {
@@ -57,6 +61,8 @@ impl Fade {
                 from: FULL,
                 from_opacity: 1.0 - progress,
                 next: FULL,
+                next_opacity: 1.0,
+                uncovered: 0.0,
             },
             TransitionKind::Push => {
                 let shift = 2.0 * progress;
@@ -64,8 +70,24 @@ impl Fade {
                     from: [-1.0 - shift, 1.0, 1.0 - shift, -1.0],
                     from_opacity: 1.0,
                     next: [1.0 - shift, 1.0, 3.0 - shift, -1.0],
+                    next_opacity: 1.0,
+                    uncovered: 0.0,
                 }
             }
+            TransitionKind::FadeThroughBlack => Step {
+                from: FULL,
+                from_opacity: (1.0 - 2.0 * progress).max(0.0),
+                next: FULL,
+                next_opacity: (2.0 * progress - 1.0).max(0.0),
+                uncovered: 0.0,
+            },
+            TransitionKind::Wipe => Step {
+                from: FULL,
+                from_opacity: 1.0,
+                next: FULL,
+                next_opacity: 1.0,
+                uncovered: progress,
+            },
         }
     }
 }
