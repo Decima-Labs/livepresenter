@@ -5471,7 +5471,8 @@
           "follow_off",
           "follow_refused",
           "follow_unreachable",
-          "follow_store_failed"
+          "follow_store_failed",
+          "pro_presenter_busy"
         ],
         "type": "string"
       },

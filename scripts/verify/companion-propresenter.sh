@@ -1,0 +1,209 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home, opens it to the network and drives it as Companion's built-in
+# ProPresenter connection does, through `propresenter_client.py`: a WebSocket at /remote that signs in with the
+# controller password, then ProPresenter's remote messages. A device key that runs the screens signs in (ProPresenter
+# 7's reply); a wrong password, a key that only watches, this Mac's own key or a message before signing in each get
+# `authenticated: 0`, are closed and change nothing; a page in a browser (an Origin) and a plain GET are refused
+# before any WebSocket opens; then Next and Back step the live song, a playlist item's slide goes up by
+# `playlist:item`, one out of range changes nothing, the looks list names the four looks and which is up, a look
+# button sets both screens, clock buttons start, stop and reset the first timer, the stage message is shown and hidden,
+# Clear Text, Clear Messages and Clear All take off what they name; an oversized message closes the connection and
+# the engine runs on; a revoked key and a closed network are refused; and this Mac's own port takes the same sign-in
+# Paths: ^crates/engine/
+# Paths: ^crates/api/src/problem\.rs$
+# Paths: ^scripts/verify/propresenter_client\.py$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/companion-propresenter.sh [--bin <dir>]: launches the built engine on a scratch home and drives it as Companion's ProPresenter connection would"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "companion-propresenter: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "companion-propresenter: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/companion-propresenter/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/pro-remote-home.XXXXXX"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/pro-remote-scratch.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$engine_pid"
+  rm -rf "${home:?}" "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
+auth() { python3 -I -c 'import json,sys; print(json.dumps({"password": sys.argv[1], "protocol": "701", "action": "authenticate"}))' "$1"; }
+# Step $1: Companion's connection on port $2 sends the rest of the arguments, each one message.
+pro() {
+  local name="$1" at="$2"
+  shift 2
+  python3 -I "$root/scripts/verify/propresenter_client.py" "$at" "$@" > "$evidence/$name.out" 2>&1
+}
+said() { grep -qF -- "$2" "$evidence/$1.out"; }
+status() { "$cli" live status < /dev/null; }
+live_where() { status | jq_ '"%s %s %s" % ((v["live"].get("cue") or {}).get("song"), v["live"].get("index"), (v["live"].get("from") or {}).get("at"))'; }
+
+setup python3 -I - "$scratch" <<'PY'
+import json, sys
+for id, title, ccli, sections in (
+    ("harbour-lights", "Harbour Lights", 1234567, [
+        ("verse-1", "Lanterns on the harbour wall\nCalling every boat home"),
+        ("chorus", "Bring us in, bring us in\nTo the light upon the shore"),
+        ("verse-2", "Morning breaks on quiet sails\nRopes are coiled and stowed")]),
+    ("still-waters", "Still Waters", 7654321, [
+        ("verse-1", "Beside the still waters\nMy soul is at rest"),
+        ("chorus", "Lead me on, lead me on\nThrough the green and the blessed")]),
+):
+    json.dump({
+        "id": id, "title": title, "ccli": ccli, "author": "A. Example", "copyright": "Public domain (made up for testing)",
+        "sections": [{"id": s, "text": t} for s, t in sections], "arrangement": [s for s, _ in sections],
+    }, open(f"{sys.argv[1]}/{id}.json", "w"))
+PY
+
+port="$(free_port)"
+"$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+local_port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
+local_token="$(cat "$home/api-token")"
+"$cli" network on --port "$port" > /dev/null 2>> "$log" < /dev/null
+for song in harbour-lights still-waters; do "$cli" song add "$scratch/$song.json" > /dev/null 2>> "$log" < /dev/null; done
+"$cli" playlist create sunday "Sunday 9am" > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist add sunday '{"kind":"song","song":"still-waters"}' > /dev/null 2>> "$log" < /dev/null
+"$cli" timer add walk-in "Walk-in" --countdown 5:00 > /dev/null 2>> "$log" < /dev/null
+"$cli" message add car-lights "Car lights" "A grey van has its lights on" > /dev/null 2>> "$log" < /dev/null
+"$cli" tokens new "Companion on the booth Mac" --kind device --scope live:control > "$scratch/deck.json" 2>> "$log" < /dev/null
+deck="$(jq_ 'v["token"]' < "$scratch/deck.json")"
+deck_id="$(jq_ 'v["info"]["id"]' < "$scratch/deck.json")"
+"$cli" tokens new "Lobby screen" --kind device --scope live:view > "$scratch/lobby.json" 2>> "$log" < /dev/null
+lobby="$(jq_ 'v["token"]' < "$scratch/lobby.json")"
+[ -n "$deck" ] && [ -n "$lobby" ] && ok "the network is on at port $port with a key that runs the screens and one that only watches" \
+  || fail "setting up: $(tail -c 300 "$log")"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+
+next='{"action":"presentationTriggerNext","presentationDestination":"0"}'
+# Step $1: signs in with $2 and presses Next; the engine must refuse with $3 and the first slide stay.
+expect_refused() {
+  local name="$1" password="$2" why="$3" what="$4"
+  pro "$name" "$port" "$(auth "$password")" "$next"
+  if said "$name" '"authenticated":0' && said "$name" "$why" && said "$name" closed && [ "$(live_where)" = "harbour-lights 0 None" ]; then
+    ok "$what"
+  else
+    fail "$what: $(head -c 300 "$evidence/$name.out"); live $(live_where)"
+  fi
+}
+expect_refused wrong "lp_$(printf 'a%.0s' $(seq 64))" "isn't a LivePresenter key" "a wrong controller password is told so and closed, and Next doesn't run"
+expect_refused watching "$lobby" "only watches" "a key that only watches can't sign in"
+expect_refused own "$local_token" "isn't a LivePresenter key" "this Mac's own key can't sign in from the network"
+pro unsigned "$port" "$next" "$next"
+said unsigned '"authenticated":0' && said unsigned "sign in first" && [ "$(live_where)" = "harbour-lights 0 None" ] \
+  && ok "a message before signing in is refused and nothing runs" || fail "unsigned: $(head -c 300 "$evidence/unsigned.out")"
+
+pro browser "$port" --origin "http://evil.example" "$(auth "$deck")" "$next"
+said browser "refused 403" && said browser browser_request && [ "$(live_where)" = "harbour-lights 0 None" ] \
+  && ok "a page in a browser can't open the connection, even with the key (403 browser_request)" || fail "browser: $(head -c 300 "$evidence/browser.out")"
+code="$(curl -s -o "$evidence/plain-get.json" -w '%{http_code}' --max-time 10 "http://127.0.0.1:$port/remote")"
+[ "$code" = 422 ] && grep -qF invalid_request "$evidence/plain-get.json" \
+  && ok "a plain GET of /remote, without a WebSocket, is refused (422)" || fail "plain GET: $code $(head -c 300 "$evidence/plain-get.json")"
+
+pro sign-in "$port" "$(auth "$deck")" "$next"
+said sign-in '"authenticated":1' && said sign-in '"majorVersion":7' && [ "$(live_where)" = "harbour-lights 1 None" ] \
+  && ok "the deck's key signs in as ProPresenter 7, and Next puts the second slide live" || fail "sign-in: $(head -c 300 "$evidence/sign-in.out"); live $(live_where)"
+pro back "$port" "$(auth "$deck")" "$next" '{"action":"presentationTriggerPrevious","presentationDestination":"0"}' \
+  '{"action":"presentationTriggerPrevious","presentationDestination":"0"}'
+[ "$(live_where)" = "harbour-lights 0 None" ] && ok "on one connection, Next then Back twice ends on the first slide" || fail "back: live $(live_where)"
+
+pro index "$port" "$(auth "$deck")" '{"action":"presentationTriggerIndex","slideIndex":"1","presentationPath":"0:1"}'
+[ "$(live_where)" = "still-waters 1 1" ] && ok "a playlist item's button puts the second item's second slide live, from the playlist" \
+  || fail "index: live $(live_where); $(head -c 300 "$evidence/index.out")"
+pro index-out "$port" "$(auth "$deck")" '{"action":"presentationTriggerIndex","slideIndex":"0","presentationPath":"0:7"}' \
+  '{"action":"presentationTriggerIndex","slideIndex":"0","presentationPath":"../x"}'
+[ "$(live_where)" = "still-waters 1 1" ] && grep -qF "refused a ProPresenter message" "$evidence/engine.log" \
+  && ok "an item out of range or a made-up path changes nothing and is logged" || fail "index out of range: live $(live_where)"
+
+audience() { status | jq_ '"%s %s" % (v.get("screens", {}).get("look", {}).get("audience", {}).get("slide", True), v.get("screens", {}).get("look", {}).get("stream", {}).get("slide", True))'; }
+pro looks "$port" "$(auth "$deck")" '{"action":"looksRequest"}'
+said looks '"lookName":"Words only"' && said looks '"activeLook":{"lookID":"everything","lookName":"Everything"}' \
+  && ok "the looks list names the four looks, with Everything up" || fail "looks: $(head -c 400 "$evidence/looks.out")"
+pro look-stream "$port" "$(auth "$deck")" '{"action":"looksTrigger","lookID":"stream"}' '{"action":"looksRequest"}'
+[ "$(audience)" = "False True" ] && said look-stream '"activeLook":{"lookID":"stream","lookName":"Stream only"}' \
+  && ok "the Stream only button empties the audience screen and keeps the stream, and the list says so" || fail "look: $(audience); $(tail -c 300 "$evidence/look-stream.out")"
+pro look-back "$port" "$(auth "$deck")" '{"action":"looksTrigger","lookID":"everything"}'
+[ "$(audience)" = "True True" ] && ok "and Everything puts both back" || fail "look back: $(audience)"
+
+timers() { status | jq_ '",".join("%s:%s" % (t["timer"], t.get("running")) for t in v.get("timers", []))'; }
+pro clock-start "$port" "$(auth "$deck")" '{"action":"clockStart","clockIndex":"0"}'
+[ "$(timers)" = "walk-in:True" ] && ok "the first clock's start button starts the walk-in countdown" || fail "clock start: $(timers); $(status | head -c 300)"
+pro clock-stop "$port" "$(auth "$deck")" '{"action":"clockStop","clockIndex":"0"}'
+[ "$(timers)" = "walk-in:False" ] && ok "its stop button holds it" || fail "clock stop: $(timers)"
+pro clock-reset "$port" "$(auth "$deck")" '{"action":"clockReset","clockIndex":"0"}' '{"action":"clockStart","clockIndex":"9"}'
+[ -z "$(timers)" ] && ok "its reset button takes it off the stage, and a clock past the last changes nothing" || fail "clock reset: $(timers)"
+
+stage_note() { status | jq_ 'v.get("screens", {}).get("note")'; }
+pro stage-on "$port" "$(auth "$deck")" '{"action":"stageDisplaySendMessage","stageDisplayMessage":"Wrap up in 5"}'
+[ "$(stage_note)" = "Wrap up in 5" ] && ok "the stage message goes to the stage" || fail "stage message: $(stage_note)"
+pro stage-off "$port" "$(auth "$deck")" '{"action":"stageDisplayHideMessage"}'
+[ "$(stage_note)" = None ] && ok "and Hide takes it off" || fail "hide stage message: $(stage_note)"
+
+up() { status | jq_ '"%s %s" % (v["live"]["type"], "message" if v.get("message") else "-")'; }
+show_message() {
+  curl -s -o /dev/null --max-time 10 -X POST -H "Authorization: Bearer $deck" -H 'Content-Type: application/json' \
+    --data-binary '{"message":"car-lights"}' "http://127.0.0.1:$local_port/v1/live/show-message"
+}
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+show_message
+pro clear-text "$port" "$(auth "$deck")" '{"action":"clearText"}'
+[ "$(up)" = "nothing message" ] && ok "Clear Text takes the words off and leaves the message" || fail "clear text: $(up)"
+pro clear-messages "$port" "$(auth "$deck")" '{"action":"clearMessages"}'
+[ "$(up)" = "nothing -" ] && ok "Clear Messages takes the message off" || fail "clear messages: $(up)"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+show_message
+pro clear-all "$port" "$(auth "$deck")" '{"action":"clearAll"}'
+[ "$(up)" = "nothing -" ] && ok "Clear All takes the words and the message off" || fail "clear all: $(up)"
+
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+big="$(python3 -I -c 'import json; print(json.dumps({"action":"stageDisplaySendMessage","stageDisplayMessage":"x"*40000}))')"
+pro oversized "$port" "$(auth "$deck")" "$big" "$next"
+said oversized closed && [ "$(stage_note)" = None ] && [ "$(live_where)" = "harbour-lights 0 None" ] && kill -0 "$engine_pid" \
+  && ok "a 40 KB message closes the connection, runs nothing after it, and the engine runs on" || fail "oversized: $(head -c 300 "$evidence/oversized.out"); live $(live_where)"
+
+pro local "$local_port" "$(auth "$deck")" "$next"
+said local '"authenticated":1' && [ "$(live_where)" = "harbour-lights 1 None" ] \
+  && ok "this Mac's own port takes the same sign-in, for Companion on this Mac" || fail "local: $(head -c 300 "$evidence/local.out")"
+
+"$cli" tokens revoke "$deck_id" > /dev/null 2>> "$log" < /dev/null
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+expect_refused revoked "$deck" "isn't a LivePresenter key" "a key taken back in Setup can't sign in any more"
+"$cli" network off > /dev/null 2>> "$log" < /dev/null
+pro closed "$port" "$(auth "$lobby")"
+! said closed '"authenticated"' && ok "with the network closed, nothing answers on its port" || fail "network off: $(head -c 300 "$evidence/closed.out")"
+
+[ "$failures" = 0 ] && note "all steps passed; evidence in $evidence" || note "$failures step(s) failed; evidence in $evidence"
+[ "$failures" = 0 ]
