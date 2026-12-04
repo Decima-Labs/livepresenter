@@ -2,18 +2,19 @@
 # Proves: Opens the operator app headless on an empty scratch engine home, through `app_drive.sh`, and checks the first
 # launch's welcome card. It offers three ways in: Bring over from ProPresenter, Connect Planning Center and Start empty
 # with a sample service. It is a card, not a sheet, so the keys still work while it's up. Skip for now keeps it from
-# coming back on its own, even on a library still empty after a restart, and the shortcuts sheet's Show welcome brings it
-# back. Start makes Sample service and goes on to the screens step, which with only the Mac's own display says to plug
-# in the projector and changes nothing. Connect goes through the screens step to Setup › Planning Center with the
-# application ID box ready to type in. Then, on a second empty home with a made-up ProPresenter library in the app's
-# Documents › ProPresenter and two displays beside the Mac's own, the card finds that folder on its own, one click
-# brings its song over, the screens step suggests the projector for the audience and the second display for the
-# stage, and Use these puts each full screen there in the engine; `settings set` afterwards keeps the welcome seen.
+# coming back on its own, even on a library still empty after a restart, and the shortcuts sheet's Show welcome brings
+# it back. A song brought in some other way while the card offers ways in moves it on to the screens step. Start makes
+# Sample service and goes on to the screens step, which with only the Mac's own display says to plug in the projector
+# and changes nothing. Connect goes through the screens step to Setup › Planning Center with the application ID box
+# ready to type in. Then, on a second empty home with a made-up ProPresenter library in the app's Documents ›
+# ProPresenter and two displays beside the Mac's own, the card finds that folder on its own, one click brings its song
+# over, the screens step suggests the projector for the audience and the second display for the stage, and Use these
+# puts each full screen there in the engine; `settings set` afterwards keeps the welcome seen.
 # Paths: ^crates/app/
 # Paths: ^crates/api/src/(settings|propresenter/bring)\.rs$
 # Paths: ^crates/cli/src/main\.rs$
 loop=app-first-launch
-usage="usage: scripts/verify/app-first-launch.sh [--bin <dir>]: starts the engine on an empty scratch home and the operator app headless against it, then drives the first launch's welcome card: its three ways in, Skip for now staying skipped across a restart, Help bringing it back, the sample service, Planning Center, then a found ProPresenter library brought over in one click and the screens step's suggested audience and stage displays applied. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
+usage="usage: scripts/verify/app-first-launch.sh [--bin <dir>]: starts the engine on an empty scratch home and the operator app headless against it, then drives the first launch's welcome card: its three ways in, Skip for now staying skipped across a restart, Help bringing it back, a song brought in another way moving the card on to the screens step, the sample service, Planning Center, then a found ProPresenter library brought over in one click and the screens step's suggested audience and stage displays applied. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",welcome:!$("#welcome").hidden,title:text("#welcomeH"),ways:$$("#welcomeWays > div").map(r=>[r.querySelector(".k").textContent,r.querySelector(".v").textContent,r.querySelector("button").textContent,r.querySelector("button").disabled]),why:text("#welcomeScreensWhy"),picks:$$("[data-welcome-screen]").map(s=>[s.dataset.welcomeScreen,s.value]),use:!$("#welcomeUse").hidden&&!$("#welcomeUse").disabled,skip:text("#welcomeSkip"),err:$("#welcomeErr").hidden?"":text("#welcomeErr"),sheet:!!document.querySelector("dialog[open]"),keys:$("#sheetKeys").open,active:(document.activeElement||{}).id||"",setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",groups:$$("#shelf .seg").map(e=>e.textContent),offer:!!$("#sampleOffer"),batch:$("#sheetBatch").open,batchDone:!$("#batchDone").disabled}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -50,8 +51,15 @@ ask help 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"?",bubbles:tr
 [ "$(heads help)" = "$ways" ] \
   && ok "the shortcuts sheet's Show welcome brings the card back" || fail "the card from Help: $(cat "$evidence/help.json")"
 
+setup_to "$scratch/elsewhere.cho" printf '{title: Brought In Elsewhere}\n[C]A made-up line from somewhere else\n'
+"$cli" song import "$scratch/elsewhere.cho" > "$evidence/elsewhere-song.json" 2>> "$log"
+ask elsewhere 'await d.until(s=>s.welcome&&s.title==="Your screens");d.$("#welcomeSkip").click();await d.until(s=>!s.welcome)'
+[ "$(ui elsewhere welcome)" = False ] \
+  && ok "a song brought in another way while the card offers ways in moves it on to the screens step, and Skip closes it" \
+  || fail "the card after a song came in elsewhere: $(cat "$evidence/elsewhere.json")"
+
 "$cli" screens displays > "$evidence/before-sample.json" 2>> "$log"
-ask sample 'd.$("[data-way=sample]").click();await d.until(s=>s.groups.includes("Sample service")&&s.title==="Your screens"&&s.use)'
+ask sample 'openWelcome();await d.until(s=>s.welcome&&s.ways.length===3);d.$("[data-way=sample]").click();await d.until(s=>s.groups.includes("Sample service")&&s.title==="Your screens"&&s.use)'
 [[ "$(ui sample why)" == "Only this Mac's screen is connected"* ]] \
   && ok "Start makes Sample service and goes on to the screens step, which says: $(ui sample why)" || fail "Start: $(cat "$evidence/sample.json")"
 ask sampled 'd.$("#welcomeUse").click();await d.until(s=>!s.welcome)'
