@@ -18,7 +18,7 @@ const SHELF_EMPTY = {
   songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Bring over from ProPresenter, and pick your ProPresenter folder."],
   bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
   media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
-  audio: ["No audio yet", "Bring in walk-in music or sound effects with Import below."],
+  audio: ["No audio yet", "Bring in walk-in music or sound effects with Import sound below."],
 };
 const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
@@ -800,6 +800,7 @@ function renderShelf() {
   $("#dupesBtn").hidden = app.shelf !== "songs";
   $("#newPlBtn").hidden = app.shelf !== "playlists";
   $("#newBinBtn").hidden = app.shelf !== "media";
+  $("#importSndBtn").hidden = app.shelf !== "audio";
   $("#newSvcBtn").hidden = app.shelf !== "playlists" || !shelfList("playlists").length;
   if (app.shelf === "themes") {
     $("#shelf").replaceChildren(themeShelf());
@@ -2379,6 +2380,7 @@ const IMPORT_KINDS = {
   pro: "propresenter", pro6: "propresenter", pptx: "pptx", pdf: "pdf",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle", key: "keynote",
+  mp3: "audio", m4a: "audio", wav: "audio", aac: "audio", flac: "audio", ogg: "audio",
 };
 const KEYNOTE_REFUSAL = "LivePresenter can't open Keynote files directly. In Keynote, choose File > Export To > PowerPoint and import that file. Your presenter notes come along. (PDF works too, without notes.)";
 // What each choice under Import lets the file picker show.
@@ -2389,6 +2391,7 @@ const IMPORT_ACCEPT = {
   pdf: ".pdf",
   bundle: ".lpbundle",
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
+  audio: Object.keys(IMPORT_KINDS).filter((ext) => IMPORT_KINDS[ext] === "audio").map((ext) => `.${ext}`).join(","),
 };
 $("#edBgFile").accept = IMPORT_ACCEPT.media;
 $("#edBgs").addEventListener("click", (event) => { if (event.target.closest("#edBgPick")) $("#edBgFile").click(); });
@@ -2413,8 +2416,13 @@ const MEDIA_SHEET = {
   pdf: ["Import a PDF", "PDF", "Each page comes in as a picture, fitted to the screen, with any comments on it as speaker notes for the stage screen. It goes in Media, ready to add to a playlist."],
   image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
   video: ["Import a video", "Video", "It goes in Media, ready to play or add to a playlist."],
+  audio: ["Import a sound", "Sound", "It goes in Audio, ready to play or add to a playlist."],
   pictures: ["Import a folder of pictures", "Pictures", "Each picture becomes a slide, in name order, fitted to the screen. It goes in Media, ready to add to a playlist."],
 };
+
+function mediaShelfFor(kind) {
+  return kind === "audio" ? "audio" : "media";
+}
 
 function importKind(name) {
   const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
@@ -2877,7 +2885,7 @@ async function importIntoSong(file) {
   const kind = importKind(file.name);
   $("#edImportErr").hidden = true;
   try {
-    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture or video goes into Media; this takes a SongSelect, ChordPro, OpenLyrics or ProPresenter song file" };
+    if (kind in MEDIA_SHEET) throw { detail: "A PowerPoint, picture, video or sound goes into Media or Audio; this takes a SongSelect, ChordPro, OpenLyrics or ProPresenter song file" };
     app.importLimits ??= await invoke("import_limits");
     if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
     const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
@@ -3147,7 +3155,7 @@ function renderImport() {
     const count = imp.pictures === undefined ? what : `${imp.pictures} picture${imp.pictures === 1 ? "" : "s"}`;
     $("#pptxFileSize").textContent = `${count} · ${megabytes(imp.size)}`;
     $("#pptxImport").disabled = !ready || !imp.file;
-    $("#pptxImport").textContent = imp.busy ? "Adding…" : "Add to Media";
+    $("#pptxImport").textContent = imp.busy ? "Adding…" : `Add to ${mediaShelfFor(imp.kind) === "audio" ? "Audio" : "Media"}`;
   }
   if (!$("#sheetSong").open) return;
   const pro = imp.kind === "propresenter";
@@ -3237,7 +3245,8 @@ async function importBatch(files) {
       if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
       if (row.kind in MEDIA_SHEET) {
         await importDeck(row);
-        Object.assign(row, { said: "Added to Media", ok: "media" });
+        const shelf = mediaShelfFor(row.kind);
+        Object.assign(row, { said: `Added to ${shelf === "audio" ? "Audio" : "Media"}`, ok: shelf });
       } else if (row.kind === "bundle") {
         await sendPicked(row.file);
         Object.assign(row, { said: bundleSaid(await invoke("bundle_import")), ok: "playlists" });
@@ -6803,15 +6812,19 @@ $("#edArrName").addEventListener("keydown", (event) => { if (event.key === "Ente
 $("#plTrack").addEventListener("change", setItemTrack);
 $("#plRecord").addEventListener("click", recordTimes);
 $("#importBtn").addEventListener("click", () => $("#sheetImportPick").showModal());
+function chooseImport(kind) {
+  const input = $("#importFile");
+  input.accept = IMPORT_ACCEPT[kind];
+  input.value = "";
+  input.click();
+}
 for (const button of document.querySelectorAll("#impKinds [data-import]")) {
   button.addEventListener("click", () => {
     $("#sheetImportPick").close();
-    const input = $("#importFile");
-    input.accept = IMPORT_ACCEPT[button.dataset.import];
-    input.value = "";
-    input.click();
+    chooseImport(button.dataset.import);
   });
 }
+$("#importSndBtn").addEventListener("click", () => chooseImport("audio"));
 $("#impFolder").addEventListener("click", importFolder);
 $("#impProLibrary").addEventListener("click", bringOver);
 $("#welcomeClose").addEventListener("click", closeWelcome);
@@ -6859,7 +6872,7 @@ $("#relinkFile").addEventListener("change", () => relinkPicked(app.pick.cue, $("
 $("#songImport").addEventListener("click", () => importNow(
   (imp) => imp.preview?.exists ? invoke("song_replace", { song: imp.preview.song }) : invoke("song_file_import", imp.bytes, { headers: { "x-format": imp.kind } }),
   "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
-$("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPptx", "#pptxErr", "media", (item) => ({ kind: "media", media: item.id })));
+$("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPptx", "#pptxErr", mediaShelfFor(app.importing?.kind), (item) => ({ kind: "media", media: item.id })));
 $("#themeImportBtn").addEventListener("click", () => { $("#themeFile").value = ""; $("#themeFile").click(); });
 $("#themeFile").addEventListener("change", () => { const file = $("#themeFile").files[0]; if (file) pickThemeFile(file); });
 $("#thName").addEventListener("input", () => themeInput((t) => { t.name = $("#thName").value; }));
