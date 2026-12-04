@@ -349,6 +349,18 @@ pub enum Cue {
     /// An item pulled from a Planning Center plan with nothing in the library to show; it keeps
     /// its place in the playlist and opens no slides until its song is added and the plan pulled again.
     Placeholder { title: Label },
+    /// A stored timer as one slide that counts, such as a countdown before the service: it starts
+    /// as the item goes up, unless it runs already, and its words follow it as it counts.
+    Timer {
+        timer: TimerId,
+        /// A picture or video from the media library behind the countdown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<MediaId>,
+        /// How the screens go to this item's slide, in place of each screen's own transition;
+        /// left out, each screen's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<crate::screens::Transition>,
+    },
     /// A stored layout's pictures, shapes and text, such as an announcement, as one slide.
     Layout {
         layout: LayoutId,
@@ -373,7 +385,7 @@ impl Cue {
             | Self::Media { advance_s, .. }
             | Self::Input { advance_s, .. }
             | Self::Layout { advance_s, .. } => *advance_s,
-            Self::Placeholder { .. } => None,
+            Self::Placeholder { .. } | Self::Timer { .. } => None,
         }
     }
 
@@ -385,7 +397,8 @@ impl Cue {
             | Self::Scripture { transition, .. }
             | Self::Media { transition, .. }
             | Self::Input { transition, .. }
-            | Self::Layout { transition, .. } => *transition,
+            | Self::Layout { transition, .. }
+            | Self::Timer { transition, .. } => *transition,
             Self::Placeholder { .. } => None,
         }
     }
@@ -429,6 +442,7 @@ impl Cue {
                     advance_s,
                     ..
                 } => (*transition, *advance_s) = (None, None),
+                Self::Timer { transition, .. } => *transition = None,
                 Self::Placeholder { .. } => {}
             }
             cue

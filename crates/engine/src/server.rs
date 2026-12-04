@@ -1069,6 +1069,15 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 }]
             });
         }
+        Cue::Timer {
+            timer, background, ..
+        } => match shared.timers.find(timer) {
+            Some(found) => return timer_routes::slide(shared, &found, background.clone()),
+            None => (
+                ProblemCode::TimerNotFound,
+                format!("no timer is called {timer}; see livepresenter timer list"),
+            ),
+        },
         Cue::Placeholder { title } => (
             ProblemCode::PlaceholderCue,
             format!(
@@ -1863,6 +1872,13 @@ async fn perform_now(
         _ => None,
     };
     let track = backing::wanted(&shared, &live).await;
+    let counts = match &live {
+        Live::Cue {
+            cue: Cue::Timer { timer, .. },
+            ..
+        } => Some(timer.clone()),
+        _ => None,
+    };
     let autoplay = matches!(
         &live,
         Live::Cue {
@@ -1895,6 +1911,15 @@ async fn perform_now(
             }
             if let Some((cue, from)) = track {
                 backing::start(&shared, cue, from).await;
+            }
+            // While following, the main starts the timer and this Mac's carries on from its.
+            if let Some(timer) =
+                counts.filter(|_| shared.follow.mode() != crate::follow::Mode::Following)
+            {
+                let started = timer_routes::start(&shared, &timer).await;
+                if !started.status().is_success() {
+                    tracing::warn!(%timer, status = %started.status(), "a timer item's timer didn't start");
+                }
             }
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;

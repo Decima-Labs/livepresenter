@@ -12,7 +12,9 @@ use livepresenter_api::bundles::{
     BUNDLE_FORMAT, BUNDLE_MANIFEST, BUNDLE_MAX_BYTES, BundleImported, BundleItems, BundleManifest,
     media_part,
 };
-use livepresenter_api::library::{Cue, MEDIA_PAGES_MAX, MediaId, MediaKind, Playlist, PlaylistId};
+use livepresenter_api::library::{
+    Cue, MEDIA_PAGES_MAX, MediaId, MediaKind, Playlist, PlaylistId, SongId,
+};
 use livepresenter_api::theme::ThemeId;
 
 use crate::media::{Media, PAGE_FILE_MAX_BYTES};
@@ -84,6 +86,7 @@ pub fn gather(
             Cue::Media { media, .. } => {
                 media_ids.insert(media.clone());
             }
+            Cue::Timer { background, .. } => media_ids.extend(background.clone()),
             Cue::Input { .. } | Cue::Placeholder { .. } | Cue::Layout { .. } => {}
         }
     }
@@ -519,6 +522,51 @@ fn wanted_parts(manifest: &BundleManifest) -> BTreeSet<String> {
     wanted
 }
 
+/// What a playlist item names that neither the bundle nor this library holds.
+fn missing(
+    cue: &Cue,
+    has_song: &dyn Fn(&SongId) -> bool,
+    has_theme: &dyn Fn(&ThemeId) -> bool,
+    has_media: &dyn Fn(&MediaId) -> bool,
+) -> Option<String> {
+    match cue {
+        Cue::Song {
+            song,
+            theme,
+            background,
+            ..
+        } => (!has_song(song))
+            .then(|| format!("the song {song}"))
+            .or_else(|| {
+                theme
+                    .as_ref()
+                    .filter(|id| !has_theme(id))
+                    .map(|id| format!("the theme {}", id.as_str()))
+            })
+            .or_else(|| {
+                background
+                    .as_ref()
+                    .filter(|id| !has_media(id))
+                    .map(|id| format!("the media item {id}"))
+            }),
+        Cue::Scripture { theme, .. } => theme
+            .as_ref()
+            .filter(|id| !has_theme(id))
+            .map(|id| format!("the theme {}", id.as_str())),
+        Cue::Media { media: id, .. }
+        | Cue::Timer {
+            background: Some(id),
+            ..
+        } => (!has_media(id)).then(|| format!("the media item {id}")),
+        Cue::Input { .. }
+        | Cue::Placeholder { .. }
+        | Cue::Layout { .. }
+        | Cue::Timer {
+            background: None, ..
+        } => None,
+    }
+}
+
 fn check(
     manifest: &BundleManifest,
     parts: &PartMap,
@@ -547,36 +595,9 @@ fn check(
     )?;
     let has_theme = |id: &ThemeId| theme_ids.contains(id.as_str()) || themes.find(id).is_some();
     let has_media = |id: &MediaId| media_ids.contains(&id.to_string()) || media.holds(id);
+    let has_song = |id: &SongId| song_ids.contains(&id.to_string()) || songs.find(id).is_some();
     for cue in &playlist.items {
-        let missing = match cue {
-            Cue::Song {
-                song,
-                theme,
-                background,
-                ..
-            } => (!song_ids.contains(&song.to_string()) && songs.find(song).is_none())
-                .then(|| format!("the song {song}"))
-                .or_else(|| {
-                    theme
-                        .as_ref()
-                        .filter(|id| !has_theme(id))
-                        .map(|id| format!("the theme {}", id.as_str()))
-                })
-                .or_else(|| {
-                    background
-                        .as_ref()
-                        .filter(|id| !has_media(id))
-                        .map(|id| format!("the media item {id}"))
-                }),
-            Cue::Scripture { theme, .. } => theme
-                .as_ref()
-                .filter(|id| !has_theme(id))
-                .map(|id| format!("the theme {}", id.as_str())),
-            Cue::Media { media: id, .. } => {
-                (!has_media(id)).then(|| format!("the media item {id}"))
-            }
-            Cue::Input { .. } | Cue::Placeholder { .. } | Cue::Layout { .. } => None,
-        };
+        let missing = missing(cue, &has_song, &has_theme, &has_media);
         if let Some(missing) = missing {
             return Err(invalid(format!(
                 "the playlist names {missing}, which it doesn't carry"

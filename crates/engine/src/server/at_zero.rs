@@ -6,8 +6,9 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use livepresenter_api::command::{Command, LiveCmd, ShowCue};
-use livepresenter_api::library::TimerId;
+use livepresenter_api::Live;
+use livepresenter_api::command::{Command, LiveCmd, Next, ShowCue};
+use livepresenter_api::library::{Cue, TimerId};
 use livepresenter_api::messages::ClearMessage;
 use livepresenter_api::timers::AtZero;
 
@@ -44,6 +45,19 @@ pub(super) async fn every_tick(shared: Shared) {
     }
 }
 
+/// Whether the live item is this timer's, put up from a playlist.
+async fn its_item_live(shared: &Shared, timer: &TimerId) -> bool {
+    ask(&shared.proxy, None, UserEvent::State)
+        .await
+        .is_ok_and(|state| {
+            matches!(&state.live, Live::Cue {
+                cue: Cue::Timer { timer: live, .. },
+                from: Some(_),
+                ..
+            } if live == timer)
+        })
+}
+
 async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
     tracing::info!(%timer, "a timer reached zero");
     let reads_it = shared
@@ -72,6 +86,14 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
         {
             tracing::warn!("the walk-in music didn't fade at zero");
         }
+    }
+    if at_zero.next && its_item_live(shared, timer).await {
+        let turn = Arc::clone(&shared.live).lock_owned().await;
+        let response = perform(shared, Command::Live(LiveCmd::Next(Next {})), Some(turn)).await;
+        if !response.status().is_success() {
+            tracing::warn!(status = %response.status(), "the playlist's next item didn't go up at zero");
+        }
+        return;
     }
     let Some(place) = at_zero.go else {
         return;

@@ -46,6 +46,9 @@ pub struct TimerArgs {
     /// At zero, fade the walk-in music out over this many milliseconds
     #[arg(long, value_name = "MS")]
     fade_music: Option<u32>,
+    /// At zero, put the playlist's next item up when this timer's own playlist item is live
+    #[arg(long)]
+    then_next: bool,
     /// Stop at 0:00 rather than count on past zero in red
     #[arg(long)]
     stop_at_zero: bool,
@@ -95,7 +98,11 @@ fn timer(args: TimerArgs) -> Result<Timer> {
         })
         .transpose()?;
     let fade_music_ms = args.fade_music.map(FadeMs::try_from).transpose()?;
-    let at_zero = (go.is_some() || fade_music_ms.is_some()).then_some(AtZero { go, fade_music_ms });
+    let at_zero = (go.is_some() || fade_music_ms.is_some() || args.then_next).then_some(AtZero {
+        go,
+        fade_music_ms,
+        next: args.then_next,
+    });
     Ok(Timer {
         id: TimerId::try_from(args.id)?,
         name: Label::try_from(args.name)?,
