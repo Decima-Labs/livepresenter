@@ -2,7 +2,7 @@
 # Proves: Opens the operator app headless on an empty scratch engine home, through `app_drive.sh`, and checks the first
 # launch's welcome card. It offers three ways in: Bring over from ProPresenter, Connect Planning Center and Start empty
 # with a sample service. It is a card, not a sheet, so the keys still work while it's up. Skip for now keeps it from
-# coming back on its own, even on a library still empty after a restart, and Help's Welcome and screen setup brings it
+# coming back on its own, even on a library still empty after a restart, and the shortcuts sheet's Show welcome brings it
 # back. Start makes Sample service and goes on to the screens step, which with only the Mac's own display says to plug
 # in the projector and changes nothing. Connect goes through the screens step to Setup › Planning Center with the
 # application ID box ready to type in. Then, on a second empty home with a made-up ProPresenter library in the app's
@@ -48,7 +48,7 @@ ask again 'await d.until(s=>s.link==="up"&&s.offer);await d.hold(2000)'
 
 ask help 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"?",bubbles:true,cancelable:true}));await d.until(s=>s.keys);d.$("#keysWelcome").click();await d.until(s=>s.welcome&&!s.keys&&s.ways.length===3&&!s.ways[0][3])'
 [ "$(heads help)" = "$ways" ] \
-  && ok "Help's Welcome and screen setup brings the card back" || fail "the card from Help: $(cat "$evidence/help.json")"
+  && ok "the shortcuts sheet's Show welcome brings the card back" || fail "the card from Help: $(cat "$evidence/help.json")"
 
 "$cli" screens displays > "$evidence/before-sample.json" 2>> "$log"
 ask sample 'd.$("[data-way=sample]").click();await d.until(s=>s.groups.includes("Sample service")&&s.title==="Your screens"&&s.use)'
