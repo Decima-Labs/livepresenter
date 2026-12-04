@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: `propresenter bring` imports a made-up ProPresenter 7 library folder in one go: each `.pro` song under
 # Libraries, then each playlist in Playlists/Presentation with its folder, its songs pointing at the songs just
-# brought, a song it can't find and a placeholder kept as placeholders, and its headers and media cues left out and
+# brought, each sung in the arrangement it picks when the song has it, a song it can't find and a placeholder kept as
+# placeholders, and its headers and media cues left out and
 # counted. Each file gets a row saying what happened and what it left out. A damaged song, an oversized one and a
 # damaged playlist file get a refusal that quotes nothing, while hidden files, links and FIFOs are passed over. A
 # second run leaves every song and playlist as it is. A ProPresenter 6 `.pro6` that names no title is brought over
@@ -100,6 +101,7 @@ def put(path, data):
 
 put(os.path.join(songs, "Lamplit Shore.pro"), ld(3, "Lamplit Shore") + group("G-1", "Verse 1", "C-1")
     + group("G-2", "Tag", "C-2") + uuid(10, "A-1") + ld(11, uuid(1, "A-1") + ld(2, "Main") + uuid(3, "G-1"))
+    + ld(11, uuid(1, "A-2") + ld(2, "Twice") + uuid(3, "G-1") + uuid(3, "G-1"))
     + cue("C-1", "Lanterns low along the quay") + cue("C-2", "An unused tag"))
 put(os.path.join(songs, "Plain Order.pro"), ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A made-up line"))
 put(os.path.join(songs, "broken.pro"), ld(3, "MARKER") + varint(13 << 3 | 2) + varint(1 << 40) + b"MARKER")
@@ -119,8 +121,8 @@ put(os.path.join(songs, "Harbour Evening.pro6"), b'<?xml version="1.0"?>\n<RVPre
 def item(name, kind):
     return ld(1, uuid(1, "I-" + name) + ld(2, name) + kind)
 
-def presentation_url(path):
-    return ld(4, ld(1, ld(1, path)))
+def presentation_url(path, arrangement=None):
+    return ld(4, ld(1, ld(1, path)) + (uuid(2, arrangement) if arrangement else b""))
 
 def presentation_local(path):
     return ld(4, ld(1, ld(4, vi(1, 2) + ld(2, path))))
@@ -135,7 +137,8 @@ def playlist(name, kind, *, items=None, children=None):
 
 easter = playlist("Easter Morning", 1, items=[
     item("Welcome", ld(3, ld(1, ld(1, vi(1, 0))))),
-    item("Lamplit Shore", presentation_url("file:///Users/someone/Documents/ProPresenter/Libraries/Default/Lamplit%20Shore.pro")),
+    item("Lamplit Shore", presentation_url("file:///Users/someone/Documents/ProPresenter/Libraries/Default/Lamplit%20Shore.pro", "A-2")),
+    item("Lamplit Again", presentation_url("file:///Users/someone/Documents/ProPresenter/Libraries/Default/Lamplit%20Shore.pro", "A-9")),
     item("Gone Song", presentation_url("file:///Users/someone/Gone%20Song.pro")),
     item("Sermon", ld(8, uuid(1, "P-1"))),
     item("Walk-in video", ld(5, uuid(1, "Q-1"))),
@@ -161,10 +164,10 @@ try:
 except Exception as e:
     print("unreadable:", e); sys.exit()
 want = {
-    "Libraries/Default/Lamplit Shore.pro": (True, "Added Lamplit Shore to Songs. Left out the slides' design: fonts, colours, backgrounds and layout; 1 group the arrangement doesn't use: Tag."),
+    "Libraries/Default/Lamplit Shore.pro": (True, "Added Lamplit Shore to Songs. Left out the slides' design: fonts, colours, backgrounds and layout; 1 group no arrangement uses: Tag."),
     "Libraries/Default/Harbour Evening.pro6": (True, "Added Harbour Evening to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
     "Libraries/Default/Plain Order.pro": (True, "Added Plain Order to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
-    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 3 items. Left out 1 header; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place."),
+    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 4 items. Left out 1 header; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place."),
     "Playlists/Presentation › Midweek": (True, "Added playlist Midweek with 1 item"),
 }
 bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]
@@ -187,8 +190,8 @@ python3 -I -c 'import json,sys; ids=sorted(s["id"] for s in json.load(open(sys.a
 python3 -I -c '
 import json, sys
 p = json.load(open(sys.argv[1]))
-sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}] else 1)' "$evidence/easter.out" \
-  && ok "Easter Morning sits in the Sundays folder with the song, the missing song and the sermon as placeholders" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
+sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}] else 1)' "$evidence/easter.out" \
+  && ok "Easter Morning sits in the Sundays folder with the song in the arrangement its item picks, again in its own order where the item names an arrangement the song lacks, the missing song and the sermon as placeholders" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
 "$cli" playlist show midweek > "$evidence/midweek.out" 2>&1
 python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}] else 1)' "$evidence/midweek.out" \
   && ok "Midweek finds its song from a local path whatever the extension's case" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"
