@@ -11,6 +11,7 @@ use livepresenter_api::library::{
 use livepresenter_api::playlists::{
     PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme,
 };
+use livepresenter_api::screens::Transition;
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
 use livepresenter_api::songs::{SONGS_MAX, Song, transposed};
@@ -31,6 +32,7 @@ type Shown<'a> = (
     Option<&'a str>,
     Option<&'a ThemeId>,
     Option<&'a Items>,
+    Option<Transition>,
 );
 
 fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item = Shown<'a>> {
@@ -41,17 +43,27 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                 .into_iter()
                 .zip(section.translated_slides())
                 .enumerate()
-                .map(|(at, slide)| (slide, section.theme.as_ref(), section.look(at)))
+                .map(|(at, slide)| {
+                    (
+                        slide,
+                        section.theme.as_ref(),
+                        section.look(at),
+                        section.transition(at),
+                    )
+                })
         })
-        .filter_map(|(((words, chords), translation), theme, items)| {
-            Some((
-                SlideText::try_from(words.to_owned()).ok()?,
-                chords,
-                translation,
-                theme,
-                items,
-            ))
-        })
+        .filter_map(
+            |(((words, chords), translation), theme, items, transition)| {
+                Some((
+                    SlideText::try_from(words.to_owned()).ok()?,
+                    chords,
+                    translation,
+                    theme,
+                    items,
+                    transition,
+                ))
+            },
+        )
 }
 
 /// The line CCLI licensing asks for: "Title · Author · © Holder · CCLI Song # · CCLI Licence #",
@@ -199,29 +211,32 @@ impl Songs {
         Some(
             shown(&song, arrangement)
                 .enumerate()
-                .map(|(at, (text, chords, translation, own, items))| {
-                    let theme = own.cloned().unwrap_or_else(|| theme.clone());
-                    let on = copyright(&theme);
-                    Slide::Text {
-                        text,
-                        theme,
-                        background: background.clone(),
-                        chords: chords.and_then(|chords| {
-                            SlideText::try_from(transposed(chords, song.transpose)).ok()
-                        }),
-                        beside: None,
-                        items: items.cloned(),
-                        translation: translation.and_then(|translation| {
-                            SlideText::try_from(translation.to_owned()).ok()
-                        }),
-                        copyright: match on {
-                            Some(CopyrightOn::Every) => line.clone(),
-                            Some(CopyrightOn::First) if at == 0 => line.clone(),
-                            Some(CopyrightOn::Last) if at + 1 == count => line.clone(),
-                            _ => None,
-                        },
-                    }
-                })
+                .map(
+                    |(at, (text, chords, translation, own, items, transition))| {
+                        let theme = own.cloned().unwrap_or_else(|| theme.clone());
+                        let on = copyright(&theme);
+                        Slide::Text {
+                            text,
+                            theme,
+                            background: background.clone(),
+                            chords: chords.and_then(|chords| {
+                                SlideText::try_from(transposed(chords, song.transpose)).ok()
+                            }),
+                            beside: None,
+                            items: items.cloned(),
+                            transition,
+                            translation: translation.and_then(|translation| {
+                                SlideText::try_from(translation.to_owned()).ok()
+                            }),
+                            copyright: match on {
+                                Some(CopyrightOn::Every) => line.clone(),
+                                Some(CopyrightOn::First) if at == 0 => line.clone(),
+                                Some(CopyrightOn::Last) if at + 1 == count => line.clone(),
+                                _ => None,
+                            },
+                        }
+                    },
+                )
                 .collect(),
         )
     }

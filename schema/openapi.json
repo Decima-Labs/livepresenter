@@ -5712,6 +5712,13 @@
             ],
             "description": "The theme this section's slides are shown in, in place of the playlist item's or the\nsong's; theirs when left out."
           },
+          "transitions": {
+            "description": "Slides that come up with a transition of their own, in place of the playlist item's or\nthe screens'.",
+            "items": {
+              "$ref": "#/components/schemas/SlideTransition"
+            },
+            "type": "array"
+          },
           "translation": {
             "anyOf": [
               {
@@ -6258,6 +6265,17 @@
               "theme": {
                 "$ref": "#/components/schemas/ThemeId"
               },
+              "transition": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Transition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How the slide comes up, in place of its item's or the screens' transition."
+              },
               "translation": {
                 "anyOf": [
                   {
@@ -6417,6 +6435,27 @@
         "description": "Slide words. Newlines and tabs are the only control characters allowed, and bidi overrides, isolates and marks, line separators, zero-width spaces, soft hyphens, tag characters, other invisible format characters and runs of variation selectors and joiners are refused.",
         "maxLength": 2000,
         "type": "string"
+      },
+      "SlideTransition": {
+        "additionalProperties": false,
+        "description": "How one slide comes up, in place of the playlist item's or the screens' transition.",
+        "properties": {
+          "slide": {
+            "description": "Which of its section's slides, counted from 0.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "transition": {
+            "$ref": "#/components/schemas/Transition"
+          }
+        },
+        "required": [
+          "slide",
+          "transition"
+        ],
+        "type": "object"
       },
       "Song": {
         "additionalProperties": false,

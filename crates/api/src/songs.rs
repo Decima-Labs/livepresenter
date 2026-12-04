@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::SlideText;
 use crate::layouts::Items;
 use crate::library::{Label, MediaId, SongId, SongSummary};
+use crate::screens::Transition;
 use crate::theme::{Rgb, ThemeId};
 
 pub const SONGS_MAX: usize = 10_000;
@@ -51,6 +52,8 @@ pub enum SongError {
     Transpose,
     #[error("a slide's own boxes name one of its section's slides, counted from 0, once")]
     Looks,
+    #[error("a slide's own transition names one of its section's slides, counted from 0, once")]
+    Transitions,
 }
 
 impl SongError {
@@ -68,6 +71,7 @@ impl SongError {
             Self::Chords,
             Self::Transpose,
             Self::Looks,
+            Self::Transitions,
         ]
         .iter()
         .map(ToString::to_string)
@@ -147,6 +151,10 @@ pub struct Section {
     /// Slides with boxes of their own, drawn in place of their theme's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub looks: Vec<SlideLook>,
+    /// Slides that come up with a transition of their own, in place of the playlist item's or
+    /// the screens'.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<SlideTransition>,
 }
 
 /// One slide's own boxes of words, text, shapes and pictures.
@@ -158,7 +166,25 @@ pub struct SlideLook {
     pub items: Items,
 }
 
+/// How one slide comes up, in place of the playlist item's or the screens' transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlideTransition {
+    /// Which of its section's slides, counted from 0.
+    pub slide: u16,
+    pub transition: Transition,
+}
+
 impl Section {
+    /// How the section's `slide`th slide comes up, when it has a transition of its own.
+    #[must_use]
+    pub fn transition(&self, slide: usize) -> Option<Transition> {
+        self.transitions
+            .iter()
+            .find(|own| usize::from(own.slide) == slide)
+            .map(|own| own.transition)
+    }
+
     /// The boxes of the section's `slide`th slide, when it has its own.
     #[must_use]
     pub fn look(&self, slide: usize) -> Option<&Items> {
@@ -443,6 +469,14 @@ impl TryFrom<SongFields> for Song {
                 .any(|look| usize::from(look.slide) >= count || !looked.insert(look.slide))
             {
                 return Err(SongError::Looks);
+            }
+            let mut moved = BTreeSet::new();
+            if section
+                .transitions
+                .iter()
+                .any(|own| usize::from(own.slide) >= count || !moved.insert(own.slide))
+            {
+                return Err(SongError::Transitions);
             }
         }
         if !(-TRANSPOSE_MAX..=TRANSPOSE_MAX).contains(&fields.transpose) {

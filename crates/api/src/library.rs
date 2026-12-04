@@ -539,6 +539,9 @@ pub enum Slide {
         /// The slide's own boxes, drawn in place of its theme's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         items: Option<crate::layouts::Items>,
+        /// How the slide comes up, in place of its item's or the screens' transition.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<crate::screens::Transition>,
     },
     /// A still page of media, such as one slide of an imported presentation.
     Page {
