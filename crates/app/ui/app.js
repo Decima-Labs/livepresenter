@@ -5678,7 +5678,7 @@ function renderFits(up) {
   const wallPick = el("select", { className: "input", id: "fitWall", disabled: !up, ariaLabel: "Back wall" },
     el("option", { value: "", selected: !fit.wall }, "Black"),
     el("option", { value: "colour", selected: fit.wall?.kind === "colour" }, "A colour"),
-    ...pictures.map((item) => el("option", { value: `media:${item.id}`, selected: fit.wall?.kind === "media" && fit.wall.media === item.id }, item.kind === "video" ? `${item.name} (still)` : item.name)));
+    ...pictures.map((item) => el("option", { value: `media:${item.id}`, selected: fit.wall?.kind === "media" && fit.wall.media === item.id }, item.kind === "video" ? `${item.name} (video)` : item.name)));
   const colour = el("input", { type: "color", id: "fitColour", value: fit.wall?.kind === "colour" ? fit.wall.colour : "#1d2a44", disabled: !up, ariaLabel: "Back wall colour" });
   colour.hidden = fit.wall?.kind !== "colour";
   wallPick.addEventListener("change", () => {

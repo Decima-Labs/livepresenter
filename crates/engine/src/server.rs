@@ -106,6 +106,7 @@ pub struct Config {
     pub decklink: DeckLink,
     pub ndi: Ndi,
     pub player: Arc<Player>,
+    pub walls: Arc<crate::video::Walls>,
 }
 
 #[derive(Debug)]
@@ -168,6 +169,7 @@ struct Shared {
     backups: Arc<crate::backups::Backups>,
     planning_center: Arc<crate::planning_center::PlanningCenter>,
     player: Arc<Player>,
+    walls: Arc<crate::video::Walls>,
     audio: Arc<crate::audio::Audio>,
     backing: Arc<backing::Backing>,
     run_on: Arc<run_on::RunOn>,
@@ -246,6 +248,7 @@ pub fn spawn(
         backups: Arc::new(config.backups),
         planning_center: Arc::new(config.planning_center),
         player: config.player,
+        walls: config.walls,
         audio: Arc::default(),
         backing: Arc::new(backing),
         run_on: Arc::new(run_on),

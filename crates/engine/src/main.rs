@@ -120,6 +120,7 @@ fn run() -> Result<()> {
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let player = std::sync::Arc::new(video::Player::new(event_loop.create_proxy()));
     let on_screen = player.on_screen();
+    let walls = std::sync::Arc::new(video::Walls::new(&event_loop.create_proxy()));
     let decklink = decklink::DeckLink::start(
         home.dir().join(livepresenter_api::home::DECKLINK_FILE),
         event_loop.create_proxy(),
@@ -163,6 +164,7 @@ fn run() -> Result<()> {
             decklink,
             ndi: ndi.clone(),
             player,
+            walls: std::sync::Arc::clone(&walls),
         },
         event_loop.create_proxy(),
         ready_rx,
@@ -180,7 +182,8 @@ fn run() -> Result<()> {
         settings::Store::open(home.dir().join(DISPLAYS_FILE))?,
         server.staging(),
     )
-    .metering(levels);
+    .metering(levels)
+    .walling(walls);
     let run = event_loop.run_app(&mut app);
     server.stop();
     ndi.stop();

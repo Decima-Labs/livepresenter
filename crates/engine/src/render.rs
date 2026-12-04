@@ -358,6 +358,28 @@ impl Renderer {
         });
     }
 
+    /// Puts a video wall's next frame behind `output`'s picture.
+    pub fn wall_frame(&mut self, output: OutputName, picture: &Picture) {
+        let Some(fitting) = self
+            .fits
+            .iter_mut()
+            .find(|fitting| fitting.output == output)
+        else {
+            return;
+        };
+        match &fitting.picture {
+            Some(page)
+                if page.texture.width() == picture.width
+                    && page.texture.height() == picture.height =>
+            {
+                write_picture(&self.queue, &page.texture, picture);
+            }
+            _ => fitting.picture = Some(self.pages.upload(&self.device, &self.queue, picture)),
+        }
+        self.queue.submit([]);
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
     /// Lays out a message in a band along the bottom of the screen, over whatever is live; None
     /// takes it down.
     pub fn set_message(&mut self, text: Option<&str>) {
