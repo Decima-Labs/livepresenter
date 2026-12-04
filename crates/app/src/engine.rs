@@ -1020,6 +1020,7 @@ pub fn timer_add(
     name: String,
     kind: TimerKind,
     at_zero: Option<AtZero>,
+    overrun: Option<Overrun>,
 ) -> Result<Timer, Fault> {
     let name = label(name, "a timer's name")?;
     let client = engine.client()?;
@@ -1039,7 +1040,7 @@ pub fn timer_add(
         name,
         kind,
         at_zero,
-        overrun: Overrun::default(),
+        overrun: overrun.unwrap_or_default(),
     })?)
 }
 

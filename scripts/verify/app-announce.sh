@@ -51,7 +51,7 @@ wait_for --within 10 "the seconds to come off" '[ "$(advance)" = none ]' advance
 [ "$(advance)" = none ] && ok "Advance by hand takes the seconds off the item" || fail "advancing by hand: engine $(advance), app $(cat "$evidence/by-hand.json")"
 
 ask sheet 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&Array.isArray(s.then)&&s.then.length===4)'
-[ "$(ui sheet then)" = '["At zero, keeps counting", "At zero, fades the music and starts Before", "At zero, fades the music and starts Loop", "At zero, fades the music and starts Service"]' ] \
+[ "$(ui sheet then)" = '["Nothing else happens", "Fades the music and starts Before", "Fades the music and starts Loop", "Fades the music and starts Service"]' ] \
   && ok "the Timers sheet's At zero offers each playlist" || fail "the At zero choices: $(cat "$evidence/sheet.json")"
 ask added 'd.type("#timNewName","Service starts");d.type("#timNewValue","0:03");{const t=d.$("#timNewThen");t.value="service";t.dispatchEvent(new Event("change",{bubbles:true}));}d.$("#timAdd").click();await d.until(s=>s.timerRows.length===1)'
 [ "$(timer)" = '{"go":{"playlist":"service","at":0},"fade_music_ms":3000}' ] && [ "$(ui added timerRows)" = '["Service starts / Counts down from 0:03, then starts Service"]' ] \
