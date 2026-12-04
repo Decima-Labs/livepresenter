@@ -249,6 +249,35 @@ function wordsCleared() {
   return !app.screens.look.audience.slide;
 }
 
+// Each transition the app offers, as "kind:ms"; Clear is offered a cut or a fade.
+const MOVES = [["cut", "Cut"], ["dissolve:500", "Dissolve 0.5 s"], ["dissolve:1000", "Dissolve 1 s"], ["dissolve:2000", "Dissolve 2 s"], ["fade_through_black:1000", "Through black 1 s"], ["fade_through_black:2000", "Through black 2 s"], ["push:500", "Push 0.5 s"], ["push:1000", "Push 1 s"], ["wipe:500", "Wipe 0.5 s"], ["wipe:1000", "Wipe 1 s"]];
+const CLEAR_MOVES = [["cut", "Cut"], ["dissolve:500", "Fade 0.5 s"], ["dissolve:1000", "Fade 1 s"], ["dissolve:2000", "Fade 2 s"]];
+const MOVE_NAMES = { cut: "Cut", dissolve: "Dissolve", fade_through_black: "Through black", push: "Push", wipe: "Wipe" };
+
+function moveValue(move) {
+  return move ? (move.kind === "cut" ? "cut" : `${move.kind}:${move.ms}`) : "";
+}
+
+function moveText(move) {
+  return move.kind === "cut" ? "Cut" : `${MOVE_NAMES[move.kind]} ${move.ms / 1000} s`;
+}
+
+function moveOf(value) {
+  const [kind, ms] = value.split(":");
+  return kind ? { kind, ms: Number(ms ?? 500) } : null;
+}
+
+// A picker keeps its options while they hold the value, so an open list isn't rebuilt under the
+// pointer; one a song or import brought that isn't offered, such as 1.5 s, is added as it is.
+function moveOptions(select, blank, move, choices = MOVES) {
+  const value = moveValue(move);
+  if (![...select.options].some((o) => o.value === value)) {
+    const extra = value && !choices.some(([v]) => v === value) ? [[value, moveText(move)]] : [];
+    select.replaceChildren(...[...(blank ? [["", blank]] : []), ...choices, ...extra].map(([v, text]) => el("option", { value: v }, text)));
+  }
+  select.value = value;
+}
+
 // The longest a screen takes to move to what's live now, from its own transition or the live item's.
 function settleMs() {
   const moves = [app.screens.transitions?.audience, app.screens.transitions?.stream, app.live?.transition];
@@ -1017,7 +1046,7 @@ function drawPick() {
   $("#advSel").hidden = !item || header;
   $("#advSel").value = String(item?.advance_s ?? "");
   const shown = item?.transition;
-  $("#plTransition").value = shown ? (shown.kind === "cut" ? "cut" : `${shown.kind}:${shown.ms}`) : "";
+  moveOptions($("#plTransition"), "Screen's transition", shown);
   $("#plTransition").disabled = !up || !from;
   let next = 0;
   // A song from the Songs shelf is picked in an arrangement before it goes in a playlist, and
@@ -1629,8 +1658,8 @@ function showProp(media) {
 
 // A new place moves a prop that is up at once, so the operator sees where it lands.
 async function setItemTransition() {
-  const [kind, ms] = $("#plTransition").value.split(":");
-  await changeItem(({ transition: _, ...bare }) => (kind ? { ...bare, transition: { kind, ms: Number(ms ?? 500) } } : bare));
+  const transition = moveOf($("#plTransition").value);
+  await changeItem(({ transition: _, ...bare }) => (transition ? { ...bare, transition } : bare));
 }
 
 // The item's slides, or the shelf song's, are laid out in the arrangement it picks, so they open
@@ -3009,6 +3038,8 @@ function renderEditor() {
   if (document.activeElement !== $("#edTr")) $("#edTr").value = here ? e.sections[here.at[0]].translation ?? "" : "";
   $("#addSlide").disabled = $("#dupSlide").disabled = $("#edLabel").disabled = !here;
   if (document.activeElement !== $("#edLabel")) $("#edLabel").value = here?.label ?? "";
+  moveOptions($("#edMove"), "Screen's transition", here ? e.sections[here.at[0]].moves?.[here.at[1]] : null);
+  $("#edMove").disabled = !here;
   $("#edSaved").textContent = e.saved;
   renderEditLive();
 }
@@ -4904,6 +4935,7 @@ function took(state) {
   if (state && app.audio !== undefined) app.audio = state.audio ?? NO_AUDIO;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
+  renderMoves();
   adoptLiveFrom();
   if (app.cleared && app.live?.type !== "nothing") {
     app.cleared = null;
@@ -6707,6 +6739,40 @@ function saveBrightness() {
 
 $("#brightness").addEventListener("toggle", renderBrightness);
 document.addEventListener("pointerdown", (event) => { if ($("#brightness").open && !$("#brightness").contains(event.target)) $("#brightness").open = false; });
+
+const MOVE_SCREENS = { audience: "Audience", stream: "Stream", clear: "Clear" };
+const MOVE_SHORT = { ...MOVE_NAMES, fade_through_black: "Black" };
+// The engine leaves the screens out while they are as it starts them, each moving in a 0.5 s dissolve.
+const PLAIN_MOVES = { audience: { kind: "dissolve", ms: 500 }, stream: { kind: "dissolve", ms: 500 }, clear: { kind: "dissolve", ms: 500 } };
+
+// The Live column's transition for each moving screen and Clear's own fade, set without leaving
+// Run; the button names the audience screen's.
+function renderMoves() {
+  const now = app.screens.transitions ?? PLAIN_MOVES;
+  $("#movesSum").textContent = MOVE_SHORT[now.audience.kind];
+  $("#moves summary").title = `${moveText(now.audience)} on the audience screen; each screen's transition and Clear's fade`;
+  if (!$("#moves").open) return;
+  const up = app.link === "up";
+  if (!$("#moveRows").childElementCount) {
+    $("#moveRows").replaceChildren(...Object.entries(MOVE_SCREENS).map(([screen, name]) => {
+      const pick = el("select", { className: "input sm", ariaLabel: `${name} transition` });
+      pick.dataset.move = screen;
+      pick.addEventListener("change", async () => {
+        $("#moveNote").textContent = "";
+        const fault = await send({ area: "live", type: "set_transition", screen, ...moveOf(pick.value) });
+        if (fault) $("#moveNote").textContent = `Not set: ${faultText(fault)}`;
+      });
+      return el("label", { className: "brightrow" }, el("span", { className: "k" }, name), pick);
+    }));
+  }
+  for (const pick of $$("#moveRows select")) {
+    moveOptions(pick, "", now?.[pick.dataset.move], pick.dataset.move === "clear" ? CLEAR_MOVES : MOVES);
+    pick.disabled = !up;
+  }
+}
+
+$("#moves").addEventListener("toggle", renderMoves);
+document.addEventListener("pointerdown", (event) => { if ($("#moves").open && !$("#moves").contains(event.target)) $("#moves").open = false; });
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
 $("#showBtn").addEventListener("click", showWords);
 $("#sheetBtn").addEventListener("click", () => pickSheet(app.pick.from.playlist));
@@ -6981,6 +7047,7 @@ document.addEventListener("keydown", (event) => {
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
   if (event.key === "Escape" && $("#brightness").open) { $("#brightness").open = false; $("#brightness summary").focus(); return; }
+  if (event.key === "Escape" && $("#moves").open) { $("#moves").open = false; $("#moves summary").focus(); return; }
   if (event.key === "Escape" && !$("#itemOpts").hidden) { closeItemOpts(); $("#itemOptsBtn").focus(); return; }
   const target = event.target;
   const typing = target instanceof HTMLInputElement ? "line"
@@ -7125,6 +7192,15 @@ $("#headColor").addEventListener("change", () => changeItem((cue) => ({ ...cue, 
 $("#headRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
 $("#plTransition").addEventListener("change", setItemTransition);
+$("#edMove").addEventListener("change", () => {
+  const e = app.edit;
+  const [si, i] = e.at;
+  if (!e.sections[si]) return;
+  remember(e);
+  (e.sections[si].moves ??= [])[i] = moveOf($("#edMove").value);
+  renderEditor();
+  saveEdit();
+});
 $("#plArr").addEventListener("change", setItemArrangement);
 $("#edArrPick").addEventListener("change", () => { app.edit.arrEdit = $("#edArrPick").value || null; renderEditor(); });
 $("#edArrNew").addEventListener("click", newArrangement);
