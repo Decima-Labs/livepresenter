@@ -122,6 +122,8 @@ window.__fit = () => {
       const r = e.getBoundingClientRect();
       if (r.right > innerWidth + 1 || r.left < -1) say("off the window", e);
     }
+    /* The top toolbar is read at a glance from across a desk mid-service, so its words and icons keep to a floor. */
+    if (e.matches("#tools .tool") && (parseFloat(cs.fontSize) < 13 || (e.querySelector("svg")?.getBoundingClientRect().width || 0) < 22)) say("too small to read", e);
   }
   const leaves = all.filter((e) => e.matches(LEAF) && !e.querySelector(LEAF) && getComputedStyle(e).position !== "fixed" && !e.closest(PROSE))
     .map((e) => [e, clipped(e, e.getBoundingClientRect()).box]).filter(([, box]) => box);

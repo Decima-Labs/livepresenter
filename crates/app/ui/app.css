@@ -59,17 +59,18 @@ kbd { font: var(--w-medium) var(--t-xs) var(--mono); padding: 1px 5px; border-ra
 .spacer { flex: 1; }
 .small { font-size: var(--t-sm); color: var(--text-3); }
 
-.app { height: 100vh; min-height: 560px; display: grid; grid-template-rows: 56px 1fr 32px; }
+.app { height: 100vh; min-height: 560px; display: grid; grid-template-rows: 64px 1fr 32px; }
 .top { display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px; min-width: 0; border-bottom: 1px solid var(--line); background: var(--panel); }
 .brand { display: flex; align-items: center; gap: 9px; }
 .wordmark { font: var(--w-bold) var(--t-lg)/1 var(--display); font-stretch: 85%; letter-spacing: .01em; text-transform: uppercase; white-space: nowrap; }
 @media (max-width: 1180px) { .brand { display: none; } }
 .tools { display: flex; gap: 2px; padding-left: 8px; margin-left: 4px; border-left: 1px solid var(--line); }
-.tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 56px; height: 46px; padding: 0 7px; border-radius: var(--r); color: var(--text-2); font-size: var(--t-xs); font-weight: var(--w-medium); white-space: nowrap; transition: background .15s, color .15s; }
+.tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 64px; height: 56px; padding: 0 10px; border-radius: var(--r); color: var(--text-2); font-size: var(--t-md); font-weight: var(--w-medium); white-space: nowrap; transition: background .15s, color .15s; }
 .tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .tool:active:not(:disabled) { transform: scale(.96); }
 .tool[aria-pressed=true] { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
 .tool:disabled { opacity: .4; cursor: not-allowed; }
+.tool svg.i { width: 22px; height: 22px; stroke-width: 1.6; }
 .chip { display: inline-flex; align-items: center; gap: 8px; height: var(--h-sm); padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--raised); color: var(--text-2); font-size: var(--t-sm); white-space: nowrap; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--next); flex: none; }
 .dot.off { background: var(--text-3); }
