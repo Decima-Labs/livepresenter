@@ -1,16 +1,17 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a song that has a named Sunday arrangement in a playlist, and the
-# operator app headless against it, through `app_drive.sh`. It checks that the playlist item offers the song's own
-# order and Sunday; that picking Sunday keeps it on the item in the engine and lays the item's slides and group chips
+# operator app headless against it, through `app_drive.sh`. It checks that the song view's own Arrangement picker,
+# shown without opening Options, offers the song's own order and Sunday; that picking Sunday keeps it on the item in the engine and lays the item's slides and group chips
 # out in that order; that B then puts that order's Bridge live; that picking the song's own order takes it off again;
 # and that in the editor dragging a group onto another moves it there and saves the song in that order, that with
-# Sunday picked Alt and an arrow move a group and Delete takes one out, changing only Sunday, that Add makes a named
+# Sunday picked Alt and an arrow move a group, Delete takes one out and each chip's ✕ takes out just that one, changing
+# only Sunday, that Add makes a named
 # arrangement from the order shown and + a group sings it at its end, and that a second arrangement of a name already
 # used is turned away, saying why.
 # Paths: ^crates/app/
 loop=app-arrangements
-usage="usage: scripts/verify/app-arrangements.sh [--bin <dir>]: starts the engine with a song that has a named Sunday arrangement in a playlist and the operator app headless against it, then checks the playlist item offers the song's own order and Sunday, that picking Sunday keeps it on the item in the engine and lays the slides and group chips out in that order, that B then puts that order's Bridge live, that picking the song's own order takes it off again, and that the editor reorders groups by dragging, by Alt and an arrow and by Delete, adds a named arrangement and turns away a repeated name"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),arr:v("#plArr")?$("#plArr").value:"hidden",arrs:$$("#plArr option").map(o=>o.textContent),chips:$$("#cueArr button").map(b=>b.textContent),slides:$$("#cueSlides .card").length,edChips:$$("#edArr button").map(b=>b.textContent),edPick:($("#edArrPick")||{}).value??"",edErr:v("#edArrErr")?$("#edArrErr").textContent:""}'
+usage="usage: scripts/verify/app-arrangements.sh [--bin <dir>]: starts the engine with a song that has a named Sunday arrangement in a playlist and the operator app headless against it, then checks the song view's Arrangement picker shows without Options and offers the song's own order and Sunday, that picking Sunday keeps it on the item in the engine and lays the slides and group chips out in that order, that B then puts that order's Bridge live, that picking the song's own order takes it off again, and that the editor reorders groups by dragging, by Alt and an arrow, by Delete and by each chip's ✕, adds a named arrangement and turns away a repeated name"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),arr:v("#arrPick")?$("#plArr").value:"hidden",seen:$("#plArr").getClientRects().length>0&&!$("#plArr").closest("#itemOpts"),arrs:$$("#plArr option").map(o=>o.textContent),chips:$$("#cueArr button").map(b=>b.textContent),slides:$$("#cueSlides .card").length,edChips:$$("#edArr button:not(.x)").map(b=>b.textContent),xs:$$("#edArr button.x").map(b=>b.getAttribute("aria-label")),edPick:($("#edArrPick")||{}).value??"",edErr:v("#edArrErr")?$("#edArrErr").textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -37,6 +38,8 @@ choose_ed() { printf 'const p=d.$("#edArrPick");p.value=%s;p.dispatchEvent(new E
 ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Harbour Song"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.until(s=>s.arr===""&&s.slides===4)'
 [ "$(ui picked arrs)" = '["Song'"'"'s order", "Sunday"]' ] && [ "$(ui picked chips)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] \
   && ok "the playlist item offers the song's own order and Sunday, and opens in the song's own" || fail "the arrangement menu: $(cat "$evidence/picked.json")"
+[ "$(ui picked seen)" = True ] && ok "the Arrangement picker shows in the song view itself, not behind Options" \
+  || fail "the Arrangement picker isn't on show in the song view: $(cat "$evidence/picked.json")"
 
 ask sunday "$(choose '"Sunday"')await d.until(s=>s.slides===6)"
 [ "$(picked_arr)" = Sunday ] && [ "$(ui sunday chips)" = '["Verse 1", "Chorus", "Verse 2", "Chorus", "Bridge", "Chorus"]' ] && [ "$(ui sunday arr)" = Sunday ] \
@@ -54,11 +57,11 @@ ask own "$(choose '""')await d.until(s=>s.slides===4)"
 # orders: the song's own arrangement and each named one as the engine keeps them, as "own=a,b;Name=c,d".
 orders() { "$cli" song show harbour 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(";".join(["own=" + ",".join(s.get("arrangement", []))] + [a["name"] + "=" + ",".join(a["order"]) for a in s.get("arrangements", [])]))'; }
 # key_on <chip index> <KeyboardEvent init>: focuses that editor chip and presses the key on it.
-key_on() { printf 'const c=d.$$("#edArr button")[%s];c.focus();c.dispatchEvent(new KeyboardEvent("keydown",Object.assign({bubbles:true,cancelable:true},%s)));' "$1" "$2"; }
+key_on() { printf 'const c=d.$$("#edArr button:not(.x)")[%s];c.focus();c.dispatchEvent(new KeyboardEvent("keydown",Object.assign({bubbles:true,cancelable:true},%s)));' "$1" "$2"; }
 sunday_was="verse-1,chorus,verse-2,chorus,bridge,chorus"
 
 ask edit 'd.$("#editBtn").click();await d.until(s=>s.edChips.length===4)'
-ask drag 'const ev=t=>new DragEvent(t,{bubbles:true,cancelable:true}),c=d.$$("#edArr button");c[2].dispatchEvent(ev("dragstart"));c[0].dispatchEvent(ev("dragover"));c[0].dispatchEvent(ev("drop"));await d.until(s=>s.edChips[0]==="Verse 2")'
+ask drag 'const ev=t=>new DragEvent(t,{bubbles:true,cancelable:true}),c=d.$$("#edArr button:not(.x)");c[2].dispatchEvent(ev("dragstart"));c[0].dispatchEvent(ev("dragover"));c[0].dispatchEvent(ev("drop"));await d.until(s=>s.edChips[0]==="Verse 2")'
 wait_for "the dragged order to reach the engine" '[ "$(orders)" = "own=verse-2,verse-1,chorus,chorus;Sunday=$sunday_was" ]' orders \
   && [ "$(ui drag edChips)" = '["Verse 2", "Verse 1", "Chorus", "Chorus"]' ] \
   && ok "dragging Verse 2 onto Verse 1 in the editor moves it first, and the song is saved in that order" || fail "dragging a group: engine $(orders), app $(ui drag edChips)"
@@ -70,9 +73,16 @@ wait_for "the Sunday order moved with Alt and an arrow to reach the engine" '[ "
 ask sunday-del "$(key_on 5 '{key:"Delete"}')await d.until(s=>s.edChips.length===5)"
 wait_for "the Sunday order without its Bridge to reach the engine" '[ "$(orders)" = "own=verse-2,verse-1,chorus,chorus;Sunday=verse-1,chorus,verse-2,chorus,chorus" ]' orders \
   && ok "Delete takes a group out of the arrangement" || fail "Delete on a group: engine $(orders), app $(ui sunday-del edChips)"
+[ "$(ui sunday-del xs)" = '["Remove Verse 1, 1 of 5", "Remove Chorus, 2 of 5", "Remove Verse 2, 3 of 5", "Remove Chorus, 4 of 5", "Remove Chorus, 5 of 5"]' ] \
+  && ok "each group chip in the editor has its own ✕, named for the group it takes out" || fail "the editor's ✕ buttons: $(ui sunday-del xs)"
+
+ask sunday-x 'd.$$("#edArr button.x")[1].click();await d.until(s=>s.edChips.length===4)'
+wait_for "the Sunday order without its second group to reach the engine" '[ "$(orders)" = "own=verse-2,verse-1,chorus,chorus;Sunday=verse-1,verse-2,chorus,chorus" ]' orders \
+  && [ "$(ui sunday-x edChips)" = '["Verse 1", "Verse 2", "Chorus", "Chorus"]' ] \
+  && ok "✕ on Sunday's first Chorus takes only that one out, and the song is saved without it" || fail "✕ on a group: engine $(orders), app $(ui sunday-x edChips)"
 
 ask new-arr "$(choose_ed '""')await d.until(s=>s.edChips.length===4);d.type(\"#edArrName\",\"Christmas\");d.\$(\"#edArrNew\").click();await d.until(s=>s.edPick===\"Christmas\");d.\$\$(\"#edArrAdd button\").find(b=>b.textContent===\"+ Bridge\").click();await d.until(s=>s.edChips.length===5)"
-wait_for "the new Christmas arrangement to reach the engine" '[ "$(orders)" = "own=verse-2,verse-1,chorus,chorus;Sunday=verse-1,chorus,verse-2,chorus,chorus;Christmas=verse-2,verse-1,chorus,chorus,bridge" ]' orders \
+wait_for "the new Christmas arrangement to reach the engine" '[ "$(orders)" = "own=verse-2,verse-1,chorus,chorus;Sunday=verse-1,verse-2,chorus,chorus;Christmas=verse-2,verse-1,chorus,chorus,bridge" ]' orders \
   && ok "Add makes a Christmas arrangement from the song's order, and + Bridge sings the Bridge at its end" || fail "a new arrangement: engine $(orders), app $(cat "$evidence/new-arr.json")"
 
 ask dup-arr 'd.type("#edArrName","christmas");d.$("#edArrNew").click();await d.until(s=>s.edErr!=="")'
