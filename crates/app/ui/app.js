@@ -6789,3 +6789,35 @@ setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDec
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);
 $$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
+
+// The update chip offers a newer LivePresenter; one press installs it once nothing is live, then reopens the app.
+const UPDATE_TEXT = {
+  checking: () => "Checking for updates…",
+  current: (status) => `LivePresenter ${status.version} is up to date`,
+  available: (status) => `Update to ${status.version}`,
+  downloading: (status) => `Downloading ${status.version}${status.percent == null ? "…" : ` · ${status.percent}%`}`,
+  waiting: (status) => `${status.version} installs once nothing is live`,
+  installing: (status) => `Installing ${status.version}…`,
+  failed: (status) => status.reason,
+};
+const UPDATE_CURRENT_MS = 6000;
+async function pollUpdate() {
+  const status = await invoke("update_status").catch(() => ({ state: "idle" }));
+  if (status.state !== "current") app.updateCurrentSince = null;
+  else app.updateCurrentSince ??= Date.now();
+  app.update = status;
+  const text = UPDATE_TEXT[status.state];
+  const chip = $("#updateChip");
+  chip.hidden = !text || (status.state === "current" && Date.now() - app.updateCurrentSince > UPDATE_CURRENT_MS);
+  if (!text) return;
+  chip.dataset.state = status.state;
+  $("#updateText").textContent = text(status);
+  chip.disabled = !["available", "failed"].includes(status.state);
+  chip.title = { available: "Download it and reopen LivePresenter. It waits until nothing is on screen or playing", failed: "Check again" }[status.state] ?? "";
+}
+$("#updateChip").addEventListener("click", () => {
+  if (app.update?.state === "available") invoke("update_install").then(pollUpdate, () => {});
+  else if (app.update?.state === "failed") invoke("update_check").then(pollUpdate, () => {});
+});
+pollUpdate();
+setInterval(pollUpdate, POLL_MS);

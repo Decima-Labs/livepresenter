@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use livepresenter_api::client::{Client, ClientError};
 use tauri::Manager;
@@ -14,14 +15,41 @@ const DUPLICATES: &str = "duplicates";
 const WELCOME: &str = "welcome";
 
 /// The app's `Contents/MacOS` folder, when it runs from an app bundle.
-fn bundle_dir() -> Option<PathBuf> {
+pub fn bundle_dir() -> Option<PathBuf> {
     let program = std::env::current_exe().ok()?.canonicalize().ok()?;
     let dir = program.parent()?;
     dir.ends_with("Contents/MacOS").then(|| dir.to_path_buf())
 }
 
+/// The full version an app bundle says it is, such as 0.2.0-beta.1, from its Info.plist.
+pub fn version_of(app: &Path) -> Option<semver::Version> {
+    plist::Value::from_file(app.join("Contents/Info.plist"))
+        .ok()?
+        .into_dictionary()?
+        .get(VERSION_KEY)?
+        .as_string()?
+        .parse()
+        .ok()
+}
+
+/// This app's version, when it runs from a bundle.
+pub fn bundle_version() -> Option<semver::Version> {
+    version_of(bundle_dir()?.parent()?.parent()?)
+}
+
+/// The Info.plist key scripts/assemble-app.sh writes the full version under, as
+/// `CFBundleShortVersionString` holds only numbers.
+const VERSION_KEY: &str = "LivePresenterVersion";
+
 /// How often the app looks for its engine while it runs.
 const WATCH: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Set while an update replaces the app, so the watch doesn't start the old engine again.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+pub fn hold_engine(held: bool) {
+    HELD.store(held, Ordering::SeqCst);
+}
 
 /// Starts the bundled engine on `home`, off the main thread, unless one already answers there, and
 /// starts it again whenever it stops while the app runs, so a crashed or killed engine is back on
@@ -36,9 +64,10 @@ pub fn start_engine(home: Option<PathBuf>) {
         let mut ours: Option<Child> = None;
         loop {
             // An engine this app started is reaped once it dies, as a zombie would still look alive.
-            if ours
-                .as_mut()
-                .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
+            if !HELD.load(Ordering::SeqCst)
+                && ours
+                    .as_mut()
+                    .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
             {
                 ours = absent(&home).then(|| spawn_engine(&dir, &home)).flatten();
             }
@@ -48,7 +77,7 @@ pub fn start_engine(home: Option<PathBuf>) {
 }
 
 /// Whether no engine answers on `home`.
-fn absent(home: &Path) -> bool {
+pub fn absent(home: &Path) -> bool {
     matches!(
         Client::from_home(home, None).and_then(|client| client.health()),
         Err(ClientError::NotRunning { .. }
@@ -85,8 +114,8 @@ fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
 }
 
 /// Adds Install Command-Line Tool… to the app menu, a Library menu with Find Duplicate Songs…, and
-/// Welcome and Screen Setup, Keyboard Shortcuts and Coming from ProPresenter to the Help menu, when
-/// the app runs from a bundle.
+/// Welcome and Screen Setup, Keyboard Shortcuts, Coming from ProPresenter and Check for Updates…
+/// to the Help menu, when the app runs from a bundle.
 pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     if bundle_dir().is_none() {
         return Ok(());
@@ -111,6 +140,13 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     )?;
     let shortcuts =
         tauri::menu::MenuItem::with_id(app, SHORTCUTS, "Keyboard Shortcuts", true, None::<&str>)?;
+    let updates = tauri::menu::MenuItem::with_id(
+        app,
+        crate::updates::CHECK,
+        "Check for Updates…",
+        true,
+        None::<&str>,
+    )?;
     let propresenter = tauri::menu::MenuItem::with_id(
         app,
         PROPRESENTER,
@@ -145,12 +181,16 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
             help.append(&welcome)?;
             help.append(&shortcuts)?;
             help.append(&propresenter)?;
+            help.append(&updates)?;
         }
     }
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
         if event.id() == INSTALL_CLI {
             tauri::async_runtime::spawn(install_cli());
+        } else if event.id() == crate::updates::CHECK {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { crate::updates::check(&app, true).await });
         } else if event.id() == PROPRESENTER {
             let _ = crate::engine::open_link(crate::engine::Link::Propresenter);
         } else if let Some(window) = app.get_webview_window("main") {

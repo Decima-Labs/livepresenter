@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-usage="usage: scripts/assemble-app.sh --bin <dir> --version <x.y.z> --out <new dir> [--fresh]: lays out an unsigned LivePresenter.app in <new dir> from the engine, app and CLI in <dir>, with the LGPL FFmpeg and ffprobe, the DeckLink shim, the fonts, the bundled Bibles and every licence, and prints its path; release.sh signs what this makes and bundle.sh checks it. --fresh, which release.sh passes, builds the Bibles anew instead of from the loops' cache"
+usage="usage: scripts/assemble-app.sh --bin <dir> --version <x.y.z[-beta.N]> --out <new dir> [--fresh]: lays out an unsigned LivePresenter.app in <new dir> from the engine, app and CLI in <dir>, with the LGPL FFmpeg and ffprobe, the DeckLink shim, the fonts, the bundled Bibles and every licence, and prints its path; release.sh signs what this makes and bundle.sh checks it. --fresh, which release.sh passes, builds the Bibles anew instead of from the loops' cache"
 bin=""
 version=""
 out=""
@@ -17,6 +17,9 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$bin" ] && [ -n "$version" ] && [ -n "$out" ] || { echo "$usage" >&2; exit 2; }
 fail() { echo "assemble-app: $*" >&2; exit 1; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || fail "--version must look like 0.2.0 or 0.2.0-beta.1, not $version"
+# macOS wants numbers alone in CFBundleShortVersionString; the full version, which updates compare, goes in LivePresenterVersion
+short_version="${version%%-*}"
 case "$bin" in /*) ;; *) bin="$PWD/$bin" ;; esac
 case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 root="$(git rev-parse --show-toplevel)"
@@ -71,8 +74,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>livepresenter-app</string>
   <key>CFBundleIconFile</key><string>LivePresenter</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>$version</string>
+  <key>CFBundleShortVersionString</key><string>$short_version</string>
+  <key>CFBundleVersion</key><string>$short_version</string>
+  <key>LivePresenterVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>$minimum_macos</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCameraUsageDescription</key><string>LivePresenter shows a camera or capture card on the screens when a cue asks for one.</string>

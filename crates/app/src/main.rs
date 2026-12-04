@@ -11,6 +11,7 @@ mod layouts;
 mod lock;
 mod place;
 mod stage_layouts;
+mod updates;
 
 // One list of commands; a debug build adds the loops' drive report to it.
 macro_rules! handler {
@@ -139,6 +140,9 @@ macro_rules! handler {
             stage_layouts::stage_layouts,
             stage_layouts::stage_layout_save,
             stage_layouts::stage_layout_delete,
+            updates::update_status,
+            updates::update_check,
+            updates::update_install,
         ]
     };
 }
@@ -148,11 +152,19 @@ fn main() -> Result<(), tauri::Error> {
         clippy::disallowed_methods,
         reason = "tauri's generated context calls process::exit"
     )]
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    // The bundle's Info.plist holds the full version, a beta's included, which the updater compares
+    #[cfg(target_os = "macos")]
+    if let Some(version) = bundled::bundle_version() {
+        context.package_info_mut().version = version;
+    }
     let engine = engine::Engine::from_env();
     #[cfg(target_os = "macos")]
     bundled::start_engine(engine.home());
-    let builder = tauri::Builder::default().manage(engine);
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(engine)
+        .manage(updates::Updates::default());
     #[cfg(debug_assertions)]
     let builder = builder.invoke_handler(handler!(drive::drive_report));
     #[cfg(not(debug_assertions))]
@@ -193,5 +205,6 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(debug_assertions)]
     drive::start(window);
+    updates::start(app.handle());
     Ok(())
 }
