@@ -327,6 +327,20 @@ function liveCue() {
   return app.live?.type === "cue" ? app.live : null;
 }
 
+// A slide card drawn as the screens show it: a picture or video's first frame, or the background behind
+// a song's words. A presentation's later pages keep their name, since the engine has a thumbnail of its first only.
+function slideCard(s) {
+  const face = slideFace(s);
+  const media = s.kind === "text" ? s.background : s.kind === "video" || (s.kind === "page" && s.page === 0) ? s.media : null;
+  const box = slide(media && s.kind !== "text" ? null : face.text, themeById(face.theme), undefined, face.beside);
+  if (media) {
+    const picture = el("img", { className: "pic", alt: "" });
+    mediaThumb(media).then((url) => { if (url) picture.src = url; });
+    box.prepend(picture);
+  }
+  return box;
+}
+
 function slideFace(s) {
   if (s.kind === "text") return { text: s.text, theme: s.theme, beside: s.beside };
   if (s.kind === "input") return { text: `${cueLabel(s)} · live`, theme: null };
@@ -764,7 +778,7 @@ function drawPick() {
     const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
     const chip = groups ? groupChip(groups[i], "grp", "span", app.slides.song.sections) : null;
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
-      slide(face.text, themeById(face.theme), undefined, face.beside),
+      slideCard(s),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
@@ -887,7 +901,7 @@ function renderSheet() {
       const face = slideFace(s);
       const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
       const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
-        slide(face.text, themeById(face.theme), undefined, face.beside),
+        slideCard(s),
         el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
       card.dataset.at = String(at);
       card.dataset.index = String(i);

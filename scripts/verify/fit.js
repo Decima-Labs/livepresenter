@@ -147,8 +147,8 @@ window.__fit = () => {
 
 /* Every page an operator reaches: the Run view on each shelf with an item open and with Type words,
    each Setup pane, every sheet that opens without picking a file, and the welcome card. Each one gets
-   what __fit finds, and with keep, its markup with input values written in and each canvas's picture as a
-   data-png PNG, so it renders as seen. */
+   what __fit finds, and with keep, its markup with input values written in, each canvas's picture as a
+   data-png PNG and each picture held in a blob as a data URL, so it renders as seen. */
 window.__tour = async (d, keep) => {
   const pages = {};
   const html = {};
@@ -177,8 +177,18 @@ window.__tour = async (d, keep) => {
         small.getContext("2d").drawImage(c, 0, 0, small.width, small.height);
         c.setAttribute("data-png", small.toDataURL("image/png"));
       }
+      const held = [...document.querySelectorAll("img[src^='blob:']")].filter((i) => i.naturalWidth);
+      for (const i of held) {
+        const copy = document.createElement("canvas");
+        copy.width = Math.min(480, i.naturalWidth);
+        copy.height = Math.round((copy.width * i.naturalHeight) / i.naturalWidth);
+        copy.getContext("2d").drawImage(i, 0, 0, copy.width, copy.height);
+        i.dataset.blob = i.getAttribute("src");
+        i.setAttribute("src", copy.toDataURL("image/png"));
+      }
       html[name] = document.documentElement.outerHTML;
       for (const c of drawn) c.removeAttribute("data-png");
+      for (const i of held) { i.setAttribute("src", i.dataset.blob); delete i.dataset.blob; }
     }
   };
   const shelf = async (name) => {
@@ -189,7 +199,7 @@ window.__tour = async (d, keep) => {
   await look("run playlists", async () => { await shelf("playlists"); click("#shelf .item"); });
   await look("run songs", async () => { await shelf("songs"); click("#shelf .item"); });
   await look("run bible", () => shelf("bibles"));
-  await look("run media", () => shelf("media"));
+  await look("run media", async () => { await shelf("media"); click("#shelf .item"); });
   await look("type words", async () => { await shelf("playlists"); click("#wordsBtn"); });
   setMode("setup");
   for (const b of d.$$(".snav [data-pane]")) await look("setup " + b.dataset.pane, () => { setMode("setup"); b.click(); });
