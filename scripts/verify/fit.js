@@ -316,6 +316,19 @@ window.__fit = () => {
     const own = e.matches("textarea, input") ? e.value || e.placeholder : [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("");
     if (/\p{L}{3}/u.test(own) && !/^[a-z]+:\/\//.test(own.trim())) say("words set in monospace", e);
   }
+  /* A button says what it does; a bare address such as example.com is a place, not an action. */
+  for (const b of all.filter((e) => e.matches("button"))) {
+    if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(b.textContent.trim())) say("address as a button label", b);
+  }
+  /* A Setup list of stored things has a heading saying what they are. */
+  for (const list of all.filter((e) => e.matches("#backupList, #bibleList"))) {
+    const head = list.previousElementSibling;
+    if (!head || !head.matches("h2, h3") || !shown(head)) say("list with no heading", list);
+  }
+  /* About shows the app's icon, as a Mac's About does. */
+  for (const pane of all.filter((e) => e.matches("#pane-about"))) {
+    if (![...pane.querySelectorAll("svg.appicon, img.appicon")].some(shown)) say("About has no icon", pane);
+  }
   /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
      across a desk without hunting for its lamp. */
   for (const row of document.querySelectorAll("[data-one]")) {

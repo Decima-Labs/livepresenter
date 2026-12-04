@@ -136,6 +136,11 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .kvlist[data-empty]:empty::before { content: attr(data-empty); display: block; padding: var(--s-5) 0; font-size: var(--t-sm); color: var(--text-3); }
 .lowerprev { border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--line-2); }
 .lowerband { position: absolute; display: flex; flex-direction: column; line-height: 1.25; white-space: nowrap; overflow: hidden; }
+.appcard { display: flex; align-items: center; gap: var(--s-8); margin-bottom: var(--group); }
+.appcard b { font-size: var(--t-lg); font-weight: var(--w-semi); }
+.appcard .lead { margin: var(--s-1) 0 0; }
+.appicon { width: 64px; height: 64px; flex: none; border-radius: 22.5%; box-shadow: var(--shadow-sm); }
+.listhead { margin: var(--group) 0 var(--s-3); font-size: var(--t-sm); font-weight: var(--w-semi); color: var(--text-2); }
 .input.big { font-size: var(--t-xl); font-weight: var(--w-semi); letter-spacing: -.015em; resize: vertical; min-height: 96px; }
 
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s-6); }

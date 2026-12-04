@@ -4,14 +4,14 @@
 # Outline and Glow switches save those effects with their sizes and show them in the preview, changing your own theme
 # updates it in place and Copyright line on Every slide saves that choice with the line in the preview, a theme file
 # imports and then replaces, and a file that isn't a theme says why. USFM books picked together import as one
-# translation, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread.
+# translation, each one's Open button opens it on the Bible shelf, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-looks
-usage="usage: scripts/verify/app-looks.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives Setup's Themes and Bibles panes: changing a starter theme saves a new one and leaves the starter alone, its Outline and Glow switches save those effects and show them in the preview, changing your own theme updates it in place, a theme file imports and then replaces, a file that isn't a theme says why, USFM books picked together import as one translation, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const btn=(s)=>{const e=$(s);return e?(e.disabled?"off:":"on:")+e.textContent:""};return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,grid:$$("#themeGrid .theme").map(b=>b.dataset.theme+"="+b.lastChild.textContent).join("; "),theme:!!($("#sheetTheme")||{}).open,themeH:text("#themeH"),themeFile:shown("#themeFrom"),themeSave:btn("#themeSave"),themeNote:text("#themeNote"),themeEmpty:shown("#themeEmpty"),themeErr:shown("#themeErr"),credit:text("#themePrev .credit"),copyrightOn:$$("#thCopyright [aria-pressed=true]").map(b=>b.dataset.v).join(),themeFx:(($("#themePrev .txt")||{style:{}}).style.textShadow||"")+"|"+(($("#themePrev .txt")||{style:{}}).style.webkitTextStroke||""),biblesPane:!!$("#pane-bibles")&&!$("#pane-bibles").hidden,bibles:$$("#bibleList > div").map(r=>r.textContent).join("; "),bibleEmptyPane:shown("#biblePaneEmpty"),bible:!!($("#sheetBible")||{}).open,bibleKind:text("#bibleFileKind"),bibleImport:btn("#bibleImport"),bibleEmpty:shown("#bibleEmpty"),bibleErr:shown("#bibleErr"),toast:text("#toastText")}'
+usage="usage: scripts/verify/app-looks.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives Setup's Themes and Bibles panes: changing a starter theme saves a new one and leaves the starter alone, its Outline and Glow switches save those effects and show them in the preview, changing your own theme updates it in place, a theme file imports and then replaces, a file that isn't a theme says why, USFM books picked together import as one translation, each one's Open button opens it on the Bible shelf, an XML file mixed with them is refused, and a file bigger than a translation can be is refused unread"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const btn=(s)=>{const e=$(s);return e?(e.disabled?"off:":"on:")+e.textContent:""};return {tag,link:$("#link").dataset.state||"",themesPane:!!$("#pane-themes")&&!$("#pane-themes").hidden,grid:$$("#themeGrid .theme").map(b=>b.dataset.theme+"="+b.lastChild.textContent).join("; "),theme:!!($("#sheetTheme")||{}).open,themeH:text("#themeH"),themeFile:shown("#themeFrom"),themeSave:btn("#themeSave"),themeNote:text("#themeNote"),themeEmpty:shown("#themeEmpty"),themeErr:shown("#themeErr"),credit:text("#themePrev .credit"),copyrightOn:$$("#thCopyright [aria-pressed=true]").map(b=>b.dataset.v).join(),themeFx:(($("#themePrev .txt")||{style:{}}).style.textShadow||"")+"|"+(($("#themePrev .txt")||{style:{}}).style.webkitTextStroke||""),biblesPane:!!$("#pane-bibles")&&!$("#pane-bibles").hidden,bibles:$$("#bibleList > div").map(r=>r.textContent).join("; "),shelfOpen:!$("#run").hidden?($("#shelf .item[aria-current=true]")||{textContent:""}).textContent:"",bibleEmptyPane:shown("#biblePaneEmpty"),bible:!!($("#sheetBible")||{}).open,bibleKind:text("#bibleFileKind"),bibleImport:btn("#bibleImport"),bibleEmpty:shown("#bibleEmpty"),bibleErr:shown("#bibleErr"),toast:text("#toastText")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 files="$scratch/files"
@@ -92,8 +92,12 @@ ask books "$(pick "#bibleFile" x "$files/jhn.usfm" "$files/mrk.usfm")"'await d.u
 kept books-form
 [[ "$(ui books-form bibleKind)" == "USFM · 2 book files · "* ]] && [ "$(ui books toast)" = "Loop Translation: 2 books, 3 verses" ] \
   && [ "$("$cli" bible list | python3 -I -c 'import json,sys; print(" ".join(f"{b["id"]}:{b["name"]}:{b["license"]}" for b in json.load(sys.stdin)["bibles"]))')" = "loop:Loop Translation:Made up for the loop" ] \
-  && [ "$(ui books bibles)" = "Loop TranslationLOOP · Made up for the loop" ] \
+  && [ "$(ui books bibles)" = "Loop TranslationLOOP · Made up for the loopOpen" ] \
   && ok "two USFM books picked together import as one translation, listed with its abbreviation and licence" || fail "importing the books: engine $("$cli" bible list), app $(cat "$evidence/books-form.json") $(cat "$evidence/books.json")"
+
+ask opened 'd.$("#bibleList > div button").click();await d.until(s=>s.shelfOpen!=="")'
+[[ "$(ui opened shelfOpen)" == "Loop Translation"* ]] && ok "a translation's Open button in Setup opens it on the Bible shelf" || fail "Open from the Bibles pane: $(cat "$evidence/opened.json")"
+ask back 'setMode("setup");d.$("[data-pane=bibles]").click();await d.until(s=>s.biblesPane)'
 
 ask mixed "$(pick "#bibleFile" x "$files/jhn.usfm" "$files/other.xml")"'await d.until(s=>s.bible&&s.bibleEmpty.includes("import it"))'
 [[ "$(ui mixed bibleEmpty)" == "Can't import it"*"Only USFM books"* ]] && [[ "$(ui mixed bibleImport)" == off:* ]] \

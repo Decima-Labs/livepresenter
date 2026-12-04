@@ -117,13 +117,13 @@ ask fresh 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=se
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$(git rev-parse --show-toplevel)/Cargo.toml" | head -1)"
 ask about 'd.$(".snav [data-pane=about]").click();await d.until(s=>s.about.includes("Version=0"));d.$("#pane-about [data-link=source]").click();await d.until(s=>s.linkErr!=="")'
-[ "$(ui about about)" = "Version=$version; Licence=Apache License 2.0; Source=github.com/Decima-Labs/livepresenter; NDI=NDI® is a registered trademark of Vizrt NDI AB ndi.video" ] && [ "$(ui about links)" = source,ndi ] && [ "$(ui about linkErr)" = "links don't open in a headless run" ] \
+[ "$(ui about about)" = "Version=$version; Licence=Apache License 2.0; Source=View on GitHub; NDI=NDI® is a registered trademark of Vizrt NDI AB Visit ndi.video" ] && [ "$(ui about links)" = source,ndi ] && [ "$(ui about linkErr)" = "links don't open in a headless run" ] \
   && ok "About names the version, the licence, the source and NDI's trademark notice with its link, which the app opens itself and never in a headless run" || fail "About: $(cat "$evidence/about.json")"
 
 notice="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["notice"])')"
 ask ndi-off 'd.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiPane&&s.ndiRuntime!=="");d.$("#pane-ndi [data-link=ndi-runtime]").click();await d.until(s=>s.linkErr!==""||!s.ndiPane);d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiErr!=="")'
 [[ "$(ui ndi-off ndiRuntime)" == *"https://ndi.link/NDIRedistV6Apple"* ]] && [ "$(ui ndi-off ndiGet)" = True ] && [ "$(ui ndi-off ndiLinks)" = ndi-runtime,ndi ] \
-  && [ "$(ui ndi-off ndiNotice)" = "$notice ndi.video" ] && [ -n "$notice" ] && [[ "$(ui ndi-off ndiErr)" == *NDI* ]] \
+  && [ "$(ui ndi-off ndiNotice)" = "$notice Visit ndi.video" ] && [ -n "$notice" ] && [[ "$(ui ndi-off ndiErr)" == *NDI* ]] \
   && [ "$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["senders"]))')" = 0 ] \
   && ok "without the NDI runtime the NDI pane says why, offers NDI's download and its notice and link, and sends nothing: $(ui ndi-off ndiErr)" || fail "the NDI pane without the runtime: $(cat "$evidence/ndi-off.json")"
 

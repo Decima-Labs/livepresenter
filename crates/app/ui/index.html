@@ -279,6 +279,7 @@
         </div>
         <input type="file" id="bibleFile" accept=".usfm,.sfm,.xml,.osis" multiple hidden>
         <div class="empty-state" id="biblePaneEmpty" hidden><b id="biblePaneEmptyHead"></b><span id="biblePaneEmptyWhy"></span></div>
+        <h2 class="listhead" id="bibleListHead">On this Mac</h2>
         <div class="kvlist boxed" id="bibleList"></div>
       </section>
       <section class="spane" id="pane-decklink" hidden>
@@ -309,7 +310,7 @@
           <div><span class="v grow small">Name a screen to send it; clear the name to stop.</span><button class="btn sm primary" type="submit" id="ndiSave">Save</button></div>
         </form>
         <span class="err" id="ndiErr" role="alert" hidden></span>
-        <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">ndi.video</button></p>
+        <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">Visit ndi.video</button></p>
       </section>
       <section class="spane" id="pane-sound" hidden>
         <h1>Sound</h1>
@@ -393,6 +394,7 @@
           <div><span class="v grow" id="backupDoneText"></span><button class="btn sm" type="button" id="backupUndo">Undo restore</button></div>
         </div>
         <div class="empty-state" id="backupEmpty" hidden><b id="backupEmptyHead"></b><span id="backupEmptyWhy"></span></div>
+        <h2 class="listhead" id="backupListHead">Kept backups</h2>
         <div class="kvlist boxed" id="backupList"></div>
         <span class="err" id="backupErr" role="alert" hidden></span>
       </section>
@@ -483,12 +485,15 @@
       </section>
       <section class="spane" id="pane-about" hidden>
         <h1>About</h1>
-        <p class="lead">Free presentation software for churches, from Decima Labs.</p>
+        <div class="appcard">
+          <svg class="appicon" viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" fill="#eb1d24"/><rect x="132" y="282" width="760" height="460" rx="60" fill="#fbf7f2"/><rect x="252" y="402" width="520" height="68" rx="34" fill="#16110f"/><rect x="322" y="554" width="380" height="68" rx="34" fill="#16110f"/></svg>
+          <div><b>LivePresenter</b><p class="lead">Free presentation software for churches, from Decima Labs.</p></div>
+        </div>
         <div class="kvlist boxed" id="aboutFacts">
           <div><span class="k grow">Version</span><span class="v" id="aboutVersion"></span></div>
           <div><span class="k grow">Licence</span><span class="v">Apache License 2.0</span></div>
-          <div><span class="k grow">Source</span><span class="v"><button class="btn sm" type="button" data-link="source">github.com/Decima-Labs/livepresenter</button></span></div>
-          <div><span class="grow"><span class="k">NDI</span><br><span class="v">NDI® is a registered trademark of Vizrt NDI AB</span></span><span class="v"><button class="btn sm" type="button" data-link="ndi">ndi.video</button></span></div>
+          <div><span class="k grow">Source</span><span class="v"><button class="btn sm" type="button" data-link="source">View on GitHub</button></span></div>
+          <div><span class="grow"><span class="k">NDI</span><br><span class="v">NDI® is a registered trademark of Vizrt NDI AB</span></span><span class="v"><button class="btn sm" type="button" data-link="ndi">Visit ndi.video</button></span></div>
         </div>
         <span class="err" id="linkErr" role="alert" hidden></span>
       </section>
