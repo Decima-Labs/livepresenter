@@ -62,7 +62,7 @@ button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-kbd { font: var(--w-medium) var(--t-xs) var(--mono); padding: 1px var(--s-2); border-radius: var(--r-xs); border: 1px solid var(--line-2); color: var(--text-2); background: var(--raised); }
+kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); border-radius: var(--r-xs); border: 1px solid var(--line-2); color: var(--text-2); background: var(--raised); }
 .spacer { flex: 1; }
 .small { font-size: var(--t-sm); color: var(--text-3); }
 
@@ -508,7 +508,7 @@ svg[hidden] { display: none; }
 #edGroups .row { width: 100%; gap: var(--s-3); align-items: center; margin-top: var(--s-2); }
 #edGroups input[type=color] { width: 40px; height: 32px; padding: var(--s-2); border-radius: var(--r); }
 .fmt .sep { width: 1px; height: 20px; background: var(--line-2); }
-.edtext { flex: 1; min-height: 360px; resize: none; padding: var(--s-8); border-radius: var(--r-lg); border: 1px solid var(--line-2); background: var(--raised); color: var(--text); font: var(--w-regular) var(--t-body)/1.6 var(--mono); }
+.edtext { flex: 1; min-height: 360px; resize: none; padding: var(--s-8); border-radius: var(--r-lg); border: 1px solid var(--line-2); background: var(--raised); color: var(--text); font: var(--w-regular) var(--t-body)/1.6 var(--font); }
 .edtr { display: flex; flex-direction: column; gap: var(--s-3); }
 .edtr textarea { resize: vertical; font: inherit; }
 .edtext:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
