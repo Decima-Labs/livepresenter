@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Walks the README's "Your first Sunday" headless, as a volunteer seeing the app for the first time, on a scratch
 # home with a made-up Bible, through `app_drive.sh`. A reference typed in the Bible shelf's search box offers to open
-# it in each translation, and clicking that opens the passage's slides with Add to playlist beside them. New song takes
+# it in each translation, and pressing Enter there opens the passage's slides in that translation, with Add to playlist
+# beside them, in one action. New song takes
 # a whole pasted song: its "Verse 1", "[Chorus]" and "Bridge:" lines start sections and never reach a slide, and a
 # chorus pasted twice is stored once and sung twice. New playlist starts with the next Sunday's date as its name, written the way the Mac's
 # locale writes dates: "Sunday, December 6, 2026" in the US.
@@ -21,10 +22,10 @@ ask search 'await d.until(s=>s.link==="up");d.$("[data-shelf=bibles]").click();a
   && ok "John 3:16-17 in the Bible shelf's search box offers: $(ui search rows)" \
   || fail "the Bible shelf's search box doesn't offer the passage: $(cat "$evidence/search.json")"
 
-ask passage 'd.$$("#shelf .item")[0].click();await d.until(s=>s.slides>0&&s.addTo!=="")'
+ask passage 'd.$("#find").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>s.slides>0&&s.addTo!=="")'
 [ "$(ui passage ref)" = "John 3:16-17" ] && [ "$(ui passage find)" = "" ] && [ "$(ui passage addTo)" = "Add to playlist" ] \
-  && ok "clicking it opened John 3:16-17 ($(ui passage slides) slides) with Add to playlist" \
-  || fail "clicking the offered passage: $(cat "$evidence/passage.json")"
+  && ok "Enter in the search box opened John 3:16-17 ($(ui passage slides) slides) with Add to playlist" \
+  || fail "Enter in the search box with John 3:16-17 typed: $(cat "$evidence/passage.json")"
 
 pasted=$'Verse 1\nThe sun comes up\nWe sing along\n\n[Chorus]\nPraise all day\nPraise all night\n\nVerse 2\nThe moon comes out\n\nWe still sing\n\n[Chorus]\nPraise all day\nPraise all night\n\nBridge:\nOn and on'
 ask paste 'd.$("[data-shelf=songs]").click();d.$("#newSongBtn").click();await d.until(s=>s.sheet.includes("New song"));d.type("#newSongTitle","Morning Song");d.type("#newSongWords",'"$(python3 -I -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$pasted")"');d.$("#newSongForm").dispatchEvent(new Event("input",{bubbles:true}));d.$("#newSongMake").click();await d.until(s=>!s.sheet.length&&s.slides>0)'

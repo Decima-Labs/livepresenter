@@ -26,7 +26,7 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Playlist | Playlist | The **Playlists** shelf; **New playlist** makes one named for next Sunday |
 | Media bin | Media | The **Media** shelf |
 | Audio bin | Sounds in Media | Import a sound and pick it on the **Media** shelf to see **Play** and **Fade out** |
-| Bible | Bible | The **Bible** shelf; type a reference such as *John 3:16* in its search box |
+| Bible | Bible | The **Bible** shelf; type a reference such as *John 3:16* in its search box and press Return |
 | Announcements layer | An announcement loop | Pick a playlist item and choose how many seconds each slide shows; the slides then run on by themselves. F7 stops them |
 | Props | Props | In **Media**, pick a picture and choose **Add to props**, then click its tile on the **Props** shelf in the live column; click it again, or press F4, to take it down |
 | Messages | Messages | The **Messages** button in the live column |
@@ -80,6 +80,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | **Help** | |
 | Keyboard shortcuts | ? or ⌘/ |
 | **Search box** | |
+| Open the typed Bible reference | Return |
 | Empty the search box | Esc |
 | **Words box** | |
 | Show the words | ⌘Return |
