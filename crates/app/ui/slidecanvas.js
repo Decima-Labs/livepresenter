@@ -59,7 +59,7 @@ function boxStyle(theme, own, cqw) {
   };
 }
 
-function placeBox(node, frame) {
+function frameBox(node, frame) {
   const { width, height } = canvasShape();
   Object.assign(node.style, {
     left: `${(frame.x / width) * 100}%`,
@@ -73,7 +73,7 @@ function boxNode(e, item, at, here, theme, cqw) {
   const content = item.content;
   const box = el("div", { className: `bx ${content.kind}`, "aria-selected": String(e.box === at) });
   box.dataset.at = at;
-  placeBox(box, item.frame);
+  frameBox(box, item.frame);
   if (content.kind === "words" || content.kind === "text") {
     const words = el("div", { className: "txt", contentEditable: "true", spellcheck: false, style: boxStyle(theme, content.style, cqw) });
     words.setAttribute("aria-label", content.kind === "words" ? "Slide words" : "Text box");
@@ -194,7 +194,7 @@ function boxDown(e, face, theme, event) {
     if (!frame && Math.hypot(step.clientX - from[0], step.clientY - from[1]) < 3) return;
     const next = dragged(start, handle, dx, dy);
     frame = Object.fromEntries(Object.entries(next.frame).map(([key, value]) => [key, Math.round(value)]));
-    placeBox(box, frame);
+    frameBox(box, frame);
     showGuides(face, next.guides);
   };
   const up = () => {
