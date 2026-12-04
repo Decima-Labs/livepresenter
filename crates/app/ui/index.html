@@ -323,8 +323,9 @@
         <div class="kvlist boxed" id="pcoPlans" hidden></div>
         <form class="kvlist boxed" id="pcoForm" hidden>
           <div><span class="v grow">Make a personal access token at api.planningcenteronline.com, under Personal Access Tokens, and paste both parts here. The secret goes into this Mac's Keychain and isn't shown again.</span></div>
-          <div><input class="input grow" id="pcoAppId" autocomplete="off" spellcheck="false" placeholder="Application ID" aria-label="The token's application ID"></div>
-          <div><input class="input grow" id="pcoSecret" type="password" autocomplete="off" spellcheck="false" placeholder="Secret" aria-label="The token's secret"><button class="btn sm primary" type="submit" id="pcoConnect">Connect</button></div>
+          <div class="fields"><div class="field"><label for="pcoAppId">Application ID</label><input class="input" id="pcoAppId" autocomplete="off" spellcheck="false"></div>
+            <div class="field"><label for="pcoSecret">Secret</label><input class="input" id="pcoSecret" type="password" autocomplete="off" spellcheck="false"></div>
+            <button class="btn primary" type="submit" id="pcoConnect">Connect</button></div>
         </form>
         <span class="v" id="pcoDone" role="status" hidden></span>
         <span class="err" id="pcoErr" role="alert" hidden></span>
@@ -386,9 +387,9 @@
         </div>
         <form class="kvlist boxed" id="followForm" hidden>
           <div><span class="k grow">Follow a main Mac</span></div>
-          <div><input class="input grow" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Such as http://booth-mac.local:1026" aria-label="The main Mac's address">
-            <input class="input grow" type="password" id="followKey" autocomplete="off" spellcheck="false" maxlength="200" required placeholder="Its key that only watches" aria-label="The main Mac's key">
-            <button class="btn sm primary" type="submit" id="followGo">Follow</button></div>
+          <div class="fields"><div class="field"><label for="followAddr">Main Mac's address</label><input class="input" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Such as http://booth-mac.local:1026"></div>
+            <div class="field"><label for="followKey">Its key that only watches</label><input class="input" type="password" id="followKey" autocomplete="off" spellcheck="false" maxlength="200" required></div>
+            <button class="btn primary" type="submit" id="followGo">Follow</button></div>
         </form>
         <span class="err" id="followErr" role="alert" hidden></span>
       </section>

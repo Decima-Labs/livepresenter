@@ -478,3 +478,7 @@ select.input { -webkit-appearance: none; appearance: none; font: inherit; color:
 .input::placeholder { color: var(--text-3); opacity: 1; }
 /* A control set in a line of words keeps clear of them. */
 .kvlist .v > :is(button, .btn, .input, label, select), #ndiCredit .btn { margin-left: 10px; }
+/* Labelled fields side by side in a card, with their button on the fields' bottom edge. */
+.kvlist > div.fields { align-items: flex-end; flex-wrap: wrap; }
+.kvlist > div.fields .field { flex: 1 1 200px; min-width: 0; }
+.kvlist > div.fields .field label { margin: 0; }
