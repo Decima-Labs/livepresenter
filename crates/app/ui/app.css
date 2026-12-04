@@ -176,6 +176,14 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .whatson { font-size: var(--t-md); color: var(--text-2); min-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nextup { min-height: 17px; margin-top: calc(var(--s-3) * -1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .whatson b { color: var(--text); font-weight: var(--w-semi); }
+.nowplaying { display: grid; gap: var(--s-3); }
+.np { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--s-2) var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
+.np .k { font-size: var(--t-xs); font-weight: var(--w-semi); color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.np .n { min-width: 0; font-size: var(--t-sm); font-weight: var(--w-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np .left { font: var(--w-medium) var(--t-sm)/1 var(--mono); font-variant-numeric: tabular-nums; }
+.np .prog { grid-column: 1 / -1; height: 4px; border-radius: var(--r-pill); background: var(--line-2); overflow: hidden; }
+.np .prog i { display: block; width: 0; height: 100%; background: var(--live); transition: width 1s linear; }
+.np.is-held .prog i { background: var(--text-3); }
 .livecol .btn { height: 40px; }
 .nav { display: grid; grid-template-columns: 1fr 1.4fr; gap: var(--s-3); }
 .btn.sm { height: var(--h-sm); padding: 0 var(--s-6); font-size: var(--t-md); }
