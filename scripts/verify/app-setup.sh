@@ -7,7 +7,7 @@
 # Grid on the stage card puts a test pattern on the stage screen alone and the card shows Off once it goes off
 # elsewhere, that Identify screens has the engine show each output's name and lists them until the names come off, that
 # Appearance switches the operator screen light and back to following the Mac, that Slide thumbnails makes the slides
-# large, keeps it and goes back to medium, that what a driven app stores in its web view is gone when it starts again (a
+# large, keeps it and goes back to medium, that Cmd + and the Run dock's slider resize them and keep the size, that what a driven app stores in its web view is gone when it starts again (a
 # driven app keeps web storage in memory, so no loop or developer run of the same build sees another's), that About
 # names the version, licence, source and NDI's trademark notice and never opens a link in a headless run, the NDI pane
 # without the runtime says why, offers the download and sends nothing, and with a fake runtime shows its version, sends
@@ -98,12 +98,17 @@ ask light 'd.$(".snav [data-pane=look]").click();await d.until(s=>s.look);d.$("#
 ask mac 'd.$("#lookSeg [data-appearance=\"\"]").click();await d.until(s=>s.theme==="")'
 [ "$(ui mac stored)" = "" ] && [ "$(ui mac pressed)" = mac ] && ok "Match the Mac drops the choice and follows the Mac again" || fail "Match the Mac: $(cat "$evidence/mac.json")"
 
-ask thumbs 'd.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.thumbs.startsWith("300px"))'
+ask thumbs 'd.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.thumbs.startsWith("420px"))'
 ask thumbs-back 'd.$("#thumbSeg [data-thumbs=\"\"]").click();await d.until(s=>s.thumbs.startsWith("|"))'
-[ "$(ui thumbs thumbs)" = "300px|large|Large" ] && [ "$(ui thumbs-back thumbs)" = "||Medium" ] \
+[ "$(ui thumbs thumbs)" = "420px|large|Large" ] && [ "$(ui thumbs-back thumbs)" = "||Medium" ] \
   && ok "Slide thumbnails makes the slides large and keeps it, and Medium goes back" || fail "Slide thumbnails: large $(ui thumbs thumbs), medium $(ui thumbs-back thumbs)"
+ask thumbs-key 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run);document.dispatchEvent(new KeyboardEvent("keydown",{key:"=",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.thumbs.startsWith("320px"))'
+ask thumbs-slide '$("#thumbRange").value="180";$("#thumbRange").dispatchEvent(new Event("input"));await d.until(s=>s.thumbs.startsWith("180px"))'
+ask thumbs-done 'd.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup);d.$("#thumbSeg [data-thumbs=\"\"]").click();await d.until(s=>s.thumbs.startsWith("|"))'
+[ "$(ui thumbs-key thumbs)" = "320px|320|" ] && [ "$(ui thumbs-slide thumbs)" = "180px|small|Small" ] \
+  && ok "Cmd + makes the slides a size bigger and keeps it, and the dock's slider sets any size, lighting Small at its size" || fail "slide size: Cmd + $(ui thumbs-key thumbs), slider $(ui thumbs-slide thumbs)"
 
-ask seed 'localStorage.setItem("loop-marker","'"$$"'");d.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.marker!==""&&s.thumbs.startsWith("300px"))'
+ask seed 'localStorage.setItem("loop-marker","'"$$"'");d.$("#thumbSeg [data-thumbs=large]").click();await d.until(s=>s.marker!==""&&s.thumbs.startsWith("420px"))'
 start_app fresh || fail "the app never came back: $(tail -3 "$evidence/app.log")"
 ask fresh 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup)'
 [ "$(ui seed marker)" = "$$" ] && [ "$(ui fresh marker)" = "" ] && [ "$(ui fresh thumbs)" = "||Medium" ] \

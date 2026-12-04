@@ -212,31 +212,38 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .item .warn-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
 .item.is-live .m::before { content: "LIVE"; margin-right: 6px; font: 700 10px var(--font); letter-spacing: .06em; color: var(--live-ink); background: var(--live); padding: 2px 5px; border-radius: 4px; vertical-align: 1px; }
 
-.vslides { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--thumb, 200px), 1fr)); gap: 16px; }
-:root[data-thumbs=small] { --thumb: 140px; }
-:root[data-thumbs=large] { --thumb: 300px; }
+/* Slides fill the centre at the size the operator picks with the dock's slider or Cmd + and Cmd -. */
+.vslides { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--thumb, 280px)), 1fr)); gap: 14px; align-content: start; }
+:root[data-thumbs=small] { --thumb: 180px; }
+:root[data-thumbs=large] { --thumb: 420px; }
+.sizer { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
+.sizer input { width: 120px; accent-color: var(--text-2); }
+.sizer .i { width: 14px; height: 14px; }
+.sizer .i.big { width: 18px; height: 18px; }
 .sheethead { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; text-align: left; padding-top: 12px; border-top: 1px solid var(--line); }
 .sheethead:first-child { padding-top: 0; border-top: 0; }
 .sheethead .t { font-weight: 600; color: var(--text); }
 .sheethead .m { font-size: 12px; color: var(--text-3); }
 .sheethead:hover .t { text-decoration: underline; }
-.card { display: flex; flex-direction: column; gap: 8px; text-align: left; position: relative; }
-.card .slide { border-radius: 9px; box-shadow: 0 0 0 1px var(--line); transition: box-shadow .18s var(--ease), transform .18s var(--spring); }
-.card:hover .slide { box-shadow: 0 0 0 2px var(--line-2); }
-.card:active .slide { transform: scale(.98); }
+/* A slide tile: the picture over a bar in its group's colour, carrying the slide's number and group. */
+.card { display: flex; flex-direction: column; text-align: left; position: relative; border-radius: 10px; overflow: hidden; background: var(--raised); box-shadow: 0 0 0 1px var(--line); transition: box-shadow .18s var(--ease), transform .18s var(--spring); }
+.card:hover { box-shadow: 0 0 0 2px var(--line-2); }
+.card:active { transform: scale(.98); }
 .card:disabled { cursor: not-allowed; }
-.card .cap { display: flex; gap: 8px; min-width: 0; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.card .cap { display: flex; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 10px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.card[style*="--gc"] .cap { background: var(--gc); color: #0b0d12; }
 .card .cap .tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.card .cap .n { font: 600 11px var(--mono); color: var(--text-3); }
-.card .cap .grp { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text); flex: none; }
-.card .cap .grp::before, .arr :is(span, button)::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--gc, var(--g-other)); }
+.card .cap .n { font: 650 12px var(--font); font-variant-numeric: tabular-nums; color: inherit; opacity: .8; }
+.card .cap .grp { font-size: 13px; font-weight: 700; color: var(--text); flex: none; }
+.card[style*="--gc"] .cap .grp { color: #0b0d12; }
+.arr :is(span, button)::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--gc, var(--g-other)); }
 .arr button:not(:disabled) { cursor: pointer; }
 .arr button:not(:disabled):hover { color: var(--text); }
 .arr { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px 10px; }
 .arr :is(span, button) { display: inline-flex; align-items: center; gap: 5px; font: 600 11px var(--font); padding: 3px 7px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
-.card.is-live .slide { box-shadow: 0 0 0 3px var(--live); }
-.card.is-next .slide { box-shadow: 0 0 0 2px var(--next); }
-.card.is-found:not(.is-live):not(.is-next) .slide { box-shadow: 0 0 0 2px var(--accent); }
+.card.is-live { box-shadow: 0 0 0 3px var(--live); }
+.card.is-next { box-shadow: 0 0 0 2px var(--next); }
+.card.is-found:not(.is-live):not(.is-next) { box-shadow: 0 0 0 2px var(--accent); }
 .card.is-next .cap::after { content: "NEXT"; flex: none; margin-left: auto; font: 700 10px var(--font); letter-spacing: .07em; color: var(--next-ink); background: var(--next); padding: 2px 6px; border-radius: 4px; }
 .card.is-live .cap::after { content: "LIVE"; flex: none; margin-left: auto; font: 700 10px var(--font); letter-spacing: .07em; color: var(--live-ink); background: var(--live); padding: 2px 6px; border-radius: 4px; }
 

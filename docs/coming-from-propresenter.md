@@ -70,6 +70,8 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | That verse | 1–9 |
 | **Library** | |
 | Search the library | ⌘F |
+| Bigger slides | ⌘+ |
+| Smaller slides | ⌘- |
 | **Backup Mac** | |
 | Take over from the main Mac | ⇧⌘T |
 | **Help** | |
