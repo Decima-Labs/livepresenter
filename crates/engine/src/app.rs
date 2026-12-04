@@ -10,7 +10,7 @@ use livepresenter_api::SlideText;
 use livepresenter_api::displays::{
     Canvas, Display, DisplayChoice, DisplayScreen, Displays, Placement,
 };
-use livepresenter_api::library::{MediaId, Slide, StageLayoutId, TimerId};
+use livepresenter_api::library::{MediaId, Scaling, Slide, StageLayoutId, TimerId};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::{PROPS_MAX, ShownProp};
@@ -70,6 +70,8 @@ pub enum UserEvent {
     WallFrame(OutputName, u64, Picture, Sent),
     /// A soft-looping video session went back to its first frame.
     VideoLooped(u64),
+    /// A picture or video's scaling changed, which the screens take at once if it is live.
+    Rescale(MediaId, Scaling),
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
     Screens(ScreenOp, Ticket, oneshot::Sender<State>),
     /// Captures a screen as its look has it now.
@@ -239,7 +241,8 @@ pub enum TimerOp {
 #[derive(Debug)]
 pub enum Rewind {
     Hold,
-    ToStart(Option<Picture>),
+    /// To where the video starts, in milliseconds, which skips the opening of a trimmed one.
+    ToStart(Option<Picture>, u64),
     /// To a point in the video, in milliseconds, whose frame is on its way.
     To(u64),
 }
@@ -614,7 +617,10 @@ impl App {
                 ..
             }
         );
-        self.state.video = video.then(Playback::default);
+        self.state.video = video.then(|| Playback {
+            position_ms: scene.start_ms,
+            ..Playback::default()
+        });
         self.state.live = live;
         if let Some(held) = &mut self.held {
             held.shown = Some(scene);
@@ -630,6 +636,38 @@ impl App {
                 picture: None,
                 ..scene
             });
+            screen.redraw(
+                &self.decklink,
+                &self.ndi,
+                self.state.screens.look,
+                self.state.screens.patterns,
+                self.naming.as_ref().map(|(_, names)| names),
+            );
+        }
+    }
+
+    fn rescale(&mut self, media: &MediaId, scaling: Scaling) {
+        let shows = matches!(
+            &self.state.live,
+            Live::Cue {
+                slide: Slide::Video { media: live } | Slide::Page { media: live, .. },
+                ..
+            } if live == media
+        );
+        if !shows {
+            return;
+        }
+        if let Some(held) = &mut self.held {
+            if let Some(scene) = &mut held.shown {
+                scene.scaling = scaling;
+            }
+            return;
+        }
+        if let Some(shown) = &mut self.shown {
+            shown.scaling = scaling;
+        }
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.set_scaling(scaling);
             screen.redraw(
                 &self.decklink,
                 &self.ndi,
@@ -983,8 +1021,8 @@ impl App {
             match rewind {
                 Rewind::Hold => {}
                 Rewind::To(position_ms) => video.position_ms = position_ms,
-                Rewind::ToStart(first) => {
-                    video.position_ms = 0;
+                Rewind::ToStart(first, start_ms) => {
+                    video.position_ms = start_ms;
                     if let Some(first) = first {
                         self.show_picture(first);
                     }
@@ -1366,6 +1404,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.show_picture(picture);
                 }
             }
+            UserEvent::Rescale(media, scaling) => self.rescale(&media, scaling),
             UserEvent::VideoLooped(session) => {
                 if self.on_screen(session)
                     && self.held.is_none()
@@ -1405,10 +1444,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::DeckLinkStarted | UserEvent::NdiChosen | UserEvent::Record => self.redraw(),
             UserEvent::StageView(stage, view) => self.show_stage_view(stage, *view),
             UserEvent::Retext(was, shown) => self.retext(&was, shown),
-            UserEvent::Recount(change) => {
-                let (was, now) = *change;
-                self.recount(&was, now);
-            }
+            UserEvent::Recount(change) => self.recount(&change.0, change.1),
             UserEvent::StreamTheme(theme) => {
                 if let Some(screen) = &mut self.screen {
                     screen.renderer.set_stream(theme.map(|theme| *theme));

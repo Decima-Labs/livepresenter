@@ -15,8 +15,9 @@ use anyhow::{Context, Result, bail};
 use livepresenter_api::SetLoop;
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
-    Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_THUMBNAIL_HEIGHT, MEDIA_THUMBNAIL_WIDTH,
-    MediaId, MediaKind, MediaList, MediaSummary, Slide, Volume,
+    Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_PLAYS_MIN_MS, MEDIA_THUMBNAIL_HEIGHT,
+    MEDIA_THUMBNAIL_WIDTH, MediaId, MediaKind, MediaList, MediaSettings, MediaSummary, Scaling,
+    Slide, Volume,
 };
 use livepresenter_api::screens::NoteText;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
@@ -86,6 +87,12 @@ struct Item {
     titles: BTreeMap<u32, Label>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shelf_folder: Option<Label>,
+    #[serde(default, skip_serializing_if = "Scaling::is_fit")]
+    scaling: Scaling,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end_ms: Option<u64>,
 }
 
 /// A probe of an original, which holds only while the original's inode, size and time are as
@@ -148,6 +155,22 @@ pub enum VolumeError {
         "{0} is a picture or presentation, which makes no sound; only a video or sound item has a volume"
     )]
     Silent(String),
+    #[error(transparent)]
+    Save(anyhow::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("nothing in the media library is called {0}; see livepresenter media list")]
+    Unknown(String),
+    #[error("{0} isn't a picture or video, so it has no settings")]
+    Unshown(String),
+    #[error("{0} is a picture; only a video has a start and end")]
+    Still(String),
+    #[error(
+        "a video's start comes before its end, at least {MEDIA_PLAYS_MIN_MS} ms apart and inside its length of {0} ms"
+    )]
+    Span(u64),
     #[error(transparent)]
     Save(anyhow::Error),
 }
@@ -253,6 +276,57 @@ impl Media {
         *store = next;
         self.levels.set(id, volume);
         Ok(kept)
+    }
+
+    /// Sets how a picture or video fills the screen and the part of a video that plays.
+    pub fn set_settings(
+        &self,
+        id: &MediaId,
+        settings: MediaSettings,
+    ) -> Result<MediaSummary, SettingsError> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let item = next
+            .items
+            .get_mut(id)
+            .ok_or_else(|| SettingsError::Unknown(id.to_string()))?;
+        if !matches!(item.kind, MediaKind::Video | MediaKind::Image) {
+            return Err(SettingsError::Unshown(id.to_string()));
+        }
+        let trimmed = settings.start_ms.is_some() || settings.end_ms.is_some();
+        if trimmed && item.kind != MediaKind::Video {
+            return Err(SettingsError::Still(id.to_string()));
+        }
+        let length = item.duration_ms.unwrap_or(u64::MAX);
+        let start = settings.start_ms.unwrap_or(0);
+        let end = settings.end_ms.unwrap_or(length);
+        if trimmed && (end > length || end < start.saturating_add(MEDIA_PLAYS_MIN_MS)) {
+            return Err(SettingsError::Span(length));
+        }
+        item.scaling = settings.scaling;
+        item.start_ms = settings.start_ms.filter(|&start| start > 0);
+        item.end_ms = settings.end_ms.filter(|&end| end < length);
+        let kept = summary(item);
+        self.save(&mut next).map_err(SettingsError::Save)?;
+        *store = next;
+        Ok(kept)
+    }
+
+    /// Where a video starts playing; zero for anything else.
+    pub fn start(&self, id: &MediaId) -> u64 {
+        self.lock()
+            .items
+            .get(id)
+            .and_then(|item| item.start_ms)
+            .unwrap_or(0)
+    }
+
+    /// How a picture or video fills the screen; anything else fits.
+    pub fn scaling(&self, id: &MediaId) -> Scaling {
+        self.lock()
+            .items
+            .get(id)
+            .map_or(Scaling::Fit, |item| item.scaling)
     }
 
     /// Files the item in a folder on its shelf, or takes it out of one, or None when the
@@ -368,9 +442,10 @@ impl Media {
     }
 
     /// Reads and decodes one page the engine wrote, refusing one whose size or format isn't
-    /// what the media file says, so a changed file can't make the engine allocate more.
+    /// what the media file says, so a changed file can't make the engine allocate more. A video
+    /// with a start shows that frame instead of its first.
     pub fn page(&self, id: &MediaId, page: u32) -> Result<Picture> {
-        let (width, height) = {
+        let (width, height, start) = {
             let store = self.lock();
             let item = store
                 .items
@@ -379,8 +454,21 @@ impl Media {
             if page >= item.pages {
                 bail!("{id} has {} pages", item.pages);
             }
-            (item.width, item.height)
+            (item.width, item.height, item.start_ms)
         };
+        if let Some(start) = start {
+            let rgba = self.tools()?.still(
+                &self.folder(id).join(SOURCE),
+                Duration::from_millis(start),
+                width,
+                height,
+            )?;
+            return Ok(Picture {
+                width,
+                height,
+                rgba,
+            });
+        }
         let path = self.folder(id).join(page_file(page));
         let bytes = read_own_file(&path, PAGE_FILE_MAX_BYTES)?
             .with_context(|| format!("{} is missing", path.display()))?;
@@ -468,12 +556,19 @@ impl Media {
     /// Starts decoding a video item for the screens at no more than the canvas's size, `from` a
     /// point in it, refusing one whose original no longer reads as a video LivePresenter plays.
     pub fn playback(&self, id: &MediaId, from: Duration) -> Result<Stream, ImportError> {
-        let kind = self.lock().items.get(id).map(|item| item.kind);
-        if kind != Some(MediaKind::Video) {
+        let item = self
+            .lock()
+            .items
+            .get(id)
+            .map(|item| (item.kind, item.start_ms, item.end_ms));
+        let Some((MediaKind::Video, start, end)) = item else {
             return Err(ImportError::Unreadable(format!(
                 "{id} isn't a video in the media library"
             )));
-        }
+        };
+        let start = Duration::from_millis(start.unwrap_or(0));
+        let until = end.map(Duration::from_millis);
+        let from = until.map_or(from, |until| from.min(until)).max(start);
         let tools = self.tools()?;
         let source = self.folder(id).join(SOURCE);
         if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
@@ -494,14 +589,16 @@ impl Media {
             .filter(|&(n, d)| u64::from(d) <= u64::from(n) && u64::from(n) <= 60 * u64::from(d))
             .unwrap_or((30, 1));
         let child = tools
-            .stream(&source, width, height, rate, from)
+            .stream(&source, width, height, rate, from, until)
             .map_err(ImportError::Save)?;
         Ok(Stream {
             child,
             width,
             height,
+            from,
             period: Duration::from_secs_f64(f64::from(rate.1) / f64::from(rate.0)),
             sound: probe.sound.then(|| Soundtrack {
+                until,
                 tools,
                 media: id.clone(),
                 source,
@@ -588,6 +685,9 @@ impl Media {
                     notes: BTreeMap::new(),
                     titles: BTreeMap::new(),
                     shelf_folder: None,
+                    scaling: Scaling::Fit,
+                    start_ms: None,
+                    end_ms: None,
                     name,
                     kind: MediaKind::Audio,
                     pages: 0,
@@ -638,6 +738,9 @@ impl Media {
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
                 shelf_folder: None,
+                scaling: Scaling::Fit,
+                start_ms: None,
+                end_ms: None,
                 name,
                 kind,
                 pages: 1,
@@ -785,6 +888,9 @@ impl Media {
                 notes,
                 titles,
                 shelf_folder: None,
+                scaling: Scaling::Fit,
+                start_ms: None,
+                end_ms: None,
             },
         )
     }
@@ -871,6 +977,9 @@ impl Media {
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
                 shelf_folder: None,
+                scaling: Scaling::Fit,
+                start_ms: None,
+                end_ms: None,
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,
@@ -1053,6 +1162,9 @@ fn summary(item: &Item) -> MediaSummary {
         duration_ms: item.duration_ms,
         volume: matches!(item.kind, MediaKind::Video | MediaKind::Audio).then_some(item.volume),
         folder: item.shelf_folder.clone(),
+        scaling: matches!(item.kind, MediaKind::Video | MediaKind::Image).then_some(item.scaling),
+        start_ms: item.start_ms,
+        end_ms: item.end_ms,
     }
 }
 

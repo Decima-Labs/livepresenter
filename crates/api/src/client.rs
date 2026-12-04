@@ -1175,6 +1175,17 @@ impl Client {
         self.post_json(&routes::MEDIA_NAME.replace("{id}", &id.to_string()), name)
     }
 
+    pub fn media_settings(
+        &self,
+        id: &MediaId,
+        settings: &crate::library::MediaSettings,
+    ) -> Result<MediaSummary, ClientError> {
+        self.post_json(
+            &routes::MEDIA_SETTINGS.replace("{id}", &id.to_string()),
+            settings,
+        )
+    }
+
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
         self.get_json(routes::MISSING_MEDIA)
     }

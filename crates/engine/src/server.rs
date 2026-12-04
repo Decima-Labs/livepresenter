@@ -18,7 +18,8 @@ use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::home::SINGER_FILE;
 use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
-    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Slide, SlideList,
+    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling, Slide,
+    SlideList,
 };
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
@@ -2025,6 +2026,17 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
     }
 }
 
+/// How the live picture or video fills the screen, and where a video starts, in milliseconds.
+fn framing(shared: &Shared, live: &Live) -> (Scaling, u64) {
+    match live {
+        Live::Cue {
+            slide: Slide::Video { media } | Slide::Page { media, .. },
+            ..
+        } => (shared.media.scaling(media), shared.media.start(media)),
+        _ => (Scaling::Fit, 0),
+    }
+}
+
 async fn perform_now(
     shared: &Shared,
     command: Command,
@@ -2088,10 +2100,13 @@ async fn perform_now(
         shared.player.stop();
     }
     let ticket = Ticket::default();
+    let (scaling, start_ms) = framing(&shared, &live);
     let scene = Scene {
         look,
         picture,
         placed,
+        scaling,
+        start_ms,
     };
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
@@ -2583,13 +2598,14 @@ async fn pause(shared: &Shared) -> Response {
 }
 
 async fn stop(shared: &Shared) -> Response {
-    let live = match live_video(shared).await {
-        Ok((live, _)) => live,
+    let (live, media) = match live_video(shared).await {
+        Ok(live) => live,
         Err(response) => return response,
     };
     shared.player.stop();
     let first = picture(shared, &live).await.unwrap_or(None);
-    playback(shared, Some(false), Rewind::ToStart(first)).await
+    let start = shared.media.start(&media);
+    playback(shared, Some(false), Rewind::ToStart(first, start)).await
 }
 
 async fn playback(shared: &Shared, playing: Option<bool>, rewind: Rewind) -> Response {

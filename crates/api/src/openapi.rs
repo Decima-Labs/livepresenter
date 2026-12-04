@@ -396,8 +396,7 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             },
         }),
     );
-    add_media_volume(paths, generator, problems, &id);
-    add_media_folder(paths, generator, problems, &id);
+    add_media_item(paths, generator, problems, &id);
     add_missing_media(paths, generator, problems);
     paths.insert(
         routes::MEDIA_THUMBNAIL.into(),
@@ -444,6 +443,42 @@ fn add_media_volume(
             "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::library::MediaVolume>().to_value() } } },
             "responses": {
                 "200": { "description": "The item with its volume", "content": { "application/json": { "schema": item } } },
+                "default": problems,
+            },
+        }}),
+    );
+}
+
+/// The routes that change one media item: its volume, folder and settings.
+fn add_media_item(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+    id: &Value,
+) {
+    add_media_volume(paths, generator, problems, id);
+    add_media_folder(paths, generator, problems, id);
+    add_media_settings(paths, generator, problems, id);
+}
+
+fn add_media_settings(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+    id: &Value,
+) {
+    let item = generator.subschema_for::<MediaSummary>().to_value();
+    paths.insert(
+        routes::MEDIA_SETTINGS.into(),
+        json!({ "post": {
+            "operationId": "media_settings",
+            "summary": "Set how a picture or video fills the screen, and where a video starts and ends",
+            "x-scope": "library:write",
+            "x-cli": "media settings",
+            "parameters": [id],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::library::MediaSettings>().to_value() } } },
+            "responses": {
+                "200": { "description": "The item with its settings", "content": { "application/json": { "schema": item } } },
                 "default": problems,
             },
         }}),

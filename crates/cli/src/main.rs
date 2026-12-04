@@ -232,6 +232,17 @@ enum MediaAction {
     Volume { id: String, volume: u8 },
     /// Give a media item a new name; its id, and every playlist that names it, stays
     Rename { id: String, name: String },
+    /// Set how a picture or video fills the screen (fit, fill or stretch) and where a video starts
+    /// and ends, in milliseconds; a start or end left out plays from the start or to the end
+    Settings {
+        id: String,
+        #[arg(long, default_value = "fit")]
+        scaling: String,
+        #[arg(long)]
+        start_ms: Option<u64>,
+        #[arg(long)]
+        end_ms: Option<u64>,
+    },
     /// Put a media item in a folder on its shelf, or take it out of the one it's in with no folder
     Folder {
         id: String,
@@ -854,6 +865,24 @@ fn media_volume(id: String, volume: u8, client: &Client) -> Result<String> {
     )?)
 }
 
+fn media_settings(
+    id: String,
+    scaling: &str,
+    start_ms: Option<u64>,
+    end_ms: Option<u64>,
+    client: &Client,
+) -> Result<String> {
+    let settings = livepresenter_api::library::MediaSettings {
+        scaling: serde_json::from_value(serde_json::Value::from(scaling))
+            .context("scaling is fit, fill or stretch")?,
+        start_ms,
+        end_ms,
+    };
+    Ok(serde_json::to_string(
+        &client.media_settings(&MediaId::try_from(id)?, &settings)?,
+    )?)
+}
+
 fn media_folder(id: String, folder: Option<String>, client: &Client) -> Result<String> {
     let folder = livepresenter_api::library::MediaFolder {
         folder: folder.map(Label::try_from).transpose()?,
@@ -899,6 +928,12 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
                 name: Label::try_from(name)?,
             },
         )?)?,
+        MediaAction::Settings {
+            id,
+            scaling,
+            start_ms,
+            end_ms,
+        } => media_settings(id, &scaling, start_ms, end_ms, client)?,
         MediaAction::Delete { id } => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }

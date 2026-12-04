@@ -843,7 +843,52 @@ pub struct MediaSummary {
     /// The folder the item sits in on the Media or Audio shelf; absent when it's in none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<Label>,
+    /// How a picture or video fills a screen of another shape; absent for sound and presentations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scaling: Option<Scaling>,
+    /// Where a video starts playing, in milliseconds from its start, when it skips some.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<u64>,
+    /// Where a video stops playing, in milliseconds from its start, when it stops early.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
 }
+
+/// How a picture or video fills a screen of another shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Scaling {
+    /// All of it shows, with black at the sides or the top and bottom.
+    #[default]
+    Fit,
+    /// It covers the screen, its edges cut off.
+    Fill,
+    /// It covers the screen, pulled out of shape.
+    Stretch,
+}
+
+impl Scaling {
+    #[must_use]
+    pub fn is_fit(&self) -> bool {
+        *self == Self::Fit
+    }
+}
+
+/// A picture or video's settings, all set at once: how it fills the screen and, for a video, the
+/// part of it that plays. A start or end left out plays from the start or to the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaSettings {
+    #[serde(default)]
+    pub scaling: Scaling,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
+}
+
+/// The shortest part of a video that start and end can leave playing.
+pub const MEDIA_PLAYS_MIN_MS: u64 = 500;
 
 /// How loud a video or sound item plays, from 0 for silent to 100 for as it was recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

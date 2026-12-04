@@ -252,6 +252,7 @@ fn first_frame(
         child,
         width,
         height,
+        from: Duration::ZERO,
         period: Duration::from_secs_f64(1.0 / rate),
         sound: None,
         first: Some(frame),
