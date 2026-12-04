@@ -4,7 +4,9 @@
 # from the Everything preset, takes the notes away, drags the clock and sizes it by its corner, saves it and reads it
 # back from the engine. Choosing it in the Live column's Stage layout list puts it on the stage screen, whose frame
 # draws the clock where it was dragged; the built-in arrangement takes it off; a layout put on the stage from the
-# CLI shows as chosen in the list; and deleting it in the sheet takes it off the stage and out of the list.
+# CLI shows as chosen in the list; and deleting it in the sheet takes it off the stage and out of the list. The
+# list also offers each preset (Current and next, Words and clock, Clock and timer, Speaker notes, Everything), and
+# picking one there, two clicks, stores it under its name and puts it on the stage screen, which draws its clock.
 # Owns: ^crates/app/ui/stagelayouts\.js$
 # Owns: ^crates/app/src/stage_layouts\.rs$
 # Paths: ^crates/engine/src/server/stage_layout_routes\.rs$
@@ -12,7 +14,7 @@
 # Paths: ^scripts/verify/png_stats\.py$
 loop=app-stage-layouts
 usage="usage: scripts/verify/app-stage-layouts.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, builds a stage layout in the Stage layouts sheet from its presets, parts and canvas, saves it, switches it on and off the stage screen from the Live column, sees a switch made from the CLI, and deletes it"
-snap='const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const p=$("#stageLayoutPick");return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetStageLayouts")||{}).open,ids:$$("#stlList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#stlCanvas .lbox").map(b=>b.dataset.part).join(","),parts:$$("#stlParts [aria-pressed=true]").map(b=>b.dataset.part).join(","),draft:typeof stl!=="undefined"&&stl.draft?JSON.stringify(stl.draft):"",save:$("#stlSave").disabled?"off":"on",err:shown("#stlErr"),pick:p?[...p.options].map(o=>o.value).join(","):"missing",picked:p?p.value:"",pickOff:p?p.disabled:true}'
+snap='const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const p=$("#stageLayoutPick");return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetStageLayouts")||{}).open,ids:$$("#stlList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#stlCanvas .lbox").map(b=>b.dataset.part).join(","),parts:$$("#stlParts [aria-pressed=true]").map(b=>b.dataset.part).join(","),draft:typeof stl!=="undefined"&&stl.draft?JSON.stringify(stl.draft):"",save:$("#stlSave").disabled?"off":"on",err:shown("#stlErr"),pick:p?[...p.options].map(o=>o.value).filter(v=>!v.startsWith("preset:")).join(","):"missing",presets:p?[...p.options].filter(o=>o.value.startsWith("preset:")).map(o=>o.textContent).join(","):"",picked:p?p.value:"",pickOff:p?p.disabled:true}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -84,5 +86,14 @@ ask from-cli 'await d.until(s=>s.picked==="worship-band")'
 ask deleted 'd.$("#stageLayoutsBtn").click();await d.until(s=>s.open&&s.ids==="worship-band"&&s.draft!=="");d.$("#stlDelete").click();await d.until(s=>s.ids===""&&s.pick===""&&s.picked==="")'
 [ "$("$cli" stage-layout list 2>> "$log")" = '{"layouts":[]}' ] && [ -z "$(in_use)" ] && [ "$(ui deleted pick)" = "" ] \
   && ok "Delete in the sheet removes the layout, takes it off the stage screen and out of the Live column's list" || fail "deleting: in use '$(in_use)', app $(cat "$evidence/deleted.json"), engine $("$cli" stage-layout list 2>&1 | head -c 300)"
+
+[ "$(ui deleted presets)" = "Current and next,Words and clock,Clock and timer,Speaker notes,Everything" ] \
+  && ok "the Live column's Stage layout list offers the five presets" || fail "the list's presets: '$(ui deleted presets)'"
+ask preset 'd.$("#sheetStageLayouts").close();const p=d.$("#stageLayoutPick");p.value="preset:speaker-notes";p.dispatchEvent(new Event("change"));await d.until(s=>!s.pickOff&&s.picked==="speaker-notes"&&s.pick===",speaker-notes")'
+[ "$(in_use)" = speaker-notes ] && [ "$("$cli" stage-layout show speaker-notes 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(l["name"], [b["part"] for b in l["boxes"]])')" = "Speaker notes ['message', 'notes', 'timer', 'clock']" ] \
+  && [ "$(ui preset presets)" = "Current and next,Words and clock,Clock and timer,Everything" ] \
+  && ok "picking Speaker notes in the list stores it, puts it on the stage screen and lists it as saved, not as a preset" \
+  || fail "picking a preset: in use '$(in_use)', app $(cat "$evidence/preset.json"), engine $("$cli" stage-layout list 2>&1 | head -c 300)"
+"$cli" stage frame --out "$evidence/frame-preset.png" > /dev/null 2>> "$log" || fail "saving the stage frame with the Speaker notes preset"
 
 finish
