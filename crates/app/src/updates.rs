@@ -8,10 +8,12 @@
     reason = "tauri hands commands their arguments by value"
 )]
 
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use livepresenter_api::{EngineFile, Live, State, client::Client, client::ClientError};
 use serde::Serialize;
@@ -30,6 +32,11 @@ const DAILY: Duration = Duration::from_hours(24);
 /// How often the daily check looks at the clock; a Mac asleep overnight doesn't count the night.
 const WAKE: Duration = Duration::from_mins(10);
 const SETTLE: Duration = Duration::from_secs(1);
+/// How long nothing must be on screen or playing before the update installs, so it doesn't take
+/// the engine down in the moment between one song and the next.
+const QUIET: Duration = Duration::from_secs(30);
+/// The one folder an update's archive holds.
+const BUNDLE: &str = "LivePresenter.app";
 const ENGINE_STOP: Duration = Duration::from_secs(20);
 
 /// What the update chip shows.
@@ -92,6 +99,29 @@ impl Updates {
     fn set(&self, status: Status) {
         *held(&self.status) = status;
     }
+
+    /// What a check found, unless a download started while it looked.
+    fn found(&self, status: Status, offer: Option<Update>) {
+        let mut now = held(&self.status);
+        if !now.busy() {
+            *held(&self.offer) = offer;
+            *now = status;
+        }
+    }
+
+    /// The offered update, marked as downloading, unless one already is.
+    fn take(&self) -> Option<Update> {
+        let mut now = held(&self.status);
+        if now.busy() {
+            return None;
+        }
+        let update = held(&self.offer).clone()?;
+        *now = Status::Downloading {
+            version: update.version.clone(),
+            percent: Some(0),
+        };
+        Some(update)
+    }
 }
 
 /// A debug build takes the feed, key and signer from the environment, so a loop can serve its
@@ -142,25 +172,28 @@ pub async fn check(app: &AppHandle, asked: bool) {
     }
     *held(&updates.checked) = Some(SystemTime::now());
     match find(app).await {
-        Ok(Some(update)) => {
-            updates.set(Status::Available {
+        Ok(Some(update)) => updates.found(
+            Status::Available {
                 version: update.version.clone(),
-            });
-            *held(&updates.offer) = Some(update);
-        }
-        Ok(None) => {
-            *held(&updates.offer) = None;
-            updates.set(if asked {
+            },
+            Some(update),
+        ),
+        Ok(None) => updates.found(
+            if asked {
                 Status::Current {
                     version: app.package_info().version.to_string(),
                 }
             } else {
                 Status::Idle
-            });
-        }
-        Err(reason) if asked => updates.set(Status::Failed {
-            reason: format!("Couldn't check for updates: {reason}"),
-        }),
+            },
+            None,
+        ),
+        Err(reason) if asked => updates.found(
+            Status::Failed {
+                reason: format!("Couldn't check for updates: {reason}"),
+            },
+            held(&updates.offer).clone(),
+        ),
         Err(_) => {}
     }
 }
@@ -206,10 +239,7 @@ pub fn update_check(app: AppHandle) {
 pub fn update_install(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let updates = app.state::<Updates>();
-        if updates.status().busy() {
-            return;
-        }
-        let Some(update) = held(&updates.offer).clone() else {
+        let Some(update) = updates.take() else {
             return;
         };
         if let Err(reason) = install(&app, update).await {
@@ -222,10 +252,6 @@ pub fn update_install(app: AppHandle) {
 async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
     let updates = app.state::<Updates>();
     let version = update.version.clone();
-    updates.set(Status::Downloading {
-        version: version.clone(),
-        percent: Some(0),
-    });
     let mut got = 0_u64;
     let bytes = update
         .download(
@@ -250,25 +276,36 @@ async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || developer_id(&checked, &signed))
         .await
         .map_err(|error| error.to_string())??;
+    let bundle = crate::bundled::bundle_dir()
+        .and_then(|dir| dir.parent()?.parent().map(Path::to_path_buf))
+        .ok_or("LivePresenter isn't running from its app, so it can't update itself")?;
     let home = app.state::<crate::engine::Engine>().home();
+    let quiet_for = debug_env("LIVEPRESENTER_UPDATE_QUIET")
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(QUIET, Duration::from_secs);
+    let mut quiet_since: Option<Instant> = None;
     loop {
-        let probe = home.clone();
-        let quiet =
-            tauri::async_runtime::spawn_blocking(move || probe.as_deref().is_none_or(clear))
-                .await
-                .unwrap_or(false);
-        if quiet {
-            break;
-        }
         updates.set(Status::Waiting {
             version: version.clone(),
         });
+        if quiet(home.clone()).await {
+            if quiet_since.get_or_insert_with(Instant::now).elapsed() >= quiet_for {
+                refuse_unless_replaceable(&bundle)?;
+                updates.set(Status::Installing {
+                    version: version.clone(),
+                });
+                crate::bundled::hold_engine(true);
+                // The last look, as close to stopping the engine as it can be
+                if quiet(home.clone()).await {
+                    break;
+                }
+                crate::bundled::hold_engine(false);
+            }
+        } else {
+            quiet_since = None;
+        }
         pause(SETTLE).await;
     }
-    updates.set(Status::Installing {
-        version: version.clone(),
-    });
-    crate::bundled::hold_engine(true);
     if let Some(home) = &home {
         stop_engine(home).await?;
     }
@@ -277,6 +314,57 @@ async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .map_err(|error| format!("The update didn't install: {error}"))?;
     relaunch(app)
+}
+
+async fn quiet(home: Option<PathBuf>) -> bool {
+    tauri::async_runtime::spawn_blocking(move || home.as_deref().is_none_or(clear))
+        .await
+        .unwrap_or(false)
+}
+
+/// Stops before the engine does when the update can't go in: the app's folder is one this Mac
+/// account can't change, which would ask for an admin's password, or another LivePresenter runs
+/// from the same app and would start the old engine again.
+fn refuse_unless_replaceable(bundle: &Path) -> Result<(), String> {
+    let folder = bundle.parent().unwrap_or(bundle);
+    if !writable(folder) || !writable(bundle) {
+        return Err(format!(
+            "This Mac account can't change apps in {}, so the update can't install; sign in as an admin, or download it from the Releases page",
+            folder.display()
+        ));
+    }
+    if another_running(bundle) {
+        return Err(
+            "Another LivePresenter is open from the same app; quit it, then update".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+fn writable(path: &Path) -> bool {
+    rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok()
+}
+
+fn another_running(bundle: &Path) -> bool {
+    let Ok(me) = std::env::current_exe().and_then(|path| path.canonicalize()) else {
+        return false;
+    };
+    let Ok(listed) = Command::new("/bin/ps")
+        .args(["-axo", "pid=,comm="])
+        .output()
+    else {
+        return false;
+    };
+    let own = std::process::id();
+    String::from_utf8_lossy(&listed.stdout).lines().any(|line| {
+        let Some((pid, program)) = line.trim_start().split_once(' ') else {
+            return false;
+        };
+        let program = Path::new(program.trim());
+        pid.parse::<u32>().is_ok_and(|pid| pid != own)
+            && program.starts_with(bundle)
+            && program.canonicalize().is_ok_and(|program| program == me)
+    })
 }
 
 async fn pause(time: Duration) {
@@ -321,7 +409,7 @@ async fn stop_engine(home: &Path) -> Result<(), String> {
             .arg(engine.pid.to_string())
             .status();
     }
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     while !crate::bundled::absent(home) {
         if started.elapsed() > ENGINE_STOP {
             return Err(
@@ -350,22 +438,53 @@ fn developer_id(bytes: &[u8], version: &str) -> Result<(), String> {
     result
 }
 
+/// Unpacks the archive the way the updater installs it, each entry's path less its first folder,
+/// after refusing any archive whose unpacked app could differ from what the updater installs:
+/// anything outside one LivePresenter.app folder, any `..`, link or special file, or a path twice.
 fn unpacked(dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    let into = dir.join("app");
-    std::fs::create_dir_all(&into).map_err(|error| error.to_string())?;
-    let archive = dir.join("update.tar.gz");
-    std::fs::write(&archive, bytes).map_err(|error| error.to_string())?;
-    let done = Command::new("/usr/bin/tar")
-        .arg("-xzf")
-        .arg(&archive)
-        .arg("-C")
-        .arg(&into)
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !done.status.success() {
-        return Err("The update isn't a LivePresenter app".to_owned());
+    let refused = |why: &str| format!("The update isn't a LivePresenter app: {why}");
+    let app = dir.join(BUNDLE);
+    std::fs::create_dir_all(&app).map_err(|error| error.to_string())?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    let mut seen = HashSet::new();
+    for entry in archive
+        .entries()
+        .map_err(|error| refused(&error.to_string()))?
+    {
+        let mut entry = entry.map_err(|error| refused(&error.to_string()))?;
+        let path = entry
+            .path()
+            .map_err(|error| refused(&error.to_string()))?
+            .into_owned();
+        let mut parts = path.components();
+        let plain = parts
+            .clone()
+            .all(|part| matches!(part, Component::Normal(_)));
+        if !plain || parts.next() != Some(Component::Normal(OsStr::new(BUNDLE))) {
+            return Err(refused(&format!("{} is outside {BUNDLE}", path.display())));
+        }
+        if !matches!(
+            entry.header().entry_type(),
+            tar::EntryType::Regular | tar::EntryType::Directory
+        ) {
+            return Err(refused(&format!(
+                "{} isn't a file or folder",
+                path.display()
+            )));
+        }
+        let inside = parts.as_path().to_path_buf();
+        if !seen.insert(inside.clone()) {
+            return Err(refused(&format!("{} is in it twice", path.display())));
+        }
+        let to = app.join(&inside);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        entry
+            .unpack(&to)
+            .map_err(|error| refused(&error.to_string()))?;
     }
-    Ok(into.join("LivePresenter.app"))
+    Ok(app)
 }
 
 fn signed(app: &Path, version: &str) -> Result<(), String> {

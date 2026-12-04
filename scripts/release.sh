@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg, then publishes GitHub release v<version>, a pre-release when the version ends -beta.N, with the app packed and signed as an update with the key in LIVEPRESENTER_UPDATE_KEY (~/.config/livepresenter-signing/update-key.pem), and points the update feed on the updates release at it: beta.json for a beta, beta.json and stable.json for a stable release; --dry-run stops before publishing and needs no tag or green main"
+usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg, then publishes GitHub release v<version>, a pre-release when the version ends -beta.N, with the app packed and signed as an update with the key in LIVEPRESENTER_UPDATE_KEY (~/.config/livepresenter-signing/update-key.pem), and moves the update feed on the updates release forward to it: beta.json for a beta, stable.json and, unless it offers a later beta, beta.json for a stable release, refusing a version older than the feed already offers; --dry-run stops before publishing and needs no tag or green main"
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "$usage" >&2; exit 2; }
 version="$1"
 dry_run=false
@@ -26,6 +26,20 @@ cargo_version="$(cargo metadata --format-version 1 --no-deps --offline | python3
 update_key="${LIVEPRESENTER_UPDATE_KEY:-$HOME/.config/livepresenter-signing/update-key.pem}"
 trusted="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"])' crates/app/tauri.conf.json)"
 [ "$(scripts/update-sign.sh pubkey "$update_key")" = "$trusted" ] || fail "$update_key isn't the update key crates/app/tauri.conf.json trusts; set LIVEPRESENTER_UPDATE_KEY to it"
+# Each feed only moves forward, so a release older than what the feed offers stops here, before anything is signed
+beta_now="" stable_now=""
+if ! "$dry_run"; then
+  if assets="$(gh release view updates -R "$repo" --json assets -q '.assets[].name' 2>&1)"; then
+    for channel in beta stable; do
+      grep -qx "$channel.json" <<< "$assets" || continue
+      now="$(gh release download updates -R "$repo" -p "$channel.json" -O - | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["version"])')" || fail "couldn't read $channel.json on the updates release"
+      if [ "$channel" = beta ]; then beta_now="$now"; else stable_now="$now"; fi
+    done
+  elif [[ "$assets" != *"release not found"* ]]; then
+    fail "couldn't read the update feed on the updates release: $assets"
+  fi
+fi
+channels="$(scripts/update-sign.sh channels "$version" "$beta_now" "$stable_now")" || exit 1
 if ! "$dry_run"; then
   # Main goes under a ref of its own, as a tag or branch called origin/main would win over the bare name
   git fetch -q origin +refs/heads/main:refs/release/main || fail "couldn't fetch main from origin"
@@ -158,8 +172,8 @@ notarize "$app"
 step "packing the app as a signed update"
 feed="$work/feed"
 mkdir -p "$feed"
-scripts/update-sign.sh pack "$update_key" "$app" "$version" "https://github.com/$repo/releases/download/v$version" "$ship" > "$feed/beta.json"
-[ "${#prerelease[@]}" -gt 0 ] || cp "$feed/beta.json" "$feed/stable.json"
+scripts/update-sign.sh pack "$update_key" "$app" "$version" "https://github.com/$repo/releases/download/v$version" "$ship" > "$work/offer.json"
+for channel in $channels; do cp "$work/offer.json" "$feed/$channel.json"; done
 
 dmg="$ship/LivePresenter-$version.dmg"
 mkdir -p "$work/image"
