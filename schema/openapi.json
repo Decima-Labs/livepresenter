@@ -6923,6 +6923,15 @@
                 "description": "The shared library's id, the same on every engine that syncs it.",
                 "type": "string"
               },
+              "macs": {
+                "description": "How many engines have synced the library, this one included, as far as the records\nread show: one that joined but never ran a pass isn't counted. None before a pass.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "state": {
                 "const": "on",
                 "type": "string"

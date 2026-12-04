@@ -85,6 +85,7 @@ macro_rules! handler {
             engine::sync_status,
             engine::sync_create,
             engine::pick_folder,
+            engine::sync_places,
             engine::pick_picture_folder,
             engine::pick_propresenter_folder,
             engine::propresenter_folders,

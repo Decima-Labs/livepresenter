@@ -4820,6 +4820,7 @@ async function exportUsage() {
 // A request in flight answers for itself, so a refresh landing meanwhile is dropped rather than
 // writing an older state over what that request brings back.
 async function loadSync() {
+  if (!app.places) loadPlaces();
   if (app.sync?.busy) return;
   const asked = app.syncAsked;
   let read;
@@ -4871,6 +4872,35 @@ function syncJoin(event) {
     $("#joinCode").value = "";
     return { status, pass: null };
   });
+}
+
+// The synced folders this Mac has, each offered as one click, iCloud Drive first.
+async function loadPlaces() {
+  app.places = [];
+  try {
+    app.places = await invoke("sync_places");
+  } catch {
+    // Without them the pane still offers the folder picker and a typed path.
+  }
+  for (const field of ["startFolder", "joinFolder"]) {
+    const bar = $(`#${field === "startFolder" ? "startPlaces" : "joinPlaces"}`);
+    bar.querySelectorAll("[data-place]").forEach((button) => button.remove());
+    const buttons = app.places.map((place, i) => el("button", {
+      type: "button",
+      className: i === 0 ? "btn sm primary" : "btn sm",
+      textContent: `Use ${place.service}`,
+      title: place.folder,
+      "data-place": "",
+      onclick: () => { $(`#${field}`).value = place.folder; },
+    }));
+    bar.prepend(...buttons);
+  }
+}
+
+// The service a folder belongs to, or the folder itself when it's none this Mac has.
+function placeName(folder) {
+  const place = (app.places ?? []).find((p) => folder === p.folder || folder.startsWith(`${p.folder}/`));
+  return place ? `Through ${place.service}` : `Through ${marksShown(folder)}`;
 }
 
 async function pickFolder(field) {
@@ -5238,6 +5268,33 @@ function renderMidiMacros() {
   $("#midiMacro").replaceChildren(...(!macros.length ? [el("option", { value: "", textContent: "Make a macro first" })] : macros.map((m) => el("option", { value: m.id, textContent: m.name }))));
 }
 
+// One glance: when it last synced, how many Macs, and any edit two Macs made at once.
+function renderCloudStatus(status) {
+  $("#cloudStatus").hidden = !status;
+  $("#cloudSteps").hidden = status?.state === "on";
+  if (!status) return;
+  const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (status.state !== "on") {
+    $("#cloudDot").className = "dot off";
+    $("#cloudWhen").textContent = "Off · this Mac keeps its library to itself";
+    $("#cloudMacs").textContent = "";
+    $("#cloudConflict").parentElement.hidden = $("#cloudFolder").parentElement.hidden = true;
+    return;
+  }
+  const pass = status.last_pass;
+  $("#cloudDot").className = !pass ? "dot off" : pass.problem ? "dot warn" : "dot";
+  $("#cloudWhen").textContent = !pass ? "On · first sync soon"
+    : pass.problem ? `Stopped at ${at(pass.at)} · ${pass.problem}` : `Last synced at ${at(pass.at)}`;
+  $("#cloudMacs").textContent = status.macs == null ? "" : status.macs === 1 ? "Only this Mac so far" : `${status.macs} Macs`;
+  $("#cloudMacs").title = "Counts each Mac that has sent a change";
+  const conflict = status.conflicts[0];
+  const whose = conflict?.kept === status.device ? "this Mac's" : "another Mac's";
+  $("#cloudConflict").textContent = !conflict ? "No conflicts"
+    : `${status.conflicts.length === 1 ? "1 conflict" : `${status.conflicts.length} conflicts`} · kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two Macs at once`;
+  $("#cloudFolder").textContent = placeName(status.folder);
+  $("#cloudConflict").parentElement.hidden = $("#cloudFolder").parentElement.hidden = false;
+}
+
 function renderSync() {
   const sync = app.sync;
   const status = sync?.status;
@@ -5253,17 +5310,7 @@ function renderSync() {
   for (const button of ["#syncStart", "#syncJoin", "#syncShowCode", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
   sheetError($("#cloudErr"), sync?.error ?? null);
   renderSyncFoot();
-  const fact = (k, v) => el("div", {}, el("span", { className: "k grow" }, k), el("span", { className: "v" }, v));
-  $("#cloudFacts").hidden = !status;
-  $("#cloudFacts").replaceChildren(...(!status ? [] : status.state === "on" ? [
-    fact("Status", "On. Edits sync through the folder."),
-    fact("Folder", el("code", {}, marksShown(status.folder))),
-    fact("This Mac", status.device),
-    fact("Library", status.library),
-  ] : [
-    fact("Status", "Off. This Mac keeps its library to itself."),
-    fact("Turn it on", "Start a shared library in a folder this Mac syncs, such as Dropbox or iCloud Drive, or join one another Mac started."),
-  ]));
+  renderCloudStatus(status);
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props", lower_third: "Lower thirds" };
