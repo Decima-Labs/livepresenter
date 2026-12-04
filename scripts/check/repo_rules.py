@@ -564,6 +564,7 @@ def ui_names_once(files: list[pathlib.Path], problems: list[str]) -> None:
 
 UI_RAW = re.compile(r"(border-radius|font-size|font-weight|font)\s*:\s*([^;}]*)")
 UI_RAW_VALUE = re.compile(r"(?<![\w.-])\d+(?:\.\d+)?px\b|(?<![\w.-])[1-9]\d{2}(?![\w.%-])")
+UI_RAW_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(")
 
 
 def ui_design_tokens(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -572,8 +573,12 @@ def ui_design_tokens(files: list[pathlib.Path], problems: list[str]) -> None:
         if not (name.startswith("crates/app/ui/") and path.suffix == ".css"):
             continue
         for number, line in enumerate(path.read_text().splitlines(), 1):
-            if line.startswith(("@font-face", "  --")):
+            if line.startswith("@font-face") or line.lstrip().startswith("--"):
                 continue
+            colour = UI_RAW_COLOUR.search(line)
+            if colour:
+                problems.append(f"{name}:{number}: `{colour.group(0)}` is a raw colour; use a colour token from app.css :root "
+                                "or the theme blocks, or add one there with a light and a dark value if it changes with the theme")
             for prop, value in UI_RAW.findall(line):
                 if prop == "font" and value.strip() == "inherit":
                     continue
