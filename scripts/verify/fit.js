@@ -52,6 +52,10 @@ window.__fit = () => {
     }
     return out;
   };
+  /* A name cut short with an ellipsis in a list row or title is fine when hovering shows it whole;
+     a button's own label never is. */
+  const titled = (e, cs) => cs.textOverflow === "ellipsis" && !e.matches("button, .btn, .chip, select")
+    && (e.closest("[title]")?.title ?? "").replace(/\s+/g, " ").includes(words(e));
   const problems = new Set();
   const say = (kind, e) => problems.add(kind + " " + name(e) + ' "' + words(e) + '"');
   const all = [...(scope || document.body).querySelectorAll("*")].filter(shown);
@@ -66,7 +70,7 @@ window.__fit = () => {
       const box = e.getBoundingClientRect();
       const flat = lines.flat();
       if (cs.overflowX === "visible" && flat.some((q) => q.right > box.right + 2 || q.left < box.left - 2)) say("spills", e);
-      if (flat.some((q) => clipped(e, q).cut)) say("cut", e);
+      if (!titled(e, cs) && flat.some((q) => clipped(e, q).cut)) say("cut", e);
       const hidden = flat.some((q) => {
         const seen = clipped(e, q).box;
         if (!seen) return false;
@@ -85,7 +89,7 @@ window.__fit = () => {
       if (room < parseFloat(cs.fontSize) * 1.15) say("cut", e);
     }
     const hides = cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis";
-    if (hides && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && words(e) && !e.matches(PROSE)) say("cut", e);
+    if (hides && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && words(e) && !e.matches(PROSE) && !titled(e, cs)) say("cut", e);
     if (/auto|scroll/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 1 && !e.matches("textarea, input, " + PROSE)) say("scrolls sideways", e);
     if (e.matches(LEAF) && cs.position !== "fixed") {
       const r = e.getBoundingClientRect();
@@ -103,6 +107,13 @@ window.__fit = () => {
       if (w > 2 && h > 2 && !ea.contains(eb) && !eb.contains(ea))
         problems.add("overlaps " + name(ea) + ' "' + words(ea) + '" and ' + name(eb) + ' "' + words(eb) + '"');
     }
+  }
+  /* A panel marked data-whole, such as the Clear panel, must be wholly in sight without scrolling. */
+  for (const e of document.querySelectorAll("[data-whole]")) {
+    if (!shown(e)) continue;
+    const r = e.getBoundingClientRect();
+    const seen = clipped(e, r).box;
+    if (!seen || seen.bottom < r.bottom - 1 || seen.top > r.top + 1 || r.bottom > innerHeight + 1) problems.add("out of sight " + name(e));
   }
   return [...problems].sort();
 };

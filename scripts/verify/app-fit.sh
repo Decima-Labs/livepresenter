@@ -4,8 +4,10 @@
 # and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, Type words,
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
-# and a panel that scrolls sideways. Each one found must be listed in app-fit.known, and each one listed must still
-# happen, so the list only shrinks. Each page's markup at each size is kept in the evidence to render as a picture.
+# a panel that scrolls sideways, and a panel marked data-whole (the Clear panel) not wholly in sight. A name cut short
+# with an ellipsis passes only off a button and when hovering shows it whole. Each one found must be listed in
+# app-fit.known, and each one listed must still happen, so the list only shrinks. Each page's markup at each size is
+# kept in the evidence to render as a picture.
 # Paths: ^crates/app/
 # Owns: ^crates/app/ui/
 loop=app-fit

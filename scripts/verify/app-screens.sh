@@ -33,8 +33,8 @@ words_lit() { printf 'await d.until(s=>s.words==="shown");const count=()=>{const
 px() { grep -m1 "\"tag\":\"$1-px\"" "$report" | python3 -I -c 'import json,sys; f=json.load(sys.stdin); print(f["w"], f["h"], f["lit"])'; }
 
 ask idle 'await d.until(s=>s.link==="up"&&s.onair==="CLEAR")'
-[ "$(ui idle clearWords)" = "Clear slide" ] && [ "$(ui idle freeze)" = false ] && [ "$(ui idle all)" = false ] && [ "$(ui idle freezeDisabled)" = False ] \
-  && ok "the live column has Clear slide, Freeze and All screens, each off" || fail "the screen controls: $(cat "$evidence/idle.json")"
+[ "$(ui idle clearWords)" = "Slide" ] && [ "$(ui idle freeze)" = false ] && [ "$(ui idle all)" = false ] && [ "$(ui idle freezeDisabled)" = False ] \
+  && ok "the live column has the Clear panel's Slide key, Freeze and All screens, each off" || fail "the screen controls: $(cat "$evidence/idle.json")"
 
 "$cli" live show "Welcome to the morning service" > /dev/null 2>> "$log"
 ask shown 'await d.until(s=>s.onair==="LIVE");'"$(words_lit shown 'lit>2000')"
@@ -50,7 +50,7 @@ read -r _ _ cleared_lit < <(px cleared)
   && ok "Clear slide takes the words off the audience and stream screens, keeps what is live, and the overlay picture empties: $shown_lit to $cleared_lit lit pixels" \
   || fail "Clear slide: engine $(status 's.get("screens")'), $cleared_lit lit, app $(cat "$evidence/cleared.json")"
 
-ask back 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="Clear slide")'
+ask back 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="Slide")'
 [ -z "$(ui back error)" ] && [ "$(status 's.get("screens")')" = null ] && [[ "$(ui back whatson)" != *"words cleared"* ]] \
   && ok "F2 again puts the slide back on every screen, as Clear Slide toggles in ProPresenter" || fail "F2 for Slide back: engine $(status 's.get("screens")'), app $(cat "$evidence/back.json")"
 
