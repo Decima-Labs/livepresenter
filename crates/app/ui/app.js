@@ -2907,7 +2907,13 @@ function renderEditor() {
   $("#elist").replaceChildren(...rows.map((r, i) => {
     const row = el("button", { className: "erow", type: "button", "aria-current": String(i === cur) },
       slide(r.text, theme), el("span", {}, groupChip(r.id, "grp", "span", e.sections), ...(r.label ? [el("span", { className: "lbl" }, r.label)] : []), el("span", { className: "t" }, r.text)));
-    row.addEventListener("click", () => { e.at = r.at; e.box = null; renderEditor(); });
+    if (e.sel?.has(`${r.at}`)) row.dataset.sel = "";
+    Object.assign(row, { draggable: true, title: "Cmd-click or Shift-click to pick several; drag to move them" });
+    row.addEventListener("click", (event) => { clickRow(e, rows, r, event); e.box = null; renderEditor(); });
+    row.addEventListener("dragstart", (event) => { slideDrag = r.at; event.dataTransfer?.setData("text/plain", r.text); });
+    row.addEventListener("dragend", () => { slideDrag = null; });
+    row.addEventListener("dragover", (event) => { if (slideDrag) event.preventDefault(); });
+    row.addEventListener("drop", (event) => { event.preventDefault(); dropSlides(r.at); });
     return row;
   }));
   const here = rows[cur];
@@ -2917,7 +2923,7 @@ function renderEditor() {
   $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
     button.style.setProperty("--gc", groupChip(id, "", "span", e.sections).style.getPropertyValue("--gc"));
-    button.addEventListener("click", () => moveSlide(id));
+    button.addEventListener("click", () => moveSlides(id));
     return button;
   }), ...(here ? groupColour(e, here.id) : []));
   $("#edUndo").disabled = !e.undo.length;
@@ -3016,30 +3022,121 @@ function addSlide(copy) {
   saveEdit();
 }
 
-// A slide moved to a group the song doesn't have yet starts that group, and plays at the end.
-function moveSlide(id) {
-  const e = app.edit;
-  const [si, i] = e.at;
-  if (e.sections[si].id === id) return;
-  remember(e);
-  const [text] = e.sections[si].slides.splice(i, 1);
-  const own = SLIDE_OWN.map((list) => e.sections[si][list]?.splice(i, 1)[0] ?? null);
-  let to = e.sections.findIndex((s) => s.id === id);
-  if (to < 0) {
-    e.sections.push({ id, slides: [], looks: [], labels: [], moves: [] });
-    to = e.sections.length - 1;
-    if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
+// A plain click picks one slide, Cmd-click adds or drops one, and Shift-click picks the run of
+// slides from the last one clicked.
+function clickRow(e, rows, r, event) {
+  const key = `${r.at}`;
+  if (event.shiftKey) {
+    const ends = [rows.findIndex((o) => `${o.at}` === `${e.anchor ?? e.at}`), rows.indexOf(r)].sort((x, y) => x - y);
+    e.sel = new Set(rows.slice(Math.max(ends[0], 0), ends[1] + 1).map((o) => `${o.at}`));
+    e.at = r.at;
+  } else if (event.metaKey || event.ctrlKey) {
+    e.sel ??= new Set([`${e.at}`]);
+    if (!e.sel.has(key)) e.sel.add(key);
+    else if (e.sel.size > 1) e.sel.delete(key);
+    e.at = e.sel.has(key) ? r.at : [...e.sel].at(-1).split(",").map(Number);
+    e.anchor = r.at;
+  } else {
+    e.sel = null;
+    e.at = r.at;
+    e.anchor = r.at;
   }
-  e.sections[to].slides.push(text);
-  SLIDE_OWN.forEach((list, n) => { (e.sections[to][list] ??= [])[e.sections[to].slides.length - 1] = own[n]; });
-  if (!e.sections[si].slides.length) {
-    e.sections.splice(si, 1);
-    if (e.arrangement) e.arrangement = e.arrangement.filter((a) => e.sections.some((s) => s.id === a));
-    if (to > si) to -= 1;
+  if (e.sel?.size === 1) e.sel = null;
+}
+
+// The picked slides in the list's order.
+function pickedSlides(e) {
+  return e.sel ? editRows().filter((r) => e.sel.has(`${r.at}`)).map((r) => r.at) : [e.at];
+}
+
+// Takes these slides out, each with its own boxes, label and transition, and drops a group left with none.
+function takeSlides(e, ats) {
+  const taken = ats.map(([si, i]) => ({ text: e.sections[si].slides[i], own: SLIDE_OWN.map((list) => e.sections[si][list]?.[i] ?? null) }));
+  for (const [si, i] of [...ats].sort((x, y) => y[0] - x[0] || y[1] - x[1])) {
+    for (const list of ["slides", ...SLIDE_OWN]) e.sections[si][list]?.splice(i, 1);
   }
-  e.at = [to, e.sections[to].slides.length - 1];
+  for (let si = e.sections.length - 1; si >= 0; si -= 1) if (!e.sections[si].slides.length) e.sections.splice(si, 1);
+  if (e.arrangement) e.arrangement = e.arrangement.filter((a) => e.sections.some((s) => s.id === a));
+  return taken;
+}
+
+// Puts slides into a group from its slide `at` on, and picks them.
+function putSlides(e, section, at, slides) {
+  section.slides.splice(at, 0, ...slides.map((one) => one.text));
+  SLIDE_OWN.forEach((list, n) => {
+    const own = (section[list] ??= []);
+    while (own.length < at) own.push(null);
+    own.splice(at, 0, ...slides.map((one) => structuredClone(one.own[n])));
+  });
+  const si = e.sections.indexOf(section);
+  e.at = [si, at];
+  e.anchor = e.at;
+  e.sel = slides.length > 1 ? new Set(slides.map((_, n) => `${si},${at + n}`)) : null;
   renderEditor();
   saveEdit();
+}
+
+// Slides moved to a group the song doesn't have yet start that group, and it plays at the end.
+function moveSlides(id) {
+  const e = app.edit;
+  const ats = pickedSlides(e).filter(([si]) => e.sections[si].id !== id);
+  if (!ats.length) return;
+  remember(e);
+  let to = e.sections.find((s) => s.id === id);
+  const taken = takeSlides(e, ats);
+  if (!to) {
+    to = { id, slides: [], looks: [], labels: [], moves: [] };
+    e.sections.push(to);
+    if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
+  }
+  putSlides(e, to, to.slides.length, taken);
+}
+
+// Slides dragged onto a slide go just before it, in its group.
+let slideDrag = null;
+function dropSlides(onto) {
+  const e = app.edit;
+  const from = slideDrag;
+  slideDrag = null;
+  if (!from) return;
+  const ats = e.sel?.has(`${from}`) ? pickedSlides(e) : [from];
+  if (ats.some((at) => `${at}` === `${onto}`)) return;
+  remember(e);
+  const to = e.sections[onto[0]];
+  const before = ats.filter(([si, i]) => si === onto[0] && i < onto[1]).length;
+  putSlides(e, to, onto[1] - before, takeSlides(e, ats));
+}
+
+// A song keeps at least one slide.
+function deleteSlides() {
+  const e = app.edit;
+  const ats = pickedSlides(e);
+  const rows = editRows();
+  if (ats.length >= rows.length) return;
+  remember(e);
+  const first = rows.findIndex((r) => `${r.at}` === `${ats[0]}`);
+  takeSlides(e, ats);
+  const left = editRows();
+  e.at = left[Math.min(first, left.length - 1)].at;
+  e.sel = null;
+  e.anchor = e.at;
+  e.box = null;
+  renderEditor();
+  saveEdit();
+}
+
+// Copied slides stay on the app, not the song, so they paste into another song too.
+function copySlides() {
+  const e = app.edit;
+  app.slideClip = pickedSlides(e).map(([si, i]) => ({ text: e.sections[si].slides[i], own: SLIDE_OWN.map((list) => structuredClone(e.sections[si][list]?.[i] ?? null)) }));
+  toast(`Copied ${app.slideClip.length} slide${app.slideClip.length === 1 ? "" : "s"}`);
+}
+
+function pasteSlides() {
+  const e = app.edit;
+  remember(e);
+  e.box = null;
+  putSlides(e, e.sections[e.at[0]], e.at[1] + 1, app.slideClip);
 }
 
 // The song as one text: each group under its [Label] line, a blank line between slides.
@@ -6773,6 +6870,10 @@ const KEYS = [
   { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
   { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
   { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
+  // Only when the cursor isn't in the words, so Cmd-C and Backspace there still work on text.
+  { group: "Song editor", keys: ["Mod+c"], label: "Copy the picked slides", run: copySlides, when: () => app.mode === "edit" && !String(getSelection()) },
+  { group: "Song editor", keys: ["Mod+v"], label: "Paste copied slides after the picked one, in this song or another", run: pasteSlides, when: () => app.mode === "edit" && !!app.slideClip?.length },
+  { group: "Song editor", keys: ["Delete", "Backspace"], label: "Delete the picked slides", run: deleteSlides, when: () => app.mode === "edit" },
   { group: "Song editor", keys: ["Shift+Mod+z"], label: "Redo", run: () => undoEdit(false), when: () => app.mode === "edit" },
   { group: "Song editor", keys: ["Mod+z"], label: "Undo", run: () => undoEdit(true), when: () => app.mode === "edit" },
   { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
@@ -6811,7 +6912,7 @@ function keyFor(event, field, typing, sheet = false) {
   return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when()));
 }
 
-const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩" };
+const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
 function keyCap(spec) {
   if (spec.startsWith("Shift+")) return `⇧${keyCap(spec.slice(6))}`;
   const mod = spec.startsWith("Mod+");

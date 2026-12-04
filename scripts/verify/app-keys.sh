@@ -34,7 +34,7 @@ want = [
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Library", "Search the library = ⌘F", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
     "Backup Mac", "Take over from the main Mac = ⇧⌘T",
-    "Song editor", "Redo = ⇧⌘Z", "Undo = ⌘Z",
+    "Song editor", "Copy the picked slides = ⌘C", "Paste copied slides after the picked one, in this song or another = ⌘V", "Delete the picked slides = ⌦ or ⌫", "Redo = ⇧⌘Z", "Undo = ⌘Z",
     "Help", "Keyboard shortcuts = ? or ⌘/",
     "Search box", "Open the typed Bible reference = ↩", "Empty the search box = Esc",
     "Words box", "Show the words = ⌘↩",

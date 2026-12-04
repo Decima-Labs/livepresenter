@@ -77,6 +77,9 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | **Backup Mac** | |
 | Take over from the main Mac | ⇧⌘T |
 | **Song editor** | |
+| Copy the picked slides | ⌘C |
+| Paste copied slides after the picked one, in this song or another | ⌘V |
+| Delete the picked slides | ⌦ or ⌫ |
 | Redo | ⇧⌘Z |
 | Undo | ⌘Z |
 | **Help** | |
