@@ -502,10 +502,10 @@
       <div class="kvlist" id="lowerPeople"></div>
       <div class="field"><label for="lowerName">Name</label><input class="input" id="lowerName" autocomplete="off" spellcheck="false" placeholder="Pastor Dan Smith"></div>
       <div class="field"><label for="lowerSecond">Second line</label><input class="input" id="lowerSecond" autocomplete="off" spellcheck="false" placeholder="Optional, such as Lead Pastor or John 3:16"></div>
-      <div class="row">
-        <select class="input sm" id="lowerOn" aria-label="Where it shows"><option value="stream">Stream only</option><option value="stream_and_audience">Stream and room screen</option></select>
-        <label class="small" for="lowerHide">Hide after</label><input class="input sm" id="lowerHide" type="number" min="1" max="300" placeholder="Stays" aria-label="Seconds before it hides itself">
-        <span class="spacer"></span><button class="btn sm" type="button" id="lowerSave" disabled>Save to quick list</button>
+      <div class="row" id="lowerHow">
+        <div class="field"><label for="lowerOn">Shows on</label><select class="input" id="lowerOn"><option value="stream">Stream only</option><option value="stream_and_audience">Stream and room screen</option></select></div>
+        <div class="field"><label for="lowerHide">Hide after, in seconds</label><input class="input" id="lowerHide" type="number" min="1" max="300" placeholder="Stays"></div>
+        <button class="btn" type="button" id="lowerSave" disabled>Save to quick list</button>
       </div>
       <div class="field"><label for="lowerTheme">Set in</label><select class="input" id="lowerTheme" aria-label="The theme lower thirds are set in"></select></div>
     </div>
