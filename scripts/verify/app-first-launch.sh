@@ -111,7 +111,9 @@ start_engine LIVEPRESENTER_DISPLAYS="$scratch/displays.json"
 start_app found HOME="$scratch/mac2" || { fail "the app never started on the second home: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 ask found 'await d.until(s=>s.link==="up"&&s.welcome&&s.ways.length===3&&!s.ways[0][3])'
-[[ "$(ui found ways)" == *"\"Every song and playlist in $library\", \"Bring over\", false]"* ]] \
+# The folder as the card names it, the way the Finder does.
+shown=$(python3 -I -c 'import re, sys; print(" › ".join(p for p in re.sub(r"^/Users/[^/]+/?", "", sys.argv[1]).split("/") if p))' "$library")
+[[ "$(ui found ways)" == *"\"Every song and playlist in $shown\", \"Bring over\", false]"* ]] \
   && ok "with a ProPresenter library in Documents › ProPresenter, the card finds it and offers to bring it over in one click" \
   || fail "the found library: $(cat "$evidence/found.json")"
 
