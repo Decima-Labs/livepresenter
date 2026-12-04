@@ -144,6 +144,40 @@ window.__fit = () => {
     if (group) mains.set(group, [...(mains.get(group) || []), e]);
   }
   for (const [group, buttons] of mains) if (buttons.length > 1) problems.add("primary buttons " + buttons.length + " in " + name(group));
+  /* A Setup pane keeps a row's help under its label on the left, names each field with a label rather than its
+     placeholder, spaces its cards evenly and numbers its steps without a gap. */
+  for (const pane of document.querySelectorAll(".spane")) {
+    if (!shown(pane)) continue;
+    for (const row of pane.querySelectorAll(".kvlist > div")) {
+      if (!shown(row)) continue;
+      const r = row.getBoundingClientRect();
+      const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const host = n.parentElement;
+        if (n.textContent.trim().length < 25 || !host.matches(".v") || !(host.querySelector("button, .btn, select, input") || (!host.id && /\.$/.test(n.textContent.trim()))) || !shown(host)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const q = range.getClientRects()[0];
+        if (q && q.left > r.left + r.width * 0.35) { say("help off to the right", host); break; }
+      }
+    }
+    for (const e of pane.querySelectorAll("input[placeholder], textarea[placeholder]")) {
+      if (!shown(e)) continue;
+      const named = e.id && [...document.querySelectorAll("label[for='" + e.id + "']")].some(shown);
+      const beside = [...(e.closest(".kvlist > div, .field")?.querySelectorAll(".k, label") || [])].some(shown);
+      if (!named && !beside) say("named only by its placeholder", e);
+    }
+    const gaps = [];
+    let above = null;
+    for (const e of [...pane.children].filter((c) => shown(c) && !c.matches(".err, [role=status]:not(.boxed)"))) {
+      if (e.matches("h1, h2, p.lead")) { above = null; continue; }
+      if (above) gaps.push(Math.round(e.getBoundingClientRect().top - above.getBoundingClientRect().bottom));
+      above = e;
+    }
+    if (gaps.length && Math.max(...gaps) - Math.min(...gaps) > 2) problems.add("uneven gaps " + gaps.join("/") + " in " + name(pane));
+    const steps = [...pane.querySelectorAll(".k")].filter(shown).map((e) => /^(\d+) · /.exec(e.textContent.trim())?.[1]).filter(Boolean).map(Number);
+    if (steps.some((n, i) => n !== i + 1)) problems.add("steps go " + steps.join(", ") + " in " + name(pane));
+  }
   /* A panel marked data-whole, such as the Clear panel, and an open sheet's title bar and buttons row must be wholly
      in sight without scrolling. */
   for (const e of document.querySelectorAll("[data-whole], dialog[open] > header, dialog[open] > footer")) {
