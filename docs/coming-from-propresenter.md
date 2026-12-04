@@ -33,6 +33,7 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Logo | Logo | Choose **Use as logo** on a picture in **Media**; **Logo** in the live column, or F12, puts it up |
 | Clear buttons and Clear groups | Clear slide, Clear all and the clear keys | The live column, and F1 to F8. Z undoes the last clear. There are no custom clear groups |
 | Stage Display | Stage screen | **Setup › Screens & outputs**, on the stage card |
+| Stage Display layouts | Stage layouts | **Stage layout** in the live column: pick one to put it on the stage screen, or **Edit…** to start one from a preset and drag its boxes |
 | Looks | What each screen shows | **Looks** in the Live column: Everything, Words only, Room only and Stream only, one click each. **Setup › Screens & outputs**: each screen's card picks its own layers |
 | Screens and outputs, Identify | Screens & outputs | **Setup › Screens & outputs**, with **Identify screens** |
 | Themes | Themes | **Setup › Themes** |

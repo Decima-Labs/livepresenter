@@ -1247,6 +1247,7 @@ function renderScreenControls() {
   $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
   $("#allTog").disabled = !ready;
   renderPropShelf(ready);
+  if (typeof renderStagePick === "function") renderStagePick(ready);
   const { audience, stream } = app.screens.look;
   for (const button of $("#lookRow").children) {
     const look = LOOKS.find((one) => one.id === button.dataset.look);

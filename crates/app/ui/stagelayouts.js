@@ -1,0 +1,256 @@
+"use strict";
+
+// The stage layout editor: the stage screen's parts placed as boxes on its 1920 x 1080 canvas,
+// started from a preset as ProPresenter's stage layouts are, and saved to the engine's library.
+// The Live column's Stage layout list puts one on the stage screen.
+
+const STAGE_PARTS = {
+  current: { label: "Current slide", frame: { x: 40, y: 40, width: 1220, height: 560 } },
+  next: { label: "Next slide", frame: { x: 40, y: 640, width: 1220, height: 400 } },
+  clock: { label: "Clock", frame: { x: 1300, y: 40, width: 580, height: 160 } },
+  timer: { label: "Timer", frame: { x: 1300, y: 240, width: 580, height: 160 } },
+  notes: { label: "Notes", frame: { x: 1300, y: 780, width: 580, height: 260 } },
+  message: { label: "Message", frame: { x: 1300, y: 440, width: 580, height: 300 } },
+};
+const STAGE_PRESETS = [
+  { name: "Current and next", boxes: { current: [40, 40, 1840, 600], next: [40, 680, 1840, 360] } },
+  { name: "Words and clock", boxes: { clock: [40, 20, 900, 160], timer: [980, 20, 900, 160], current: [40, 200, 1840, 560], next: [40, 800, 1840, 240] } },
+  { name: "Clock and timer", boxes: { clock: [80, 140, 1760, 360], timer: [80, 560, 1760, 360] } },
+  { name: "Speaker", boxes: { message: [40, 20, 1840, 180], notes: [40, 220, 1240, 820], timer: [1320, 220, 560, 300], clock: [1320, 560, 560, 200] } },
+  { name: "Everything", boxes: Object.fromEntries(Object.entries(STAGE_PARTS).map(([part, { frame }]) => [part, [frame.x, frame.y, frame.width, frame.height]])) },
+];
+
+const stl = {
+  // The stored stage layouts: null until they load, then { list } or { fault }.
+  stored: null,
+  // The layout being edited, a copy; `opened` is it as stored, or null for a new one.
+  draft: null,
+  opened: null,
+  chosen: -1,
+  drag: null,
+  busy: false,
+  // The layout in use that the list was last read again for, so a missing one is read once.
+  missing: "",
+};
+
+function presetBoxes(preset) {
+  return Object.entries(preset.boxes).map(([part, [x, y, width, height]]) => ({ part, frame: { x, y, width, height } }));
+}
+
+async function loadStageLayouts() {
+  try {
+    stl.stored = { list: (await invoke("stage_layouts")).layouts };
+  } catch (fault) {
+    stl.stored = { fault };
+  }
+  renderStagePick(app.link === "up" && !app.sending && app.live !== null);
+}
+
+// The Live column's list: the stage screen's own arrangement, then each stored layout, with the
+// one in use chosen. A layout put up from elsewhere that this list hasn't read yet is read again.
+function renderStagePick(ready) {
+  const pick = $("#stageLayoutPick");
+  const list = stl.stored?.list ?? [];
+  const using = app.screens.stage_layout ?? "";
+  const ids = list.map((layout) => `${layout.id}:${layout.name}`).join("|");
+  if (pick.dataset.ids !== ids) {
+    pick.dataset.ids = ids;
+    pick.replaceChildren(el("option", { value: "" }, "Built-in"),
+      ...list.map((layout) => el("option", { value: layout.id }, layout.name)));
+  }
+  if (using && !list.some((layout) => layout.id === using) && stl.stored?.list && stl.missing !== using) {
+    stl.missing = using;
+    loadStageLayouts();
+  }
+  if (document.activeElement !== pick) pick.value = using;
+  pick.disabled = !ready;
+}
+
+async function openStageLayouts() {
+  if (app.link !== "up") return;
+  sheetError($("#stlErr"), null);
+  stl.draft = null;
+  $("#sheetStageLayouts").showModal();
+  renderStageLayouts();
+  await loadStageLayouts();
+  const list = stl.stored?.list ?? [];
+  editStageLayout(list.find((layout) => layout.id === app.screens.stage_layout) ?? list[0] ?? null);
+}
+
+function editStageLayout(layout) {
+  stl.draft = layout ? structuredClone(layout) : { id: "", name: "", boxes: presetBoxes(STAGE_PRESETS[0]) };
+  stl.opened = layout ? structuredClone(layout) : null;
+  stl.chosen = stl.draft.boxes.length ? 0 : -1;
+  sheetError($("#stlErr"), null);
+  renderStageLayouts();
+}
+
+function usePreset(preset) {
+  stl.draft.boxes = presetBoxes(preset);
+  stl.chosen = 0;
+  renderStageLayouts();
+}
+
+// A part's box goes where the Everything preset puts it; taking one away keeps at least one.
+function togglePart(part) {
+  const boxes = stl.draft.boxes;
+  const at = boxes.findIndex((placed) => placed.part === part);
+  if (at < 0) {
+    boxes.push({ part, frame: { ...STAGE_PARTS[part].frame } });
+    stl.chosen = boxes.length - 1;
+  } else if (boxes.length > 1) {
+    boxes.splice(at, 1);
+    stl.chosen = Math.min(stl.chosen, boxes.length - 1);
+  }
+  renderStageLayouts();
+}
+
+function stageSaveBlocked() {
+  return stl.busy || !stl.draft.name.trim() || !stl.draft.boxes.length;
+}
+
+function renderStageLayouts() {
+  if (!$("#sheetStageLayouts").open) return;
+  const stored = stl.stored;
+  const list = stored?.list ?? [];
+  emptyInto("stl", !stored ? ["Loading", ""] : stored.fault ? ["Can't read the stage layouts", faultText(stored.fault)] : null);
+  $("#stlList").replaceChildren(...list.map((layout) => {
+    const button = el("button", { className: "layrow", type: "button" }, layout.name);
+    button.dataset.layout = layout.id;
+    button.setAttribute("aria-current", String(stl.opened?.id === layout.id));
+    button.addEventListener("click", () => editStageLayout(layout));
+    return button;
+  }));
+  const draft = stl.draft;
+  $("#stlEditor").hidden = !draft;
+  if (!draft) {
+    $("#stlCanvas").replaceChildren();
+    return;
+  }
+  if (document.activeElement !== $("#stlName")) $("#stlName").value = draft.name;
+  $("#stlDelete").hidden = !stl.opened;
+  $("#stlSave").disabled = stageSaveBlocked();
+  $("#stlPresets").replaceChildren(...STAGE_PRESETS.map((preset) => {
+    const button = el("button", { className: "btn sm", type: "button" }, preset.name);
+    button.dataset.preset = preset.name;
+    button.addEventListener("click", () => usePreset(preset));
+    return button;
+  }));
+  $("#stlParts").replaceChildren(...Object.entries(STAGE_PARTS).map(([part, { label }]) => {
+    const placed = draft.boxes.some((one) => one.part === part);
+    const button = el("button", { className: "check", type: "button", disabled: placed && draft.boxes.length === 1 }, label);
+    button.dataset.part = part;
+    button.setAttribute("aria-pressed", String(placed));
+    button.addEventListener("click", () => togglePart(part));
+    return button;
+  }));
+  $("#stlCanvas").replaceChildren(...draft.boxes.map((placed, index) => {
+    const { x, y, width, height } = placed.frame;
+    const box = el("div", { className: `lbox ${placed.part}`, style: {
+      left: `${(x / CANVAS.width) * 100}%`, top: `${(y / CANVAS.height) * 100}%`,
+      width: `${(width / CANVAS.width) * 100}%`, height: `${(height / CANVAS.height) * 100}%`,
+    } }, el("span", {}, STAGE_PARTS[placed.part]?.label ?? placed.part), el("i", { className: "grip" }));
+    box.dataset.item = String(index);
+    box.dataset.part = placed.part;
+    box.setAttribute("aria-selected", String(index === stl.chosen));
+    return box;
+  }));
+  renderStagePanel();
+}
+
+// The chosen box's place and size, in the stage screen's pixels.
+function renderStagePanel() {
+  const placed = stl.draft.boxes[stl.chosen];
+  const panel = $("#stlPanel");
+  if (!placed) {
+    panel.replaceChildren(el("p", { className: "small" }, "Click a box on the stage screen to place it exactly."));
+    return;
+  }
+  const field = (label, control) => el("label", { className: "field" }, el("span", { className: "lab" }, label), control);
+  const number = (key, most) => {
+    const least = key === "width" || key === "height" ? 1 : 0;
+    const input = el("input", { className: "input", type: "number", min: least, max: most, value: placed.frame[key] });
+    input.dataset.frame = key;
+    input.addEventListener("change", () => {
+      const frame = { ...placed.frame, [key]: clamp(Number(input.value), least, most) };
+      frame.width = Math.min(frame.width, CANVAS.width - frame.x);
+      frame.height = Math.min(frame.height, CANVAS.height - frame.y);
+      placed.frame = frame;
+      renderStageLayouts();
+    });
+    return input;
+  };
+  panel.replaceChildren(el("h3", { className: "lab" }, STAGE_PARTS[placed.part]?.label ?? placed.part),
+    el("div", { className: "row4" }, field("X", number("x", CANVAS.width - 1)), field("Y", number("y", CANVAS.height - 1)),
+      field("Width", number("width", CANVAS.width)), field("Height", number("height", CANVAS.height))));
+}
+
+async function saveStageLayout() {
+  const draft = stl.draft;
+  if (!draft || stageSaveBlocked()) return;
+  if (!stl.opened) draft.id = idFor(draft.name);
+  draft.name = draft.name.trim();
+  stl.busy = true;
+  renderStageLayouts();
+  try {
+    const stored = await invoke("stage_layout_save", { layout: draft, opened: stl.opened });
+    sheetError($("#stlErr"), null);
+    await loadStageLayouts();
+    editStageLayout(stored);
+  } catch (fault) {
+    sheetError($("#stlErr"), fault);
+  } finally {
+    stl.busy = false;
+    renderStageLayouts();
+  }
+}
+
+async function deleteStageLayout() {
+  if (!stl.opened) return;
+  try {
+    await invoke("stage_layout_delete", { id: stl.opened.id });
+    await loadStageLayouts();
+    editStageLayout(stl.stored?.list?.[0] ?? null);
+  } catch (fault) {
+    sheetError($("#stlErr"), fault);
+  }
+}
+
+// Dragging a box moves it; dragging its corner grip sizes it. Both stay on the stage screen.
+$("#stlCanvas").addEventListener("pointerdown", (event) => {
+  const box = event.target.closest(".lbox");
+  if (!box) return;
+  event.preventDefault();
+  stl.chosen = Number(box.dataset.item);
+  const placed = stl.draft.boxes[stl.chosen];
+  const scale = CANVAS.width / $("#stlCanvas").clientWidth;
+  stl.drag = { placed, scale, sizing: event.target.classList.contains("grip"), from: [event.clientX, event.clientY], frame: { ...placed.frame } };
+  try { $("#stlCanvas").setPointerCapture(event.pointerId); } catch { /* a synthetic pointer can't be captured, and the drag still works without it */ }
+  renderStageLayouts();
+});
+$("#stlCanvas").addEventListener("pointermove", (event) => {
+  const drag = stl.drag;
+  if (!drag) return;
+  const dx = (event.clientX - drag.from[0]) * drag.scale, dy = (event.clientY - drag.from[1]) * drag.scale;
+  const f = drag.frame;
+  drag.placed.frame = drag.sizing
+    ? { ...f, width: clamp(f.width + dx, BOX_LEAST, CANVAS.width - f.x), height: clamp(f.height + dy, BOX_LEAST, CANVAS.height - f.y) }
+    : { ...f, x: clamp(f.x + dx, 0, CANVAS.width - f.width), y: clamp(f.y + dy, 0, CANVAS.height - f.height) };
+  renderStageLayouts();
+});
+const stageDropped = () => { stl.drag = null; };
+$("#stlCanvas").addEventListener("pointerup", stageDropped);
+$("#stlCanvas").addEventListener("pointercancel", stageDropped);
+$("#stlName").addEventListener("input", () => { stl.draft.name = $("#stlName").value; $("#stlSave").disabled = stageSaveBlocked(); });
+$("#stlNew").addEventListener("click", () => editStageLayout(null));
+$("#stlSave").addEventListener("click", saveStageLayout);
+$("#stlDelete").addEventListener("click", deleteStageLayout);
+$("#stageLayoutsBtn").addEventListener("click", openStageLayouts);
+$("#stageLayoutPick").addEventListener("change", () => {
+  const layout = $("#stageLayoutPick").value;
+  send({ area: "live", type: "set_stage_layout", ...(layout ? { layout } : {}) });
+});
+$("#stageLayoutPick").addEventListener("focus", loadStageLayouts);
+// The engine may start after the app; the list fills once it answers.
+setInterval(() => { if (!stl.stored?.list) loadStageLayouts(); }, 5000);
+loadStageLayouts();

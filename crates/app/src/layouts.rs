@@ -32,7 +32,8 @@ pub fn layout_save(
     let client = engine.client()?;
     let stored = client.layouts()?.layouts;
     let Some(opened) = opened else {
-        layout.id = free_id(&layout.id, &stored)?;
+        let taken: Vec<LayoutId> = stored.iter().map(|known| known.id.clone()).collect();
+        layout.id = free_id(&layout.id, &taken, LAYOUTS_MAX)?;
         return Ok(client.layout_add(&layout)?);
     };
     if layout.id != opened.id {
@@ -49,13 +50,13 @@ pub fn layout_save(
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(draft: serde_json::Value) -> Result<T, Fault> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(draft: serde_json::Value) -> Result<T, Fault> {
     serde_json::from_value(draft).map_err(|error| Fault::Unreadable {
         detail: error.to_string(),
     })
 }
 
-fn refused(detail: &str) -> Fault {
+pub(crate) fn refused(detail: &str) -> Fault {
     Fault::Refused {
         status: 409,
         code: None,
@@ -64,7 +65,7 @@ fn refused(detail: &str) -> Fault {
 }
 
 /// Refuses a draft too big for the engine to take, saying what to shorten.
-fn fits(body: &impl serde::Serialize) -> Result<(), Fault> {
+pub(crate) fn fits(body: &impl serde::Serialize) -> Result<(), Fault> {
     let bytes = serde_json::to_vec(body).map_or(usize::MAX, |bytes| bytes.len());
     if bytes <= BODY_MAX_BYTES {
         return Ok(());
@@ -80,21 +81,24 @@ fn fits(body: &impl serde::Serialize) -> Result<(), Fault> {
     })
 }
 
-/// `wanted` if no stored layout has it, else the first of `wanted-2`, `wanted-3` and on that is
+/// `wanted` if `taken` doesn't hold it, else the first of `wanted-2`, `wanted-3` and on that is
 /// free.
-fn free_id(wanted: &LayoutId, stored: &[Layout]) -> Result<LayoutId, Fault> {
-    let free = |id: &LayoutId| stored.iter().all(|known| known.id != *id);
+pub(crate) fn free_id<Id>(wanted: &Id, taken: &[Id], most: usize) -> Result<Id, Fault>
+where
+    Id: Clone + PartialEq + std::fmt::Display + TryFrom<String>,
+{
+    let free = |id: &Id| !taken.contains(id);
     if free(wanted) {
         return Ok(wanted.clone());
     }
-    for n in 2..=LAYOUTS_MAX + 1 {
+    for n in 2..=most + 1 {
         let suffix = format!("-{n}");
         let base: String = wanted
             .to_string()
             .chars()
             .take(LIBRARY_ID_MAX_CHARS - suffix.len())
             .collect();
-        if let Ok(id) = LayoutId::try_from(format!("{base}{suffix}"))
+        if let Ok(id) = Id::try_from(format!("{base}{suffix}"))
             && free(&id)
         {
             return Ok(id);
