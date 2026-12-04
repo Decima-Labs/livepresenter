@@ -286,7 +286,13 @@ button.seg:hover { background: var(--hover); }
 .warn-badge { display: inline-block; margin-left: var(--s-4); padding: 1px var(--s-3); border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font: var(--w-semi) var(--t-2xs) var(--font); letter-spacing: .02em; text-transform: none; vertical-align: 1px; }
 .item .warn-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
 .item.is-live .m::before { content: "LIVE"; margin-right: var(--s-3); font: var(--w-bold) var(--t-2xs) var(--font); letter-spacing: .06em; color: var(--live-ink); background: var(--live); padding: var(--s-1) var(--s-2); border-radius: var(--r-xs); vertical-align: 1px; }
-.bin { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: var(--s-5) var(--s-4); padding: var(--s-2) var(--s-1); }
+.bin { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: var(--s-5) var(--s-4); padding: var(--s-2) var(--s-1); border-radius: var(--r); }
+.bin.fold-body { padding: var(--s-2) var(--s-1) var(--s-4) var(--s-6); }
+.bin.is-over { box-shadow: inset 0 0 0 2px var(--accent); }
+.binhint { grid-column: 1 / -1; padding: var(--s-6) var(--s-5); border: 1px dashed var(--line-2); border-radius: var(--r); color: var(--text-3); text-align: center; }
+.binname { width: 100%; margin-top: var(--s-4); }
+.dropzone { margin: var(--s-6) var(--s-1); padding: var(--s-6) var(--s-5); border: 1px dashed var(--line-2); border-radius: var(--r); color: var(--text-3); font-size: var(--t-sm); text-align: center; }
+body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .item.tile { min-height: 0; padding: var(--s-2) var(--s-2) var(--s-3); gap: var(--s-1); justify-content: flex-start; }
 .tile .pic { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; margin-bottom: var(--s-2); border-radius: var(--r); overflow: hidden; background: var(--raised); box-shadow: 0 0 0 1px var(--line); transition: box-shadow .18s var(--ease); }
 .tile .pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

@@ -58,6 +58,9 @@ const app = {
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
   plShut: new Set(),
+  newBins: new Set(),
+  namingBin: false,
+  draggingMedia: null,
   // The playlist being dragged to a folder, or null.
   dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
@@ -532,9 +535,89 @@ function mediaBin(tiles) {
   return tiles.length ? [el("div", { className: "bin" }, ...tiles)] : [];
 }
 
+// Folders on the Media shelf, as a media bin's playlists: each tile drags onto a folder's heading
+// or into its grid, and out again onto the loose tiles. A new folder is kept here until the
+// first item lands in it, since the engine keeps a folder only while it holds something.
+function mediaShelf(items, find) {
+  const folders = new Map([...app.newBins].map((name) => [name, []]));
+  for (const item of items) if (item.folder) folders.set(item.folder, [...(folders.get(item.folder) ?? []), item]);
+  const naming = app.namingBin ? [binNamer()] : [];
+  const filed = [...folders.keys()].sort((a, b) => a.localeCompare(b)).flatMap((name) => {
+    const inside = folders.get(name);
+    if (!inside.length && find) return [];
+    const open = !!find || !app.folded.has(`media:${name}`);
+    const head = el("button", { className: "fold", type: "button", "aria-expanded": String(open) },
+      el("span", { className: "chev", "aria-hidden": "true" }),
+      el("span", { className: "grow" }, name),
+      el("span", { className: "n" }, `${inside.length} item${inside.length === 1 ? "" : "s"}`));
+    head.dataset.bin = name;
+    head.addEventListener("click", () => foldFolder(`media:${name}`));
+    if (!open) return [head];
+    const body = el("div", { className: "bin fold-body" }, ...(inside.length ? inside.map(mediaTile) : [el("div", { className: "small binhint" }, "Drag pictures and videos here")]));
+    body.dataset.bin = name;
+    return [head, body];
+  });
+  const loose = el("div", { className: "bin" }, ...inputRows(), ...items.filter((item) => !item.folder).map(mediaTile));
+  loose.dataset.bin = "";
+  return [...naming, ...filed, ...(loose.children.length || (folders.size && !find) ? [loose] : []), el("div", { className: "dropzone" }, "Drop pictures, videos and sounds from the Finder to add them")];
+}
+
+function binNamer() {
+  const input = el("input", { className: "input binname", type: "text", placeholder: "Folder name", maxLength: 80, "aria-label": "New folder's name" });
+  const done = (keep) => {
+    const name = input.value.trim();
+    app.namingBin = false;
+    if (keep && name) app.newBins.add(name);
+    app.drawn.shelf = null;
+    renderShelf();
+  };
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); done(true); }
+    if (event.key === "Escape") { event.preventDefault(); done(false); }
+  });
+  input.addEventListener("blur", () => { if (app.namingBin) done(true); });
+  queueMicrotask(() => input.focus());
+  return input;
+}
+
+async function mediaDropped(event) {
+  const id = app.draggingMedia;
+  event.preventDefault();
+  endPlaylistDrag();
+  const into = event.target.closest?.("[data-bin]");
+  const item = named("media", id);
+  if (!into || !item) return;
+  const folder = into.dataset.bin || null;
+  if ((item.folder ?? null) === folder) return;
+  let stored;
+  try {
+    stored = await invoke("media_folder", { id, folder: folder ? { folder } : {} });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  storeMedia(stored);
+  if (folder) {
+    app.newBins.delete(folder);
+    app.folded.delete(`media:${folder}`);
+  }
+  app.drawn.shelf = null;
+  renderShelf();
+  toast(folder ? `Moved ${stored.name} into ${folder}` : `Took ${stored.name} out of ${item.folder}`);
+}
+
 function mediaTile(item) {
   const cue = { kind: "media", media: item.id };
   const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind);
+  tile.draggable = true;
+  tile.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    app.draggingMedia = item.id;
+    event.dataTransfer?.setData("text/plain", item.name);
+    $("#shelf").classList.add("dragging");
+  });
+  tile.addEventListener("dragend", endPlaylistDrag);
   const pic = tile.querySelector(".pic");
   mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
   if (item.duration_ms != null && item.kind === "video") {
@@ -673,6 +756,7 @@ function foldFolder(name) {
 function endPlaylistDrag() {
   app.dragging = null;
   app.draggingItem = null;
+  app.draggingMedia = null;
   $("#shelf").classList.remove("dragging");
   for (const over of document.querySelectorAll("#shelf .is-over")) over.classList.remove("is-over");
 }
@@ -715,6 +799,7 @@ function renderShelf() {
   $("#newSongBtn").hidden = app.shelf !== "songs";
   $("#dupesBtn").hidden = app.shelf !== "songs";
   $("#newPlBtn").hidden = app.shelf !== "playlists";
+  $("#newBinBtn").hidden = app.shelf !== "media";
   $("#newSvcBtn").hidden = app.shelf !== "playlists" || !shelfList("playlists").length;
   if (app.shelf === "themes") {
     $("#shelf").replaceChildren(themeShelf());
@@ -733,7 +818,7 @@ function renderShelf() {
     rows = found ? found.map(foundRow) : list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `CCLI ${song.ccli}` : ""));
   } else if (app.shelf === "media") {
-    rows = mediaBin([...inputRows(), ...list.filter((item) => matches(item.name)).map(mediaTile)]);
+    rows = mediaShelf(list.filter((item) => matches(item.name, item.folder)), find);
   } else if (app.shelf === "audio") {
     const tracks = list.filter((item) => matches(item.name)).map(trackRow);
     rows = tracks.length ? [audioBar(), el("div", { className: "tracks" }, ...tracks)] : [];
@@ -6662,13 +6747,18 @@ $("#plCreate").addEventListener("click", createPlaylist);
 $("#plDone").addEventListener("click", () => (app.plFor ? $("#sheetPlaylist").close() : createPlaylist()));
 $("#plFolder").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#shelf").addEventListener("dragover", (event) => {
-  if (!app.dragging && !app.draggingItem) return;
+  if (!app.dragging && !app.draggingItem && !app.draggingMedia) return;
   event.preventDefault();
-  const over = app.draggingItem ? itemTarget(event) : dropTarget(event).over;
+  const over = app.draggingMedia ? event.target.closest?.("[data-bin]") : app.draggingItem ? itemTarget(event) : dropTarget(event).over;
   for (const was of document.querySelectorAll("#shelf .is-over")) if (was !== over) was.classList.remove("is-over");
   over?.classList.add("is-over");
 });
-$("#shelf").addEventListener("drop", (event) => (app.draggingItem ? itemDropped(event) : fileDropped(event)));
+$("#shelf").addEventListener("drop", (event) => (app.draggingMedia ? mediaDropped(event) : app.draggingItem ? itemDropped(event) : fileDropped(event)));
+$("#newBinBtn").addEventListener("click", () => {
+  app.namingBin = true;
+  app.drawn.shelf = null;
+  renderShelf();
+});
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
@@ -6707,8 +6797,11 @@ document.addEventListener("dragover", (event) => {
   if (!draggingFiles(event)) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = "copy";
+  document.body.classList.add("filedrag");
 });
+document.addEventListener("dragleave", (event) => { if (!event.relatedTarget) document.body.classList.remove("filedrag"); });
 document.addEventListener("drop", (event) => {
+  document.body.classList.remove("filedrag");
   if (!draggingFiles(event)) return;
   event.preventDefault();
   importFiles([...event.dataTransfer.files]);

@@ -214,6 +214,12 @@ enum MediaAction {
     Relink { from: String, to: String },
     /// Set how loud a video or sound item plays, 0 to 100; anything playing it takes it at once
     Volume { id: String, volume: u8 },
+    /// Put a media item in a folder on its shelf, or take it out of the one it's in with no folder
+    Folder {
+        id: String,
+        #[arg(long)]
+        folder: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -815,6 +821,15 @@ fn media_volume(id: String, volume: u8, client: &Client) -> Result<String> {
     )?)
 }
 
+fn media_folder(id: String, folder: Option<String>, client: &Client) -> Result<String> {
+    let folder = livepresenter_api::library::MediaFolder {
+        folder: folder.map(Label::try_from).transpose()?,
+    };
+    Ok(serde_json::to_string(
+        &client.media_folder(&MediaId::try_from(id)?, &folder)?,
+    )?)
+}
+
 fn bring(client: &Client, folder: Option<PathBuf>) -> Result<String> {
     let folder = match folder {
         Some(folder) => folder,
@@ -825,6 +840,30 @@ fn bring(client: &Client, folder: Option<PathBuf>) -> Result<String> {
     Ok(serde_json::to_string(&propresenter::bring::bring(
         client, &folder,
     )?)?)
+}
+
+fn media(action: MediaAction, client: &Client) -> Result<String> {
+    Ok(match action {
+        MediaAction::List => serde_json::to_string(&client.media()?)?,
+        MediaAction::Import { file, id, name } => {
+            serde_json::to_string(&media_import(client, &file, id, name)?)?
+        }
+        MediaAction::Thumbnail { id, out } => {
+            saved(&out, &client.media_thumbnail(&MediaId::try_from(id)?)?)?
+        }
+        MediaAction::Missing => serde_json::to_string(&client.missing_media()?)?,
+        MediaAction::Relink { from, to } => serde_json::to_string(&client.media_relink(
+            &livepresenter_api::library::MediaRelink {
+                from: MediaId::try_from(from)?,
+                to: MediaId::try_from(to)?,
+            },
+        )?)?,
+        MediaAction::Volume { id, volume } => media_volume(id, volume, client)?,
+        MediaAction::Folder { id, folder } => media_folder(id, folder, client)?,
+        MediaAction::Delete { id } => {
+            serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
+        }
+    })
 }
 
 fn run(action: Action, client: &Client) -> Result<String> {
@@ -872,24 +911,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Network(action) => network::run(&action, client)?,
         Action::Midi(action) => midi::run(&action, client)?,
         Action::Follow(action) => follow::run(action, client)?,
-        Action::Media(MediaAction::List) => serde_json::to_string(&client.media()?)?,
-        Action::Media(MediaAction::Import { file, id, name }) => {
-            serde_json::to_string(&media_import(client, &file, id, name)?)?
-        }
-        Action::Media(MediaAction::Thumbnail { id, out }) => {
-            saved(&out, &client.media_thumbnail(&MediaId::try_from(id)?)?)?
-        }
-        Action::Media(MediaAction::Missing) => serde_json::to_string(&client.missing_media()?)?,
-        Action::Media(MediaAction::Relink { from, to }) => serde_json::to_string(
-            &client.media_relink(&livepresenter_api::library::MediaRelink {
-                from: MediaId::try_from(from)?,
-                to: MediaId::try_from(to)?,
-            })?,
-        )?,
-        Action::Media(MediaAction::Volume { id, volume }) => media_volume(id, volume, client)?,
-        Action::Media(MediaAction::Delete { id }) => {
-            serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
-        }
+        Action::Media(action) => media(action, client)?,
         Action::Library(LibraryAction::Slides { cue }) => slides(&cue, client)?,
         Action::Theme(ThemeAction::List) => serde_json::to_string(&client.themes()?)?,
         Action::Theme(ThemeAction::Fonts) => serde_json::to_string(&client.fonts()?)?,

@@ -1010,6 +1010,17 @@ impl Client {
         )
     }
 
+    pub fn media_folder(
+        &self,
+        id: &MediaId,
+        folder: &crate::library::MediaFolder,
+    ) -> Result<MediaSummary, ClientError> {
+        self.post_json(
+            &routes::MEDIA_FOLDER.replace("{id}", &id.to_string()),
+            folder,
+        )
+    }
+
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
         self.get_json(routes::MISSING_MEDIA)
     }

@@ -37,6 +37,7 @@ macro_rules! handler {
             engine::audio_stop,
             engine::audio_pause,
             engine::media_volume,
+            engine::media_folder,
             engine::outputs,
             engine::decklink,
             engine::decklink_audience,
