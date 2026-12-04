@@ -103,6 +103,7 @@ pub enum ProblemCode {
     BundleTooLarge,
     BundleInvalid,
     PlaceholderCue,
+    HeaderCue,
     PlanningCenterOff,
     PlanningCenterRefused,
     PlanningCenterUnreachable,
@@ -181,6 +182,7 @@ impl ProblemCode {
             | Self::InputNotConnected
             | Self::BundleIncomplete
             | Self::PlaceholderCue
+            | Self::HeaderCue
             | Self::PlanningCenterOff
             | Self::RemotePortTaken
             | Self::RemoteOff
@@ -398,6 +400,7 @@ impl ProblemCode {
             | Self::PlaylistLibraryFull
             | Self::MediaNotMissing
             | Self::PlaceholderCue
+            | Self::HeaderCue
             | Self::PlanningCenterOff
             | Self::PlanningCenterRefused
             | Self::PlanningCenterUnreachable
@@ -423,6 +426,7 @@ impl ProblemCode {
             Self::PlaceholderCue => {
                 "That item has nothing in the library yet; add its song or slides, then bring the plan or playlist in again"
             }
+            Self::HeaderCue => "A header divides the playlist and has no slides to show",
             Self::PlanningCenterOff => {
                 "This engine isn't connected to Planning Center; connect it in Setup first"
             }

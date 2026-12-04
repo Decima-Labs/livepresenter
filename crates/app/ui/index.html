@@ -60,7 +60,7 @@
         <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
         <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
         <button class="btn sm" type="button" id="sheetBtn" hidden title="Every item's slides in this playlist, in one scroll">Run sheet</button>
-        <span class="inline" id="plItemCtl" hidden><button class="btn sm sq" type="button" id="plUp" aria-label="Move up in the playlist" title="Move up in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><button class="btn sm sq" type="button" id="plDown" aria-label="Move down in the playlist" title="Move down in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button></span>
+        <span class="inline" id="plItemCtl" hidden><button class="btn sm sq" type="button" id="plUp" aria-label="Move up in the playlist" title="Move up in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><button class="btn sm sq" type="button" id="plDown" aria-label="Move down in the playlist" title="Move down in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button><button class="btn sm" type="button" id="plHeadAdd" title="Add a header above this item, to divide the playlist into parts such as Worship and Message">Add header</button></span>
         <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
         <button class="btn sm" type="button" id="propSet" hidden>Add to props</button>
         <button class="btn sm" type="button" id="itemOptsBtn" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="itemOpts" title="Advance, transition, backing track and where a prop sits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Options</button>
@@ -68,6 +68,11 @@
       </div>
       <div class="arrbar"><label class="arrpick" id="arrPick" hidden><span>Arrangement</span><select class="input sm" id="plArr" title="The song's arrangement this playlist item is sung in"></select></label><div class="arr" id="cueArr" aria-label="Arrangement" hidden></div></div>
       <div class="scroll body">
+        <div class="field" id="headField" hidden>
+          <label for="headName">Header</label>
+          <div class="headrow"><input class="input" id="headName" maxlength="200" autocomplete="off" spellcheck="true"><input class="input" type="color" id="headColor" aria-label="The header's colour" title="The colour its row is marked with in the playlist"><button class="btn sm danger" type="button" id="headRemove">Remove header</button></div>
+          <span class="small">It divides the playlist into parts. It has no slides, and Next steps over it to the item after.</span>
+        </div>
         <div class="field" id="refField" hidden>
           <label for="ref">Passage</label>
           <input class="input" id="ref" autocomplete="off" spellcheck="false" placeholder="John 3:16-18 or Ps 23">

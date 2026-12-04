@@ -349,6 +349,14 @@ pub enum Cue {
     /// An item pulled from a Planning Center plan with nothing in the library to show; it keeps
     /// its place in the playlist and opens no slides until its song is added and the plan pulled again.
     Placeholder { title: Label },
+    /// A heading that divides a playlist into parts, such as Worship or Message. It opens no
+    /// slides, and Next and an advancing item step over it to the item after.
+    Header {
+        title: Label,
+        /// The colour its row is marked with in the playlist.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<crate::theme::Rgb>,
+    },
     /// A stored timer as one slide that counts, such as a countdown before the service: it starts
     /// as the item goes up, unless it runs already, and its words follow it as it counts.
     Timer {
@@ -385,7 +393,7 @@ impl Cue {
             | Self::Media { advance_s, .. }
             | Self::Input { advance_s, .. }
             | Self::Layout { advance_s, .. } => *advance_s,
-            Self::Placeholder { .. } | Self::Timer { .. } => None,
+            Self::Placeholder { .. } | Self::Header { .. } | Self::Timer { .. } => None,
         }
     }
 
@@ -399,8 +407,14 @@ impl Cue {
             | Self::Input { transition, .. }
             | Self::Layout { transition, .. }
             | Self::Timer { transition, .. } => *transition,
-            Self::Placeholder { .. } => None,
+            Self::Placeholder { .. } | Self::Header { .. } => None,
         }
+    }
+
+    /// Whether it is a header, which divides a playlist and is stepped over.
+    #[must_use]
+    pub const fn is_header(&self) -> bool {
+        matches!(self, Self::Header { .. })
     }
 
     /// Whether the two are the same item, whatever transition, slide times, advance or way of
@@ -443,7 +457,7 @@ impl Cue {
                     ..
                 } => (*transition, *advance_s) = (None, None),
                 Self::Timer { transition, .. } => *transition = None,
-                Self::Placeholder { .. } => {}
+                Self::Placeholder { .. } | Self::Header { .. } => {}
             }
             cue
         };

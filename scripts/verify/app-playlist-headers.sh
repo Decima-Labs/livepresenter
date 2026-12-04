@@ -1,0 +1,81 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home with a playlist split by a coloured Message header, and the operator
+# app headless against it, through `app_drive.sh`. It checks that the header shows in the playlist as a divider in
+# its colour; that Next from the last slide before it goes to the first slide after it, and Back comes back over it;
+# that cueing a header is refused as header_cue; that an advancing item runs on over a header to the item after;
+# that Add header puts a header above the picked item, which a typed name and a picked colour change in the engine,
+# opens with no slides and no Options, and shows in the Run sheet as a divider; and that Remove header takes it out.
+# Paths: ^crates/app/
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/api/src/(library|problem)\.rs$
+loop=app-playlist-headers
+usage="usage: scripts/verify/app-playlist-headers.sh [--bin <dir>]: starts the engine with a playlist split by a coloured Message header and the operator app headless against it, then checks the header shows as a divider, Next and Back step over it, cueing it is refused, an advancing item runs on over it, and Add header, its name, its colour and Remove header change the playlist in the engine"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),heads:$$("#shelf .item.plhead").map(b=>b.querySelector(".t").textContent+"="+b.style.getPropertyValue("--hc")),title:$("#cueTitle").textContent,meta:$("#cueMeta").textContent,headField:v("#headField"),headName:$("#headName").value,typing:document.activeElement===$("#headName"),slides:$$("#cueSlides .card").length,empty:v("#cueEmpty"),opts:v("#itemOptsBtn"),sheetHeads:$$("#cueSlides .sheethead.plhead").map(b=>b.querySelector(".t").textContent)}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+start_engine
+setup python3 -I -c '
+import json, sys
+json.dump({"id": "gather", "title": "Gather Us In", "sections": [{"id": "verse-1", "text": "Gather us in\n\nFrom every shore"}]}, open(sys.argv[1], "w"))
+json.dump({"id": "harbour", "title": "Harbour Song", "sections": [{"id": "verse-1", "text": "Lanterns on the harbour wall"}]}, open(sys.argv[2], "w"))' "$scratch/gather.json" "$scratch/harbour.json"
+setup_to /dev/null "$cli" song add "$scratch/gather.json"
+setup_to /dev/null "$cli" song add "$scratch/harbour.json"
+setup_to /dev/null "$cli" playlist create sunday "Sunday"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"gather"}'
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"header","title":"Message","color":"#c0392b"}'
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"harbour"}'
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+# items: the playlist's items in the engine, as kind:title-or-song[:colour].
+items() { "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(":".join([i["kind"], i.get("title") or i.get("song")] + ([i["color"]] if "color" in i else [])) for i in json.load(sys.stdin)["items"]))'; }
+# live_at: the live item's song and slide, as song/slide.
+live_at() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin)["live"]; print("%s/%s" % ((l.get("cue") or {}).get("song", "none"), l.get("index", "-")))'; }
+# pick_row <title>: clicks the playlist row with that title.
+pick_row() { printf 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent===%s).click();' "$1"; }
+
+ask shelf 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Message"))'
+[ "$(ui shelf rows)" = '["Gather Us In", "Message", "Harbour Song"]' ] && [ "$(ui shelf heads)" = '["Message=#c0392b"]' ] \
+  && ok "the Message header shows in the playlist between the songs, as a divider in its red" || fail "the header in the playlist: $(cat "$evidence/shelf.json")"
+
+"$cli" playlist go sunday 0 --slide 1 > /dev/null 2>> "$log"
+"$cli" live next > /dev/null 2>> "$log"
+after="$(live_at)"
+"$cli" live back > /dev/null 2>> "$log"
+before="$(live_at)"
+[ "$after" = harbour/0 ] && [ "$before" = gather/1 ] \
+  && ok "Next from Gather Us In's last slide steps over the header to Harbour Song, and Back steps over it again" || fail "stepping over the header: Next reached $after, Back $before"
+
+"$cli" live cue '{"kind":"header","title":"Message"}' > /dev/null 2> "$evidence/cue-header.err"
+code=$?
+[ "$code" -eq 4 ] && grep -q header_cue "$evidence/cue-header.err" \
+  && ok "cueing a header is refused (exit 4, header_cue), saying it has no slides" || fail "cueing a header exited $code: $(cat "$evidence/cue-header.err")"
+
+setup_to /dev/null "$cli" playlist create loop "Loop"
+setup_to /dev/null "$cli" playlist add loop '{"kind":"song","song":"harbour","advance_s":1}'
+setup_to /dev/null "$cli" playlist add loop '{"kind":"header","title":"Between"}'
+setup_to /dev/null "$cli" playlist add loop '{"kind":"song","song":"gather"}'
+"$cli" playlist go loop 0 > /dev/null 2>> "$log"
+wait_for --within 10 "the advancing item to run on" '[ "$(live_at)" = gather/0 ]'
+[ "$(live_at)" = gather/0 ] \
+  && ok "an advancing item runs on over a header to the item after it" || fail "advancing over a header: live is $(live_at)"
+"$cli" live clear > /dev/null 2>> "$log"
+setup_to /dev/null "$cli" playlist delete loop
+
+ask added "$(pick_row '"Gather Us In"')"'await d.until(s=>!s.rows.includes("Between")&&s.slides===2);d.$("#plHeadAdd").click();await d.until(s=>s.headField&&s.typing&&s.rows[0]==="New header")'
+[ "$(items)" = "song:gather header:Message:#c0392b song:harbour" ] && fail "Add header left the engine's playlist as it was"
+[ "$(ui added slides)" = 0 ] && [ "$(ui added empty)" = False ] && [ "$(ui added opts)" = False ] && [ "$(ui added meta)" = Header ] \
+  && ok "Add header puts a New header above the picked song, opened with its name ready to type, no slides, no empty notice and no Options" || fail "adding a header: $(cat "$evidence/added.json")"
+ask named 'const n=d.$("#headName");n.value="Worship";n.dispatchEvent(new Event("change",{bubbles:true}));await d.until(s=>s.rows[0]==="Worship");const c=d.$("#headColor");c.value="#2e86de";c.dispatchEvent(new Event("change",{bubbles:true}));await d.until(s=>s.heads[0]==="Worship=#2e86de")'
+[ "$(items)" = "header:Worship:#2e86de song:gather header:Message:#c0392b song:harbour" ] \
+  && ok "a typed name and a picked colour change the header in the engine, in its place" || fail "naming the header: engine $(items), app $(cat "$evidence/named.json")"
+
+ask sheet "$(pick_row '"Harbour Song"')"'await d.until(s=>s.slides===1);d.$("#sheetBtn").click();await d.until(s=>s.sheetHeads.length===2)'
+[ "$(ui sheet sheetHeads)" = '["Worship", "Message"]' ] && [ "$(ui sheet slides)" = 3 ] \
+  && ok "the Run sheet shows both headers as dividers among the songs' three slides" || fail "the Run sheet: $(cat "$evidence/sheet.json")"
+
+ask removed "$(pick_row '"Worship"')"'await d.until(s=>s.headField);d.$("#headRemove").click();await d.until(s=>!s.rows.includes("Worship"))'
+[ "$(items)" = "song:gather header:Message:#c0392b song:harbour" ] \
+  && ok "Remove header takes the header out of the playlist" || fail "removing the header: engine $(items), app $(cat "$evidence/removed.json")"
+
+finish

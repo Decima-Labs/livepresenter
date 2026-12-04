@@ -2197,6 +2197,35 @@
           },
           {
             "additionalProperties": false,
+            "description": "A heading that divides a playlist into parts, such as Worship or Message. It opens no\nslides, and Next and an advancing item step over it to the item after.",
+            "properties": {
+              "color": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Rgb"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The colour its row is marked with in the playlist."
+              },
+              "kind": {
+                "const": "header",
+                "type": "string"
+              },
+              "title": {
+                "$ref": "#/components/schemas/Label"
+              }
+            },
+            "required": [
+              "kind",
+              "title"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "A stored timer as one slide that counts, such as a countdown before the service: it starts\nas the item goes up, unless it runs already, and its words follow it as it counts.",
             "properties": {
               "background": {
@@ -5426,6 +5455,7 @@
           "bundle_too_large",
           "bundle_invalid",
           "placeholder_cue",
+          "header_cue",
           "planning_center_off",
           "planning_center_refused",
           "planning_center_unreachable",
