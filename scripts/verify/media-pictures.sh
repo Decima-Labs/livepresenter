@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: A folder of pictures imports as one presentation of a page per picture, from the CLI and from the app's Import,
-# in Finder's name order (2 before 10), skipping hidden files, other files and subfolders, each picture fitted to the
+# in Finder's name order (2 before 10), each page titled by its picture's file name, skipping hidden files, other files and subfolders, each picture fitted to the
 # screen and centred on black with its clear parts black; an empty folder or one of over 1000 pictures is refused before
 # anything is sent, in the CLI and the app; and a zip that claims to be pictures but holds words, a video, a sound, a picture
 # over 8192 pixels wide, an HLS playlist naming a local file or over 1000 entries is refused as `media_unreadable`, keeping nothing and leaving the engine up
@@ -10,7 +10,7 @@
 # Paths: ^crates/app/
 loop=media-pictures
 usage="usage: scripts/verify/media-pictures.sh [--bin <dir>]: imports a made-up folder of pictures with the CLI and with the app's Import, headless, and proves from the audience frame that each picture is a page in name order, fitted and centred on black, that hidden and other files are skipped, that an empty or overfull folder is refused before sending, and that hostile picture zips (words, a video, a sound, an oversized picture, a playlist naming a local file, too many entries) are refused as media_unreadable and keep nothing"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,chooser:!!($("#sheetImportPick")||{}).open,pptx:!!($("#sheetPptx")||{}).open,pptxH:text("#pptxH"),pptxFile:text("#pptxFileName"),pptxSize:text("#pptxFileSize"),pptxErr:shown("#pptxErr"),pptxOff:!!($("#pptxImport")||{}).disabled,cue:text("#cueTitle")}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,cards:$$("#cueSlides .card .tx").map(e=>e.textContent),link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,chooser:!!($("#sheetImportPick")||{}).open,pptx:!!($("#sheetPptx")||{}).open,pptxH:text("#pptxH"),pptxFile:text("#pptxFileName"),pptxSize:text("#pptxFileSize"),pptxErr:shown("#pptxErr"),pptxOff:!!($("#pptxImport")||{}).disabled,cue:text("#cueTitle")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
@@ -21,7 +21,7 @@ setup mkdir -p "$folder/sub.png" "$files/empty" "$files/crowd" "$files/zips"
 paint() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=$1:s=$2" -frames:v 1 "$3"; }
 paint 0xFF0000 320x180 "$folder/1.png"
 paint 0x00FF00 180x320 "$folder/2.jpg"
-paint 0x0000FF@0.5 100x100,format=rgba "$folder/10.PNG"
+paint 0x0000FF@0.5 100x100,format=rgba "$folder/10 Notices.PNG"
 paint 0xFFFFFF 320x180 "$folder/.hidden.png"
 paint 0xFFFF00 9000x100 "$files/wide.png"
 setup_to "$folder/notes.txt" printf 'not a picture\n'
@@ -78,6 +78,9 @@ looks easter 1 960 540 00ff00 960 4 00ff00 300 540 000000 1620 540 000000 \
   && ok "page 2 is 2.jpg, a tall picture fitted top to bottom and centred on black" || fail "page 2 isn't 2.jpg fitted and centred"
 looks easter 2 960 540 000080 500 540 000080 300 540 000000 1620 540 000000 \
   && ok "page 3 is 10.PNG, after 2.jpg as Finder sorts, its half-clear blue drawn over black" || fail "page 3 isn't 10.PNG fitted, centred and over black"
+"$cli" live status > "$evidence/live-easter-2.json" 2>> "$log"
+[ "$(python3 -I -c 'import json,sys; f=lambda v: v.get("title") if isinstance(v,dict) and v.get("kind")=="page" else next((t for t in map(f, v.values() if isinstance(v,dict) else v if isinstance(v,list) else []) if t), None); print(f(json.load(open(sys.argv[1]))))' "$evidence/live-easter-2.json" 2>/dev/null)" = "10 Notices" ] \
+  && ok "page 3 is titled 10 Notices, its file's name, not by its page number" || fail "page 3's title: $(head -c 400 "$evidence/live-easter-2.json")"
 
 # client <name> <folder> <words>: the CLI refuses the folder with those words before sending it, and nothing is kept
 client() {
@@ -115,11 +118,12 @@ ask app-sheet "$(chosen "$folder")"'await d.until(s=>s.pptx&&s.pptxSize.includes
 [ "$(ui app-sheet pptxH)" = "Import a folder of pictures" ] && [ "$(ui app-sheet pptxFile)" = "Easter Morning" ] && [[ "$(ui app-sheet pptxSize)" == "3 pictures · "* ]] && [ "$(ui app-sheet pptxOff)" = False ] \
   && ok "A folder of pictures in Import shows the folder's name and its three pictures before anything is sent" || fail "the folder sheet: $(cat "$evidence/app-sheet.json")"
 
-ask app-in 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&s.cue==="Easter Morning")'
+ask app-in 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&s.cue==="Easter Morning"&&s.cards.length===3)'
 [ "$("$cli" media list | python3 -I -c 'import json,sys; print(" ".join(f"{m["id"]}:{m["kind"]}" for m in json.load(sys.stdin)["media"]))')" = "easter:presentation easter-morning:presentation" ] && [ "$(pages easter-morning)" = 3 ] \
   && ok "Add to Media imports the folder as a three-page presentation under its name and opens it" || fail "the app's folder import: $("$cli" media list) $(cat "$evidence/app-in.json")"
 page easter-morning 2
 looks easter-morning 2 960 540 000080 300 540 000000 && ok "the app's third page is 10.PNG, as the CLI's is" || fail "the app's third page isn't 10.PNG"
+[ "$(ui app-in cards)" = '["1", "2", "10 Notices"]' ] && ok "the app labels the folder's slides by file name: $(ui app-in cards)" || fail "the app's slide labels: $(ui app-in cards)"
 
 ask app-empty "$(chosen "$files/empty")"'await d.until(s=>s.pptx&&s.pptxErr!=="")}finally{delete d.pickFolder}'
 [[ "$(ui app-empty pptxErr)" == *"has no pictures"* ]] && [ "$(ui app-empty pptxOff)" = True ] \

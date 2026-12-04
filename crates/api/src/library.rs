@@ -544,6 +544,10 @@ pub enum Slide {
     Page {
         media: MediaId,
         page: u32,
+        /// The picture's file name, without its extension, for a page imported from a folder of
+        /// pictures; a PDF or presentation page has none and is called by its number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<Label>,
         /// The speaker notes that came with the page, shown on the stage screen under it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notes: Option<crate::screens::NoteText>,

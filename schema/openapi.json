@@ -6212,6 +6212,17 @@
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "title": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Label"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The picture's file name, without its extension, for a page imported from a folder of\npictures; a PDF or presentation page has none and is called by its number."
               }
             },
             "required": [
