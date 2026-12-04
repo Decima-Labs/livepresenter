@@ -606,3 +606,5 @@ select.input { -webkit-appearance: none; appearance: none; font: inherit; color:
 .kvlist > div.fields { align-items: flex-end; flex-wrap: wrap; }
 .kvlist > div.fields .field { flex: 1 1 200px; min-width: 0; }
 .kvlist > div.fields .field label { margin: 0; }
+/* What an output still needs says why under its name, not beside it. */
+.needs .grow > .v { display: block; margin-top: var(--s-1); }

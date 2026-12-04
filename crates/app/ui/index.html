@@ -29,7 +29,7 @@
     <button class="chip" type="button" id="lockChip" hidden title="Editing and Setup are locked. Type the password to unlock"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Locked</button>
     <button class="chip" type="button" id="syncChip" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="syncPop"><span class="dot" id="syncDot"></span><span id="syncChipText"></span></button>
     <button class="chip" type="button" id="updateChip" hidden><span id="updateText" role="status"></span></button>
-    <span class="chip" id="link" role="status"><span class="dot off" id="linkDot"></span><span id="linkText">Looking for the engine</span></span>
+    <span class="chip" id="link" role="status"><span class="dot off" id="linkDot"></span><span id="linkText">Starting</span></span>
     <button class="iconbtn" id="themeBtn" aria-label="Switch light or dark"><svg class="i" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
   </header>
 
@@ -776,7 +776,7 @@
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="toastUndo" hidden>Undo <kbd>Z</kbd></button></div>
   <footer class="status" aria-label="Engine and outputs">
-    <span><span class="dot off" id="footDot"></span> <span id="footText">Engine: not found yet</span></span>
+    <span><span class="dot off" id="footDot"></span> <span id="footText">Starting the screens</span></span>
     <button class="out" type="button" data-goto-screens data-out="audience"><span class="dot off"></span><span data-text>Audience · unknown</span></button>
     <button class="out" type="button" data-goto-screens data-out="stream"><span class="dot off"></span><span data-text>Words overlay · unknown</span></button>
     <span class="right" id="syncText">Library sync: unknown</span>
