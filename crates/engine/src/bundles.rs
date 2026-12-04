@@ -87,7 +87,10 @@ pub fn gather(
                 media_ids.insert(media.clone());
             }
             Cue::Timer { background, .. } => media_ids.extend(background.clone()),
-            Cue::Input { .. } | Cue::Placeholder { .. } | Cue::Layout { .. } => {}
+            Cue::Input { .. }
+            | Cue::Placeholder { .. }
+            | Cue::Header { .. }
+            | Cue::Layout { .. } => {}
         }
     }
     let themes: Vec<_> = themes
@@ -560,6 +563,7 @@ fn missing(
         } => (!has_media(id)).then(|| format!("the media item {id}")),
         Cue::Input { .. }
         | Cue::Placeholder { .. }
+        | Cue::Header { .. }
         | Cue::Layout { .. }
         | Cue::Timer {
             background: None, ..

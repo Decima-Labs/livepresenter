@@ -9,7 +9,7 @@ use livepresenter_api::Live;
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
 
-use super::{Shared, UserEvent, ask, cue_slides, item_at, perform, placed};
+use super::{Shared, Step, UserEvent, ask, cue_slides, item_at, perform, placed, shown_after};
 
 /// How often what is live is looked at, so a slide holds at most this much past its seconds.
 const LOOK: Duration = Duration::from_millis(100);
@@ -94,7 +94,7 @@ pub(super) fn advancing(
 }
 
 /// The slide after `index` of the item at `place`: its next slide, else the first of the
-/// playlist's next item, else of its first.
+/// playlist's next item, else of its first, stepping over headers.
 pub(super) fn onward(
     shared: &Shared,
     place: &PlaylistPlace,
@@ -110,11 +110,12 @@ pub(super) fn onward(
         });
     }
     let items = shared.songs.playlist(&place.playlist)?.items;
-    let after = place
-        .at
-        .checked_add(1)
-        .filter(|at| usize::try_from(*at).is_ok_and(|at| at < items.len()))
-        .unwrap_or(0);
+    let after = shown_after(&items, place.at, Step::Next).or_else(|| {
+        items
+            .iter()
+            .position(|item| !item.is_header())
+            .and_then(|at| u32::try_from(at).ok())
+    })?;
     let cue = items.get(usize::try_from(after).ok()?)?.clone();
     Some(ShowCue {
         cue,

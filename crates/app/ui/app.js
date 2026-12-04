@@ -320,7 +320,7 @@ function cueLabel(cue) {
     case "media": return named("media", cue.media)?.name ?? cue.media;
     case "scripture": return `${passageLabel(cue.passage)} ${cue.bible.toUpperCase()}`;
     case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Live input";
-    case "placeholder": return cue.title;
+    case "placeholder": case "header": return cue.title;
     case "layout": return lay.stored?.list?.find((l) => l.id === cue.layout)?.name ?? cue.layout;
     case "timer": return app.timerNames?.get(cue.timer) ?? cue.timer;
     default: return "Cue";
@@ -330,7 +330,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout ?? cue.timer, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout ?? cue.timer, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout, cue.color].join("|");
 }
 
 function liveCue() {
@@ -670,7 +670,11 @@ function shutPlaylist(id) {
 }
 
 function itemRow(playlist, cue, at) {
-  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : cue.kind === "timer" ? "Timer" : "Media", { playlist: playlist.id, at });
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" || cue.kind === "header" ? "" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : cue.kind === "timer" ? "Timer" : "Media", { playlist: playlist.id, at });
+  if (cue.kind === "header") {
+    item.classList.add("plhead");
+    if (cue.color) item.style.setProperty("--hc", cue.color);
+  }
   Object.assign(item, { draggable: true, title: `${cueLabel(cue)} · drag to move it in the playlist` });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);
@@ -976,7 +980,14 @@ function drawPick() {
   $("#refField").hidden = $("#perField").hidden = !bible;
   $("#cueTitle").textContent = $("#cueTitle").title = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
-  $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
+  const header = cue?.kind === "header";
+  $("#cueMeta").textContent = header ? "Header" : bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
+  $("#headField").hidden = !header;
+  if (header) {
+    if (document.activeElement !== $("#headName")) $("#headName").value = cue.title;
+    $("#headColor").value = cue.color ?? "#8a8f98";
+    $("#headName").disabled = $("#headColor").disabled = $("#headRemove").disabled = app.link !== "up";
+  }
   const live = liveCue();
   const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
@@ -984,7 +995,7 @@ function drawPick() {
   const labels = groups ? slideLabels(app.slides.song, cue) : [];
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
-  $("#addToBtn").hidden = !cue;
+  $("#addToBtn").hidden = !cue || header;
   const picture = cue?.kind === "media" && named("media", cue.media)?.kind === "image";
   $("#logoSet").hidden = !picture;
   $("#logoSet").disabled = picture && cue.media === app.logo;
@@ -999,10 +1010,11 @@ function drawPick() {
   $("#plItemCtl").hidden = !from;
   $("#plUp").disabled = !up || !from || from.at === 0;
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
-  $("#plRemove").hidden = $("#plTransition").hidden = !from;
+  $("#plRemove").hidden = $("#plTransition").hidden = !from || header;
+  $("#plHeadAdd").disabled = !up || !from;
   $("#plRemove").disabled = !up || !from;
   const item = from ? named("playlists", from.playlist)?.items[from.at] : null;
-  $("#advSel").hidden = !item;
+  $("#advSel").hidden = !item || header;
   $("#advSel").value = String(item?.advance_s ?? "");
   const shown = item?.transition;
   $("#plTransition").value = shown ? (shown.kind === "cut" ? "cut" : `${shown.kind}:${shown.ms}`) : "";
@@ -1049,7 +1061,7 @@ function drawPick() {
   if (bible && !cue) empty = !$("#ref").value.trim() ? ["Type a reference", "Like John 3:16-18, jn 3 16 or Ps 23."] : refEmpty(app.refFault);
   else if (cueWarning(cue)) empty = [cueWarning(cue).head, cueWarning(cue).why];
   else if (app.slides?.fault) empty = ["Can't open it", faultText(app.slides.fault)];
-  else if (list && !list.length && !pickedSound()) empty = ["No slides", "There's nothing in it to show."];
+  else if (list && !list.length && !pickedSound() && !header) empty = ["No slides", "There's nothing in it to show."];
   else if (!list) empty = ["Opening", ""];
   $("#cueEmpty").hidden = !empty;
   $("#relinkBtn").hidden = !cueWarning(cue)?.relink;
@@ -1119,7 +1131,7 @@ async function loadSlides(cue) {
   if (!cue) return;
   let slides;
   // A sound has no picture, so the engine has no slides to give for it.
-  if (pickedSound()) slides = { list: [] };
+  if (pickedSound() || cue.kind === "header") slides = { list: [] };
   else try {
     // The song only labels the slides by group, so a song that can't be read still opens.
     const [list, song] = await Promise.all([
@@ -1176,7 +1188,7 @@ function pickSheet(playlist) {
 // Answers for a playlist the operator has since moved on from, or one that has changed, are dropped.
 async function loadSheet(items) {
   const ticket = ++app.slidesTicket;
-  const sheet = await Promise.all(items.map((cue) => invoke("slides", { cue })
+  const sheet = await Promise.all(items.map((cue) => cue.kind === "header" ? { cue, list: [] } : invoke("slides", { cue })
     .then((answer) => ({ cue, list: answer.slides }), (fault) => ({ cue, fault }))));
   if (ticket !== app.slidesTicket) return;
   app.sheet = sheet;
@@ -1193,7 +1205,7 @@ function renderSheet() {
     app.sheet = null;
     loadSheet(items);
   }
-  for (const id of ["#refField", "#perField", "#cueArr", "#arrPick", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn", "#fillBtn", "#fillPick"]) $(id).hidden = true;
+  for (const id of ["#headField", "#refField", "#perField", "#cueArr", "#arrPick", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn", "#fillBtn", "#fillPick"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = $("#cueTitle").title = playlist?.name ?? "Playlist";
@@ -1202,9 +1214,11 @@ function renderSheet() {
   const up = app.link === "up";
   $("#cueSlides").replaceChildren(...(sheet ?? []).flatMap(({ cue, list, fault }, at) => {
     const here = !!live && cueKey(live.cue) === cueKey(cue) && (!app.liveFrom || (app.liveFrom.playlist === playlist.id && app.liveFrom.at === at));
-    const head = el("button", { className: "sheethead", type: "button", title: "Open this item on its own" },
+    const header = cue.kind === "header";
+    const head = el("button", { className: `sheethead${header ? " plhead" : ""}`, type: "button", title: "Open this item on its own" },
       el("span", { className: "t" }, cueLabel(cue)),
-      el("span", { className: "m" }, fault ? faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
+      el("span", { className: "m" }, header ? "" : fault ? faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
+    if (header && cue.color) head.style.setProperty("--hc", cue.color);
     head.dataset.at = String(at);
     head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
     return [head, ...(list ?? []).map((s, i) => {
@@ -1730,6 +1744,27 @@ async function changeItem(change, from = app.pick.from) {
   showError(null);
   if (app.pick.from?.playlist === from.playlist && app.pick.from?.at === from.at) app.pick = { ...app.pick, cue };
   storePlaylist(stored);
+}
+
+// A new header goes in above the picked item and opens with its name ready to type.
+async function addHeader() {
+  const from = app.pick.from;
+  if (!from || app.link !== "up") return;
+  const cue = { kind: "header", title: "New header" };
+  let stored;
+  try {
+    stored = await invoke("playlist_add", { id: from.playlist, cue, at: from.at });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  const was = app.liveFrom;
+  if (was?.playlist === from.playlist && was.at >= from.at) keepLiveFrom({ ...was, at: was.at + 1 });
+  storePlaylist(stored);
+  pickCue(cue, { ...from });
+  $("#headName").focus();
+  $("#headName").select();
 }
 
 function moveProp() {
@@ -7080,6 +7115,14 @@ $("#newBinBtn").addEventListener("click", () => {
 });
 $("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
 $("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
+$("#plHeadAdd").addEventListener("click", addHeader);
+$("#headName").addEventListener("change", () => {
+  const title = $("#headName").value.trim();
+  if (title && title !== app.pick.cue?.title) changeItem((cue) => ({ ...cue, title }));
+});
+$("#headName").addEventListener("keydown", (event) => { if (event.key === "Enter") $("#headName").blur(); });
+$("#headColor").addEventListener("change", () => changeItem((cue) => ({ ...cue, color: $("#headColor").value })));
+$("#headRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
 $("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
 $("#plTransition").addEventListener("change", setItemTransition);
 $("#plArr").addEventListener("change", setItemArrangement);

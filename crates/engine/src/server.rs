@@ -988,6 +988,13 @@ fn media_slides(
     Err(Box::new(problem(code, &detail)))
 }
 
+fn header_detail(title: &livepresenter_api::library::Label) -> String {
+    format!(
+        "{} is a header; it divides the playlist and has no slides to show",
+        title.as_str()
+    )
+}
+
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
         Cue::Song {
@@ -1085,6 +1092,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
                 title.as_str()
             ),
         ),
+        Cue::Header { title, .. } => (ProblemCode::HeaderCue, header_detail(title)),
     };
     Err(Box::new(problem(code, &detail)))
 }
@@ -1689,13 +1697,11 @@ fn item_at(shared: &Shared, place: &PlaylistPlace) -> Option<Cue> {
     items.get(usize::try_from(place.at).ok()?).cloned()
 }
 
-/// The first slide of the playlist's item after the place, or the last slide of the one before.
+/// The first slide of the playlist's item after the place, or the last slide of the one before,
+/// stepping over headers.
 fn beyond(shared: &Shared, place: PlaylistPlace, step: Step) -> Option<ShowCue> {
     let items = shared.songs.playlist(&place.playlist)?.items;
-    let at = match step {
-        Step::Next => place.at.checked_add(1),
-        Step::Back => place.at.checked_sub(1),
-    }?;
+    let at = shown_after(&items, place.at, step)?;
     let cue = items.get(usize::try_from(at).ok()?)?.clone();
     let last = cue_slides(shared, &cue).ok()?.len().checked_sub(1)?;
     let slide = match step {
@@ -1704,6 +1710,20 @@ fn beyond(shared: &Shared, place: PlaylistPlace, step: Step) -> Option<ShowCue> 
     };
     let from = Some(PlaylistPlace { at, ..place });
     Some(ShowCue { cue, slide, from })
+}
+
+/// The place of the first item past `at`, going the step's way, that isn't a header.
+fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
+    let mut at = at;
+    loop {
+        at = match step {
+            Step::Next => at.checked_add(1),
+            Step::Back => at.checked_sub(1),
+        }?;
+        if !items.get(usize::try_from(at).ok()?)?.is_header() {
+            return Some(at);
+        }
+    }
 }
 
 /// Turns Next and Back into the slide they reach, so what is kept live is that slide, and a clear
