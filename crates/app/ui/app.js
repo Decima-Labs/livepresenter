@@ -35,6 +35,7 @@ const app = {
   link: "looking",
   volume: { busy: false },
   audio: null,
+  props: [],
   level: null,
   themes: [],
   themeId: null,
@@ -716,7 +717,7 @@ function renderPick() {
 }
 
 function drawPick() {
-  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.propPick, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.props.join("|"), $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -742,8 +743,9 @@ function drawPick() {
   $("#logoSet").textContent = picture && cue.media === app.logo ? "This is the logo" : "Use as logo";
   $("#propSet").hidden = !picture;
   $("#propCorner").hidden = !picture;
-  $("#propSet").disabled = picture && cue.media === app.propPick;
-  $("#propSet").textContent = picture && cue.media === app.propPick ? "This is the prop" : "Use as prop";
+  const shelved = picture && app.props.includes(cue.media);
+  $("#propSet").textContent = shelved ? "Remove from props" : "Add to props";
+  $("#propSet").title = shelved ? "Take this picture off the props shelf in the Live column" : "Put this picture on the props shelf in the Live column, to show above the slides";
   const from = app.pick.from;
   const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
   $("#plItemCtl").hidden = !from;
@@ -1205,19 +1207,45 @@ function renderScreenControls() {
   $("#freezeTog").disabled = !ready;
   $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
   $("#allTog").disabled = !ready;
-  const prop = named("media", app.prop?.media ?? app.propPick);
-  $("#propTog").setAttribute("aria-pressed", String(!!app.prop));
-  $("#propTog").disabled = !ready || !prop;
-  const propWhat = prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop";
-  put($("#propWhat"), propWhat);
-  if ($("#propTog").title !== propWhat) $("#propTog").title = propWhat;
+  renderPropShelf(ready);
 }
 
-// Props puts the chosen picture above the slides on each screen whose look shows props, or takes it down.
-function toggleProp() {
-  if ($("#propTog").disabled) return;
-  if (app.prop) send({ area: "live", type: "clear_prop" });
-  else showProp(app.propPick);
+// Each picture on the props shelf is a tile, with the one up pressed. A prop put up from elsewhere,
+// such as the CLI, gets a tile too, so the shelf always shows what F4 takes down.
+function renderPropShelf(ready) {
+  const up = app.prop?.media;
+  const props = [...app.props, ...(up && !app.props.includes(up) ? [up] : [])].map((id) => named("media", id)).filter(Boolean);
+  const shelf = $("#propShelf");
+  const ids = props.map((media) => `${media.id}:${media.name}`).join("|");
+  if (shelf.dataset.ids !== ids) {
+    shelf.dataset.ids = ids;
+    shelf.replaceChildren(...props.map((media) => {
+      const picture = el("img", { alt: "" });
+      mediaThumb(media.id).then((url) => { if (url) picture.src = url; });
+      const tile = el("button", { type: "button", className: "prop", ariaLabel: media.name }, picture);
+      tile.dataset.prop = media.id;
+      return tile;
+    }));
+  }
+  for (const tile of shelf.children) {
+    const shown = tile.dataset.prop === up;
+    tile.disabled = !ready;
+    tile.setAttribute("aria-pressed", String(shown));
+    const title = `${shown ? "Take" : "Show"} ${tile.ariaLabel} ${shown ? "down" : "above the slides"}`;
+    if (tile.title !== title) tile.title = title;
+  }
+  const name = named("media", up)?.name;
+  put($("#propWhat"), name ? `${name} is up. Click it or press F4 to take it down.` : props.length ? "Click a prop to show it above the slides." : "Pick a picture in Media and choose Add to props.");
+  const clear = name ? `Take ${name} off` : "Take the prop off";
+  if ($("#clearPropBtn").title !== clear) $("#clearPropBtn").title = clear;
+}
+
+// A click shows the prop in place of any other, or takes the one up down.
+function pressProp(event) {
+  const tile = event.target.closest("#propShelf .prop");
+  if (!tile || tile.disabled) return;
+  if (app.prop?.media === tile.dataset.prop) send({ area: "live", type: "clear_prop" });
+  else showProp(tile.dataset.prop);
 }
 
 function showProp(media) {
@@ -1342,11 +1370,11 @@ function moveProp() {
   if (app.prop) showProp(app.prop.media);
 }
 
-function useAsProp() {
+function shelveProp() {
   const cue = app.pick.cue;
   if (cue?.kind !== "media") return;
-  app.propPick = cue.media;
-  localStorage.setItem("prop", cue.media);
+  app.props = app.props.includes(cue.media) ? app.props.filter((id) => id !== cue.media) : [...app.props, cue.media];
+  localStorage.setItem("props", JSON.stringify(app.props));
   renderPick();
   renderButtons();
 }
@@ -5947,8 +5975,8 @@ for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} bu
 $("#clearAll").addEventListener("click", () => clearAll());
 $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
-$("#propSet").addEventListener("click", useAsProp);
-$("#propTog").addEventListener("click", toggleProp);
+$("#propSet").addEventListener("click", shelveProp);
+$("#propShelf").addEventListener("click", pressProp);
 $("#propCorner").addEventListener("change", moveProp);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
@@ -6354,7 +6382,7 @@ $("#ccliExport").addEventListener("click", exportUsage);
 setAppearance(localStorage.getItem("appearance"));
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 $("#advSel").addEventListener("change", setAdvance);
-app.propPick = localStorage.getItem("prop");
+app.props = storedNames(localStorage.getItem("props") ?? JSON.stringify([localStorage.getItem("prop")]));
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));

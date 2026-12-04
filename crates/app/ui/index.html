@@ -60,7 +60,7 @@
         <button class="btn sm" type="button" id="sheetBtn" hidden title="Every item's slides in this playlist, in one scroll">Run sheet</button>
         <span class="inline" id="plItemCtl" hidden><button class="btn sm sq" type="button" id="plUp" aria-label="Move up in the playlist" title="Move up in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><button class="btn sm sq" type="button" id="plDown" aria-label="Move down in the playlist" title="Move down in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button></span>
         <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
-        <button class="btn sm" type="button" id="propSet" hidden title="Props shows this picture above the slides">Use as prop</button>
+        <button class="btn sm" type="button" id="propSet" hidden>Add to props</button>
         <button class="btn sm" type="button" id="itemOptsBtn" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="itemOpts" title="Advance, transition, arrangement, backing track and where a prop sits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Options</button>
         </div>
       </div>
@@ -158,8 +158,12 @@
       <div class="toggles">
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled title="Screens hold while you click around safely"><span class="lamp" aria-hidden="true"></span><span class="tt">Freeze</span></button>
         <button class="tog" type="button" id="allTog" aria-pressed="false" disabled title="The stage screen shows the slide too"><span class="lamp" aria-hidden="true"></span><span class="tt">All screens</span></button>
-        <button class="tog" type="button" id="propTog" aria-pressed="false" disabled><span class="lamp" aria-hidden="true"></span><span class="tt">Props</span><span class="sr" id="propWhat">Pick a picture and choose Use as prop</span></button>
       </div>
+      <section class="propshelf" aria-labelledby="propsHead">
+        <h3 class="lab" id="propsHead">Props</h3>
+        <div class="props" id="propShelf" role="group" aria-labelledby="propsHead"></div>
+        <p class="small" id="propWhat" role="status"></p>
+      </section>
       <div class="banner" id="msgBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="msgText"></span><button class="btn sm" type="button" id="msgClear">Clear message <kbd>F6</kbd></button></div>
       <div class="banner" id="lowerBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="lowerText"></span><button class="btn sm" type="button" id="lowerClear">Clear lower third <kbd>F8</kbd></button></div>
       <div class="minis">
