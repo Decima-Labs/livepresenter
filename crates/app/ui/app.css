@@ -376,6 +376,11 @@ svg[hidden] { display: none; }
 .boxes .guide[hidden] { display: none; }
 .boxes .guide.v { top: 0; bottom: 0; width: 1px; }
 .boxes .guide.h { left: 0; right: 0; height: 1px; }
+.canvas .fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.fmt .input { height: 32px; padding: 0 8px; font-size: 13px; border-radius: 8px; }
+.fmt input[type=number] { width: 64px; }
+.fmt input[type=color] { width: 40px; padding: 3px; }
+.fmt .sep { width: 1px; height: 20px; background: var(--line-2); }
 .edtext { flex: 1; min-height: 360px; resize: none; padding: 16px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raised); color: var(--text); font: 400 14px/1.6 var(--mono); }
 .edtr { display: flex; flex-direction: column; gap: 6px; }
 .edtr textarea { resize: vertical; font: inherit; }
