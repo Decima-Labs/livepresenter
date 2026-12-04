@@ -5,7 +5,9 @@
 # in the top left, where the stage's own arrangement puts the clock. Moving the clock there with `stage-layout update`
 # moves it on the frame at once. A layout placing one part twice or a box past the stage's right edge is refused, and
 # so is using a layout that isn't stored (exit 3). `stage-layout use` with no id puts the stage's own arrangement back,
-# deleting the layout in use does the same, and the layouts are still there after the engine restarts.
+# deleting the layout in use does the same, and the layouts are still there after the engine restarts. The timer box
+# shows the first started timer until the layout picks one, then that one, and a layout picking a timer that isn't
+# stored is refused (exit 3).
 # Paths: ^crates/engine/src/server/stage_layout_routes\.rs$
 # Paths: ^crates/engine/src/(render|stage_layouts)\.rs$
 # Paths: ^crates/cli/src/stage_layouts\.rs$
@@ -110,6 +112,12 @@ clock_right="$(box clock 1300 40 580 160)"
 clock_left="$(box clock 40 40 580 160)"
 rest="$(box timer 1300 240 580 160),$(box current 40 300 1200 440),$(box next 40 780 1200 260),$(box message 1300 460 580 580)"
 band() { printf '{"id":"band","name":"Band","boxes":[%s,%s]}' "$1" "$rest"; }
+band_timer() { printf '{"id":"band","name":"Band","boxes":[%s,%s],"timer":"%s"}' "$1" "$rest" "$2"; }
+# Prints which timer `stage show` has, saved as step $1, or "none".
+picked() {
+  "$cli" stage show > "$evidence/$1.out" 2>> "$log"
+  python3 -I -c 'import json,sys; print((json.load(open(sys.argv[1])).get("timer") or {}).get("timer", "none"))' "$evidence/$1.out" 2>> "$log" || echo none
+}
 # The boxes the checks read, in this order: the top left, then the clock, timer, current, next and message boxes.
 regions=(0,0,1240,280 1300,40,580,160 1300,240,580,160 40,300,1200,440 40,780,1200,260 1300,460,580,580)
 
@@ -136,6 +144,15 @@ expect show 0 '"part":"message"' "stage show carries the layout's boxes" stage s
 
 given "$(band "$clock_left")" update 0 '"x":40' "stage-layout update moves the clock to the top left" stage-layout update
 [ "$(inked moved "${regions[0]}" "${regions[1]}")" = "1 0" ] && ok "the stage frame moves the clock with it at once" || fail "the moved clock, top left then top right: $(inked moved "${regions[0]}" "${regions[1]}")"
+
+"$cli" timer add walk "Walk-in" --countdown 10:00 > /dev/null 2>> "$log"
+"$cli" timer start walk > /dev/null 2>> "$log"
+first="$(picked first-started)"
+[ "$first" = main ] && ok "with no timer picked, the timer box shows the first started timer" || fail "with no timer picked the stage shows $first, want main"
+given "$(band_timer "$clock_left" walk)" pick 0 '"timer":"walk"' "stage-layout update picks the walk-in timer for the timer box" stage-layout update
+chosen="$(picked picked)"
+[ "$chosen" = walk ] && ok "the stage shows the timer the layout picked" || fail "with walk picked the stage shows $chosen"
+given "$(band_timer "$clock_left" nowhere)" pick-missing 3 "(timer_not_found)" "a layout picking a timer that isn't stored is refused (exit 3)" stage-layout update
 
 expect own 0 "" "stage-layout use with no id" stage-layout use
 grep -qF '"stage_layout"' "$evidence/own.out" && fail "a stage layout still in use: $(head -c 300 "$evidence/own.out")" || ok "puts the stage's own arrangement back"

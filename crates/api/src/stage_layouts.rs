@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::command::{Operation, Scope};
 use crate::layouts::Frame;
-use crate::library::{Label, StageLayoutId};
+use crate::library::{Label, StageLayoutId, TimerId};
 use crate::routes;
 use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 
@@ -22,6 +22,9 @@ pub struct StageLayout {
     pub id: StageLayoutId,
     pub name: Label,
     pub boxes: StageBoxes,
+    /// The timer its timer box shows; left out, the first started one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<TimerId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

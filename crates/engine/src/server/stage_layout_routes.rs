@@ -42,6 +42,18 @@ pub(super) fn find(shared: &Shared, id: &StageLayoutId) -> Result<StageLayout, B
     })
 }
 
+/// The layout, if the timer its timer box shows is a stored one, so a mistyped id is caught
+/// when it is saved rather than as a blank box during the service.
+fn known_timer(shared: &Shared, layout: StageLayout) -> Result<StageLayout, Box<Response>> {
+    match &layout.timer {
+        Some(id) if shared.timers.find(id).is_none() => Err(Box::new(problem(
+            ProblemCode::TimerNotFound,
+            &format!("no timer is called {id}; see livepresenter timer list"),
+        ))),
+        _ => Ok(layout),
+    }
+}
+
 fn layout_id(id: Id) -> Result<StageLayoutId, Box<Response>> {
     let Ok(Path(id)) = id else {
         return Err(Box::new(problem(
@@ -71,7 +83,7 @@ async fn add(
     Extension(caller): Extension<Caller>,
     body: Body,
 ) -> Response {
-    match object_body::<StageLayout>(body) {
+    match object_body::<StageLayout>(body).and_then(|layout| known_timer(&shared, layout)) {
         Ok(layout) => logged(&caller, "added", shared.stage_layouts.add(layout)),
         Err(response) => *response,
     }
@@ -87,7 +99,7 @@ async fn update(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    match object_body::<StageLayout>(body) {
+    match object_body::<StageLayout>(body).and_then(|layout| known_timer(&shared, layout)) {
         Ok(layout) if layout.id != id => problem(
             ProblemCode::InvalidRequest,
             "the id in the body must be the one in the path",
