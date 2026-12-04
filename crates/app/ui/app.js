@@ -1223,9 +1223,12 @@ function welcomeWay(id, head, why, label, run, primary = false) {
   return el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, head), el("br", {}), el("span", { className: "v" }, why)), button);
 }
 
+// A folder as Finder names it, from the home folder down: Documents › ProPresenter.
+const finderPath = (path) => path.replace(/^\/Users\/[^/]+\/?/, "").split("/").filter(Boolean).join(" › ") || "your home folder";
+
 function welcomeWays(folders) {
   const pro = !folders ? [welcomeWay("pro", "Bring over from ProPresenter", "Looking for its library…", "Bring over", () => {})]
-    : folders.length ? folders.map((folder) => welcomeWay("pro", "Bring over from ProPresenter", `Every song and playlist in ${folder}`, "Bring over", () => welcomeBring(folder), true))
+    : folders.length ? folders.map((folder) => welcomeWay("pro", "Bring over from ProPresenter", `Every song and playlist in ${finderPath(folder)}`, "Bring over", () => welcomeBring(folder), true))
       : [welcomeWay("pro", "Bring over from ProPresenter", "Its library isn't in Documents › ProPresenter on this Mac. Choose the folder it's in.", "Choose folder…", welcomeChoose)];
   if (!folders) pro[0].querySelector("button").disabled = true;
   return [...pro,

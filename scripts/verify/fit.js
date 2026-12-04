@@ -268,9 +268,9 @@ window.__fit = () => {
       if (level && Math.abs(a.height - b.height) > 2) say("uneven row " + Math.round(a.height) + "/" + Math.round(b.height), kids[i]);
     }
   }
-  /* Words an operator reads never name a file path, a library or the engine's insides (the Welcome card's library folder is a folder, shown on purpose); an address meant to be
+  /* Words an operator reads never name a file path, a library or the engine's insides; a folder reads as Finder names it; an address meant to be
      copied sits in a code element. */
-  const DEV = /\.dylib\b|\bshim\b|\bengine\b|\bABI\b/i;
+  const DEV = /\/Users\/|\.dylib\b|\bshim\b|\bengine\b|\bABI\b/i;
   const plain = document.createTreeWalker(scope || document.body, NodeFilter.SHOW_TEXT);
   for (let n = plain.nextNode(); n; n = plain.nextNode()) {
     const host = n.parentElement;
