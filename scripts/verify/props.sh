@@ -106,7 +106,7 @@ frame all-gone
 ! yellow all-gone 1757 105 && ok "the screen shows no bug after live clear --all" || fail "the corner after live clear --all: $(at "$evidence/all-gone.png" 1757 105)"
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; finish; }
-ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Church logo"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Church logo").click();await d.until(s=>s.propSet!=="")'
+ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Church logo"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Church logo").click();await d.until(s=>s.propSet!=="");await d.until(()=>!d.$("#clearMediaBtn").disabled);d.$("#clearMediaBtn").click();await d.until(()=>d.$("#clearMediaBtn").disabled)'
 [ "$(ui picked propSet)" = "Use as prop" ] && [ "$(ui picked togOff)" = True ] && ok "a picked picture offers Use as prop, and Props waits for one" || fail "the picked picture: $(cat "$evidence/picked.json")"
 ask chosen 'd.$("#propSet").click();await d.until(s=>s.propSet==="This is the prop"&&!s.togOff)'
 [ "$(ui chosen what)" = "Church logo above the slides" ] && ok "Use as prop makes it the prop and Props names it" || fail "after Use as prop: $(cat "$evidence/chosen.json")"

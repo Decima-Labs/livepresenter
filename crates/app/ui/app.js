@@ -506,7 +506,34 @@ function foundRow(hit) {
 
 // Cameras and capture cards sit on the Media shelf, since a live input goes on screen like a picture.
 function inputRows() {
-  return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => cueRow({ kind: "input", input: input.input }, "Live input"));
+  return (app.inputs ?? []).filter((input) => matches(input.name)).map((input) => binTile(cueRow({ kind: "input", input: input.input }, "Live input"), "input"));
+}
+
+function mediaBin(tiles) {
+  return tiles.length ? [el("div", { className: "bin" }, ...tiles)] : [];
+}
+
+function mediaTile(item) {
+  const cue = { kind: "media", media: item.id };
+  const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind);
+  const pic = tile.querySelector(".pic");
+  if (item.kind !== "audio") mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
+  if (item.duration_ms != null && (item.kind === "video" || item.kind === "audio")) {
+    pic.append(el("span", { className: "dur" }, clockText(Math.round(item.duration_ms / 1000))));
+  }
+  return tile;
+}
+
+// One click puts a picture, video or camera live, as a media bin does in a service; a sound is only
+// picked, since its player holds Play and the fade.
+function binTile(button, kind) {
+  button.classList.add("tile");
+  button.dataset.kind = kind;
+  button.prepend(el("span", { className: "pic" }));
+  if (kind !== "audio") button.addEventListener("click", () => {
+    if (app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
+  });
+  return button;
 }
 
 function playlistRows(playlist, find, folderFound) {
@@ -672,15 +699,14 @@ function renderShelf() {
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
-  else if (!shelf.list.length) rows = [...(app.shelf === "media" ? inputRows() : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
+  else if (!shelf.list.length) rows = [...(app.shelf === "media" ? mediaBin(inputRows()) : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
   else if (app.shelf === "playlists") rows = playlistShelf(shelf.list, find);
   else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
     rows = found ? found.map(foundRow) : shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
   } else if (app.shelf === "media") {
-    rows = [...inputRows(), ...shelf.list.filter((item) => matches(item.name))
-      .map((item) => cueRow({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1)))];
+    rows = mediaBin([...inputRows(), ...shelf.list.filter((item) => matches(item.name)).map(mediaTile)]);
   } else {
     rows = shelf.list.filter((bible) => matches(bible.name, bible.id)).map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
       current: app.pick.kind === "bible" && app.pick.bible === bible.id,
