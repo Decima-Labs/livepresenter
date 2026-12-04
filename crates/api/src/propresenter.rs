@@ -1,6 +1,6 @@
 //! Reads a `ProPresenter` 7 presentation, the protobuf `.pro` file, for its words, the order
-//! they are sung in, its notes, its group colours and each slide's background, shapes and text
-//! box placement. The words' style, media and everything else in the file is left behind.
+//! they are sung in, its notes, its group colours and each slide's look. Media and everything
+//! else in the file is left behind and named in the left-out report.
 //! Field numbers follow the MIT-licensed schema at github.com/greyshirtguy/ProPresenter7-Proto.
 //!
 //! The reader walks only the fields that lead to words, checks every length against what is
@@ -14,11 +14,11 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::layouts::{Content, Frame, Item, Items, Opacity, ShapeKind};
+use crate::layouts::{Content, Frame, Item, Items, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
 use crate::library::{Label, SongId};
 use crate::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLook, Song};
 use crate::songselect::{Draft, ImportError, windows_1252};
-use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, Rgb};
+use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, FONT_SIZE_MAX, FONT_SIZE_MIN, Rgb};
 use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 
 #[cfg(feature = "client")]
@@ -322,7 +322,11 @@ fn left_out(
     kept: &[&Group],
     notes_cut: bool,
 ) -> Vec<String> {
-    let mut lines = vec!["the slides' design: fonts, colours, backgrounds and layout".to_owned()];
+    let mut lines = if file.designed {
+        designs_left(file)
+    } else {
+        vec!["the slides' design: fonts, colours, backgrounds and layout".to_owned()]
+    };
     let others: Vec<&str> = file
         .arrangements
         .iter()
@@ -384,6 +388,80 @@ fn left_out(
     if notes_cut {
         lines.push(format!(
             "notes past the {SLIDE_TEXT_MAX_CHARS} characters a song's notes hold"
+        ));
+    }
+    lines
+}
+
+/// What the slides' looks hold that a song can't, in the file's order, each name once.
+fn designs_left(file: &Presentation) -> Vec<String> {
+    let mut left = design::Left::default();
+    for (cue, _) in &file.cues {
+        if let Some(look) = file.looks.get(cue) {
+            left.add(&look.left);
+        }
+    }
+    let once = |names: &[String]| -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        for name in names {
+            if !seen.contains(name) {
+                seen.push(name.clone());
+            }
+        }
+        seen
+    };
+    let mut lines = Vec::new();
+    for (names, noun, rest) in [
+        (
+            once(&left.media),
+            "picture or video",
+            " the slides show or cue",
+        ),
+        (once(&left.labels), "slide label", ""),
+        (once(&left.fonts), "font", " shown in the nearest of ours"),
+    ] {
+        if !names.is_empty() {
+            let shown: Vec<&str> = names.iter().map(String::as_str).collect();
+            let noun = if names.len() == 1 || noun != "picture or video" {
+                noun
+            } else {
+                "pictures or video"
+            };
+            lines.push(counted(names.len(), noun, rest, &shown));
+        }
+    }
+    let plural =
+        |count: usize, one: &str, many: &str| if count == 1 { one } else { many }.to_owned();
+    if left.sizes > 0 {
+        lines.push(format!(
+            "{} {} past our {FONT_SIZE_MIN} to {FONT_SIZE_MAX}, shown at the nearest",
+            left.sizes,
+            plural(left.sizes, "text size", "text sizes"),
+        ));
+    }
+    if left.boxes > 0 {
+        lines.push(format!(
+            "{} more {} on a slide, its words shown in the slide's first",
+            left.boxes,
+            plural(left.boxes, "text box", "text boxes"),
+        ));
+    }
+    if left.shapes > 0 {
+        lines.push(counted(left.shapes, "shape", " drawn as a rectangle", &[]));
+    }
+    if left.unplaced > 0 {
+        lines.push(format!(
+            "{} {} with no place on the slide, {} words shown in the theme's layout",
+            left.unplaced,
+            plural(left.unplaced, "text box", "text boxes"),
+            plural(left.unplaced, "its", "their"),
+        ));
+    }
+    if left.crowded > 0 {
+        lines.push(format!(
+            "{} {} past the {LAYOUT_ITEMS_MAX} a slide holds",
+            left.crowded,
+            plural(left.crowded, "box", "boxes"),
         ));
     }
     lines
@@ -565,6 +643,8 @@ struct Presentation {
     background: Option<Rgb>,
     /// Each cue's look, by its id; empty for a file whose design isn't read.
     looks: HashMap<String, design::Look>,
+    /// Whether the file's design was read, which a ProPresenter 6 file's isn't.
+    designed: bool,
 }
 
 #[derive(Default)]
@@ -593,7 +673,10 @@ struct Ccli {
 
 impl Presentation {
     fn read(bytes: &[u8]) -> Result<Self, ProError> {
-        let mut file = Self::default();
+        let mut file = Self {
+            designed: true,
+            ..Self::default()
+        };
         each(bytes, |field, value| {
             match (field, value) {
                 (3, Field::Bytes(name)) => file.name = text(name)?,
