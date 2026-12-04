@@ -562,13 +562,34 @@ def ui_names_once(files: list[pathlib.Path], problems: list[str]) -> None:
             first.setdefault(top, f"{name}:{number}")
 
 
+UI_RAW = re.compile(r"(border-radius|font-size|font-weight|font)\s*:\s*([^;}]*)")
+UI_RAW_VALUE = re.compile(r"(?<![\w.-])\d+(?:\.\d+)?px\b|(?<![\w.-])[1-9]\d{2}(?![\w.%-])")
+
+
+def ui_design_tokens(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in sorted(files):
+        name = rel(path)
+        if not (name.startswith("crates/app/ui/") and path.suffix == ".css"):
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if line.startswith(("@font-face", "  --")):
+                continue
+            for prop, value in UI_RAW.findall(line):
+                if prop == "font" and value.strip() == "inherit":
+                    continue
+                if UI_RAW_VALUE.search(value):
+                    kind = {"border-radius": "--r", "font-weight": "--w"}.get(prop, "--t and --w")
+                    problems.append(f"{name}:{number}: `{prop}: {value.strip()}` is a raw value; use the design system's "
+                                    f"{kind} tokens in app.css :root, or add a token there")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
-                  every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once):
+                  every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
