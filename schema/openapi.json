@@ -4502,6 +4502,21 @@
         },
         "type": "object"
       },
+      "Overrun": {
+        "description": "What a countdown or time of day does past zero, as ProPresenter's \"allow overrun\" sets it.",
+        "oneOf": [
+          {
+            "const": "count_on",
+            "description": "Counts on past zero with a minus sign, which the stage shows red.",
+            "type": "string"
+          },
+          {
+            "const": "stop",
+            "description": "Stops at 0:00.",
+            "type": "string"
+          }
+        ]
+      },
       "PairPhone": {
         "additionalProperties": false,
         "description": "Asks for a PIN that pairs one phone.",
@@ -6815,6 +6830,17 @@
           },
           "name": {
             "$ref": "#/components/schemas/Label"
+          },
+          "timer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimerId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timer its timer box shows; left out, the first started one."
           }
         },
         "required": [
@@ -7619,6 +7645,10 @@
           },
           "name": {
             "$ref": "#/components/schemas/Label"
+          },
+          "overrun": {
+            "$ref": "#/components/schemas/Overrun",
+            "description": "Whether a countdown or time of day counts on past zero, shown red, or stops at 0:00."
           }
         },
         "required": [

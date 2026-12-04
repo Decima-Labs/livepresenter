@@ -2,7 +2,7 @@
 # Proves: Stores a five-minute countdown, a count-up and a countdown to a time of day through `timer add`, then
 # starts, stops, carries on and resets them with `timer start|stop|reset`, reading each one's seconds and text from
 # `live status`. It checks a held countdown stays put, a reset one starts from its updated setting, a countdown runs
-# past zero with a minus sign, reset takes a timer off the stage, a time-of-day timer can't be held, a missing timer
+# past zero with a minus sign while one set to stop at zero holds at 0:00, reset takes a timer off the stage, a time-of-day timer can't be held, a missing timer
 # exits 3, and on a day the clock goes back a time-of-day timer counts to the right 00:10. It refuses zero and
 # over-a-day countdowns, a length with a plus sign, unreadable, unpadded, out-of-range and full-width times, unknown
 # kinds, a count-up given a length, bidi and joiner-only names, repeated keys and unknown fields, each quoting nothing
@@ -131,6 +131,11 @@ expect start-tiny 0 "" "it starts" timer start tiny
 hold 2.3
 over="$(reading over tiny text)"
 case "$over" in '"-0:01"'|'"-0:02"') ok "a countdown runs on past zero with a minus sign ($over)" ;; *) fail "the overrun countdown reads $over" ;; esac
+expect add-halt 0 '"overrun":"stop"' "timer add --stop-at-zero stores a countdown that stops at zero" timer add halt "Halt" --countdown 1 --stop-at-zero
+expect start-halt 0 "" "it starts" timer start halt
+hold 2.3
+halted="$(reading halted halt text)"
+[ "$halted" = '"0:00"' ] && ok "a countdown set to stop at zero holds at 0:00" || fail "the stop-at-zero countdown reads $halted"
 
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"
