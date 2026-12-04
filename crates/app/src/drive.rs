@@ -18,6 +18,19 @@ pub fn driven() -> bool {
     std::env::var_os(SCRIPT_ENV).is_some()
 }
 
+/// The window size a driven app opens at, as `WIDTHxHEIGHT` in points, so a loop sees the layout
+/// an operator gets in a narrower or wider window than the default.
+pub const SIZE_ENV: &str = "LIVEPRESENTER_APP_SIZE";
+
+pub fn size() -> Option<(f64, f64)> {
+    if !driven() {
+        return None;
+    }
+    let size = std::env::var(SIZE_ENV).ok()?;
+    let (width, height) = size.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
 pub fn start(window: tauri::WebviewWindow) {
     let Some(path) = std::env::var_os(SCRIPT_ENV) else {
         return;

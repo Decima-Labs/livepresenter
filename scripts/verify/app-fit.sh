@@ -1,0 +1,88 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home holding the sample service, two dozen songs and six playlists with long
+# real-world names, and the operator app headless against it, through `app_drive.sh`, at 1024x800, 1280x800, 1440x900
+# and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, Type words,
+# every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
+# finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
+# and a panel that scrolls sideways. Each one found must be listed in app-fit.known, and each one listed must still
+# happen, so the list only shrinks. Each page's markup at each size is kept in the evidence to render as a picture.
+# Paths: ^crates/app/
+# Owns: ^crates/app/ui/
+loop=app-fit
+usage="usage: scripts/verify/app-fit.sh [--bin <dir>]: starts the engine with the sample service and long-named songs and playlists and the operator app headless against it at 1024, 1280, 1440 and 1920 wide, opens every page and sheet, and fails on any wrapped, cut-off, spilled, off-window or overlapping control not listed in scripts/verify/app-fit.known, or any listed one that no longer happens. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
+snap='return {tag,link:$("#link").dataset.state||"",width:innerWidth,height:innerHeight,groups:$$("#shelf .seg").map(e=>e.textContent),...(window.__fitOut||{})}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+known="$root/scripts/verify/app-fit.known"
+
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+setup mkdir -p "$home/bibles"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
+
+songs=("Great Is Thy Faithfulness" "How Great Thou Art (Then Sings My Soul)" "Come Thou Fount of Every Blessing"
+  "Here I Am to Worship (Light of the World)" "10,000 Reasons (Bless the Lord)" "Before the Throne of God Above"
+  "In Christ Alone (My Hope Is Found)" "O Come to the Altar" "What a Beautiful Name" "Living Hope" "Build My Life"
+  "Goodness of God" "The Blessing (Live from Elevation Ballantyne)" "Holy, Holy, Holy! Lord God Almighty"
+  "It Is Well With My Soul (When Peace Like a River)" "Christ the Lord Is Risen Today" "Be Thou My Vision"
+  "Cornerstone (My Hope Is Built on Nothing Less)" "Way Maker (Miracle Worker, Promise Keeper)" "Graves Into Gardens"
+  "Jesus Paid It All / Nothing But the Blood (Medley)" "O Holy Night (Christmas Eve Candlelight Arrangement)"
+  "King of Kings" "Turn Your Eyes Upon Jesus")
+for i in "${!songs[@]}"; do
+  setup_to "$scratch/song-$i.json" python3 -I -c 'import json,sys; print(json.dumps({"id": "song-" + sys.argv[1], "title": sys.argv[2], "sections": [{"id": "verse-1", "text": "Morning light across the water\nEvery shadow turns to gold"}, {"id": "chorus", "text": "Sing it out, sing it out\nLet the whole wide valley hear"}]}))' "$i" "${songs[$i]}"
+  setup_to /dev/null "$cli" song add "$scratch/song-$i.json"
+done
+playlists=("Sunday 9:30am Contemporary Service — Easter Celebration" "Wednesday Night Youth Worship & Prayer"
+  "Christmas Eve Candlelight Service 2026 (Late)" "Sunday Morning 11am Traditional" "Good Friday Tenebrae"
+  "Baptism Sunday — Outdoor Service at the Lake")
+for p in "${!playlists[@]}"; do
+  setup_to /dev/null "$cli" playlist create "list-$p" "${playlists[$p]}"
+  for i in $(seq $((p * 3)) $((p * 3 + 5))); do
+    setup_to /dev/null "$cli" playlist add "list-$p" "{\"kind\":\"song\",\"song\":\"song-$((i % ${#songs[@]}))\"}"
+  done
+done
+
+fit="$(tr '\n' ' ' < "$root/scripts/verify/fit.js")"
+found="$evidence/found.txt"
+: > "$found"
+first=1
+for size in 1024x800 1280x800 1440x900 1920x1080; do
+  width="${size%x*}"
+  start_app "$width" "LIVEPRESENTER_APP_SIZE=$size" && ok "the app runs the loop's script at $size" || { fail "the app never ran the loop's script at $size: $(tail -3 "$evidence/app.log")"; exit 1; }
+  ask "link-$width" "$fit;await d.until(s=>s.link===\"up\")"
+  [ "$(ui "link-$width" width)" = "$width" ] || { fail "the window is $(ui "link-$width" width) wide, not $width"; continue; }
+  if [ "$first" = 1 ]; then
+    ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'
+    [ "$(ui sample error)" = "" ] && ok "made the sample service beside the six long-named playlists" || fail "the sample service: $(cat "$evidence/sample.json")"
+    first=0
+  fi
+  ask "tour-$width" 'const t=await window.__tour(d,true);for(const [page,markup] of Object.entries(t.html))await d.report({tag:"page",width:innerWidth,page,markup});window.__fitOut={pages:t.pages}'
+  [ "$(ui "tour-$width" error)" = "" ] || { fail "the tour at $size: $(ui "tour-$width" error)"; continue; }
+  python3 -I - "$evidence/tour-$width.json" "$width" "$report" "$evidence/pages/$width" "$root/crates/app/ui" >> "$found" <<'PY'
+import json, os, re, sys
+tour, width, report, out, ui = sys.argv[1:]
+for page, problems in sorted(json.load(open(tour))["pages"].items()):
+    for problem in problems:
+        print(f"{width} {page}: {problem}")
+os.makedirs(out, exist_ok=True)
+for line in open(report):
+    seen = json.loads(line)
+    if seen.get("tag") == "page" and str(seen["width"]) == width:
+        markup = re.sub(r"<script\b[^>]*>.*?</script>", "", seen["markup"], flags=re.S)
+        markup = markup.replace("<head>", f'<head><base href="file://{ui}/">', 1)
+        open(os.path.join(out, seen["page"].replace(" ", "-") + ".html"), "w").write(markup)
+PY
+  ok "checked $(ls "$evidence/pages/$width" | wc -l | tr -d ' ') pages at $size"
+done
+
+python3 -I - "$found" "$known" <<'PY' >> "$log" 2>&1 && ok "every page fits as well as app-fit.known says, and no better" || fail "pages fit differently from app-fit.known; see steps.log"
+import sys
+found = set(open(sys.argv[1]).read().splitlines())
+known = {line for line in open(sys.argv[2]).read().splitlines() if line and not line.startswith("#")}
+for line in sorted(found - known):
+    print(f"FIT new, fix it: {line}")
+for line in sorted(known - found):
+    print(f"FIT gone, remove it from scripts/verify/app-fit.known: {line}")
+sys.exit(1 if found ^ known else 0)
+PY
+
+finish

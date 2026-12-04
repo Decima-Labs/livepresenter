@@ -1,0 +1,149 @@
+/* What doesn't fit on the screen showing now: a control or label whose words wrap, words cut off or
+   squeezed past their box, a control past the window's edge or under another, and a panel that scrolls
+   sideways. Every line is plain script, joined into one, so no line comments. */
+window.__fit = () => {
+  const CONTROL = "button, .btn, .chip, select, [role=tab], .seg-ctl > *, .modes > *, h1, h2, h3, .lab, label, th, .k, .t";
+  const LEAF = "button, .btn, .chip, select, input, textarea, kbd, h1, h2, h3, .lab, label, .k, .v, .t, .m, .small";
+  const PROSE = ".card, .card *, .slide, .slide *, .frame, .frame *, .sr, .sr *, .toast, .toast *, .pop, .pop *";
+  const dialog = [...document.querySelectorAll("dialog[open]")].pop();
+  const card = document.querySelector("#welcome:not([hidden])");
+  const scope = dialog || card;
+  const shown = (e) => {
+    if (scope && !scope.contains(e)) return false;
+    if (!e.getClientRects().length || e.closest(".sr")) return false;
+    for (let a = e; a && a !== document.body; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0) return false;
+    }
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  /* The part of a box its clipping ancestors let through, and whether one that hides overflow cut it. */
+  const clipped = (e, q) => {
+    let box = { left: q.left, top: q.top, right: q.right, bottom: q.bottom };
+    let cut = false;
+    for (let a = e.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+      const r = a.getBoundingClientRect();
+      const scrolls = /auto|scroll/.test(cs.overflowX + cs.overflowY);
+      const inside = { left: Math.max(box.left, r.left), top: Math.max(box.top, r.top), right: Math.min(box.right, r.right), bottom: Math.min(box.bottom, r.bottom) };
+      if (!scrolls && (inside.right < box.right - 2 || inside.left > box.left + 2)) cut = true;
+      box = inside;
+      if (box.right - box.left < 1 || box.bottom - box.top < 1) return { box: null, cut };
+    }
+    return { box, cut };
+  };
+  const words = (e) => (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 48);
+  const name = (e) => {
+    if (e.id) return "#" + e.id;
+    const host = e.closest("[id]");
+    const cls = [...e.classList].slice(0, 2).map((c) => "." + c).join("");
+    return (host && host !== e ? "#" + host.id + " " : "") + e.tagName.toLowerCase() + cls;
+  };
+  const runs = (e) => {
+    const out = [];
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!n.textContent.trim() || n.parentElement.closest(CONTROL) !== e || n.parentElement.closest("kbd, svg, .sr, [hidden], " + PROSE)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      out.push([...range.getClientRects()].filter((q) => q.width > 1));
+    }
+    return out;
+  };
+  const problems = new Set();
+  const say = (kind, e) => problems.add(kind + " " + name(e) + ' "' + words(e) + '"');
+  const all = [...(scope || document.body).querySelectorAll("*")].filter(shown);
+  for (const e of all) {
+    const cs = getComputedStyle(e);
+    const own = clipped(e, e.getBoundingClientRect());
+    if (!own.box) continue;
+    if (e.matches(CONTROL) && !e.matches(PROSE)) {
+      const gap = parseFloat(cs.fontSize) * 0.6;
+      const lines = runs(e);
+      if (lines.some((rects) => rects.some((q) => Math.abs(q.top - rects[0].top) > gap))) say("wraps", e);
+      const box = e.getBoundingClientRect();
+      const flat = lines.flat();
+      if (cs.overflowX === "visible" && flat.some((q) => q.right > box.right + 2 || q.left < box.left - 2)) say("spills", e);
+      if (flat.some((q) => clipped(e, q).cut)) say("cut", e);
+      const hidden = flat.some((q) => {
+        const seen = clipped(e, q).box;
+        if (!seen) return false;
+        const y = (seen.top + seen.bottom) / 2;
+        return [seen.left + 2, (seen.left + seen.right) / 2, seen.right - 2].some((x) => {
+          const top = document.elementFromPoint(x, y);
+          return top && !e.contains(top) && !top.contains(e) && !top.closest(".toast, .pop");
+        });
+      });
+      if (hidden) say("covered", e);
+    }
+    const hides = cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis";
+    if (hides && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && words(e) && !e.matches(PROSE)) say("cut", e);
+    if (/auto|scroll/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 1 && !e.matches("textarea, input, " + PROSE)) say("scrolls sideways", e);
+    if (e.matches(LEAF) && cs.position !== "fixed") {
+      const r = e.getBoundingClientRect();
+      if (r.right > innerWidth + 1 || r.left < -1) say("off the window", e);
+    }
+  }
+  const leaves = all.filter((e) => e.matches(LEAF) && !e.querySelector(LEAF) && getComputedStyle(e).position !== "fixed" && !e.closest(PROSE))
+    .map((e) => [e, clipped(e, e.getBoundingClientRect()).box]).filter(([, box]) => box);
+  for (let i = 0; i < leaves.length; i++) {
+    const [ea, a] = leaves[i];
+    for (let j = i + 1; j < leaves.length; j++) {
+      const [eb, b] = leaves[j];
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (w > 2 && h > 2 && !ea.contains(eb) && !eb.contains(ea))
+        problems.add("overlaps " + name(ea) + ' "' + words(ea) + '" and ' + name(eb) + ' "' + words(eb) + '"');
+    }
+  }
+  return [...problems].sort();
+};
+
+/* Every page an operator reaches: the Run view on each shelf with an item open and with Type words,
+   each Setup pane, every sheet that opens without picking a file, and the welcome card. Each one gets
+   what __fit finds, and with keep, its markup with input values written in, so it renders as seen. */
+window.__tour = async (d, keep) => {
+  const pages = {};
+  const html = {};
+  const shut = () => {
+    for (const s of document.querySelectorAll("dialog[open]")) s.close();
+    document.querySelector("#welcome").hidden = true;
+  };
+  const click = (s) => {
+    const e = d.$(s);
+    if (!e || e.hidden || e.disabled) throw new Error("nothing to click at " + s);
+    e.click();
+  };
+  const look = async (name, act) => {
+    shut();
+    try { await act(); } catch (e) { pages[name] = ["does not open: " + e.message]; return; }
+    await d.hold(400);
+    pages[name] = window.__fit();
+    if (keep) {
+      for (const e of document.querySelectorAll("input, textarea")) e.type === "checkbox" || e.type === "radio" ? e.toggleAttribute("checked", e.checked) : e.setAttribute("value", e.value);
+      for (const e of document.querySelectorAll("select")) for (const o of e.options) o.toggleAttribute("selected", o.selected);
+      html[name] = document.documentElement.outerHTML;
+    }
+  };
+  const shelf = async (name) => {
+    setMode("run");
+    click("#shelves [data-shelf=" + name + "]");
+    await d.hold(200);
+  };
+  await look("run playlists", async () => { await shelf("playlists"); click("#shelf .item"); });
+  await look("run songs", async () => { await shelf("songs"); click("#shelf .item"); });
+  await look("run bible", () => shelf("bibles"));
+  await look("run media", () => shelf("media"));
+  await look("type words", async () => { await shelf("playlists"); click("#wordsBtn"); });
+  setMode("setup");
+  for (const b of d.$$(".snav [data-pane]")) await look("setup " + b.dataset.pane, () => { setMode("setup"); b.click(); });
+  setMode("run");
+  const sheets = { messages: openPage, "lower thirds": openLower, "new playlist": () => openPlaylistSheet(null),
+    "new song": openNewSong, "new service": openServiceSheet, import: () => click("#importBtn"), shortcuts: openShortcuts,
+    duplicates: openDuplicates, timers: openTimers, layouts: openLayouts, macros: openMacros, theme: () => openTheme(), welcome: openWelcome };
+  for (const [name, open] of Object.entries(sheets)) await look(name, open);
+  shut();
+  return { pages, html };
+};

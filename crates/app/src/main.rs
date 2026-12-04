@@ -175,6 +175,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     {
         config.incognito = drive::driven();
+        if let Some((width, height)) = drive::size() {
+            config.width = width;
+            config.height = height;
+        }
     }
     let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
     window.set_title(&title)?;
