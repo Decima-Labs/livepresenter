@@ -424,6 +424,8 @@ pub const CROP_MAX: u16 = 480;
 pub const SHIFT_MAX: i16 = 1920;
 pub const SCALE_MIN: u16 = 10;
 pub const SCALE_MAX: u16 = 200;
+/// The most an output's brightness, contrast or saturation changes either way, in percent.
+pub const ADJUST_MAX: i8 = 100;
 
 /// One output's picture: its size, where its middle sits, how much is cut off each edge, and the
 /// back wall shown around it. Lengths are in pixels of the 1920 by 1080 canvas.
@@ -444,6 +446,8 @@ pub struct OutputFit {
     pub y: i16,
     #[serde(default, skip_serializing_if = "Crop::is_none")]
     pub crop: Crop,
+    #[serde(default, skip_serializing_if = "ColourAdjust::is_plain")]
+    pub colour: ColourAdjust,
     /// What shows around the picture and where its edges are cut; black without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall: Option<Wall>,
@@ -460,6 +464,7 @@ impl Default for OutputFit {
             x: 0,
             y: 0,
             crop: Crop::default(),
+            colour: ColourAdjust::default(),
             wall: None,
         }
     }
@@ -496,6 +501,19 @@ impl OutputFit {
         {
             return Some(format!("at most {CROP_MAX} pixels come off one edge"));
         }
+        let ColourAdjust {
+            brightness,
+            contrast,
+            saturation,
+        } = self.colour;
+        if [brightness, contrast, saturation]
+            .into_iter()
+            .any(|change| change.abs() > ADJUST_MAX)
+        {
+            return Some(format!(
+                "an output's brightness, contrast and saturation change by at most {ADJUST_MAX} percent"
+            ));
+        }
         None
     }
 }
@@ -521,6 +539,32 @@ pub struct Crop {
 impl Crop {
     #[must_use]
     pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// How an output's colour differs from the picture as drawn, each in percent, as a CSS filter
+/// changes it: 0 leaves it alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ColourAdjust {
+    /// -100 is black and 100 twice as bright.
+    #[serde(default)]
+    #[schemars(range(min = -100, max = 100))]
+    pub brightness: i8,
+    /// -100 is flat grey and 100 twice the contrast, about the middle grey.
+    #[serde(default)]
+    #[schemars(range(min = -100, max = 100))]
+    pub contrast: i8,
+    /// -100 is black and white and 100 twice as colourful.
+    #[serde(default)]
+    #[schemars(range(min = -100, max = 100))]
+    pub saturation: i8,
+}
+
+impl ColourAdjust {
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
         *self == Self::default()
     }
 }

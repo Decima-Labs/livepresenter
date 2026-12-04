@@ -998,8 +998,9 @@ impl Renderer {
         };
         let (place, shown) = fit::placed(&fitting.fit);
         let page = self.pages.page(&self.device, &self.queue, texture, place);
+        let adjust = fit::adjust(fitting.fit.colour);
         self.queue
-            .write_buffer(&page.place, 0, &crop_bytes(place, 1.0, shown));
+            .write_buffer(&page.place, 0, &adjusted_bytes(place, shown, adjust));
         // A keyed output's clear is its key, so it keeps no wall.
         let keyed = matches!(what, Draw::Keyed(_));
         let wall = fitting.picture.as_ref().filter(|_| !keyed);
@@ -1862,7 +1863,10 @@ impl PageDrawing {
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::default(),
                 })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("srgb", if format.is_srgb() { 1.0 } else { 0.0 })],
+                    ..Default::default()
+                },
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
@@ -1968,9 +1972,22 @@ fn place_bytes(place: [f32; 4], opacity: f32) -> Vec<u8> {
 
 /// A page's place and opacity as its uniform holds them, showing the `shown` part of its texture.
 fn crop_bytes(place: [f32; 4], opacity: f32, shown: [f32; 4]) -> Vec<u8> {
+    uniform_bytes(place, [opacity, 0.0, 0.0, 0.0], shown)
+}
+
+/// A fitted output's picture, whole and opaque, its colour changed by `adjust`.
+fn adjusted_bytes(
+    place: [f32; 4],
+    shown: [f32; 4],
+    [brightness, contrast, saturation]: [f32; 3],
+) -> Vec<u8> {
+    uniform_bytes(place, [1.0, brightness, contrast, saturation], shown)
+}
+
+fn uniform_bytes(place: [f32; 4], shade: [f32; 4], shown: [f32; 4]) -> Vec<u8> {
     place
         .iter()
-        .chain(&[opacity, 0.0, 0.0, 0.0])
+        .chain(&shade)
         .chain(&shown)
         .flat_map(|value| value.to_ne_bytes())
         .collect()
