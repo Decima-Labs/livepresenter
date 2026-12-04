@@ -1238,6 +1238,16 @@ function renderScreenControls() {
   $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
   $("#allTog").disabled = !ready;
   renderPropShelf(ready);
+  const { audience, stream } = app.screens.look;
+  for (const button of $("#lookRow").children) {
+    const look = LOOKS.find((one) => one.id === button.dataset.look);
+    button.disabled = !ready;
+    button.setAttribute("aria-pressed", String(sameLayers(look.audience, audience) && sameLayers(look.stream, stream)));
+  }
+}
+
+function sameLayers(one, other) {
+  return Object.keys(LAYER_NAMES).every((layer) => one[layer] === other[layer]);
 }
 
 // Each picture on the props shelf is a tile, with the one up pressed. A prop put up from elsewhere,
@@ -5696,6 +5706,16 @@ function renderSync() {
 }
 
 const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props", lower_third: "Lower thirds" };
+const EVERY_LAYER = { slide: true, media: true, message: true, props: true, lower_third: true };
+const NO_LAYER = { slide: false, media: false, message: false, props: false, lower_third: false };
+const WORDS_LAYERS = { ...NO_LAYER, slide: true, message: true, lower_third: true };
+// The Looks row's presets: which layers the audience and stream screens each show. The stage keeps its own view.
+const LOOKS = [
+  { id: "everything", name: "Everything", what: "Every layer on the audience and stream screens", audience: EVERY_LAYER, stream: EVERY_LAYER },
+  { id: "words", name: "Words only", what: "Slides, messages and lower thirds on both screens, without pictures, video or props", audience: WORDS_LAYERS, stream: WORDS_LAYERS },
+  { id: "room", name: "Room only", what: "Every layer in the room; the stream shows nothing", audience: EVERY_LAYER, stream: NO_LAYER },
+  { id: "stream", name: "Stream only", what: "Every layer on the stream; the room's audience screen shows nothing", audience: NO_LAYER, stream: EVERY_LAYER },
+];
 const PATTERNS = { grid: "Grid", bars: "Bars", white: "White" };
 const LANGUAGES = { both: "Both languages", first: "First language only", second: "Second language only" };
 const STAGE_SHOWS = { slides: "Slides, next slide, timer and clock", chords: "Slides with chords, next slide, timer and clock", notes: "The stage note, timer and clock", audience: "The same as the audience screen", blank: "Nothing" };
@@ -6007,6 +6027,13 @@ $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
 $("#propSet").addEventListener("click", shelveProp);
 $("#propShelf").addEventListener("click", pressProp);
+$("#lookRow").replaceChildren(...LOOKS.map((look) => {
+  const button = el("button", { type: "button", className: "tog", title: look.what, disabled: true }, el("span", { className: "lamp", ariaHidden: "true" }), el("span", { className: "tt" }, look.name));
+  button.dataset.look = look.id;
+  button.setAttribute("aria-pressed", "false");
+  button.addEventListener("click", () => send({ area: "live", type: "set_look", audience: look.audience, stream: look.stream }));
+  return button;
+}));
 $("#propCorner").addEventListener("change", moveProp);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
