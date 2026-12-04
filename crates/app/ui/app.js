@@ -4904,7 +4904,7 @@ async function loadNeeds() {
 
 function renderNeeds() {
   const rows = (app.needs ?? []).filter(({ why }) => why).flatMap(({ need, why }) => {
-    const row = el("div", {}, el("span", { className: "k grow" }, need.what), el("span", { className: "v" }, why));
+    const row = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, need.what), el("span", { className: "v" }, why)));
     if (!why.includes(need.missing)) return [row];
     const link = el("code", {}, need.from);
     const copy = el("button", { type: "button", className: "btn sm" }, "Copy");
