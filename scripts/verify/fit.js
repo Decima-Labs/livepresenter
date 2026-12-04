@@ -187,6 +187,17 @@ window.__fit = () => {
       if (!e.matches("input.input, select.input, textarea.input") || !e.parentElement) continue;
       if (lum(behind(e)) + .02 < lum(behind(e.parentElement))) say("filled darker than its panel", e);
     }
+  /* Controls side by side in one row stand the same height, as a Mac toolbar's do: a field next to its button, a
+     picker next to its toggle. */
+  const SIZED = ".btn, input.input, select.input, .tog, .chip, .seg-ctl, .check";
+  for (const row of new Set(all.filter((e) => e.matches(SIZED)).map((e) => e.parentElement))) {
+    const kids = [...row.children].filter((e) => e.matches(SIZED) && shown(e) && !e.matches(".input.big, textarea"));
+    for (let i = 1; i < kids.length; i++) {
+      const a = kids[i - 1].getBoundingClientRect(), b = kids[i].getBoundingClientRect();
+      const level = Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 4;
+      if (level && Math.abs(a.height - b.height) > 2) say("uneven row " + Math.round(a.height) + "/" + Math.round(b.height), kids[i]);
+    }
+  }
   /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
      across a desk without hunting for its lamp. */
   for (const row of document.querySelectorAll("[data-one]")) {
