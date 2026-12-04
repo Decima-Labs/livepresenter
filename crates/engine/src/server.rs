@@ -143,6 +143,9 @@ struct Shared {
     proxy: EventLoopProxy<UserEvent>,
     tokens: Arc<Tokens>,
     arm: Arc<Mutex<Option<Arm>>>,
+    /// The playlist's sound item Next last landed on and played, so the following Next goes on from
+    /// it while the slide before it stays up.
+    landed: Arc<Mutex<Option<PlaylistPlace>>>,
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
@@ -219,6 +222,7 @@ pub fn spawn(
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
         arm: Arc::default(),
+        landed: Arc::default(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         bus: crate::audio::Bus::new(config.ndi.clone(), config.decklink.feed()),
@@ -1651,7 +1655,7 @@ impl Stepless {
 
 /// The live item's slide one step from the one showing; past either end of an item that went up
 /// from a playlist, the playlist's next item's first slide or the one before's last.
-async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
+async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
     let state = ask(&shared.proxy, None, UserEvent::State)
         .await
         .map_err(Stepless::Unanswered)?;
@@ -1665,6 +1669,12 @@ async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
         .map(|slides| slides.len())
         .map_err(|_| Stepless::Gone)?;
     let from = from.and_then(|place| placed(shared, *place, &cue));
+    if let (Step::Next, Some(place)) = (step, &from)
+        && let Some(sound) =
+            landed(shared).filter(|sound| sound.playlist == place.playlist && sound.at > place.at)
+    {
+        return beyond(shared, &sound, step).ok_or(Stepless::PlaylistEdge(step));
+    }
     let cue = from
         .as_ref()
         .and_then(|place| item_at(shared, place))
@@ -1676,8 +1686,8 @@ async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
         Step::Back => first_on(&off, (0..index.min(count)).rev()),
     };
     match (to, from) {
-        (Some(slide), from) => Ok(ShowCue { cue, slide, from }),
-        (None, Some(place)) => beyond(shared, place, step).ok_or(Stepless::PlaylistEdge(step)),
+        (Some(slide), from) => Ok(Reached::Slide(ShowCue { cue, slide, from })),
+        (None, Some(place)) => beyond(shared, &place, step).ok_or(Stepless::PlaylistEdge(step)),
         (None, None) => Err(Stepless::Edge(step)),
     }
 }
@@ -1704,17 +1714,42 @@ fn item_at(shared: &Shared, place: &PlaylistPlace) -> Option<Cue> {
     items.get(usize::try_from(place.at).ok()?).cloned()
 }
 
+/// Where a step reaches: a slide to put up, or a playlist's sound item to play beside what is live.
+enum Reached {
+    Slide(ShowCue),
+    Sound(PlaylistPlace, MediaId),
+}
+
 /// The first slide of the playlist's item after the place, or the last slide of the one before,
-/// stepping over headers, switched-off slides and items whose every slide is off.
-fn beyond(shared: &Shared, place: PlaylistPlace, step: Step) -> Option<ShowCue> {
+/// stepping over headers, switched-off slides and items whose every slide is off. Next lands on a
+/// sound item, as ProPresenter plays a playlist's audio cue; Back passes over it.
+fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
     let items = shared.songs.playlist(&place.playlist)?.items;
     let mut at = place.at;
     loop {
         at = shown_after(&items, at, step)?;
         let cue = items.get(usize::try_from(at).ok()?)?.clone();
+        let from = PlaylistPlace {
+            at,
+            ..place.clone()
+        };
+        if let Cue::Media { media, .. } = &cue
+            && shared
+                .media
+                .slides(media)
+                .is_some_and(|slides| slides.is_empty())
+        {
+            match step {
+                Step::Next => return Some(Reached::Sound(from, media.clone())),
+                Step::Back => continue,
+            }
+        }
         if let Some(slide) = end_on(shared, &cue, step) {
-            let from = Some(PlaylistPlace { at, ..place });
-            return Some(ShowCue { cue, slide, from });
+            return Some(Reached::Slide(ShowCue {
+                cue,
+                slide,
+                from: Some(from),
+            }));
         }
     }
 }
@@ -1759,8 +1794,34 @@ fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
     }
 }
 
+fn landed(shared: &Shared) -> Option<PlaylistPlace> {
+    shared
+        .landed
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+fn land(shared: &Shared, place: Option<PlaylistPlace>) {
+    *shared.landed.lock().unwrap_or_else(PoisonError::into_inner) = place;
+}
+
+/// Plays the sound item Next landed on, through the music player as Play on the Audio shelf does,
+/// and answers with what is live, which stays up.
+async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Response {
+    if let Err(response) = audio_routes::start(shared, vec![media], Duration::ZERO, false).await {
+        return *response;
+    }
+    land(shared, Some(place));
+    match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
+    }
+}
+
 /// Turns Next and Back into the slide they reach, so what is kept live is that slide, and a clear
-/// of chosen layers into the plain clear of the live slide it comes to, if any.
+/// of chosen layers into the plain clear of the live slide it comes to, if any. Next that lands on
+/// a sound item plays it and is answered at once.
 async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response> {
     let step = match command {
         Command::Live(LiveCmd::Next(_)) => Step::Next,
@@ -1771,7 +1832,8 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
         command @ Command::Live(_) => return Ok(command),
     };
     match stepped(shared, step).await {
-        Ok(show) => Ok(Command::Live(LiveCmd::ShowCue(show))),
+        Ok(Reached::Slide(show)) => Ok(Command::Live(LiveCmd::ShowCue(show))),
+        Ok(Reached::Sound(place, media)) => Err(landed_on(shared, place, media).await),
         Err(Stepless::Unanswered(response)) => Err(response),
         Err(stepless) => Err(problem(ProblemCode::SlideNotFound, stepless.why())),
     }
@@ -1828,6 +1890,12 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
     };
     let Command::Live(given) = &command;
     let given = given.clone();
+    if matches!(
+        given,
+        LiveCmd::ShowText(_) | LiveCmd::ShowCue(_) | LiveCmd::Clear(_)
+    ) {
+        land(shared, None);
+    }
     let response = perform_now(shared, command, turn).await;
     if response.status().is_success() {
         keep_live(shared, &given);

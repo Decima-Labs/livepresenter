@@ -29,8 +29,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::{Instant, Sleep};
 
 use super::{
-    Access, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, object_body, perform,
-    problem, stepped,
+    Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, landed_on,
+    object_body, perform, problem, stepped,
 };
 use crate::app::UserEvent;
 use crate::remote::Login;
@@ -651,7 +651,13 @@ fn words(slide: &Slide) -> String {
 async fn step(shared: Shared, peer: SocketAddr, step: Step) -> Response {
     let turn = Arc::clone(&shared.live).lock_owned().await;
     let show = match stepped(&shared, step).await {
-        Ok(show) => show,
+        Ok(Reached::Slide(show)) => show,
+        Ok(Reached::Sound(place, media)) => {
+            tracing::info!(peer = %peer.ip(), media = %media, "the phone remote played a playlist's sound");
+            let played = landed_on(&shared, place, media).await;
+            drop(turn);
+            return answered(&shared, played).await;
+        }
         Err(Stepless::Unanswered(response)) => return response,
         Err(stepless) => return refused(StatusCode::CONFLICT, stepless.why()),
     };
