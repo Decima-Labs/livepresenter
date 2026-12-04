@@ -948,6 +948,7 @@ function pickBible(bible) {
   // Going from one translation to another keeps the typed passage and opens it in the new one.
   if (app.pick.kind !== "bible") $("#ref").value = "";
   app.pick = { kind: "bible", bible, cue: null };
+  app.lastBible = bible;
   fillSecond();
   app.refTicket += 1;
   app.refFault = null;
@@ -964,6 +965,17 @@ function findPassage(bible, reference) {
   app.pick = { kind: "bible", bible, cue: null };
   $("#ref").value = reference;
   pickBible(bible);
+}
+
+// Enter in the Bible shelf's search box: a translation's name opens that translation, and anything else is a
+// reference opened in the last translation used, or the first, so "John 3:16" then Enter shows its slides.
+function openTyped() {
+  const find = $("#find").value.trim();
+  const bibles = shelfList("bibles");
+  const named = bibles.find((bible) => folded(bible.name).includes(folded(find)) || folded(bible.id) === folded(find));
+  if (named) return pickBible(named.id);
+  const bible = bibles.find((b) => b.id === app.lastBible) ?? bibles[0];
+  if (bible) findPassage(bible.id, find);
 }
 
 function pickWords() {
@@ -6171,6 +6183,7 @@ const KEYS = [
   { group: "Song editor", keys: ["Shift+Mod+z"], label: "Redo", run: () => undoEdit(false), when: () => app.mode === "edit" },
   { group: "Song editor", keys: ["Mod+z"], label: "Undo", run: () => undoEdit(true), when: () => app.mode === "edit" },
   { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
+  { group: "Search box", field: "#find", keys: ["Enter"], label: "Open the typed Bible reference", when: () => app.shelf === "bibles" && !!$("#find").value.trim(), run: openTyped },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
   { group: "Words box", field: "#words", keys: ["Mod+Enter"], label: "Show the words", run: showWords },
   // Plain Enter only opens the passage, so a stray Enter in a service never changes the screens;
