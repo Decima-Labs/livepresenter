@@ -98,7 +98,7 @@ pub struct PlanningCenterImported {
     /// The items that found their song in the library.
     pub matched: Vec<PlanningCenterMatched>,
     /// The items that are placeholders in the playlist: songs not in the library, and
-    /// everything else in the plan apart from headers.
+    /// everything else in the plan apart from headers, which become the playlist's headers.
     pub placeholders: Vec<Label>,
 }
 
@@ -164,7 +164,7 @@ pub(crate) fn add_paths(
         routes::PLANNING_CENTER_IMPORT.into(),
         json!({ "post": {
             "operationId": "planning_center_import",
-            "summary": "Pull a plan into a playlist: songs match the library by CCLI number, then by title, and every other item but headers becomes a placeholder; pulling it again replaces that playlist",
+            "summary": "Pull a plan into a playlist: songs match the library by CCLI number, then by title, headers become playlist headers, and every other item becomes a placeholder; pulling it again replaces that playlist",
             "x-scope": "library:write",
             "x-cli": "planning-center import",
             "requestBody": body(generator.subschema_for::<PlanningCenterImport>().to_value()),

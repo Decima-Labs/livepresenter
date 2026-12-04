@@ -158,7 +158,8 @@ async fn import(
 }
 
 /// Turns a plan's items into cues: a song matches the library by CCLI number, then by title, and
-/// sings in the plan's arrangement; headers are left out; everything else becomes a placeholder.
+/// sings in the plan's arrangement; a header becomes a playlist header, and one with no name is left
+/// out; everything else becomes a placeholder.
 fn match_items(
     shared: &Shared,
     items: Vec<Item>,
@@ -178,7 +179,12 @@ fn match_items(
     let (mut cues, mut matched, mut placeholders) = (Vec::new(), Vec::new(), Vec::new());
     for item in items {
         let (title, found, planned) = match item {
-            Item::Header => continue,
+            Item::Header { title } => {
+                if let Some(title) = label_or(&title, "") {
+                    cues.push(Cue::Header { title, color: None });
+                }
+                continue;
+            }
             Item::Song {
                 title,
                 ccli,

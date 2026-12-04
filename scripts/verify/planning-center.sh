@@ -6,8 +6,8 @@
 # with the church's name, its secret going into the Keychain and into no file, log or answer, that every request sends
 # the token, a User-Agent and the API version, that `plans` lists the next plans, that `import` makes a playlist
 # matching songs by CCLI number and then by title, each sung in the plan's arrangement, which the song gains with its
-# sections matched by name unless it keeps one of that name already, skipping headers and adding the rest as
-# placeholders in plan order, that cueing a placeholder is refused (`placeholder_cue`), that importing again replaces
+# sections matched by name unless it keeps one of that name already, each named header as a playlist header and a
+# nameless one left out, and the rest as placeholders in plan order, that cueing a placeholder is refused (`placeholder_cue`), that importing again replaces
 # that playlist, that a plan id that isn't digits exits 3, that `disconnect` takes the token out of the Keychain and
 # keeps the playlist, and that the engine won't start pointed at a Planning Center that isn't loopback. Against a
 # hostile or failing Planning Center it checks that a slow one never holds up status or the rest of the engine and a
@@ -191,6 +191,8 @@ plan = {
     "data": [
         item("5", 5, "Unknown Hymn", "song", "s3"),
         item("1", 1, "Worship", "header"),
+        item("0", 0, "Pre-service", "header"),
+        item("7", 7, "  ", "header"),
         item("3", 3, "Welcome & announcements", "item"),
         item("2", 2, "Harbour Lights", "song", "s1", "a1"),
         item("4", 4, "morning sails!", "song", "s2", "a2"),
@@ -262,9 +264,9 @@ expect plans 0 '"plan":"9001"' "plans lists the next plans" planning-center plan
 "$cli" song add "$scratch/star.json" > /dev/null 2>> "$log" < /dev/null
 expect import 0 '"id":"planning-center-9001"' "import pulls the plan into a playlist" planning-center import --service-type 111 --plan 9001
 items='[(c["kind"], c.get("song") or c.get("title")) for c in v["items"]]'
-want="[('song', 'lanterns'), ('placeholder', 'Welcome & announcements'), ('song', 'morning-sails'), ('placeholder', 'Unknown Hymn'), ('placeholder', '★')]"
+want="[('header', 'Pre-service'), ('header', 'Worship'), ('song', 'lanterns'), ('placeholder', 'Welcome & announcements'), ('song', 'morning-sails'), ('placeholder', 'Unknown Hymn'), ('placeholder', '★')]"
 got="$(field "$evidence/import.out" playlist | jq_ "$items")"
-[ "$got" = "$want" ] && ok "in plan order, headers left out, songs matched and the rest placeholders, a title of only symbols matching no song" || fail "imported items: $got"
+[ "$got" = "$want" ] && ok "in plan order, the plan's headers as playlist headers and a nameless one left out, songs matched and the rest placeholders, a title of only symbols matching no song" || fail "imported items: $got"
 [ "$(jq_ '[(m["song"], m["by"]) for m in v["matched"]]' < "$evidence/import.out")" = "[('lanterns', 'ccli'), ('morning-sails', 'title')]" ] \
   && ok "a song matches by CCLI number first, then by title" \
   || fail "matched: $(jq_ 'v["matched"]' < "$evidence/import.out")"
@@ -287,7 +289,7 @@ grep -qF "has nothing in the library yet" "$evidence/cue-placeholder.err" && ok 
 
 setup cp "$scratch/items-again.json" "$scratch/items.json"
 expect again 0 '"replaced":true' "importing the plan again replaces its playlist" planning-center import --service-type 111 --plan 9001
-[ "$("$cli" playlist list < /dev/null | jq_ '[(p["id"], len(p["items"])) for p in v["playlists"] if p["id"].startswith("planning-center")]')" = "[('planning-center-9001', 4)]" ] \
+[ "$("$cli" playlist list < /dev/null | jq_ '[(p["id"], len(p["items"])) for p in v["playlists"] if p["id"].startswith("planning-center")]')" = "[('planning-center-9001', 6)]" ] \
   && ok "one playlist for the plan, now without the welcome" \
   || fail "playlists after a second import: $("$cli" playlist list 2>&1 | head -c 300)"
 [ "$(arrangements)" = "['Sunday', 'Default']|Sunday=verse-1,chorus,verse-2,chorus|Default=verse-1,verse-1" ] \

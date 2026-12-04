@@ -64,8 +64,10 @@ pub enum Item {
         ccli: Option<u32>,
         arrangement: Option<PlanArrangement>,
     },
-    /// A header, which only divides the plan.
-    Header,
+    /// A header, which divides the plan into parts such as Pre-service and Worship.
+    Header {
+        title: String,
+    },
     Other {
         title: String,
     },
@@ -609,7 +611,7 @@ impl Items {
     fn item(&self, item: &RawItem) -> Item {
         let title = item.attributes.title.clone().unwrap_or_default();
         match item.attributes.item_type.as_deref() {
-            Some("header") => Item::Header,
+            Some("header") => Item::Header { title },
             Some("song") => {
                 let links = item.relationships.as_ref();
                 let song = self.included(links.and_then(|r| r.song.as_ref()), "Song");
