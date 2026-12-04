@@ -36,9 +36,9 @@ want = [
     "Backup Mac", "Take over from the main Mac = ⇧⌘T",
     "Song editor", "Redo = ⇧⌘Z", "Undo = ⌘Z",
     "Help", "Keyboard shortcuts = ? or ⌘/",
-    "Search box", "Open the typed Bible reference = Return", "Empty the search box = Esc",
-    "Words box", "Show the words = ⌘Return",
-    "Bible reference", "Put the passage's first slide live = ⇧Return", "Open the passage = Return", "Add the passage to a playlist = ⌘Return",
+    "Search box", "Open the typed Bible reference = ↩", "Empty the search box = Esc",
+    "Words box", "Show the words = ⌘↩",
+    "Bible reference", "Put the passage's first slide live = ⇧↩", "Open the passage = ↩", "Add the passage to a playlist = ⌘↩",
     "Video", "Forward 5 seconds = →", "Back 5 seconds = ←",
 ]
 if seen != want:

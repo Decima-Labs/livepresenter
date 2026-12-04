@@ -309,6 +309,13 @@ window.__fit = () => {
     if ([...list.parentElement.children].some((e) => e !== list && e.matches(".empty-state, [role=status]") && shown(e) && e.textContent.trim())) continue;
     if (getComputedStyle(list, "::before").content === "none") say("empty list says nothing", list);
   }
+  /* Words are set in the UI's face, as a Mac sets them; monospace is for figures that line up, such as times and counts,
+     and for code and addresses. */
+  for (const e of all) {
+    if (e.closest("code") || !/mono/i.test(getComputedStyle(e).fontFamily.split(",")[0])) continue;
+    const own = e.matches("textarea, input") ? e.value || e.placeholder : [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("");
+    if (/\p{L}{3}/u.test(own) && !/^[a-z]+:\/\//.test(own.trim())) say("words set in monospace", e);
+  }
   /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
      across a desk without hunting for its lamp. */
   for (const row of document.querySelectorAll("[data-one]")) {

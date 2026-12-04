@@ -6552,7 +6552,7 @@ function keyFor(event, field, typing, sheet = false) {
   return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when()));
 }
 
-const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "Return" };
+const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩" };
 function keyCap(spec) {
   if (spec.startsWith("Shift+")) return `⇧${keyCap(spec.slice(6))}`;
   const mod = spec.startsWith("Mod+");

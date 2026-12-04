@@ -82,14 +82,14 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | **Help** | |
 | Keyboard shortcuts | ? or ⌘/ |
 | **Search box** | |
-| Open the typed Bible reference | Return |
+| Open the typed Bible reference | ↩ |
 | Empty the search box | Esc |
 | **Words box** | |
-| Show the words | ⌘Return |
+| Show the words | ⌘↩ |
 | **Bible reference** | |
-| Put the passage's first slide live | ⇧Return |
-| Open the passage | Return |
-| Add the passage to a playlist | ⌘Return |
+| Put the passage's first slide live | ⇧↩ |
+| Open the passage | ↩ |
+| Add the passage to a playlist | ⌘↩ |
 | **Video** | |
 | Forward 5 seconds | → |
 | Back 5 seconds | ← |
