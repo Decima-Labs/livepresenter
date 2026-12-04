@@ -35,6 +35,7 @@ const app = {
   link: "looking",
   volume: { busy: false },
   audio: null,
+  props: [],
   level: null,
   themes: [],
   themeId: null,
@@ -325,6 +326,20 @@ function cueKey(cue) {
 
 function liveCue() {
   return app.live?.type === "cue" ? app.live : null;
+}
+
+// A slide card drawn as the screens show it: a picture or video's first frame, or the background behind
+// a song's words. A presentation's later pages keep their name, since the engine has a thumbnail of its first only.
+function slideCard(s) {
+  const face = slideFace(s);
+  const media = s.kind === "text" ? s.background : s.kind === "video" || (s.kind === "page" && s.page === 0) ? s.media : null;
+  const box = slide(media && s.kind !== "text" ? null : face.text, themeById(face.theme), undefined, face.beside);
+  if (media) {
+    const picture = el("img", { className: "pic", alt: "" });
+    mediaThumb(media).then((url) => { if (url) picture.src = url; });
+    box.prepend(picture);
+  }
+  return box;
 }
 
 function slideFace(s) {
@@ -723,7 +738,12 @@ function renderPick() {
   renderPlayer();
   renderSoundCue();
   renderTrack();
-  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.propPick, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  drawPick();
+  syncItemOpts();
+}
+
+function drawPick() {
+  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.props.join("|"), $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -749,13 +769,15 @@ function renderPick() {
   $("#logoSet").textContent = picture && cue.media === app.logo ? "This is the logo" : "Use as logo";
   $("#propSet").hidden = !picture;
   $("#propCorner").hidden = !picture;
-  $("#propSet").disabled = picture && cue.media === app.propPick;
-  $("#propSet").textContent = picture && cue.media === app.propPick ? "This is the prop" : "Use as prop";
+  const shelved = picture && app.props.includes(cue.media);
+  $("#propSet").textContent = shelved ? "Remove from props" : "Add to props";
+  $("#propSet").title = shelved ? "Take this picture off the props shelf in the Live column" : "Put this picture on the props shelf in the Live column, to show above the slides";
   const from = app.pick.from;
   const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
   $("#plItemCtl").hidden = !from;
   $("#plUp").disabled = !up || !from || from.at === 0;
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
+  $("#plRemove").hidden = $("#plTransition").hidden = !from;
   $("#plRemove").disabled = !up || !from;
   const item = from ? named("playlists", from.playlist)?.items[from.at] : null;
   $("#advSel").hidden = !item;
@@ -773,7 +795,7 @@ function renderPick() {
     const at = next;
     const count = sectionSlides(app.slides.song, id);
     next += count;
-    const chip = groupChip(id, "", "button");
+    const chip = groupChip(id, "", "button", app.slides.song.sections);
     chip.type = "button";
     chip.disabled = !up || app.sending || !count;
     chip.addEventListener("click", () => showSlide(cue, at, app.pick.from));
@@ -782,9 +804,9 @@ function renderPick() {
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
     const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
-    const chip = groups ? groupChip(groups[i], "grp") : null;
+    const chip = groups ? groupChip(groups[i], "grp", "span", app.slides.song.sections) : null;
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
-      slide(face.text, themeById(face.theme), undefined, face.beside),
+      slideCard(s),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
@@ -907,7 +929,7 @@ function renderSheet() {
       const face = slideFace(s);
       const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
       const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
-        slide(face.text, themeById(face.theme), undefined, face.beside),
+        slideCard(s),
         el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
       card.dataset.at = String(at);
       card.dataset.index = String(i);
@@ -1181,7 +1203,7 @@ function renderLive() {
   $("#program").className = `program${shown ? "" : " clear"}`;
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   if (!unchanged("program", liveKey(), frame)) {
-    const picture = slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen" : "Not connected");
+    const picture = slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
     if (frame) picture.append(frameCanvas(frame));
     $("#program").replaceChildren(picture);
   }
@@ -1211,19 +1233,45 @@ function renderScreenControls() {
   $("#freezeTog").disabled = !ready;
   $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
   $("#allTog").disabled = !ready;
-  const prop = named("media", app.prop?.media ?? app.propPick);
-  $("#propTog").setAttribute("aria-pressed", String(!!app.prop));
-  $("#propTog").disabled = !ready || !prop;
-  const propWhat = prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop";
-  put($("#propWhat"), propWhat);
-  if ($("#propTog").title !== propWhat) $("#propTog").title = propWhat;
+  renderPropShelf(ready);
 }
 
-// Props puts the chosen picture above the slides on each screen whose look shows props, or takes it down.
-function toggleProp() {
-  if ($("#propTog").disabled) return;
-  if (app.prop) send({ area: "live", type: "clear_prop" });
-  else showProp(app.propPick);
+// Each picture on the props shelf is a tile, with the one up pressed. A prop put up from elsewhere,
+// such as the CLI, gets a tile too, so the shelf always shows what F4 takes down.
+function renderPropShelf(ready) {
+  const up = app.prop?.media;
+  const props = [...app.props, ...(up && !app.props.includes(up) ? [up] : [])].map((id) => named("media", id)).filter(Boolean);
+  const shelf = $("#propShelf");
+  const ids = props.map((media) => `${media.id}:${media.name}`).join("|");
+  if (shelf.dataset.ids !== ids) {
+    shelf.dataset.ids = ids;
+    shelf.replaceChildren(...props.map((media) => {
+      const picture = el("img", { alt: "" });
+      mediaThumb(media.id).then((url) => { if (url) picture.src = url; });
+      const tile = el("button", { type: "button", className: "prop", ariaLabel: media.name }, picture);
+      tile.dataset.prop = media.id;
+      return tile;
+    }));
+  }
+  for (const tile of shelf.children) {
+    const shown = tile.dataset.prop === up;
+    tile.disabled = !ready;
+    tile.setAttribute("aria-pressed", String(shown));
+    const title = `${shown ? "Take" : "Show"} ${tile.ariaLabel} ${shown ? "down" : "above the slides"}`;
+    if (tile.title !== title) tile.title = title;
+  }
+  const name = named("media", up)?.name;
+  put($("#propWhat"), name ? `${name} is up. Click it or press F4 to take it down.` : props.length ? "Click a prop to show it above the slides." : "Pick a picture in Media and choose Add to props.");
+  const clear = name ? `Take ${name} off` : "Take the prop off";
+  if ($("#clearPropBtn").title !== clear) $("#clearPropBtn").title = clear;
+}
+
+// A click shows the prop in place of any other, or takes the one up down.
+function pressProp(event) {
+  const tile = event.target.closest("#propShelf .prop");
+  if (!tile || tile.disabled) return;
+  if (app.prop?.media === tile.dataset.prop) send({ area: "live", type: "clear_prop" });
+  else showProp(tile.dataset.prop);
 }
 
 function showProp(media) {
@@ -1348,11 +1396,11 @@ function moveProp() {
   if (app.prop) showProp(app.prop.media);
 }
 
-function useAsProp() {
+function shelveProp() {
   const cue = app.pick.cue;
   if (cue?.kind !== "media") return;
-  app.propPick = cue.media;
-  localStorage.setItem("prop", cue.media);
+  app.props = app.props.includes(cue.media) ? app.props.filter((id) => id !== cue.media) : [...app.props, cue.media];
+  localStorage.setItem("props", JSON.stringify(app.props));
   renderPick();
   renderButtons();
 }
@@ -2069,16 +2117,20 @@ function showGroup(event) {
   if (at >= 0 && app.link === "up" && !app.sending) showSlide(app.pick.cue, at, app.pick.from);
 }
 
-function groupChip(id, className = "", tag = "span") {
+function groupKind(id) {
   const label = sectionLabel(id);
-  const kind = /^verse/i.test(label) ? "verse" : /^(chorus|bridge|tag)/i.exec(label)?.[1].toLowerCase() ?? "other";
-  const chip = el(tag, { className }, label);
-  chip.style.setProperty("--gc", `var(--g-${kind})`);
+  return /^verse/i.test(label) ? "verse" : /^(chorus|bridge|tag)/i.exec(label)?.[1].toLowerCase() ?? "other";
+}
+
+// A group the song gives a colour of its own shows in it; the rest take their kind's.
+function groupChip(id, className = "", tag = "span", sections = null) {
+  const chip = el(tag, { className }, sectionLabel(id));
+  chip.style.setProperty("--gc", sections?.find((s) => s.id === id)?.color ?? `var(--g-${groupKind(id)})`);
   return chip;
 }
 
 const EDIT_SCREENS = {
-  audience: "The slide as the room sees it. Drag a box to move it or a handle to size it; click it again to type.",
+  audience: "The slide as the room sees it. Drag a box to move it or a handle to size it; click it again to type. Style a picked box from the bar above the slide.",
   words: "Words only, for the stream's key and fill, shown over a checkerboard where it's clear.",
   stage: "What the people on stage see on this slide, with the next one, drawn by the engine. Switch to Audience to type.",
 };
@@ -2102,7 +2154,7 @@ function openEditor() {
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: lookSlots(s) })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: lookSlots(s), color: s.color ?? null })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -2111,6 +2163,9 @@ function openEditor() {
     saving: null,
     screen: "audience",
     box: null,
+    undo: [],
+    redo: [],
+    typing: null,
   };
   loadCanvasShape();
   const cue = app.pick.cue;
@@ -2155,13 +2210,13 @@ function editedSong() {
       // Each slide keeps its own boxes as emptied slides drop out before it.
       const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i] })).filter((k) => k.text);
       const looks = kept.flatMap((k, slide) => (k.items ? [{ slide, items: k.items }] : []));
-      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: looks.length ? looks : undefined };
+      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: looks.length ? looks : undefined, color: s.color || undefined };
     })
     .filter((s) => s.text)
     .map((s) => {
       // Chords stay only on words left as they were; changed words would no longer match them.
       const was = e.song.sections.find((o) => o.id === s.id);
-      const own = { ...s, theme: was?.theme, color: was?.color };
+      const own = { ...s, theme: was?.theme };
       return was?.chords && was.text === s.text ? { ...own, chords: was.chords } : own;
     });
   const kept = new Set(sections.map((s) => s.id));
@@ -2249,6 +2304,7 @@ function editOrder(e) {
 }
 
 function setEditOrder(e, order) {
+  remember(e);
   const named = e.arrangements.find((one) => one.name === e.arrEdit);
   if (named) named.order = order;
   else e.arrangement = order;
@@ -2258,7 +2314,7 @@ function setEditOrder(e, order) {
 
 let edDrag = null;
 function arrChip(e, id, at, order) {
-  const chip = groupChip(id, "", "button");
+  const chip = groupChip(id, "", "button", e.sections);
   Object.assign(chip, { type: "button", draggable: true, title: "Drag to move it; Delete takes it out" });
   chip.setAttribute("aria-label", `${sectionLabel(id)}, ${at + 1} of ${order.length}`);
   chip.addEventListener("dragstart", (event) => { edDrag = at; event.dataTransfer?.setData("text/plain", sectionLabel(id)); });
@@ -2299,6 +2355,7 @@ function newArrangement() {
   $("#edArrErr").hidden = !fault;
   $("#edArrErr").textContent = fault ?? "";
   if (fault) return;
+  remember(e);
   e.arrangements.push({ name, order: [...editOrder(e)] });
   e.arrEdit = name;
   $("#edArrName").value = "";
@@ -2393,7 +2450,7 @@ function renderEditor() {
   $("#edSub").textContent = `Song · ${rows.length} slide${rows.length === 1 ? "" : "s"}`;
   $("#elist").replaceChildren(...rows.map((r, i) => {
     const row = el("button", { className: "erow", type: "button", "aria-current": String(i === cur) },
-      slide(r.text, theme), el("span", {}, groupChip(r.id, "grp"), el("span", { className: "t" }, r.text)));
+      slide(r.text, theme), el("span", {}, groupChip(r.id, "grp", "span", e.sections), el("span", { className: "t" }, r.text)));
     row.addEventListener("click", () => { e.at = r.at; e.box = null; renderEditor(); });
     return row;
   }));
@@ -2403,10 +2460,12 @@ function renderEditor() {
   $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : e.screen === "words" ? wordsView(e, here, theme, cur) : slideCanvas(e, here));
   $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
-    button.style.setProperty("--gc", groupChip(id).style.getPropertyValue("--gc"));
+    button.style.setProperty("--gc", groupChip(id, "", "span", e.sections).style.getPropertyValue("--gc"));
     button.addEventListener("click", () => moveSlide(id));
     return button;
-  }));
+  }), ...(here ? groupColour(e, here.id) : []));
+  $("#edUndo").disabled = !e.undo.length;
+  $("#edRedo").disabled = !e.redo.length;
   $("#edThemes").replaceChildren(...app.themes.map((t) => {
     const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === shownTheme(e)) }, slide(here?.text || t.name, t), t.name);
     button.dataset.theme = t.id;
@@ -2443,7 +2502,7 @@ function renderEditor() {
   $("#edArr").replaceChildren(...order.map((id, at) => arrChip(e, id, at, order)));
   $("#edArrAdd").replaceChildren(...e.sections.map((s) => {
     const button = el("button", { className: "gbtn", type: "button", title: "Sing this group next in the arrangement" }, `+ ${sectionLabel(s.id)}`);
-    button.style.setProperty("--gc", groupChip(s.id).style.getPropertyValue("--gc"));
+    button.style.setProperty("--gc", groupChip(s.id, "", "span", e.sections).style.getPropertyValue("--gc"));
     button.addEventListener("click", () => { if (order.length < 100) setEditOrder(e, [...order, s.id]); });
     return button;
   }));
@@ -2468,6 +2527,7 @@ async function importIntoSong(file) {
     if (file.size > app.importLimits[kind]) throw { detail: `${file.name} is ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(app.importLimits[kind])}` };
     const { song } = await invoke("song_file", new Uint8Array(await file.arrayBuffer()), { headers: { "x-format": kind } });
     if (app.edit !== e) return;
+    remember(e);
     for (const from of song.sections) {
       let into = e.sections.find((s) => s.id === from.id);
       if (!into) {
@@ -2489,6 +2549,7 @@ async function importIntoSong(file) {
 
 function addSlide(copy) {
   const e = app.edit;
+  remember(e);
   const [si, i] = e.at;
   const section = e.sections[si];
   section.slides.splice(i + 1, 0, copy ? section.slides[i] : "New slide");
@@ -2503,6 +2564,7 @@ function moveSlide(id) {
   const e = app.edit;
   const [si, i] = e.at;
   if (e.sections[si].id === id) return;
+  remember(e);
   const [text] = e.sections[si].slides.splice(i, 1);
   const [look] = e.sections[si].looks?.splice(i, 1) ?? [];
   let to = e.sections.findIndex((s) => s.id === id);
@@ -2568,13 +2630,14 @@ function editAsText(on) {
 
 function textTyped() {
   const e = app.edit;
+  if (e.typing !== "text") remember(e, "text");
   const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
   const ids = sections.map((s) => s.id);
   if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
   // Typed as text, a group keeps its slides' own boxes in order.
   e.sections = sections.map((s) => {
     const was = e.sections.find((o) => o.id === s.id);
-    return { ...s, translation: was?.translation, looks: was?.looks?.slice(0, s.slides.length) };
+    return { ...s, translation: was?.translation, looks: was?.looks?.slice(0, s.slides.length), color: was?.color ?? null };
   });
   e.at = [0, 0];
   renderEditor();
@@ -2584,6 +2647,23 @@ function textTyped() {
 function closeEditor() {
   setMode("run");
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
+}
+
+// The colour of the picked slide's group, for its label here and on the operator's slides.
+function groupColour(e, id) {
+  const section = e.sections.find((s) => s.id === id);
+  const shown = section.color ?? getComputedStyle(document.documentElement).getPropertyValue(`--g-${groupKind(id)}`).trim();
+  const pick = el("input", { className: "input", type: "color", value: shown, id: "edGroupColor", "aria-label": `${sectionLabel(id)}'s colour` });
+  const set = (color) => {
+    remember(e);
+    section.color = color;
+    renderEditor();
+    saveEdit();
+  };
+  pick.addEventListener("change", () => set(pick.value));
+  const reset = el("button", { className: "btn sm", type: "button", id: "edGroupDefault", disabled: !section.color, title: "Back to the colour every song gives this kind of group" }, "Default colour");
+  reset.addEventListener("click", () => set(null));
+  return [el("div", { className: "row" }, pick, reset)];
 }
 
 function sectionLabel(id) {
@@ -3921,8 +4001,9 @@ async function loadWords(key, shows) {
 function renderWordsMini() {
   renderSetup();
   const url = app.link === "up" ? app.words : null;
-  if (unchanged("words", url)) return;
-  const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
+  const shown = !!describeLive(app.live);
+  if (unchanged("words", url, shown)) return;
+  const picture = slide(null, null, app.link !== "up" ? "Not connected" : shown ? "" : "No slide over the stream");
   if (url) picture.append(frameCanvas(url));
   $("#miniWords").replaceChildren(picture);
   $("#miniWords").dataset.state = url ? "shown" : "none";
@@ -3939,7 +4020,7 @@ function renderStage() {
     paint(held, url);
     return;
   }
-  const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
+  const picture = slide(null, null, app.link !== "up" ? "Not connected" : url ? "" : "Opening the stage");
   if (url) picture.append(frameCanvas(url));
   $("#miniStage").replaceChildren(picture);
   $("#miniStage").dataset.state = url ? "shown" : "none";
@@ -4260,6 +4341,28 @@ function renderSyncChip(sync, at) {
   const recent = on ? sync.conflicts.filter((conflict) => Date.now() - Date.parse(conflict.at) < 86400000) : [];
   $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
     el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)));
+}
+
+// Options holds the picked item's settings that aren't run every service; it shows when any of them apply.
+function syncItemOpts() {
+  const any = app.pick.kind !== "sheet" && !$("#cuePane").hidden && [...$("#itemOpts").querySelectorAll("select, button")].some((control) => !control.hidden);
+  $("#itemOptsBtn").hidden = !any;
+  if (!any) closeItemOpts();
+}
+
+function openItemOpts() {
+  const button = $("#itemOptsBtn").getBoundingClientRect();
+  $("#itemOpts").style.top = `${button.bottom + 8}px`;
+  $("#itemOpts").style.left = `${Math.max(8, Math.min(window.innerWidth - 328, button.right - 320))}px`;
+  $("#itemOpts").hidden = false;
+  $("#itemOptsBtn").setAttribute("aria-expanded", "true");
+  $("#itemOpts").querySelector("select:not([hidden]), button:not([hidden])")?.focus();
+}
+
+function closeItemOpts() {
+  if ($("#itemOpts").hidden) return;
+  $("#itemOpts").hidden = true;
+  $("#itemOptsBtn").setAttribute("aria-expanded", "false");
 }
 
 function openSyncPop() {
@@ -5898,8 +6001,8 @@ for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} bu
 $("#clearAll").addEventListener("click", () => clearAll());
 $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
-$("#propSet").addEventListener("click", useAsProp);
-$("#propTog").addEventListener("click", toggleProp);
+$("#propSet").addEventListener("click", shelveProp);
+$("#propShelf").addEventListener("click", pressProp);
 $("#propCorner").addEventListener("change", moveProp);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
@@ -5998,6 +6101,8 @@ const KEYS = [
   { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
   { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
   { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
+  { group: "Song editor", keys: ["Shift+Mod+z"], label: "Redo", run: () => undoEdit(false), when: () => app.mode === "edit" },
+  { group: "Song editor", keys: ["Mod+z"], label: "Undo", run: () => undoEdit(true), when: () => app.mode === "edit" },
   { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
   { group: "Words box", field: "#words", keys: ["Mod+Enter"], label: "Show the words", run: showWords },
@@ -6066,6 +6171,7 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented) return;
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
+  if (event.key === "Escape" && !$("#itemOpts").hidden) { closeItemOpts(); $("#itemOptsBtn").focus(); return; }
   const target = event.target;
   const typing = target instanceof HTMLInputElement ? "line"
     : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable ? "text" : null;
@@ -6095,10 +6201,13 @@ $("#edTr").addEventListener("input", () => {
   const e = app.edit;
   const section = e.sections[e.at[0]];
   if (!section) return;
+  if (e.typing !== `tr:${e.at}`) remember(e, `tr:${e.at}`);
   section.translation = $("#edTr").value;
   saveEdit(400);
 });
 $("#addSlide").addEventListener("click", () => addSlide(false));
+$("#edUndo").addEventListener("click", () => undoEdit(true));
+$("#edRedo").addEventListener("click", () => undoEdit(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
 $$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
@@ -6124,6 +6233,13 @@ $("#popSettings").addEventListener("click", () => {
 });
 document.addEventListener("click", (event) => {
   if (!$("#syncPop").hidden && !event.target.closest("#syncPop, #syncChip")) closeSyncPop();
+  // While times are recorded, Options stays open so Save is where Record was.
+  if (!app.record && !event.target.closest("#itemOpts, #itemOptsBtn")) closeItemOpts();
+});
+$("#itemOptsBtn").addEventListener("click", (event) => {
+  event.stopPropagation();
+  if ($("#itemOpts").hidden) openItemOpts();
+  else closeItemOpts();
 });
 $("#macrosBtn").addEventListener("click", openMacros);
 $("#macNewName").addEventListener("input", () => {
@@ -6292,7 +6408,7 @@ $("#ccliExport").addEventListener("click", exportUsage);
 setAppearance(localStorage.getItem("appearance"));
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 $("#advSel").addEventListener("change", setAdvance);
-app.propPick = localStorage.getItem("prop");
+app.props = storedNames(localStorage.getItem("props") ?? JSON.stringify([localStorage.getItem("prop")]));
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));

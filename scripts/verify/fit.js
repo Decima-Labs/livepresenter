@@ -96,6 +96,23 @@ window.__fit = () => {
         if (ruler.measureText(drawn).width > width + 1) say("cut", e);
       }
     }
+    /* A control or its label with no gap from the words before it on the same line, such as "CCLIFrom". Nodes that
+       draw nothing, such as an empty status line, are stepped over. A control with no fill or border starts where
+       its words do. */
+    if (e.matches("button, .btn, select, input, label")) {
+      const box = e.getBoundingClientRect();
+      const bare = cs.backgroundColor === "rgba(0, 0, 0, 0)" && !parseFloat(cs.borderLeftWidth);
+      const start = box.left + (bare ? parseFloat(cs.paddingLeft) : 0);
+      for (let n = e.previousSibling; n; n = n.previousSibling) {
+        if (!n.textContent.trim() && n.nodeType === Node.TEXT_NODE) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const last = [...range.getClientRects()].filter((q) => q.width > 1).pop();
+        if (!last) continue;
+        if (last.bottom > box.top && last.top < box.bottom && start - last.right < 4) say("touches the words before it", e);
+        break;
+      }
+    }
     /* WebKit draws a select left to its own look as the Mac's small pop-up, ignoring the app's padding and height. */
     if (e.tagName === "SELECT" && (cs.webkitAppearance || cs.appearance) !== "none") say("drawn by the Mac", e);
     const hides = cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis";
@@ -105,6 +122,8 @@ window.__fit = () => {
       const r = e.getBoundingClientRect();
       if (r.right > innerWidth + 1 || r.left < -1) say("off the window", e);
     }
+    /* The top toolbar is read at a glance from across a desk mid-service, so its words and icons keep to a floor. */
+    if (e.matches("#tools .tool") && (parseFloat(cs.fontSize) < 13 || (e.querySelector("svg")?.getBoundingClientRect().width || 0) < 22)) say("too small to read", e);
   }
   const leaves = all.filter((e) => e.matches(LEAF) && !e.querySelector(LEAF) && getComputedStyle(e).position !== "fixed" && !e.closest(PROSE))
     .map((e) => [e, clipped(e, e.getBoundingClientRect()).box]).filter(([, box]) => box);
@@ -130,7 +149,8 @@ window.__fit = () => {
 
 /* Every page an operator reaches: the Run view on each shelf with an item open and with Type words,
    each Setup pane, every sheet that opens without picking a file, and the welcome card. Each one gets
-   what __fit finds, and with keep, its markup with input values written in, so it renders as seen. */
+   what __fit finds, and with keep, its markup with input values written in, each canvas's picture as a
+   data-png PNG and each picture held in a blob as a data URL, so it renders as seen. */
 window.__tour = async (d, keep) => {
   const pages = {};
   const html = {};
@@ -151,7 +171,26 @@ window.__tour = async (d, keep) => {
     if (keep) {
       for (const e of document.querySelectorAll("input, textarea")) e.type === "checkbox" || e.type === "radio" ? e.toggleAttribute("checked", e.checked) : e.setAttribute("value", e.value);
       for (const e of document.querySelectorAll("select")) for (const o of e.options) o.toggleAttribute("selected", o.selected);
+      const drawn = [...document.querySelectorAll("canvas")];
+      for (const c of drawn) {
+        const small = document.createElement("canvas");
+        small.width = 480;
+        small.height = Math.round((480 * c.height) / c.width) || 270;
+        small.getContext("2d").drawImage(c, 0, 0, small.width, small.height);
+        c.setAttribute("data-png", small.toDataURL("image/png"));
+      }
+      const held = [...document.querySelectorAll("img[src^='blob:']")].filter((i) => i.naturalWidth);
+      for (const i of held) {
+        const copy = document.createElement("canvas");
+        copy.width = Math.min(480, i.naturalWidth);
+        copy.height = Math.round((copy.width * i.naturalHeight) / i.naturalWidth);
+        copy.getContext("2d").drawImage(i, 0, 0, copy.width, copy.height);
+        i.dataset.blob = i.getAttribute("src");
+        i.setAttribute("src", copy.toDataURL("image/png"));
+      }
       html[name] = document.documentElement.outerHTML;
+      for (const c of drawn) c.removeAttribute("data-png");
+      for (const i of held) { i.setAttribute("src", i.dataset.blob); delete i.dataset.blob; }
     }
   };
   const shelf = async (name) => {
@@ -162,7 +201,7 @@ window.__tour = async (d, keep) => {
   await look("run playlists", async () => { await shelf("playlists"); click("#shelf .item"); });
   await look("run songs", async () => { await shelf("songs"); click("#shelf .item"); });
   await look("run bible", () => shelf("bibles"));
-  await look("run media", () => shelf("media"));
+  await look("run media", async () => { await shelf("media"); click("#shelf .item"); });
   await look("type words", async () => { await shelf("playlists"); click("#wordsBtn"); });
   setMode("setup");
   for (const b of d.$$(".snav [data-pane]")) await look("setup " + b.dataset.pane, () => { setMode("setup"); b.click(); });

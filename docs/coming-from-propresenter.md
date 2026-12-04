@@ -28,7 +28,7 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Audio bin | Sounds in Media | Import a sound and pick it on the **Media** shelf to see **Play** and **Fade out** |
 | Bible | Bible | The **Bible** shelf; type a reference such as *John 3:16* in its search box |
 | Announcements layer | An announcement loop | Pick a playlist item and choose how many seconds each slide shows; the slides then run on by themselves. F7 stops them |
-| Props | Props | In **Media**, pick a picture and choose **Use as prop**, then switch **Props** on in the live column |
+| Props | Props | In **Media**, pick a picture and choose **Add to props**, then click its tile on the **Props** shelf in the live column; click it again, or press F4, to take it down |
 | Messages | Messages | The **Messages** button in the live column |
 | Logo | Logo | Choose **Use as logo** on a picture in **Media**; **Logo** in the live column, or F12, puts it up |
 | Clear buttons and Clear groups | Clear slide, Clear all and the clear keys | The live column, and F1 to F8. Z undoes the last clear. There are no custom clear groups |
@@ -74,6 +74,9 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Smaller slides | ⌘- |
 | **Backup Mac** | |
 | Take over from the main Mac | ⇧⌘T |
+| **Song editor** | |
+| Redo | ⇧⌘Z |
+| Undo | ⌘Z |
 | **Help** | |
 | Keyboard shortcuts | ? or ⌘/ |
 | **Search box** | |

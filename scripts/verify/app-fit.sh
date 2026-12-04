@@ -1,10 +1,11 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home holding the sample service, two dozen songs and six playlists with long
-# real-world names, and the operator app headless against it, through `app_drive.sh`, at 1024x800, 1280x800, 1440x900
+# real-world names and three pictures on the props shelf with one up, and the operator app headless against it, through `app_drive.sh`, at 1024x800, 1280x800, 1440x900
 # and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, Type words,
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
-# a panel that scrolls sideways, and a panel marked data-whole (the Clear panel) not wholly in sight. A name cut short
+# a panel that scrolls sideways, a panel marked data-whole (the Clear panel) not wholly in sight, and a top toolbar
+# button whose words are under 13px or icon under 22px. A name cut short
 # with an ellipsis passes only off a button and when hovering shows it whole. Each one found must be listed in
 # app-fit.known, and each one listed must still happen, so the list only shrinks. Each page's markup at each size is
 # kept in the evidence to render as a picture.
@@ -20,6 +21,12 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL 
 setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
+props=("testsrc2=s=640x360" "smptebars=s=640x360" "mandelbrot=s=640x360")
+for n in "${!props[@]}"; do
+  setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "${props[$n]}" -frames:v 1 "$scratch/prop-$n.png"
+  setup_to /dev/null "$cli" media import "$scratch/prop-$n.png" --id "prop-$n" --name "Prop $n"
+done
+setup_to /dev/null "$cli" prop show prop-1
 
 songs=("Great Is Thy Faithfulness" "How Great Thou Art (Then Sings My Soul)" "Come Thou Fount of Every Blessing"
   "Here I Am to Worship (Light of the World)" "10,000 Reasons (Bless the Lord)" "Before the Throne of God Above"
@@ -50,7 +57,7 @@ first=1
 for size in 1024x800 1280x800 1440x900 1920x1080; do
   width="${size%x*}"
   start_app "$width" "LIVEPRESENTER_APP_SIZE=$size" && ok "the app runs the loop's script at $size" || { fail "the app never ran the loop's script at $size: $(tail -3 "$evidence/app.log")"; exit 1; }
-  ask "link-$width" "$fit;await d.until(s=>s.link===\"up\")"
+  ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];await d.until(s=>s.link===\"up\")"
   [ "$(ui "link-$width" width)" = "$width" ] || { fail "the window is $(ui "link-$width" width) wide, not $width"; continue; }
   if [ "$first" = 1 ]; then
     ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'

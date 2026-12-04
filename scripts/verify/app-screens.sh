@@ -4,7 +4,7 @@
 # stream screen with the live words on it; that Clear words takes the words off the audience and stream screens while
 # what is live stays, and Words back returns them; that Freeze holds the screens and says FROZEN; that All screens
 # puts the audience picture on the stage, and off gives it its slides view again; and that clicking a screen's picture
-# opens Setup › Screens, where the stage can be set to show slides with chords, the stream can draw its words in a theme of its own, and the audience screen's Shows on lists
+# opens Setup › Screens, where each card shows its screen's whole picture scaled to fit, where the stage can be set to show slides with chords, the stream can draw its words in a theme of its own, and the audience screen's Shows on lists
 # the Mac's displays from a made-up list, puts it full screen on the projector picked, and says when that projector is
 # unplugged that nothing shows until it's back, and lists a display plugged in while the pane stays open; the stage
 # card's Shows on starts at Not shown and puts the stage screen
@@ -16,7 +16,7 @@
 # Paths: ^crates/app/
 loop=app-screens
 usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the live column's screen controls: the Words overlay picture is the engine's stream screen, Clear slide (F2) takes the words off the audience and stream screens and Slide back (F2 again) returns them, Freeze holds the screens, All screens puts the audience picture on the stage, and clicking a screen's picture opens Setup › Screens"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords canvas")||{dataset:{}}).dataset.frame??"").slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,cardFit:[...document.querySelectorAll(".scard")].filter(a=>a.querySelector(".slide > .frame")).map(a=>{const f=a.querySelector(".slide > .frame").getBoundingClientRect(),b=a.querySelector(".slide").getBoundingClientRect();return a.dataset.screen+(f.width<=b.width+1&&f.height<=b.height+1?" fits":" spills "+Math.round(f.width)+"x"+Math.round(f.height))}).join(", "),link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords canvas")||{dataset:{}}).dataset.frame??"").slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
@@ -73,6 +73,9 @@ ask single 'd.$("#allTog").click();await d.until(s=>s.all==="false")'
 ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d.$$("[data-goto-screens]")[1].click();await d.until(s=>s.setup&&s.pane==="screens")'
 [ "$(ui mini setup)" = True ] && [ "$(ui mini pane)" = screens ] \
   && ok "clicking a screen's picture opens Setup › Screens" || fail "clicking the Stage picture: $(cat "$evidence/mini.json")"
+ask card-fit 'await d.until(s=>s.cardFit.includes("stage"))'
+[[ "$(ui card-fit cardFit)" == *"stage fits"* && "$(ui card-fit cardFit)" != *spills* ]] \
+  && ok "each screen's card shows its whole picture, scaled to the card: $(ui card-fit cardFit)" || fail "the screen cards' pictures: $(ui card-fit cardFit)"
 
 ask chords 'const pick=d.$("[data-screen=stage] select:not([data-shows-on])");const option=[...pick.options].find(o=>o.value==="chords");if(!option)throw new Error("no chords choice: "+[...pick.options].map(o=>o.value));pick.value="chords";pick.dispatchEvent(new Event("change"))'
 for _ in $(seq 50); do [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] && break; hold 0.2; done

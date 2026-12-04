@@ -55,14 +55,13 @@
           <div class="meta" id="cueMeta"></div>
         </div>
         <div class="actions">
-        <select class="input sm" id="advSel" hidden aria-label="Move on to the next slide on its own" title="Runs the playlist on its own, as announcements before a service: each slide holds this long, then the next, round to the first after the last; a video plays to its end"><option value="">Advance by hand</option><option value="5">Every 5 s, then on</option><option value="8">Every 8 s, then on</option><option value="10">Every 10 s, then on</option><option value="15">Every 15 s, then on</option><option value="30">Every 30 s, then on</option></select>
-        <button class="btn sm" type="button" id="sheetBtn" hidden title="Every item's slides in this playlist, in one scroll">Run sheet</button>
-        <span class="inline" id="plItemCtl" hidden><button class="btn sm sq" type="button" id="plUp" aria-label="Move up in the playlist" title="Move up in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><button class="btn sm sq" type="button" id="plDown" aria-label="Move down in the playlist" title="Move down in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button><button class="btn sm" type="button" id="plRemove">Remove from playlist</button><select class="input sm" id="plTransition" aria-label="How the screens go to this item" title="How the screens go to this item and between its slides; the screen's own unless one is picked"><option value="">Screen's transition</option><option value="cut">Cut</option><option value="dissolve:500">Fade 0.5 s</option><option value="dissolve:1000">Fade 1 s</option><option value="dissolve:2000">Fade 2 s</option><option value="push:500">Push 0.5 s</option></select><select class="input sm" id="plArr" aria-label="Arrangement" title="The song's arrangement this playlist item is sung in" hidden></select><select class="input sm" id="plTrack" aria-label="Backing track" title="A sound this song's slides follow: it starts with the first slide, and each slide after goes up at its recorded time" hidden><option value="">No backing track</option></select><button class="btn sm" type="button" id="plRecord" aria-pressed="false" title="Plays the backing track with the song up; press Next as each slide should change, then Save times" hidden>Record times</button></span>
-        <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
-        <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
-        <button class="btn sm" type="button" id="propSet" hidden title="Props shows this picture above the slides">Use as prop</button>
-        <select class="input sm" id="propCorner" hidden aria-label="Where the prop sits" title="A logo bug sits small in a corner; a picture made for the whole screen fills it"><option value="">Prop fills the screen</option><option value="top_right">Prop in the top right</option><option value="top_left">Prop in the top left</option><option value="bottom_right">Prop in the bottom right</option><option value="bottom_left">Prop in the bottom left</option></select>
         <button class="btn sm" type="button" id="editBtn" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Edit slides</button>
+        <button class="btn sm" type="button" id="addToBtn" hidden>Add to playlist</button>
+        <button class="btn sm" type="button" id="sheetBtn" hidden title="Every item's slides in this playlist, in one scroll">Run sheet</button>
+        <span class="inline" id="plItemCtl" hidden><button class="btn sm sq" type="button" id="plUp" aria-label="Move up in the playlist" title="Move up in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><button class="btn sm sq" type="button" id="plDown" aria-label="Move down in the playlist" title="Move down in the playlist"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button></span>
+        <button class="btn sm" type="button" id="logoSet" hidden title="F12 shows this picture on every screen">Use as logo</button>
+        <button class="btn sm" type="button" id="propSet" hidden>Add to props</button>
+        <button class="btn sm" type="button" id="itemOptsBtn" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="itemOpts" title="Advance, transition, arrangement, backing track and where a prop sits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Options</button>
         </div>
       </div>
       <div class="arr" id="cueArr" aria-label="Arrangement" hidden></div>
@@ -142,11 +141,11 @@
       <div class="banner follow" id="followBanner" role="status" hidden><span class="dot" id="followDot"></span><span class="grow"><span id="followText"></span><span class="small" id="followMore"></span></span><button class="btn sm" type="button" id="followAct"></button></div>
       <div class="program clear" id="program"></div>
       <div class="whatson" id="whatson"></div>
+      <div class="small nextup" id="nextUp"></div>
       <div class="nav">
         <button class="btn" type="button" id="backBtn" disabled aria-label="Back one slide">Back <kbd>←</kbd></button>
         <button class="btn primary" type="button" id="nextBtn" disabled aria-label="Next slide">Next <kbd>→</kbd> <kbd>Space</kbd></button>
       </div>
-      <div class="small nextup" id="nextUp"></div>
       <section class="clears" id="clears" aria-label="Clear" data-whole>
         <button class="clearall" type="button" id="clearAll" disabled title="Every screen to its blank look (F1, or Esc twice); Z puts it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></svg><span>Clear all</span><kbd>F1</kbd></button>
         <button class="layer" type="button" id="clearWords" aria-pressed="false" disabled title="Take the slide's words off, keep the background"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M7 14h7"/></svg><span id="clearWordsText">Slide</span><kbd>F2</kbd></button>
@@ -159,8 +158,12 @@
       <div class="toggles">
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled title="Screens hold while you click around safely"><span class="lamp" aria-hidden="true"></span><span class="tt">Freeze</span></button>
         <button class="tog" type="button" id="allTog" aria-pressed="false" disabled title="The stage screen shows the slide too"><span class="lamp" aria-hidden="true"></span><span class="tt">All screens</span></button>
-        <button class="tog" type="button" id="propTog" aria-pressed="false" disabled><span class="lamp" aria-hidden="true"></span><span class="tt">Props</span><span class="sr" id="propWhat">Pick a picture and choose Use as prop</span></button>
       </div>
+      <section class="propshelf" aria-labelledby="propsHead">
+        <h3 class="lab" id="propsHead">Props</h3>
+        <div class="props" id="propShelf" role="group" aria-labelledby="propsHead"></div>
+        <p class="small" id="propWhat" role="status"></p>
+      </section>
       <div class="banner" id="msgBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="msgText"></span><button class="btn sm" type="button" id="msgClear">Clear message <kbd>F6</kbd></button></div>
       <div class="banner" id="lowerBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="lowerText"></span><button class="btn sm" type="button" id="lowerClear">Clear lower third <kbd>F8</kbd></button></div>
       <div class="minis">
@@ -183,6 +186,8 @@
         <span class="small" id="edScreenNote"></span>
         <button class="btn sm" type="button" id="edAsText" aria-pressed="false" title="Type the whole song: a blank line starts a slide, a line like [Verse 1] starts a group">Edit as text</button>
         <span class="spacer"></span>
+        <button class="btn sm" type="button" id="edUndo" title="Undo (⌘Z)">Undo</button>
+        <button class="btn sm" type="button" id="edRedo" title="Redo (⇧⌘Z)">Redo</button>
         <span class="small" id="edSaved" role="status"></span>
         <button class="btn primary sm" type="button" id="edDone">Done</button>
       </div>
@@ -324,8 +329,9 @@
         <div class="kvlist boxed" id="pcoPlans" hidden></div>
         <form class="kvlist boxed" id="pcoForm" hidden>
           <div><span class="v grow">Make a personal access token at api.planningcenteronline.com, under Personal Access Tokens, and paste both parts here. The secret goes into this Mac's Keychain and isn't shown again.</span></div>
-          <div><input class="input grow" id="pcoAppId" autocomplete="off" spellcheck="false" placeholder="Application ID" aria-label="The token's application ID"></div>
-          <div><input class="input grow" id="pcoSecret" type="password" autocomplete="off" spellcheck="false" placeholder="Secret" aria-label="The token's secret"><button class="btn sm primary" type="submit" id="pcoConnect">Connect</button></div>
+          <div class="fields"><div class="field"><label for="pcoAppId">Application ID</label><input class="input" id="pcoAppId" autocomplete="off" spellcheck="false"></div>
+            <div class="field"><label for="pcoSecret">Secret</label><input class="input" id="pcoSecret" type="password" autocomplete="off" spellcheck="false"></div>
+            <button class="btn primary" type="submit" id="pcoConnect">Connect</button></div>
         </form>
         <span class="v" id="pcoDone" role="status" hidden></span>
         <span class="err" id="pcoErr" role="alert" hidden></span>
@@ -387,9 +393,9 @@
         </div>
         <form class="kvlist boxed" id="followForm" hidden>
           <div><span class="k grow">Follow a main Mac</span></div>
-          <div><input class="input grow" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Such as http://booth-mac.local:1026" aria-label="The main Mac's address">
-            <input class="input grow" type="password" id="followKey" autocomplete="off" spellcheck="false" maxlength="200" required placeholder="Its key that only watches" aria-label="The main Mac's key">
-            <button class="btn sm primary" type="submit" id="followGo">Follow</button></div>
+          <div class="fields"><div class="field"><label for="followAddr">Main Mac's address</label><input class="input" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Such as http://booth-mac.local:1026"></div>
+            <div class="field"><label for="followKey">Its key that only watches</label><input class="input" type="password" id="followKey" autocomplete="off" spellcheck="false" maxlength="200" required></div>
+            <button class="btn primary" type="submit" id="followGo">Follow</button></div>
         </form>
         <span class="err" id="followErr" role="alert" hidden></span>
       </section>
@@ -502,10 +508,10 @@
       <div class="kvlist" id="lowerPeople"></div>
       <div class="field"><label for="lowerName">Name</label><input class="input" id="lowerName" autocomplete="off" spellcheck="false" placeholder="Pastor Dan Smith"></div>
       <div class="field"><label for="lowerSecond">Second line</label><input class="input" id="lowerSecond" autocomplete="off" spellcheck="false" placeholder="Optional, such as Lead Pastor or John 3:16"></div>
-      <div class="row">
-        <select class="input sm" id="lowerOn" aria-label="Where it shows"><option value="stream">Stream only</option><option value="stream_and_audience">Stream and room screen</option></select>
-        <label class="small" for="lowerHide">Hide after</label><input class="input sm" id="lowerHide" type="number" min="1" max="300" placeholder="Stays" aria-label="Seconds before it hides itself">
-        <span class="spacer"></span><button class="btn sm" type="button" id="lowerSave" disabled>Save to quick list</button>
+      <div class="row" id="lowerHow">
+        <div class="field"><label for="lowerOn">Shows on</label><select class="input" id="lowerOn"><option value="stream">Stream only</option><option value="stream_and_audience">Stream and room screen</option></select></div>
+        <div class="field"><label for="lowerHide">Hide after, in seconds</label><input class="input" id="lowerHide" type="number" min="1" max="300" placeholder="Stays"></div>
+        <button class="btn" type="button" id="lowerSave" disabled>Save to quick list</button>
       </div>
       <div class="field"><label for="lowerTheme">Set in</label><select class="input" id="lowerTheme" aria-label="The theme lower thirds are set in"></select></div>
     </div>
@@ -713,6 +719,14 @@
   </aside>
 
   <div class="pop menu" id="themeMenu" role="menu" aria-label="Apply a theme" hidden></div>
+  <div class="pop opts" id="itemOpts" role="dialog" aria-label="Item options" hidden>
+    <label class="optrow"><span>Advance</span><select class="input sm" id="advSel" hidden aria-label="Move on to the next slide on its own" title="Runs the playlist on its own, as announcements before a service: each slide holds this long, then the next, round to the first after the last; a video plays to its end"><option value="">Advance by hand</option><option value="5">Every 5 s, then on</option><option value="8">Every 8 s, then on</option><option value="10">Every 10 s, then on</option><option value="15">Every 15 s, then on</option><option value="30">Every 30 s, then on</option></select></label>
+    <label class="optrow"><span>Transition</span><select class="input sm" id="plTransition" hidden aria-label="How the screens go to this item" title="How the screens go to this item and between its slides; the screen's own unless one is picked"><option value="">Screen's transition</option><option value="cut">Cut</option><option value="dissolve:500">Fade 0.5 s</option><option value="dissolve:1000">Fade 1 s</option><option value="dissolve:2000">Fade 2 s</option><option value="push:500">Push 0.5 s</option></select></label>
+    <label class="optrow"><span>Arrangement</span><select class="input sm" id="plArr" aria-label="Arrangement" title="The song's arrangement this playlist item is sung in" hidden></select></label>
+    <div class="optrow"><label for="plTrack">Backing track</label><span class="pair"><select class="input sm" id="plTrack" aria-label="Backing track" title="A sound this song's slides follow: it starts with the first slide, and each slide after goes up at its recorded time" hidden><option value="">No backing track</option></select><button class="btn sm" type="button" id="plRecord" aria-pressed="false" title="Plays the backing track with the song up; press Next as each slide should change, then Save times" hidden>Record times</button></span></div>
+    <label class="optrow"><span>Prop sits</span><select class="input sm" id="propCorner" hidden aria-label="Where the prop sits" title="A logo bug sits small in a corner; a picture made for the whole screen fills it"><option value="">Prop fills the screen</option><option value="top_right">Prop in the top right</option><option value="top_left">Prop in the top left</option><option value="bottom_right">Prop in the bottom right</option><option value="bottom_left">Prop in the bottom left</option></select></label>
+    <div class="optrow foot"><button class="btn sm danger" type="button" id="plRemove" hidden>Remove from playlist</button></div>
+  </div>
   <div class="pop" id="syncPop" role="dialog" aria-label="Library sync" hidden>
     <div class="poptitle"><span class="dot" id="popDot"></span><span id="popTitle"></span></div>
     <p id="popBody"></p>
