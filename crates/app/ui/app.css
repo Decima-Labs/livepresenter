@@ -256,14 +256,16 @@ dialog.sheet > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 #shelves { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-1); }
 .seg-ctl button[aria-pressed=true] { background: var(--raised); color: var(--text); box-shadow: var(--shadow-sm); }
 .shelf { padding: 0 var(--s-4) var(--s-6); }
-.seg { font: var(--w-semi) var(--t-sm) var(--font); color: var(--text-2); padding: var(--s-6) var(--s-5) var(--s-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seg { font: var(--w-semi) var(--t-sm) var(--font); color: var(--text-2); padding: var(--s-6) var(--s-5) var(--s-2); }
+button.seg { width: 100%; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--s-5); margin-top: var(--s-4); border-radius: var(--r); text-align: left; }
+button.seg:hover { background: var(--hover); }
 .seg[draggable=true] { cursor: grab; }
 .fold { width: 100%; display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: var(--r); font-weight: var(--w-semi); text-align: left; color: var(--text); }
 .fold:hover { background: var(--hover); }
-.fold .chev { width: 6px; height: 6px; margin: 0 var(--s-2) 0 var(--s-1); border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
-.fold[aria-expanded=true] .chev { transform: rotate(45deg); }
+.fold .chev, .seg .chev { width: 6px; height: 6px; margin: 0 var(--s-2) 0 var(--s-1); border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+[aria-expanded=true] > .chev { transform: rotate(45deg); }
 .fold .n { font-size: var(--t-xs); font-weight: var(--w-medium); color: var(--text-3); }
-.fold-body { padding-left: var(--s-6); }
+.fold-body, .pl-body { padding-left: var(--s-6); }
 .fold.is-over, .unfold.is-over, #shelf .item.is-over { box-shadow: inset 0 0 0 2px var(--accent); }
 .unfold { display: none; margin: var(--s-5) 0; padding: var(--s-6) var(--s-5); border: 1px dashed var(--line-2); border-radius: var(--r); color: var(--text-3); font-size: var(--t-sm); text-align: center; }
 #shelf.dragging .unfold { display: block; }
@@ -272,7 +274,9 @@ dialog.sheet > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .hits { display: flex; flex-direction: column; gap: var(--s-1); padding: 0 var(--s-8) var(--s-8); }
 .item[aria-current=true] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); }
 .item:focus-visible { outline-offset: -2px; }
-.item .t { font-weight: var(--w-medium); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .t { font-weight: var(--w-medium); line-height: 1.25; overflow-wrap: anywhere; }
+.item:not(.is-live) .m:empty { display: none; }
+.item:not(.tile, .track):not(:has(.m:not(:empty))) { min-height: 36px; padding-block: var(--s-3); }
 .item .m { font-size: var(--t-sm); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item:has(.warn-badge) .t { padding-right: var(--s-32); }
 .warn-badge { display: inline-block; margin-left: var(--s-4); padding: 1px var(--s-3); border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font: var(--w-semi) var(--t-2xs) var(--font); letter-spacing: .02em; text-transform: none; vertical-align: 1px; }

@@ -93,7 +93,7 @@ ask empty-media "$(shelf media)"
 "$cli" playlist create empty-one "Evening" > /dev/null 2>> "$log"
 
 ask songs "$(shelf songs)await d.until(s=>s.rows.length>0);"
-[ "$(ui songs rows)" = '["Harbour Lights / Song · CCLI 1234567"]' ] \
+[ "$(ui songs rows)" = '["Harbour Lights / CCLI 1234567"]' ] \
   && ok "a song added elsewhere appears on the Songs shelf with its CCLI number" || fail "Songs shelf: $(ui songs rows)"
 
 ask song "$(pick "Harbour Lights")"
@@ -168,7 +168,7 @@ grep -m1 '"tag":"frame-late-seen"' "$report" > "$evidence/frame-late-seen.json"
 
 ask services "$(shelf playlists)await d.until(s=>s.rows.length>0);"
 [ "$(ui services groups)" = '["Evening", "Nothing in it yet", "Sunday Morning"]' ] \
-  && [ "$(ui services rows)" = '["Harbour Lights / Song", "John 3:16 LOOP / Scripture", "Red card / Media"]' ] \
+  && [ "$(ui services rows)" = '["Harbour Lights / ", "John 3:16 LOOP / Scripture", "Red card / Media"]' ] \
   && ok "the Playlists shelf lists each playlist's running order by name, and says when one is empty" \
   || fail "Playlists shelf: $(ui services groups) $(ui services rows)"
 
@@ -326,8 +326,8 @@ ask find-service "$(search RED)"
 ask find-ccli "$(shelf songs)$(search 1234567)"
 ask find-none "$(search "Amazing")"
 ask find-esc 'd.$("#find").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))'
-[ "$(ui find-ccli rows)" = '["Harbour Lights / Song · CCLI 1234567"]' ] && [ "$(ui find-none empty)" = "Nothing matches" ] && [ "$(ui find-none rows)" = '[]' ] \
-  && [ "$(ui find-esc rows)" = '["Harbour Lights / Song · CCLI 1234567"]' ] && [ "$(ui find-esc onair)" = LIVE ] \
+[ "$(ui find-ccli rows)" = '["Harbour Lights / CCLI 1234567"]' ] && [ "$(ui find-none empty)" = "Nothing matches" ] && [ "$(ui find-none rows)" = '[]' ] \
+  && [ "$(ui find-esc rows)" = '["Harbour Lights / CCLI 1234567"]' ] && [ "$(ui find-esc onair)" = LIVE ] \
   && ok "a song is found by its CCLI number, a search with no match says so, and Escape in the box empties it without clearing the screens" \
   || fail "searching songs: $(cat "$evidence/find-ccli.json") $(cat "$evidence/find-none.json") $(cat "$evidence/find-esc.json")"
 ask find-words "$(search "tide TURN")"'await d.until(s=>s.rows.length===1&&s.rows[0].includes("Slide"))'
