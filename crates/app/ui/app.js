@@ -2058,7 +2058,7 @@ function groupChip(id, className = "", tag = "span") {
 }
 
 const EDIT_SCREENS = {
-  audience: "The slide as the room sees it. Drag a box to move it or a handle to size it; click it again to type.",
+  audience: "The slide as the room sees it. Drag a box to move it or a handle to size it; click it again to type. Style a picked box from the bar above the slide.",
   words: "Words only, for the stream's key and fill, shown over a checkerboard where it's clear.",
   stage: "What the people on stage see on this slide, with the next one, drawn by the engine. Switch to Audience to type.",
 };

@@ -7,6 +7,15 @@
 const SNAP_PX = 12;
 const BOX_MIN = 40;
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+const BOXES_MOST = 32;
+const SPACING_CHOICES = [["", "Theme's spacing"], ["100", "Spacing 1"], ["125", "Spacing 1.25"], ["150", "Spacing 1.5"], ["200", "Spacing 2"]];
+const FONT_CHOICES = [["", "Theme's font"], ["sans", "Sans"], ["serif", "Serif"], ["monospace", "Mono"]];
+const ALIGN_CHOICES = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
+const NEW_BOXES = {
+  text: () => ({ frame: centred(1 / 2, 1 / 5), content: { kind: "text", text: "Text" } }),
+  shape: () => ({ frame: centred(1 / 3, 1 / 3), content: { kind: "shape", shape: "rectangle", fill: "#808080", opacity: 100 } }),
+  media: (media) => ({ frame: centred(1 / 3, 1 / 3), content: { kind: "media", media, fit: "fit" } }),
+};
 
 function canvasShape() {
   return app.canvas ?? { width: 1920, height: 1080 };
@@ -117,7 +126,115 @@ function slideCanvas(e, here) {
   const items = slideItems(e, theme);
   face.append(...items.map((item, at) => boxNode(e, item, at, here, theme, cqw)), el("i", { className: "guide v", hidden: true }), el("i", { className: "guide h", hidden: true }));
   face.addEventListener("pointerdown", (event) => boxDown(e, face, theme, event));
-  return face;
+  const bar = el("div", { className: "fmt", role: "toolbar", "aria-label": "Slide boxes" });
+  bar.append(...formatBar(e, theme, items));
+  const shown = document.createDocumentFragment();
+  shown.append(bar, face);
+  return shown;
+}
+
+function centred(across, down) {
+  const { width, height } = canvasShape();
+  const [w, h] = [Math.round(width * across), Math.round(height * down)];
+  return { x: Math.round((width - w) / 2), y: Math.round((height - h) / 2), width: w, height: h };
+}
+
+function changeBoxes(e, theme, change) {
+  change(ownItems(e, theme));
+  renderEditor();
+  saveEdit();
+}
+
+function slideAdd(e, theme, kind, media) {
+  changeBoxes(e, theme, (items) => {
+    if (items.length >= BOXES_MOST) return;
+    items.push(NEW_BOXES[kind](media));
+    e.box = items.length - 1;
+  });
+}
+
+// Later boxes draw over earlier ones, so the front is the end of the list.
+function slideRestack(e, theme, front) {
+  changeBoxes(e, theme, (items) => {
+    const [item] = items.splice(e.box, 1);
+    if (front) items.push(item); else items.unshift(item);
+    e.box = front ? items.length - 1 : 0;
+  });
+}
+
+function slideRemove(e, theme) {
+  changeBoxes(e, theme, (items) => {
+    items.splice(e.box, 1);
+    e.box = null;
+  });
+}
+
+// Whatever a box's style leaves out is its theme's, so choosing the theme's again removes the key.
+function restyle(e, theme, key, value) {
+  changeBoxes(e, theme, (items) => {
+    const content = items[e.box].content;
+    if (content.kind === "shape") {
+      content.fill = value;
+      return;
+    }
+    const style = { ...content.style };
+    if (value === "" || value === undefined) delete style[key]; else style[key] = value;
+    if (Object.keys(style).length) content.style = style; else delete content.style;
+  });
+}
+
+function formatBar(e, theme, items) {
+  const button = (label, run, props = {}) => {
+    const node = el("button", { className: "btn sm", type: "button", ...props }, label);
+    node.addEventListener("click", run);
+    return node;
+  };
+  const choose = (key, value, options, set) => {
+    const node = el("select", { className: "input", "data-fmt": key }, ...options.map(([v, label]) => el("option", { value: v }, label)));
+    node.value = value;
+    node.addEventListener("change", () => set(node.value));
+    return node;
+  };
+  const full = items.length >= BOXES_MOST;
+  const images = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
+  const image = choose("image", "", [["", images.length ? "+ Image" : "No images in Media"], ...images.map((item) => [item.id, item.name])],
+    (id) => { if (id) slideAdd(e, theme, "media", id); });
+  image.disabled = full || !images.length;
+  const parts = [button("+ Text", () => slideAdd(e, theme, "text"), { disabled: full, "data-fmt": "text" }), image,
+    button("+ Shape", () => slideAdd(e, theme, "shape"), { disabled: full, "data-fmt": "shape" })];
+  const content = items[e.box]?.content;
+  if (!content) return parts;
+  parts.push(el("span", { className: "sep" }),
+    button("Front", () => slideRestack(e, theme, true), { disabled: e.box === items.length - 1, "data-fmt": "front", title: "Bring to front" }),
+    button("Back", () => slideRestack(e, theme, false), { disabled: e.box === 0, "data-fmt": "back", title: "Send to back" }),
+    button("Delete", () => slideRemove(e, theme), { disabled: content.kind === "words", "data-fmt": "delete", title: content.kind === "words" ? "The slide's words stay; size or move them instead" : "Delete this box" }));
+  const colour = (value) => {
+    const node = el("input", { className: "input", type: "color", value, "data-fmt": "color", title: "Colour" });
+    node.addEventListener("change", () => restyle(e, theme, "color", node.value));
+    return node;
+  };
+  if (content.kind === "shape") parts.push(el("span", { className: "sep" }), colour(content.fill));
+  if (content.kind !== "words" && content.kind !== "text") return parts;
+  const own = content.style ?? {};
+  const look = { ...(theme?.text ?? { color: "#ffffff", size: 88, align: "center" }), ...own };
+  const effects = own.effects ?? theme?.text?.effects ?? {};
+  const size = el("input", { className: "input", type: "number", min: 16, max: 240, value: look.size, "data-fmt": "size", title: "Size" });
+  size.addEventListener("change", () => restyle(e, theme, "size", clamp(Number(size.value) || look.size, 16, 240)));
+  const toggle = (key, label, on, set, props = {}) => button(label, set, { "aria-pressed": String(Boolean(on)), "data-fmt": key, ...props });
+  const effect = (name) => toggle(EFFECTS[name].key, name, effects[EFFECTS[name].key], () => {
+    const { key, start, make } = EFFECTS[name];
+    const next = { ...effects };
+    if (next[key]) delete next[key]; else next[key] = make(start, "#000000");
+    restyle(e, theme, "effects", next);
+  });
+  parts.push(el("span", { className: "sep" }),
+    choose("font", own.font ?? "", FONT_CHOICES, (v) => restyle(e, theme, "font", v)), size, colour(look.color),
+    toggle("bold", "B", look.bold, () => restyle(e, theme, "bold", !look.bold), { title: "Bold", style: { fontWeight: "800" } }),
+    toggle("italic", "I", look.italic, () => restyle(e, theme, "italic", !look.italic), { title: "Italic", style: { fontStyle: "italic" } }),
+    ...ALIGN_CHOICES.map(([v, label]) => toggle(`align-${v}`, label, look.align === v, () => restyle(e, theme, "align", v))),
+    choose("spacing", String(own.line_spacing ?? ""), SPACING_CHOICES, (v) => restyle(e, theme, "line_spacing", v ? Number(v) : "")),
+    effect("Shadow"), effect("Outline"));
+  return parts;
 }
 
 // Moves a dragged edge or middle onto the canvas's edge or middle when it comes within SNAP_PX.
