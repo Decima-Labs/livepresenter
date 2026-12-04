@@ -76,6 +76,7 @@ const app = {
   liveSlidesFor: "",
   liveSlides: null,
   frameFor: "",
+  liveSince: { key: "", at: 0 },
   frameLoading: false,
   frame: null,
   stageFor: "",
@@ -227,9 +228,19 @@ function wordsCleared() {
   return !app.screens.look.audience.slide;
 }
 
-// A playing video changes the frame every poll, so its picture is fetched again each time.
+// The longest a screen takes to move to what's live now, from its own transition or the live item's.
+function settleMs() {
+  const moves = [app.screens.transitions?.audience, app.screens.transitions?.stream, app.live?.transition];
+  return Math.max(0, ...moves.map((t) => (t && t.kind !== "cut" ? t.ms : 0)));
+}
+
+// A playing video changes the frame every poll, so its picture is fetched again each time. A picture
+// read while a screen dissolves or pushes holds both slides' words, so it is read again once settled.
 function frameKey() {
-  return JSON.stringify([liveKey(), app.video?.playing ? app.video.position_ms : null]);
+  const key = liveKey();
+  if (app.liveSince.key !== key) app.liveSince = { key, at: Date.now() };
+  const settled = Date.now() - app.liveSince.at > settleMs();
+  return JSON.stringify([key, app.video?.playing ? app.video.position_ms : null, settled]);
 }
 
 const BLANK = /\{([^{}]*)\}/g;
