@@ -1355,7 +1355,7 @@ impl Renderer {
         let width = f32_from(stage_width) - 2.0 * STAGE_MARGIN;
         let fs = &mut self.font_system;
         let laid = match &stage.boxes {
-            Some(boxes) => stage_boxed(fs, stage, boxes),
+            Some(boxes) => stage_boxed(fs, stage, boxes, width),
             None => stage_arranged(fs, stage, width, stage_height),
         };
         self.viewport.update(
@@ -1482,9 +1482,23 @@ fn stage_arranged(fs: &mut FontSystem, stage: &StageView, width: f32, height: u3
     laid
 }
 
-/// The stage screen's text in a stage layout's boxes, each part shrunk until it fits its box.
-fn stage_boxed(fs: &mut FontSystem, stage: &StageView, boxes: &StageBoxes) -> Vec<Laid> {
+/// The stage screen's text in a stage layout's boxes, each part shrunk until it fits its box. A layout with no box for
+/// the message to the stage still shows it, where the stage's own arrangement does, so a message is never lost.
+fn stage_boxed(
+    fs: &mut FontSystem,
+    stage: &StageView,
+    boxes: &StageBoxes,
+    width: f32,
+) -> Vec<Laid> {
     let mut laid = Vec::new();
+    if boxes.frame(Part::Message).is_none() {
+        laid.extend(
+            stage
+                .note
+                .as_ref()
+                .map(|note| stage_message_laid(fs, note.as_str(), width)),
+        );
+    }
     for placed in boxes.boxes() {
         let frame = placed.frame;
         let [left, top, width, height] =
@@ -1526,7 +1540,7 @@ fn stage_boxed(fs: &mut FontSystem, stage: &StageView, boxes: &StageBoxes) -> Ve
                 stage.note.as_ref().map_or("", NoteText::as_str),
                 STAGE_WORDS,
                 SANS,
-                STAGE_TIMER,
+                STAGE_MESSAGE,
             ),
         };
         let buffer = fit_box(fs, text, font, most, width, height);
