@@ -121,7 +121,8 @@ function renderStageLayouts() {
   if (!$("#sheetStageLayouts").open) return;
   const stored = stl.stored;
   const list = stored?.list ?? [];
-  emptyInto("stl", !stored ? ["Loading", ""] : stored.fault ? ["Can't read the stage layouts", faultText(stored.fault)] : null);
+  emptyInto("stl", !stored ? ["Loading", ""] : stored.fault ? ["Can't read the stage layouts", faultText(stored.fault)]
+    : !list.length ? ["No stage layouts yet", "The stage screen uses the starter until you save one."] : null);
   $("#stlList").replaceChildren(...list.map((layout) => {
     const button = el("button", { className: "layrow", type: "button" }, layout.name);
     button.dataset.layout = layout.id;

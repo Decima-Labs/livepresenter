@@ -292,6 +292,17 @@ window.__fit = () => {
     const more = e.scrollHeight - e.clientHeight - e.scrollTop > 1;
     if (more && getComputedStyle(e).webkitMaskImage === "none" && getComputedStyle(e).maskImage === "none") say("scrolls with no sign", e);
   }
+  /* A sheet's list of stored things says so when it has none, rather than leaving a blank column. */
+  for (const nav of all.filter((e) => e.matches(".laylist"))) {
+    const rows = nav.querySelector("div[id$=List]");
+    const said = [...nav.querySelectorAll(".empty-state")].some(shown);
+    if (rows && !rows.children.length && !said) say("empty list says nothing", nav);
+  }
+  /* A box chosen on a slide's black canvas stands out from it 3:1, in light mode too. */
+  for (const box of all.filter((e) => e.matches(".lbox[aria-selected=true]"))) {
+    const canvas = box.parentElement;
+    if (ratio(rgba(getComputedStyle(box).borderTopColor), behind(canvas)) < 3) say("chosen box lost on the canvas", box);
+  }
   /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
      across a desk without hunting for its lamp. */
   for (const row of document.querySelectorAll("[data-one]")) {
