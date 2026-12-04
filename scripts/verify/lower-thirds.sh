@@ -8,14 +8,15 @@
 # the settings, which `settings set` leaves as it is, and refuse a 101st person or an unknown one; and in the app, the
 # Lower third sheet saves a typed person to the quick list, shows them on the stream alone, F8 takes them down, a person
 # picked from the list goes on the stream and the room screen and hides after the seconds typed, F1 clears it even
-# with nothing else up, the theme picker sets the theme kept in the settings and the list's remove button forgets them
+# with nothing else up, the theme picker sets the theme kept in the settings and the list's remove button forgets them; the sheet's preview
+# shows the typed name over the second line, set in the chosen theme, as they're typed
 # Paths: ^crates/engine/
 # Paths: ^crates/api/src/(lower_thirds|command|screens|settings|lib)\.rs$
 # Paths: ^crates/cli/src/(lower_thirds|main|screens)\.rs$
 # Paths: ^crates/app/ui/
 loop=lower-thirds
 usage="usage: scripts/verify/lower-thirds.sh [--bin <dir>]: puts lower thirds up on a scratch engine, headless, and proves from the stream and audience frames where they show, that they hide after the seconds asked, which clears take them down, and that the quick list of people round-trips through the settings"
-snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetLower")||{}).open,banner:!($("#lowerBanner")||{hidden:true}).hidden,text:t("#lowerText"),people:$$("#lowerPeople [data-person]").map(b=>b.dataset.person),showOff:!!($("#lowerShow")||{}).disabled,theme:($("#lowerTheme")||{}).value}'
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetLower")||{}).open,banner:!($("#lowerBanner")||{hidden:true}).hidden,text:t("#lowerText"),people:$$("#lowerPeople [data-person]").map(b=>b.dataset.person),showOff:!!($("#lowerShow")||{}).disabled,theme:($("#lowerTheme")||{}).value,preview:$$("#lowerPreview .lowerband > *").map(e=>e.textContent).join(" / "),previewTheme:(($("#lowerPreview")||{}).dataset||{}).theme||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
@@ -111,6 +112,8 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 ask opened 'await d.until(s=>s.link==="up");d.$("#lowerBtn").click();await d.until(s=>s.open&&s.showOff&&s.theme==="lt-red")'
 [ "$(ui opened people)" = "[]" ] && [ "$(ui opened theme)" = lt-red ] && ok "the Lower third sheet opens with an empty quick list, on the theme the settings name" || fail "the sheet: $(cat "$evidence/opened.json")"
 ask saved 'd.type("#lowerName","Pastor Dan Smith");d.type("#lowerSecond","Lead Pastor");d.$("#lowerSave").click();await d.until(s=>s.people.includes("Pastor Dan Smith"))'
+[ "$(ui saved preview)" = "Pastor Dan Smith / Lead Pastor" ] && [ "$(ui saved previewTheme)" = lt-red ] \
+  && ok "the preview shows the typed name over the second line in the chosen theme" || fail "the preview: $(cat "$evidence/saved.json")"
 settings | grep -qF '"people":[{"name":"Pastor Dan Smith","second":"Lead Pastor"}]' && ok "Save to quick list keeps the person in the settings" || fail "the saved person: $(settings | head -c 300)"
 ask shown 'd.$("#lowerShow").click();await d.until(s=>!s.open&&s.banner)'
 status > "$evidence/app-shown.out"
