@@ -480,7 +480,6 @@ def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
 
 
 APP_ICON = "crates/app/icons/icon.png"
-PNG_CHANNELS = {0: 1, 2: 3, 4: 2, 6: 4}
 
 
 def png_pixels(data: bytes) -> tuple[int, int, list[bytes]]:
@@ -495,9 +494,10 @@ def png_pixels(data: bytes) -> tuple[int, int, list[bytes]]:
             width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", body)
         elif kind == b"IDAT":
             idat += body
-    if depth != 8 or colour not in PNG_CHANNELS or interlace:
-        raise ValueError("save it as 8-bit RGB or RGBA, not interlaced")
-    step = PNG_CHANNELS[colour]
+    if depth != 8 or colour != 6 or interlace:
+        raise ValueError("tauri::generate_context! refuses an icon that isn't 8-bit RGBA, so the app doesn't build; "
+                         "save it as 8-bit RGBA, not interlaced")
+    step = 4
     stride = width * step
     raw = zlib.decompress(idat)
     rows: list[bytes] = []
