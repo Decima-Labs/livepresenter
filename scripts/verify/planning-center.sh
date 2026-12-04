@@ -283,7 +283,7 @@ arrangements() {
   || fail "arrangements after import: $(arrangements)"
 
 expect cue-placeholder 4 "(placeholder_cue)" "cueing a placeholder is refused, telling the operator to add the song (exit 4)" live cue '{"kind":"placeholder","title":"Unknown Hymn"}'
-grep -qF "isn't in the song library yet" "$evidence/cue-placeholder.err" && ok "and says how to fix it" || fail "placeholder detail: $(cat "$evidence/cue-placeholder.err")"
+grep -qF "has nothing in the library yet" "$evidence/cue-placeholder.err" && ok "and says how to fix it" || fail "placeholder detail: $(cat "$evidence/cue-placeholder.err")"
 
 setup cp "$scratch/items-again.json" "$scratch/items.json"
 expect again 0 '"replaced":true' "importing the plan again replaces its playlist" planning-center import --service-type 111 --plan 9001

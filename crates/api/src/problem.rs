@@ -421,7 +421,7 @@ impl ProblemCode {
                 "That media item is in the library; only a missing one is relinked"
             }
             Self::PlaceholderCue => {
-                "That item came from Planning Center without a song in the library; add the song, then pull the plan again"
+                "That item has nothing in the library yet; add its song or slides, then bring the plan or playlist in again"
             }
             Self::PlanningCenterOff => {
                 "This engine isn't connected to Planning Center; connect it in Setup first"

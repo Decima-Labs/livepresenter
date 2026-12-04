@@ -1072,7 +1072,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
         Cue::Placeholder { title } => (
             ProblemCode::PlaceholderCue,
             format!(
-                "{} isn't in the song library yet; add it, then pull the plan again",
+                "{} has nothing in the library yet; add its song or slides, then bring the plan or playlist in again",
                 title.as_str()
             ),
         ),
