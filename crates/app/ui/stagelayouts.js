@@ -2,7 +2,8 @@
 
 // The stage layout editor: the stage screen's parts placed as boxes on its 1920 x 1080 canvas,
 // started from a preset as ProPresenter's stage layouts are, and saved to the engine's library.
-// The Live column's Stage layout list puts one on the stage screen.
+// The Live column's Stage layout list puts one on the stage screen, a preset included: picking a
+// preset saves it under its own name first, so it takes two clicks and no trip to the editor.
 
 const STAGE_PARTS = {
   current: { label: "Current slide", frame: { x: 40, y: 40, width: 1220, height: 560 } },
@@ -16,7 +17,7 @@ const STAGE_PRESETS = [
   { name: "Current and next", boxes: { current: [40, 40, 1840, 600], next: [40, 680, 1840, 360] } },
   { name: "Words and clock", boxes: { clock: [40, 20, 900, 160], timer: [980, 20, 900, 160], current: [40, 200, 1840, 560], next: [40, 800, 1840, 240] } },
   { name: "Clock and timer", boxes: { clock: [80, 140, 1760, 360], timer: [80, 560, 1760, 360] } },
-  { name: "Speaker", boxes: { message: [40, 20, 1840, 180], notes: [40, 220, 1240, 820], timer: [1320, 220, 560, 300], clock: [1320, 560, 560, 200] } },
+  { name: "Speaker notes", boxes: { message: [40, 20, 1840, 180], notes: [40, 220, 1240, 820], timer: [1320, 220, 560, 300], clock: [1320, 560, 560, 200] } },
   { name: "Everything", boxes: Object.fromEntries(Object.entries(STAGE_PARTS).map(([part, { frame }]) => [part, [frame.x, frame.y, frame.width, frame.height]])) },
 ];
 
@@ -48,8 +49,9 @@ async function loadStageLayouts() {
   renderStagePick(app.link === "up" && !app.sending && app.live !== null);
 }
 
-// The Live column's list: the stage screen's own arrangement, then each stored layout, with the
-// one in use chosen. A layout put up from elsewhere that this list hasn't read yet is read again.
+// The Live column's list: the stage screen's own arrangement, each stored layout, then each preset
+// not yet stored under its own name, with the one in use chosen. A layout put up from elsewhere
+// that this list hasn't read yet is read again.
 function renderStagePick(ready) {
   const pick = $("#stageLayoutPick");
   const list = stl.stored?.list ?? [];
@@ -57,8 +59,10 @@ function renderStagePick(ready) {
   const ids = list.map((layout) => `${layout.id}:${layout.name}`).join("|");
   if (pick.dataset.ids !== ids) {
     pick.dataset.ids = ids;
+    const presets = STAGE_PRESETS.filter((preset) => !list.some((layout) => layout.id === idFor(preset.name)));
     pick.replaceChildren(el("option", { value: "" }, "Built-in"),
-      ...list.map((layout) => el("option", { value: layout.id }, layout.name)));
+      ...(list.length ? [el("optgroup", { label: "Saved" }, ...list.map((layout) => el("option", { value: layout.id }, layout.name)))] : []),
+      ...(presets.length ? [el("optgroup", { label: "Presets" }, ...presets.map((preset) => el("option", { value: `preset:${idFor(preset.name)}` }, preset.name)))] : []));
   }
   if (using && !list.some((layout) => layout.id === using) && stl.stored?.list && stl.missing !== using) {
     stl.missing = using;
@@ -271,8 +275,19 @@ $("#stlNew").addEventListener("click", () => editStageLayout(null));
 $("#stlSave").addEventListener("click", saveStageLayout);
 $("#stlDelete").addEventListener("click", deleteStageLayout);
 $("#stageLayoutsBtn").addEventListener("click", openStageLayouts);
-$("#stageLayoutPick").addEventListener("change", () => {
-  const layout = $("#stageLayoutPick").value;
+$("#stageLayoutPick").addEventListener("change", async () => {
+  let layout = $("#stageLayoutPick").value;
+  const preset = STAGE_PRESETS.find((one) => `preset:${idFor(one.name)}` === layout);
+  if (preset) {
+    try {
+      layout = (await invoke("stage_layout_save", { layout: { id: idFor(preset.name), name: preset.name, boxes: presetBoxes(preset) }, opened: null })).id;
+    } catch (fault) {
+      showError(faultText(fault));
+      renderStagePick(true);
+      return;
+    }
+    await loadStageLayouts();
+  }
   send({ area: "live", type: "set_stage_layout", ...(layout ? { layout } : {}) });
 });
 $("#stageLayoutPick").addEventListener("focus", loadStageLayouts);
