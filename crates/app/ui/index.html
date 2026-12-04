@@ -27,7 +27,6 @@
     </nav>
     <div class="spacer"></div>
     <button class="chip" type="button" id="lockChip" hidden title="Editing and Setup are locked. Type the password to unlock"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Locked</button>
-    <button class="chip" type="button" id="timerChip" hidden title="Timers"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><span id="timerName"></span><span class="clock" id="timerClock"></span></button>
     <button class="chip" type="button" id="syncChip" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="syncPop"><span class="dot" id="syncDot"></span><span id="syncChipText"></span></button>
     <span class="chip" id="link" role="status"><span class="dot off" id="linkDot"></span><span id="linkText">Looking for the engine</span></span>
     <button class="iconbtn" id="themeBtn" aria-label="Switch light or dark"><svg class="i" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
@@ -162,6 +161,10 @@
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled title="Screens hold while you click around safely"><span class="lamp" aria-hidden="true"></span><span class="tt">Freeze</span></button>
         <button class="tog" type="button" id="allTog" aria-pressed="false" disabled title="The stage screen shows the slide too"><span class="lamp" aria-hidden="true"></span><span class="tt">All screens</span></button>
       </div>
+      <section class="livetimers" id="liveTimers" aria-labelledby="liveTimersHead" hidden>
+        <h3 class="lab" id="liveTimersHead">Timers</h3>
+        <div class="timrows" id="liveTimerRows"></div>
+      </section>
       <section aria-labelledby="looksHead">
         <h3 class="lab" id="looksHead">Looks</h3>
         <div class="lookrow" id="lookRow" role="group" data-one aria-labelledby="looksHead"></div>
@@ -603,13 +606,15 @@
     <div class="body">
       <div class="kvlist" id="timerList"></div>
       <div class="empty-state" id="timerEmpty" hidden><b id="timerEmptyHead"></b><span id="timerEmptyWhy"></span><button class="btn sm" type="button" id="timStarter" hidden>Add a 30-minute Sermon timer</button></div>
-      <p class="small">Started timers show on the stage screen.</p>
+      <p class="small">Started timers show on the stage screen and in the Live column. Show on screens puts one on the audience screens as a countdown, such as before the service.</p>
       <div id="timNew">
-        <div class="lab">New timer</div>
-        <div class="seg-ctl" role="group" aria-label="What it counts" id="timKinds"><button type="button" data-kind="countdown">Counts down from</button><button type="button" data-kind="time_of_day">Counts down to</button><button type="button" data-kind="count_up">Counts up</button></div>
-        <div class="row"><input class="input grow" id="timNewName" aria-label="Timer name" placeholder="Service starts" autocomplete="off" spellcheck="false"><input class="input" id="timNewValue" aria-label="How long" placeholder="5:00" size="7" autocomplete="off" spellcheck="false"><button class="btn" type="button" id="timAdd" disabled>Add timer</button></div>
-        <select class="input" id="timNewThen" aria-label="At zero"><option value="">At zero, keeps counting</option></select>
-        <span class="err" id="timNewErr" role="alert" hidden></span>
+        <h3 class="lab">New timer</h3>
+        <div class="field"><span class="lab" id="timKindsHead">What it counts</span><div class="seg-ctl" role="group" aria-labelledby="timKindsHead" id="timKinds"><button type="button" data-kind="countdown">Counts down from</button><button type="button" data-kind="time_of_day">Counts down to</button><button type="button" data-kind="count_up">Counts up</button></div></div>
+        <div class="row"><label class="field grow"><span class="lab">Name</span><input class="input" id="timNewName" placeholder="Service starts" autocomplete="off" spellcheck="false"></label>
+          <label class="field" id="timValueField"><span class="lab" id="timValueLab">How long</span><input class="input" id="timNewValue" placeholder="5:00" size="7" autocomplete="off" spellcheck="false"></label></div>
+        <div class="row" id="timZeroRow"><label class="field grow"><span class="lab">Past zero</span><select class="input" id="timNewOverrun"><option value="count_on">Counts on in red</option><option value="stop">Stops at 0:00</option></select></label>
+          <label class="field grow"><span class="lab">At zero</span><select class="input" id="timNewThen"><option value="">Nothing else happens</option></select></label></div>
+        <div class="row"><span class="err grow" id="timNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="timAdd" disabled>Add timer</button></div>
       </div>
     </div>
     <footer><span class="err" id="timerErr" role="alert" hidden></span><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>

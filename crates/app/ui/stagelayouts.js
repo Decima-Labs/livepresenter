@@ -29,6 +29,8 @@ const stl = {
   chosen: -1,
   drag: null,
   busy: false,
+  // The stored timers, for the timer box's pick.
+  timers: [],
   // The layout in use that the list was last read again for, so a missing one is read once.
   missing: "",
 };
@@ -72,6 +74,11 @@ async function openStageLayouts() {
   stl.draft = null;
   $("#sheetStageLayouts").showModal();
   renderStageLayouts();
+  try {
+    stl.timers = (await invoke("timers")).timers ?? [];
+  } catch {
+    stl.timers = [];
+  }
   await loadStageLayouts();
   const list = stl.stored?.list ?? [];
   editStageLayout(list.find((layout) => layout.id === app.screens.stage_layout) ?? list[0] ?? null);
@@ -100,6 +107,7 @@ function togglePart(part) {
     stl.chosen = boxes.length - 1;
   } else if (boxes.length > 1) {
     boxes.splice(at, 1);
+    if (part === "timer") delete stl.draft.timer;
     stl.chosen = Math.min(stl.chosen, boxes.length - 1);
   }
   renderStageLayouts();
@@ -182,7 +190,23 @@ function renderStagePanel() {
   };
   panel.replaceChildren(el("h3", { className: "lab" }, STAGE_PARTS[placed.part]?.label ?? placed.part),
     el("div", { className: "row4" }, field("X", number("x", CANVAS.width - 1)), field("Y", number("y", CANVAS.height - 1)),
-      field("Width", number("width", CANVAS.width)), field("Height", number("height", CANVAS.height))));
+      field("Width", number("width", CANVAS.width)), field("Height", number("height", CANVAS.height))),
+    ...(placed.part === "timer" ? [field("Shows", stageTimerPick())] : []));
+}
+
+// Which timer the timer box shows; left unpicked, the first one started.
+function stageTimerPick() {
+  const picked = stl.draft.timer ?? "";
+  const known = stl.timers.map((timer) => [timer.id, timer.name]);
+  if (picked && !known.some(([id]) => id === picked)) known.push([picked, `${picked} (deleted)`]);
+  const select = el("select", { className: "input", id: "stlTimer" }, el("option", { value: "" }, "First started timer"),
+    ...known.map(([id, name]) => el("option", { value: id }, name)));
+  select.value = picked;
+  select.addEventListener("change", () => {
+    if (select.value) stl.draft.timer = select.value;
+    else delete stl.draft.timer;
+  });
+  return select;
 }
 
 async function saveStageLayout() {

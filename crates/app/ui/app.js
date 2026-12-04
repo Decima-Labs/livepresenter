@@ -1838,11 +1838,52 @@ function sheetError(box, fault) {
   box.hidden = !fault;
 }
 
+// A clock past zero reads red, as ProPresenter's do.
+function putClock(clock, reading) {
+  clock.textContent = reading?.text ?? "";
+  clock.classList.toggle("over", (reading?.seconds ?? 0) < 0);
+}
+
+// The Live column's row per started timer; clicking one opens the Timers sheet.
+function renderLiveTimers() {
+  const ids = app.timers.map((t) => `${t.timer}:${t.name}`).join("|");
+  $("#liveTimers").hidden = !app.timers.length;
+  if ($("#liveTimerRows").dataset.ids !== ids) {
+    $("#liveTimerRows").dataset.ids = ids;
+    $("#liveTimerRows").replaceChildren(...app.timers.map((t) => {
+      const row = el("button", { className: "timrow", type: "button", title: "Open Timers" },
+        el("span", { className: "name" }, t.name), el("span", { className: "clock" }));
+      row.dataset.timer = t.timer;
+      row.addEventListener("click", openTimers);
+      return row;
+    }));
+  }
+  for (const row of $("#liveTimerRows").children) {
+    const reading = app.timers.find((t) => t.timer === row.dataset.timer);
+    putClock(row.querySelector(".clock"), reading);
+    row.classList.toggle("paused", !reading?.running);
+  }
+}
+
+// The blank a timer's Show on screens message holds, so the engine fills it in as the timer counts.
+function timerBlank(timer) {
+  const fits = (name) => /^\p{L}[\p{L}\p{N} _]*$/u.test(name) && [...name].length <= 32 && name === name.trimEnd();
+  return fits(timer.name) ? timer.name : fits(timer.id) ? timer.id : null;
+}
+
+async function showTimer(timer) {
+  const text = `{${timerBlank(timer)}}`;
+  try {
+    const messages = (await invoke("messages")).messages ?? [];
+    const message = messages.find((m) => m.text === text) ?? await invoke("message_add", { name: `${timer.name} countdown`, text });
+    sheetError($("#timerErr"), await send({ area: "live", type: "show_message", message: message.id, values: {} }));
+  } catch (fault) {
+    sheetError($("#timerErr"), fault);
+  }
+}
+
 function renderTimers() {
-  const first = app.timers[0];
-  $("#timerChip").hidden = !first;
-  $("#timerName").textContent = first?.name ?? "";
-  $("#timerClock").textContent = first?.text ?? "";
+  renderLiveTimers();
   if (!$("#sheetTimers").open) return;
   const list = app.timerList;
   const timers = list?.list ?? [];
@@ -1858,23 +1899,32 @@ function renderTimers() {
     app.drawn.timers = key;
     $("#timerList").replaceChildren(...timers.map((timer) => {
       const r = reading(timer.id);
-      const act = (label, type, primary) => {
-        const button = el("button", { className: `btn sm${primary ? " primary" : ""}`, type: "button", disabled: busy }, label);
+      const act = (label, type, off, primary) => {
+        const button = el("button", { className: `btn sm${primary ? " primary" : ""}`, type: "button", disabled: busy || off }, label);
         button.dataset.act = type;
         button.addEventListener("click", () => timerSend(type, timer.id));
         return button;
       };
+      const counts = timer.kind.type !== "count_up";
+      const blank = timerBlank(timer);
+      const show = el("button", { className: "btn sm", type: "button", disabled: busy || !blank,
+        title: blank ? "Show this countdown on the audience screens" : "Rename this timer with letters, digits and spaces to show it on screens" }, "Show on screens");
+      show.dataset.act = "show";
+      show.addEventListener("click", () => showTimer(timer));
       const line = el("div", {},
         el("div", { className: "grow" }, el("div", { className: "k" }, timer.name), el("div", { className: "v" }, timerLine(timer))),
         idTag(timer.id),
         el("span", { className: "clock" }),
-        r?.running ? act("Stop", "stop_timer") : act(r ? "Carry on" : "Start", "start_timer", true),
-        ...(r ? [act("Reset", "reset_timer")] : []));
+        el("div", { className: "timacts" },
+          act(r && !r.running ? "Carry on" : "Start", "start_timer", r?.running, true),
+          act("Stop", "stop_timer", !r?.running),
+          act("Reset", "reset_timer", !r),
+          ...(counts ? [el("span", { className: "spacer" }), show] : [])));
       line.dataset.timer = timer.id;
       return line;
     }));
   }
-  for (const line of $("#timerList").children) line.querySelector(".clock").textContent = reading(line.dataset.timer)?.text ?? "";
+  for (const line of $("#timerList").children) putClock(line.querySelector(".clock"), reading(line.dataset.timer));
 }
 
 const TIMER_VALUE = { countdown: ["How long", "5:00"], time_of_day: ["What time", "10:30"], count_up: null };
@@ -1882,18 +1932,18 @@ const TIMER_VALUE = { countdown: ["How long", "5:00"], time_of_day: ["What time"
 function renderTimerNew() {
   for (const button of $$("#timKinds button")) button.setAttribute("aria-pressed", String(button.dataset.kind === app.timKind));
   const value = TIMER_VALUE[app.timKind];
-  $("#timNewValue").hidden = !value;
-  $("#timNewThen").hidden = !value;
+  $("#timValueField").hidden = !value;
+  $("#timZeroRow").hidden = !value;
   const then = $("#timNewThen").value;
   const playlists = shelfList("playlists");
-  const options = [["", "At zero, keeps counting"], ...playlists.map((p) => [p.id, `At zero, fades the music and starts ${p.name}`])];
+  const options = [["", "Nothing else happens"], ...playlists.map((p) => [p.id, `Fades the music and starts ${p.name}`])];
   if (app.drawn.timThen !== JSON.stringify(options)) {
     app.drawn.timThen = JSON.stringify(options);
     $("#timNewThen").replaceChildren(...options.map(([id, label]) => el("option", { value: id }, label)));
     $("#timNewThen").value = playlists.some((p) => p.id === then) ? then : "";
   }
   if (value) {
-    $("#timNewValue").setAttribute("aria-label", value[0]);
+    $("#timValueLab").textContent = value[0];
     $("#timNewValue").placeholder = value[1];
   }
   $("#timAdd").disabled = app.link !== "up" || !$("#timNewName").value.trim() || (value && !$("#timNewValue").value.trim());
@@ -1927,7 +1977,8 @@ async function addTimer() {
   }
   const go = kind.type === "count_up" ? "" : $("#timNewThen").value;
   const atZero = go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
-  if (await storeTimer($("#timNewName").value.trim(), kind, atZero)) {
+  const overrun = kind.type === "count_up" ? null : $("#timNewOverrun").value;
+  if (await storeTimer($("#timNewName").value.trim(), kind, atZero, overrun)) {
     $("#timNewName").value = "";
     $("#timNewValue").value = "";
   }
@@ -1938,10 +1989,10 @@ function addSermonTimer() {
   storeTimer("Sermon", { type: "countdown", seconds: 30 * 60 });
 }
 
-async function storeTimer(name, kind, atZero = null) {
+async function storeTimer(name, kind, atZero = null, overrun = null) {
   let made;
   try {
-    made = await invoke("timer_add", { name, kind, atZero });
+    made = await invoke("timer_add", { name, kind, atZero, overrun });
   } catch (fault) {
     sheetError($("#timNewErr"), fault);
     return false;
@@ -6514,7 +6565,6 @@ $("#stageNoteText").addEventListener("keydown", (event) => { if (event.key === "
 $("#stageNoteSend").addEventListener("click", sendStageNote);
 $("#stageNoteClear").addEventListener("click", clearStageNote);
 $("#timersBtn").addEventListener("click", openTimers);
-$("#timerChip").addEventListener("click", openTimers);
 $("#syncChip").addEventListener("click", (event) => {
   event.stopPropagation();
   if ($("#syncPop").hidden) openSyncPop();
