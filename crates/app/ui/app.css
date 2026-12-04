@@ -514,8 +514,9 @@ svg[hidden] { display: none; }
 #themePrev .slide { border-radius: var(--r); box-shadow: 0 0 0 1px var(--line); }
 
 /* The New message and New timer forms at the foot of their sheets. */
-#msgNew, #timNew { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
-#msgNew .lab, #timNew .lab { margin: 0; }
+#msgNew, #timNew, #stageNote { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+#msgNew .lab, #timNew .lab, #stageNote .lab { margin: 0; }
+#stageNote .row { flex-wrap: nowrap; }
 #timNew .row { align-items: center; flex-wrap: nowrap; }
 
 /* A locked app keeps the live controls and hides what changes the library or the setup. */

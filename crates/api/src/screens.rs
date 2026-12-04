@@ -567,7 +567,7 @@ pub(crate) const STAGE_NOTE: Operation = Operation {
     path: "/v1/live/stage-note",
     scope: Scope::LiveControl,
     cli: "stage note",
-    summary: "Put a note on the stage screen for the people on stage; the stage shows it while its look is notes",
+    summary: "Put a message on the stage screen for the people on stage, over the words or, while its look is notes, in place of them",
 };
 pub(crate) const CLEAR_STAGE_NOTE: Operation = Operation {
     id: "live_clear_stage_note",

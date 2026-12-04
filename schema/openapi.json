@@ -6970,7 +6970,7 @@
                 "type": "null"
               }
             ],
-            "description": "The note for the stage, drawn in place of the words while it shows notes."
+            "description": "The note for the stage, drawn in place of the words while it shows notes and between the\nclock and the timer while it shows the slides or chords."
           },
           "notes": {
             "anyOf": [
@@ -12602,7 +12602,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Put a note on the stage screen for the people on stage; the stage shows it while its look is notes",
+        "summary": "Put a message on the stage screen for the people on stage, over the words or, while its look is notes, in place of them",
         "x-cli": "stage note",
         "x-scope": "live:control"
       }

@@ -64,6 +64,7 @@ const STAGE_MARGIN: f32 = 60.0;
 const STAGE_CORNER: f32 = 72.0;
 const STAGE_WORDS: f32 = 80.0;
 const STAGE_NEXT: f32 = 48.0;
+const STAGE_MESSAGE_SIZE: f32 = 64.0;
 const STAGE_WORDS_TOP: f32 = 180.0;
 const STAGE_NEXT_TOP: f32 = 760.0;
 const STAGE_GAP: f32 = 20.0;
@@ -75,6 +76,7 @@ const STAGE_TIMER: [u8; 3] = [255, 196, 64];
 const STAGE_OVER: [u8; 3] = [255, 80, 64];
 const STAGE_DIM: [u8; 3] = [140, 146, 160];
 const STAGE_CHORD: [u8; 3] = [120, 200, 255];
+const STAGE_MESSAGE: [u8; 3] = [110, 231, 140];
 /// A chord is drawn at this share of the words' size, small enough to sit in the gap above them.
 const CHORD_SCALE: f32 = 0.6;
 /// The smallest a stage layout's box shrinks its text, so a crowded box still reads from the stage.
@@ -1467,6 +1469,7 @@ fn stage_arranged(fs: &mut FontSystem, stage: &StageView, width: f32, height: u3
             (buffer, STAGE_MARGIN, top, bottom, color)
         })
         .collect();
+    laid.extend(stage_message(stage).map(|message| stage_message_laid(fs, message, width)));
     if let Some(chords) = stage_chords(stage) {
         let room = [
             STAGE_MARGIN,
@@ -1567,6 +1570,38 @@ fn stage_notes(stage: &StageView) -> Option<&str> {
         .then_some(stage.notes.as_ref())
         .flatten()
         .map(NoteText::as_str)
+}
+
+/// The note for the stage over the words, between the clock and the timer, so a message reaches
+/// the stage whatever it shows; the notes look has it in place of the words instead.
+fn stage_message(stage: &StageView) -> Option<&str> {
+    matches!(stage.shows, StageShows::Slides | StageShows::Chords)
+        .then_some(stage.note.as_ref())
+        .flatten()
+        .map(NoteText::as_str)
+}
+
+/// Lays the stage message out centred between the clock and the timer, in its own colour.
+fn stage_message_laid(fs: &mut FontSystem, message: &str, width: f32) -> Laid {
+    let mut buffer = Buffer::new(
+        fs,
+        Metrics::new(STAGE_MESSAGE_SIZE, STAGE_MESSAGE_SIZE * LINE_SPACING),
+    );
+    buffer.set_size(Some(width / 2.0), Some(STAGE_WORDS_TOP - STAGE_MARGIN));
+    buffer.set_text(
+        message,
+        &Attrs::new().family(Family::Name(SANS)),
+        Shaping::Advanced,
+        Some(glyphon::cosmic_text::Align::Center),
+    );
+    buffer.shape_until_scroll(fs, false);
+    (
+        buffer,
+        STAGE_MARGIN + width / 4.0,
+        STAGE_MARGIN,
+        STAGE_WORDS_TOP,
+        STAGE_MESSAGE,
+    )
 }
 
 /// The live words with their chords, when the stage shows chords and the slide has them.
