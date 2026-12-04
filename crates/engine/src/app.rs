@@ -10,7 +10,7 @@ use livepresenter_api::SlideText;
 use livepresenter_api::displays::{
     Canvas, Display, DisplayChoice, DisplayScreen, Displays, Placement,
 };
-use livepresenter_api::library::{MediaId, Slide, TimerId};
+use livepresenter_api::library::{MediaId, Slide, StageLayoutId, TimerId};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::ShownProp;
@@ -105,6 +105,10 @@ pub enum ScreenOp {
     Look(SetLook),
     Transition(SetTransition),
     Note(Option<NoteText>),
+    /// Chooses the stage layout the stage screen uses, or its own arrangement.
+    StageLayout(Option<StageLayoutId>),
+    /// A stage layout was deleted; the stage screen leaves it if it used it.
+    StageLayoutGone(StageLayoutId),
     Pattern(ScreenName, Option<Pattern>),
     /// Puts a prop above the slides, or takes it down.
     Prop(Option<(ShownProp, Picture)>),
@@ -637,6 +641,12 @@ impl App {
                 screens.transitions = screens.transitions.with(change.screen, transition);
             }
             ScreenOp::Note(note) => screens.note = note,
+            ScreenOp::StageLayout(layout) => screens.stage_layout = layout,
+            ScreenOp::StageLayoutGone(gone) => {
+                if screens.stage_layout.as_ref() == Some(&gone) {
+                    screens.stage_layout = None;
+                }
+            }
             ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
             ScreenOp::Prop(shown) => {
                 let (prop, picture) = shown.unzip();

@@ -1690,6 +1690,30 @@
                   "type"
                 ],
                 "type": "object"
+              },
+              {
+                "description": "Chooses the stage layout the stage screen uses.",
+                "properties": {
+                  "layout": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/StageLayoutId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The stage layout to use; left out, the stage screen's own arrangement."
+                  },
+                  "type": {
+                    "const": "set_stage_layout",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
               }
             ],
             "properties": {
@@ -5239,6 +5263,10 @@
           "layout_exists",
           "layout_library_full",
           "layout_store_failed",
+          "stage_layout_not_found",
+          "stage_layout_exists",
+          "stage_layout_library_full",
+          "stage_layout_store_failed",
           "settings_store_failed",
           "backup_not_found",
           "backup_invalid",
@@ -5512,6 +5540,17 @@
             "$ref": "#/components/schemas/Patterns",
             "description": "The test pattern each screen shows in place of what it draws; absent when none does."
           },
+          "stage_layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageLayoutId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stage layout the stage screen uses; absent when it keeps its own arrangement."
+          },
           "transitions": {
             "$ref": "#/components/schemas/Transitions",
             "default": {
@@ -5692,6 +5731,24 @@
         "required": [
           "on"
         ],
+        "type": "object"
+      },
+      "SetStageLayout": {
+        "additionalProperties": false,
+        "description": "Chooses the stage layout the stage screen uses.",
+        "properties": {
+          "layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageLayoutId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stage layout to use; left out, the stage screen's own arrangement."
+          }
+        },
         "type": "object"
       },
       "SetTransition": {
@@ -6658,6 +6715,72 @@
         ],
         "type": "object"
       },
+      "StageBox": {
+        "additionalProperties": false,
+        "description": "One part of the stage screen and the box it fills, in pixels of the 1920 by 1080 stage screen.",
+        "properties": {
+          "frame": {
+            "$ref": "#/components/schemas/Frame"
+          },
+          "part": {
+            "$ref": "#/components/schemas/StagePart"
+          }
+        },
+        "required": [
+          "part",
+          "frame"
+        ],
+        "type": "object"
+      },
+      "StageBoxes": {
+        "description": "Each part at most once, inside the 1920 by 1080 stage screen",
+        "items": {
+          "$ref": "#/components/schemas/StageBox"
+        },
+        "maxItems": 6,
+        "minItems": 1,
+        "type": "array"
+      },
+      "StageLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "boxes": {
+            "$ref": "#/components/schemas/StageBoxes"
+          },
+          "id": {
+            "$ref": "#/components/schemas/StageLayoutId"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "boxes"
+        ],
+        "type": "object"
+      },
+      "StageLayoutId": {
+        "description": "The id of a stage layout, such as worship-band",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "StageLayoutList": {
+        "additionalProperties": false,
+        "properties": {
+          "layouts": {
+            "items": {
+              "$ref": "#/components/schemas/StageLayout"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "layouts"
+        ],
+        "type": "object"
+      },
       "StageNote": {
         "additionalProperties": false,
         "description": "Puts a note on the stage screen for the people on stage, such as \"wrap up in 5\".",
@@ -6670,6 +6793,40 @@
           "text"
         ],
         "type": "object"
+      },
+      "StagePart": {
+        "oneOf": [
+          {
+            "const": "current",
+            "description": "The live slide's words, with their chords above them while the stage look is chords.",
+            "type": "string"
+          },
+          {
+            "const": "next",
+            "description": "The next slide's words, dimmed.",
+            "type": "string"
+          },
+          {
+            "const": "clock",
+            "description": "The time of day.",
+            "type": "string"
+          },
+          {
+            "const": "timer",
+            "description": "The timer the stage shows, red once a countdown runs over.",
+            "type": "string"
+          },
+          {
+            "const": "notes",
+            "description": "The live page's speaker notes.",
+            "type": "string"
+          },
+          {
+            "const": "message",
+            "description": "The message to the stage, such as \"wrap up in 5\".",
+            "type": "string"
+          }
+        ]
       },
       "StagePreview": {
         "additionalProperties": false,
@@ -6756,6 +6913,17 @@
         "additionalProperties": false,
         "description": "What the stage screen shows now.",
         "properties": {
+          "boxes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageBoxes"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where each part sits, from the stage layout in use; absent, the stage screen's own\narrangement."
+          },
           "chords": {
             "anyOf": [
               {
@@ -10815,6 +10983,200 @@
         "x-scope": "library:write"
       }
     },
+    "/v1/library/stage-layouts": {
+      "get": {
+        "operationId": "stage_layouts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageLayoutList"
+                }
+              }
+            },
+            "description": "The stage layouts"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the stage layouts: where the slides, clock, timer, notes and message sit on the stage screen",
+        "x-cli": "stage-layout list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "stage_layout_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageLayout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageLayout"
+                }
+              }
+            },
+            "description": "The stage layout as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a stage layout; one with the id of a stage layout already there is refused",
+        "x-cli": "stage-layout add",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/stage-layouts/{id}": {
+      "delete": {
+        "operationId": "stage_layout_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/StageLayoutId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageLayout"
+                }
+              }
+            },
+            "description": "The stage layout that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a stage layout; the stage screen goes back to its own arrangement if it was in use",
+        "x-cli": "stage-layout delete",
+        "x-scope": "library:write"
+      },
+      "get": {
+        "operationId": "stage_layout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/StageLayoutId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageLayout"
+                }
+              }
+            },
+            "description": "The stage layout"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read one stage layout",
+        "x-cli": "stage-layout show",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "stage_layout_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/StageLayoutId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageLayout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageLayout"
+                }
+              }
+            },
+            "description": "The stage layout as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace a stage layout; the id in the body must be the one in the path",
+        "x-cli": "stage-layout update",
+        "x-scope": "library:write"
+      }
+    },
     "/v1/library/themes": {
       "get": {
         "operationId": "themes",
@@ -11922,6 +12284,46 @@
         },
         "summary": "Say whether videos start again when they end, rather than stopping",
         "x-cli": "live loop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/set-stage-layout": {
+      "post": {
+        "operationId": "live_set_stage_layout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetStageLayout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose the stage layout the stage screen uses; left out, its own arrangement",
+        "x-cli": "stage-layout use",
         "x-scope": "live:control"
       }
     },

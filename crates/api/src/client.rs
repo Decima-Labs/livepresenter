@@ -13,7 +13,7 @@ use crate::library::{
     BibleId, BibleList, BibleSummary, Cue, Label, MediaId, MediaList, MediaSummary, Playlist,
     PlaylistId, PlaylistList, SlideList, SongId, SongList,
 };
-use crate::library::{LayoutId, MacroId, MessageId, TimerId};
+use crate::library::{LayoutId, MacroId, MessageId, StageLayoutId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
@@ -21,6 +21,7 @@ use crate::propresenter::ProImport;
 use crate::songs::Song;
 use crate::songselect::SongImport;
 use crate::stage::StageView;
+use crate::stage_layouts::{StageLayout, StageLayoutList};
 use crate::timers::{Timer, TimerList};
 use crate::{
     AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
@@ -788,6 +789,32 @@ impl Client {
 
     pub fn layout_delete(&self, id: &LayoutId) -> Result<Layout, ClientError> {
         self.delete_json(&routes::LAYOUT.replace("{id}", &id.to_string()))
+    }
+
+    pub fn stage_layouts(&self) -> Result<StageLayoutList, ClientError> {
+        self.get_json(routes::STAGE_LAYOUTS)
+    }
+
+    pub fn stage_layout(&self, id: &StageLayoutId) -> Result<StageLayout, ClientError> {
+        self.get_json(&routes::STAGE_LAYOUT.replace("{id}", &id.to_string()))
+    }
+
+    pub fn stage_layout_add(&self, layout: &StageLayout) -> Result<StageLayout, ClientError> {
+        self.post_json(routes::STAGE_LAYOUTS, layout)
+    }
+
+    pub fn stage_layout_update(&self, layout: &StageLayout) -> Result<StageLayout, ClientError> {
+        let path = routes::STAGE_LAYOUT.replace("{id}", &layout.id.to_string());
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{path}", self.base)))
+                .send_json(layout)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn stage_layout_delete(&self, id: &StageLayoutId) -> Result<StageLayout, ClientError> {
+        self.delete_json(&routes::STAGE_LAYOUT.replace("{id}", &id.to_string()))
     }
 
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {

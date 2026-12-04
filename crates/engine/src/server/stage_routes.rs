@@ -160,6 +160,11 @@ async fn view(
         shows: state.screens.look.stage,
         note: state.screens.note,
         notes,
+        boxes: state
+            .screens
+            .stage_layout
+            .and_then(|id| shared.stage_layouts.find(&id))
+            .map(|layout| layout.boxes),
     })
 }
 

@@ -19,6 +19,7 @@ mod remote;
 mod screens;
 mod songs;
 mod stage;
+mod stage_layouts;
 mod sync;
 mod timers;
 mod usage;
@@ -108,6 +109,9 @@ enum Action {
     /// The stage screen: the live words, the next slide's, a timer and the clock
     #[command(subcommand)]
     Stage(stage::StageAction),
+    /// Stage layouts: where the slides, clock, timer, notes and message sit on the stage screen
+    #[command(subcommand)]
+    StageLayout(stage_layouts::StageLayoutAction),
     /// Macros: one command that runs a stored list of commands in order
     #[command(subcommand)]
     Macro(macros::MacroAction),
@@ -855,6 +859,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Macro(action) => macros::run(action, client)?,
         Action::Layout(action) => layouts::run(action, client)?,
         Action::Stage(action) => stage::run(action, client)?,
+        Action::StageLayout(action) => stage_layouts::run(action, client)?,
         Action::Audio(action) => audio::run(action, client)?,
         Action::Input(action) => inputs::run(action, client)?,
         Action::Screens(action) => screens::run(action, client)?,

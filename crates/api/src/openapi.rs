@@ -303,6 +303,7 @@ fn add_resources(
     crate::macros::add_paths(paths, generator, problems);
     crate::layouts::add_paths(paths, generator, problems);
     crate::stage::add_paths(paths, generator, problems);
+    crate::stage_layouts::add_paths(paths, generator, problems);
     crate::screens::add_paths(paths, generator, problems);
     crate::displays::add_paths(paths, generator, problems);
     crate::audio::add_paths(paths, generator, problems);

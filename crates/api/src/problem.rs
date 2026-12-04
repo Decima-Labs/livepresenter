@@ -71,6 +71,10 @@ pub enum ProblemCode {
     LayoutExists,
     LayoutLibraryFull,
     LayoutStoreFailed,
+    StageLayoutNotFound,
+    StageLayoutExists,
+    StageLayoutLibraryFull,
+    StageLayoutStoreFailed,
     SettingsStoreFailed,
     BackupNotFound,
     BackupInvalid,
@@ -141,6 +145,7 @@ impl ProblemCode {
             | Self::TimerNotFound
             | Self::MacroNotFound
             | Self::LayoutNotFound
+            | Self::StageLayoutNotFound
             | Self::BackupNotFound
             | Self::AudioNoOutput
             | Self::PhoneNotFound
@@ -168,6 +173,8 @@ impl ProblemCode {
             | Self::MacroLibraryFull
             | Self::LayoutExists
             | Self::LayoutLibraryFull
+            | Self::StageLayoutExists
+            | Self::StageLayoutLibraryFull
             | Self::SyncOn
             | Self::SyncOff
             | Self::MediaNotMissing
@@ -206,6 +213,7 @@ impl ProblemCode {
             | Self::MacroStoreFailed
             | Self::MacroStopped
             | Self::LayoutStoreFailed
+            | Self::StageLayoutStoreFailed
             | Self::SettingsStoreFailed
             | Self::BackupFailed
             | Self::DecklinkStoreFailed
@@ -358,6 +366,14 @@ impl ProblemCode {
             Self::LayoutExists => "A layout already has that id; nothing was changed",
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",
             Self::LayoutStoreFailed => "The layouts couldn't be saved; nothing was changed",
+            Self::StageLayoutNotFound => "No stage layout has that id",
+            Self::StageLayoutExists => "A stage layout already has that id; nothing was changed",
+            Self::StageLayoutLibraryFull => {
+                "The stage layouts are as many as can be kept; delete one first"
+            }
+            Self::StageLayoutStoreFailed => {
+                "The stage layouts couldn't be saved; nothing was changed"
+            }
             Self::SettingsStoreFailed => "The settings couldn't be saved; nothing was changed",
             Self::BackupNotFound
             | Self::BackupInvalid
