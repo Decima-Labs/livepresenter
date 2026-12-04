@@ -4991,7 +4991,7 @@
             "type": "array"
           },
           "placeholders": {
-            "description": "The items that are placeholders in the playlist: songs not in the library, and\neverything else in the plan apart from headers.",
+            "description": "The items that are placeholders in the playlist: songs not in the library, and\neverything else in the plan apart from headers, which become the playlist's headers.",
             "items": {
               "$ref": "#/components/schemas/Label"
             },
@@ -13515,7 +13515,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Pull a plan into a playlist: songs match the library by CCLI number, then by title, and every other item but headers becomes a placeholder; pulling it again replaces that playlist",
+        "summary": "Pull a plan into a playlist: songs match the library by CCLI number, then by title, headers become playlist headers, and every other item becomes a placeholder; pulling it again replaces that playlist",
         "x-cli": "planning-center import",
         "x-scope": "library:write"
       }
