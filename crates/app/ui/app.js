@@ -4845,9 +4845,31 @@ function escClear() {
 async function clearAll(layers = "all") {
   if ($("#clearAll").disabled) return;
   const was = { live: app.live, video: app.video };
-  if (await send({ area: "live", type: "clear", ...(layers ? { layers } : {}) }) || !was.live || was.live.type === "nothing") return;
-  app.cleared = was;
-  toast("Every screen cleared", true);
+  const said = clearedText(layers);
+  if (await send({ area: "live", type: "clear", ...(layers ? { layers } : {}) })) return;
+  const undoable = !!was.live && was.live.type !== "nothing";
+  if (undoable) app.cleared = was;
+  if (said) toast(said, undoable);
+}
+
+// Clear leaves the stage note and the timers up, so the toast names what went and what stayed
+// rather than claiming every screen is empty.
+function clearedText(layers) {
+  const has = (layer) => layers === "all" || (layers ?? ["slide", "media"]).includes(layer);
+  const live = app.live;
+  const words = live?.type === "text" || (live?.type === "cue" && ["text", "layout"].includes(live.slide?.kind));
+  const gone = [
+    live?.type === "cue" && !words && has("media") && (live.slide?.kind === "video" ? "the video" : "the picture"),
+    words && has("slide") && "the slide",
+    app.message && has("message") && "the message",
+    app.prop && has("props") && "the prop",
+    app.lowerThird && has("lower_third") && "the lower third",
+  ].filter(Boolean);
+  if (!gone.length) return "";
+  const running = app.timers.filter((timer) => timer.running).length;
+  const stay = [app.screens.note && "the stage note", running && (running === 1 ? "the running timer" : "the running timers")].filter(Boolean);
+  const list = (parts) => parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  return `Cleared ${list(gone)}${stay.length ? `. ${list(stay)[0].toUpperCase()}${list(stay).slice(1)} ${stay.length > 1 || running > 1 ? "stay" : "stays"} on the stage screen` : ""}`;
 }
 
 async function undoClear() {

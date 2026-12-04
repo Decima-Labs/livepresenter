@@ -2,7 +2,8 @@
 # Proves: Launches the engine on a scratch home and the operator app headless against it, then drives the app's UI
 # through a debug-only script hook. It checks the app connects with the engine's token and lists its themes, that the
 # top bar names LivePresenter in words to the eye and to a screen reader, that typing words, picking a theme and
-# pressing Show puts them on the engine, that one Esc only says to press it again and a second clears it and says so with an Undo, that Z puts it back in its theme
+# pressing Show puts them on the engine, that one Esc only says to press it again and a second clears it and names what went (the slide and a
+# message) and what stayed on the stage screen (a stage note and a running timer), with an Undo, that Z puts it back in its theme
 # but leaves anything shown since, that it follows changes another client makes and themes imported after it
 # connected, that a live read answered late (through `slow_engine.py`) never puts LIVE back after a Clear, that a
 # token without `library:read` still runs the screens, that a token that isn't valid UTF-8 or carries a newline is
@@ -63,6 +64,11 @@ python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if "l
   && ok "a theme imported after the app connected joins its list, and words shown in it say so" \
   || fail "after importing a theme and showing words in it the app shows $(cat "$evidence/late.json")"
 
+"$cli" message add fire "Fire drill" "A fire drill starts soon" > /dev/null 2>> "$log" < /dev/null \
+  && "$cli" message show fire > /dev/null 2>> "$log" < /dev/null \
+  && "$cli" timer add main "Main" --countdown 5:00 > /dev/null 2>> "$log" < /dev/null \
+  && "$cli" timer start main > /dev/null 2>> "$log" < /dev/null || fail "putting up a message and starting a timer: $(tail -n 2 "$log")"
+ask staged 'await send({area:"live",type:"stage_note",text:"Wrap up in 5"});await d.until(()=>!!app.message&&!!app.screens.note&&app.timers.some(t=>t.running))'
 ask armed 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.toast!=="")'
 "$cli" live status > "$evidence/after-esc.json" 2>> "$log"
 [ "$(ui armed onair)" = LIVE ] && [ "$(ui armed toast)" = "Press Esc again to clear all" ] && [ "$(field "$evidence/after-esc.json" live type)" = text ] \
@@ -72,7 +78,8 @@ ask cleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escap
 [ "$(field "$evidence/after-clear.json" live type)" = nothing ] && [ "$(ui cleared onair)" = CLEAR ] && [ "$(ui cleared clearDisabled)" = True ] \
   && ok "a second Esc soon after sent live clear: the engine shows nothing and the app says CLEAR" \
   || fail "after Esc the engine shows $(field "$evidence/after-clear.json" live) and the app $(cat "$evidence/cleared.json")"
-[ "$(ui cleared toast)" = "Every screen cleared +undo" ] && ok "clearing says so with an Undo" || fail "the toast after clearing: $(cat "$evidence/cleared.json")"
+[ "$(ui cleared toast)" = "Cleared the slide and the message. The stage note and the running timer stay on the stage screen +undo" ] \
+  && ok "clearing names what went and what stays on the stage screen, with an Undo" || fail "the toast after clearing: $(cat "$evidence/cleared.json")"
 
 ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.until(s=>s.onair==="LIVE")'
 "$cli" live status > "$evidence/after-undo.json" 2>> "$log"
