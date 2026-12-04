@@ -356,7 +356,7 @@ function playlistWarnings(playlist) {
 
 // "John 3:16-18", "Ps 23", "1 John 1:9": a book by its OSIS id, its name or the start of its name.
 function row(key, title, meta, { current, live, onPick, warning = null }) {
-  const button = el("button", { className: `item${live ? " is-live" : ""}`, type: "button", "aria-current": String(current) },
+  const button = el("button", { className: `item${live ? " is-live" : ""}`, type: "button", "aria-current": String(current), title },
     el("span", { className: "t" }, title), el("span", { className: "m" }, meta), ...(warning ? [warnBadge(warning)] : []));
   button.dataset.key = key;
   button.addEventListener("click", onPick);
@@ -514,7 +514,7 @@ function playlistRows(playlist, find, folderFound) {
   const items = folderFound || matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
   if (!items.length && find) return [];
   const warned = playlistWarnings(playlist);
-  const head = el("div", { className: "seg", draggable: true, title: "Drag onto a folder to file it there" }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
+  const head = el("div", { className: "seg", draggable: true, title: `${playlist.name} · drag onto a folder to file it there` }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
   head.dataset.playlist = playlist.id;
   head.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
@@ -533,7 +533,7 @@ function playlistRows(playlist, find, folderFound) {
 
 function itemRow(playlist, cue, at) {
   const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : cue.kind === "layout" ? "Layout" : "Media", { playlist: playlist.id, at });
-  Object.assign(item, { draggable: true, title: "Drag to move it in the playlist" });
+  Object.assign(item, { draggable: true, title: `${cueLabel(cue)} · drag to move it in the playlist` });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);
   item.addEventListener("dragstart", (event) => {
@@ -707,7 +707,7 @@ function renderPick() {
   const bible = app.pick.kind === "bible";
   const cue = app.pick.cue;
   $("#refField").hidden = $("#perField").hidden = !bible;
-  $("#cueTitle").textContent = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
+  $("#cueTitle").textContent = $("#cueTitle").title = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
   $("#cueMeta").textContent = bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
   const live = liveCue();
@@ -758,7 +758,7 @@ function renderPick() {
     const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slide(face.text, themeById(face.theme), undefined, face.beside),
-      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), (face.text ?? "").split("\n")[0]));
+      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     card.dataset.index = String(i);
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
@@ -864,7 +864,7 @@ function renderSheet() {
   for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
-  $("#cueTitle").textContent = playlist?.name ?? "Playlist";
+  $("#cueTitle").textContent = $("#cueTitle").title = playlist?.name ?? "Playlist";
   $("#cueMeta").textContent = sheet ? `Run sheet · ${items.length} item${items.length === 1 ? "" : "s"} · ${slides} slide${slides === 1 ? "" : "s"}` : "Run sheet";
   const live = liveCue();
   const up = app.link === "up";
@@ -880,7 +880,7 @@ function renderSheet() {
       const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
       const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
         slide(face.text, themeById(face.theme), undefined, face.beside),
-        el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), (face.text ?? "").split("\n")[0]));
+        el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
       card.dataset.at = String(at);
       card.dataset.index = String(i);
       card.addEventListener("click", () => showSlide(cue, i, { playlist: playlist.id, at }));
@@ -1176,7 +1176,8 @@ function renderLive() {
 
 function renderScreenControls() {
   const ready = app.link === "up" && !app.sending && app.live !== null;
-  put($("#clearWordsText"), wordsCleared() ? "Slide back" : "Clear slide");
+  put($("#clearWordsText"), wordsCleared() ? "Slide back" : "Slide");
+  $("#clearWords").setAttribute("aria-pressed", String(wordsCleared()));
   $("#clearWords").disabled = !ready;
   $("#freezeTog").setAttribute("aria-pressed", String(app.screens.frozen));
   $("#freezeTog").disabled = !ready;
@@ -1185,7 +1186,9 @@ function renderScreenControls() {
   const prop = named("media", app.prop?.media ?? app.propPick);
   $("#propTog").setAttribute("aria-pressed", String(!!app.prop));
   $("#propTog").disabled = !ready || !prop;
-  put($("#propWhat"), prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop");
+  const propWhat = prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop";
+  put($("#propWhat"), propWhat);
+  if ($("#propTog").title !== propWhat) $("#propTog").title = propWhat;
 }
 
 // Props puts the chosen picture above the slides on each screen whose look shows props, or takes it down.
@@ -3545,6 +3548,7 @@ function renderButtons() {
   $("#logoBtn").setAttribute("aria-pressed", String(logoLive()));
   $("#logoBtn").title = logo ? `${logoLive() ? "Take" : "Put"} ${logo.name} ${logoLive() ? "off" : "on"} every screen` : "Pick a picture in Media and choose Use as logo; then F12 shows it";
   renderScreenControls();
+  renderClears();
   const cue = liveCue();
   const count = app.liveSlides?.length;
   const last = count !== undefined && cue && cue.index >= count - 1;
@@ -3555,6 +3559,15 @@ function renderButtons() {
     : after ? `Next: ${cueLabel(after.cue)}, the next item in ${named("playlists", after.playlist)?.name ?? "the playlist"}`
     : last ? "Last slide of this item" : `Next: ${(slideFace(app.liveSlides[cue.index + 1]).text ?? "").split("\n")[0]}`);
   renderPick();
+}
+
+function renderClears() {
+  const idle = app.link !== "up" || app.sending;
+  const s = liveCue()?.slide;
+  $("#clearMediaBtn").disabled = idle || !s || s.kind === "text";
+  $("#clearPropBtn").disabled = idle || !app.prop;
+  $("#clearMsgBtn").disabled = idle || !app.message;
+  $("#clearAudioBtn").disabled = idle || !app.audio?.playing || !!app.audio.fading_out;
 }
 
 function pickedVideo() {
@@ -3611,6 +3624,7 @@ function pickedSound() {
 // Volume belongs to the media item, so a video and a sound share one control and every cue of
 // the item follows it.
 function renderSoundCue() {
+  renderClears();
   const sound = pickedSound();
   const video = pickedVideo();
   $("#soundCue").hidden = !sound;
@@ -4321,6 +4335,7 @@ function setMode(mode) {
     hideKey();
   }
   for (const view of document.querySelectorAll("main.view")) view.hidden = view.id !== mode;
+  $("#tools").hidden = mode !== "run";
   for (const button of document.querySelectorAll(".modes [data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   renderSetup();
   if (mode === "setup" && app.pane === "screens") { loadNeeds(); loadDisplays(); }
@@ -5839,6 +5854,10 @@ $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; render
 $("#leaveYes").addEventListener("click", syncLeave);
 $("#codeDone").addEventListener("click", hideCode);
 $("#clearWords").addEventListener("click", toggleWords);
+$("#clearMediaBtn").addEventListener("click", clearMedia);
+$("#clearPropBtn").addEventListener("click", () => { if (app.prop) send({ area: "live", type: "clear_prop" }); });
+$("#clearMsgBtn").addEventListener("click", () => { if (app.message) send({ area: "live", type: "clear_message" }); });
+$("#clearAudioBtn").addEventListener("click", fadeSound);
 $("#freezeTog").addEventListener("click", () => {
   if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
 });
