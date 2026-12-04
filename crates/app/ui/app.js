@@ -61,6 +61,7 @@ const app = {
   newBins: new Set(),
   namingBin: false,
   draggingMedia: null,
+  track: null,
   // The playlist being dragged to a folder, or null.
   dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
@@ -392,7 +393,7 @@ function cueRow(cue, meta, from = null) {
   const button = row(key, cueLabel(cue), meta, {
     current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
     live: cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
-    onPick: () => pickCue(cue, from),
+    onPick: () => pickCue(cue, from, null, !!from),
     warning: cueWarning(cue),
   });
   if (cue.kind === "song") button.addEventListener("contextmenu", (event) => {
@@ -847,27 +848,48 @@ function playFrom(id) {
   soundCommand("audio_play", { play: { media: [...order.slice(at), ...order.slice(0, at)], repeat: true } });
 }
 
+function playSound(media) {
+  soundCommand("audio_play", { play: { media: [media], repeat: true, crossfade_ms: 0 } });
+}
+
+// A click picks a track for Play and Add to playlist; a double-click plays it, so a stray click
+// never cuts into the music that's on.
 function trackRow(item) {
   const on = app.audio?.playing?.media === item.id;
-  const button = el("button", { className: `item track${on ? " is-playing" : ""}`, type: "button", "aria-current": String(on), title: item.name },
+  const button = el("button", { className: `item track${on ? " is-playing" : ""}`, type: "button", "aria-current": String(app.track === item.id), title: item.name },
     el("span", { className: "t" }, item.name),
     el("span", { className: "m" }, item.duration_ms == null ? "" : clockText(Math.round(item.duration_ms / 1000))));
-  button.addEventListener("click", () => { if (app.link === "up" && app.audio !== undefined) playFrom(item.id); });
+  button.dataset.media = item.id;
+  button.addEventListener("click", () => {
+    app.track = item.id;
+    for (const row of $$("#shelf .track")) row.setAttribute("aria-current", String(row.dataset.media === item.id));
+    renderAudioBar();
+  });
+  button.addEventListener("dblclick", () => { if (app.link === "up" && app.audio !== undefined) playFrom(item.id); });
   return button;
+}
+
+function pickedTrack() {
+  return named("media", app.track) ? app.track : null;
 }
 
 function audioBar() {
   const play = el("button", { className: "btn primary", type: "button", id: "audioPlay" }, "Play");
   const fade = el("button", { className: "btn", type: "button", id: "audioFade" }, "Fade out");
+  const add = el("button", { className: "btn", type: "button", id: "audioAdd" }, "Add to playlist");
+  // Play goes on with a held track unless another has been picked since, which then plays instead.
   play.addEventListener("click", () => {
     const audio = app.audio;
-    if (audio?.playing) soundCommand("audio_pause", { pause: { paused: !audio.paused } });
-    else if (audioOrder().length) playFrom(audioOrder()[0]);
+    const held = audio?.playing;
+    const picked = pickedTrack();
+    if (held && (!audio.paused || !picked || picked === held.media)) soundCommand("audio_pause", { pause: { paused: !audio.paused } });
+    else if (audioOrder().length) playFrom(picked ?? audioOrder()[0]);
   });
   fade.addEventListener("click", fadeSound);
+  add.addEventListener("click", () => { if (pickedTrack()) openPlaylistSheet({ kind: "media", media: pickedTrack() }); });
   return el("div", { className: "audiobar", id: "audioBar" },
     el("span", { className: "now", id: "audioNow" }), el("span", { className: "left", id: "audioLeft" }),
-    el("div", { className: "prog" }, el("i", { id: "audioProg" })), el("div", { className: "ctl" }, play, fade));
+    el("div", { className: "prog" }, el("i", { id: "audioProg" })), el("div", { className: "ctl" }, play, fade, add));
 }
 
 function renderAudioBar() {
@@ -879,6 +901,7 @@ function renderAudioBar() {
   put($("#audioPlay"), playing && !audio.paused ? "Pause" : "Play");
   $("#audioPlay").disabled = !up || audio === undefined || !!audio?.fading_out;
   $("#audioFade").disabled = !up || !playing || !!audio.fading_out;
+  $("#audioAdd").disabled = !up || !pickedTrack() || locked();
   const state = !playing ? "" : audio.fading_out ? " \u00b7 Fading out" : audio.paused ? " \u00b7 Paused" : "";
   put($("#audioNow"), !playing ? "Not playing"
     : `${item?.name ?? playing.media}${audio.media.length > 1 ? ` \u00b7 ${playing.index + 1} of ${audio.media.length}` : ""}${state}`);
@@ -1105,10 +1128,12 @@ async function loadSlides(cue) {
   renderPick();
 }
 
-function pickCue(cue, from = null, at = null) {
+// A sound cued from a playlist plays at once, as a playlist's audio cue does in ProPresenter.
+function pickCue(cue, from = null, at = null, plays = false) {
   app.pick = { kind: "cue", cue, from, at };
   if (from) app.held = from;
-  if (pickedSound()) soundCommand("audio_status");
+  if (pickedSound() && plays && app.link === "up") playSound(cue.media);
+  else if (pickedSound()) soundCommand("audio_status");
   warnPlaylist(from?.playlist ?? null);
   renderShelf();
   loadSlides(cue);
@@ -6553,7 +6578,7 @@ $("#allTog").addEventListener("click", () => {
   if (!$("#allTog").disabled) send({ area: "live", type: "set_look", stage: app.screens.look.stage === "audience" ? "slides" : "audience" });
 });
 $("#ppBtn").addEventListener("click", playPause);
-$("#soundPlay").addEventListener("click", () => soundCommand("audio_play", { play: { media: [app.pick.cue.media], repeat: true, crossfade_ms: 0 } }));
+$("#soundPlay").addEventListener("click", () => playSound(app.pick.cue.media));
 $("#soundAll").addEventListener("click", () => soundCommand("audio_play", { play: { media: playlistSounds(), repeat: true } }));
 $("#soundFade").addEventListener("click", fadeSound);
 $("#volume").addEventListener("input", () => {

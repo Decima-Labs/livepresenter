@@ -1,14 +1,16 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a sound item and a video with a soundtrack, playing into a file
-# in place of the speakers, and the operator app headless against it, through `app_drive.sh`. It checks that picking
-# the sound shows Play, Fade out and a Volume slider at 100%, that the Sound meter in the live column reads Silent
-# until Play starts the music and then reads its level, that dragging the slider to 50 reaches the engine and the
+# in place of the speakers, and the operator app headless against it, through `app_drive.sh`. It checks that the Sound
+# meter in the live column reads Silent, that clicking the sound in a playlist plays it at once with Play, Fade out and a
+# Volume slider at 100% and the meter reading its level, that dragging the slider to 50 reaches the engine and the
 # meter drops by about 12 dB, that Fade out ends the music and the meter goes back to Silent, that a sound picked in a
 # playlist plays the playlist's sounds in turn from it, round to the first, that F5 (ProPresenter's Clear audio) fades it out, that the
-# Audio shelf lists the sound items with their lengths and the Media shelf doesn't, that clicking a track there plays
-# the shelf through from it, round to the top, with its name, place and a time-left countdown, that Pause holds it with
+# Audio shelf lists the sound items with their lengths and the Media shelf doesn't, that clicking a track there picks
+# it without playing, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays the
+# shelf through from it, round to the top, with its name, place and a time-left countdown, that Pause holds it with
 # the countdown still and Play plays on into the next track, that Fade out ends it, that the Live column shows the
-# track playing or paused with the same time left and a progress bar and drops it when it ends, that a picked video's
+# track playing or paused with the same time left and a progress bar and drops it when it ends, that Play plays the
+# picked track when nothing is playing, that a picked video's
 # slider starts at 100% and sets the video's volume, and that the Live column shows the video playing with its time left
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -16,7 +18,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-sound
 usage="usage: scripts/verify/app-sound.sh [--bin <dir>]: starts the engine with a sound item and a video and the operator app headless against it, then plays the sound, turns it down and fades it out from the app while reading the Sound meter, plays, pauses and fades the Audio shelf while reading the Live column, and sets the video's volume"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -42,14 +44,13 @@ held() { "$cli" audio status 2>> "$log" | python3 -I -c 'import json,sys; s=json
 secs() { local text="${1#−}"; echo $(( 10#${text%%:*} * 60 + 10#${text##*:} )); }
 db() { local text; text="$(ui "$1" meter)"; echo "${text% dB}"; }
 
-ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("walk-in"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.sound&&s.now==="Not playing"&&s.meta==="Sound")'
-[ "$(ui picked vol)" = True ] && [ "$(ui picked out)" = "100%" ] && [ "$(ui picked meta)" = Sound ] && [ "$(ui picked empty)" = False ] && [ "$(ui picked meter)" = Silent ] \
-  && ok "picking the sound shows Play and Fade out and a Volume slider at 100%, and the meter reads Silent" || fail "picking the sound: $(cat "$evidence/picked.json")"
+ask silent 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("walk-in"))'
+[ "$(ui silent meter)" = Silent ] && [ "$(playing)" = None ] && ok "the meter reads Silent with nothing playing" || fail "before playing: engine $(playing), app $(cat "$evidence/silent.json")"
 
-ask play 'd.$("#soundPlay").click();await d.until(s=>s.now.startsWith("Playing")&&s.meter.endsWith(" dB"))'
+ask play 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.sound&&s.meta==="Sound"&&s.now.startsWith("Playing")&&s.meter.endsWith(" dB"))'
 loud="$(db play)"
-[ "$(playing)" = walk-in ] && [ "$loud" -ge -12 ] && [ "$loud" -le -6 ] \
-  && ok "Play starts the music in the engine and the meter reads $loud dB" || fail "playing: engine $(playing), app $(cat "$evidence/play.json")"
+[ "$(playing)" = walk-in ] && [ "$(ui play vol)" = True ] && [ "$(ui play out)" = "100%" ] && [ "$(ui play empty)" = False ] && [ "$loud" -ge -12 ] && [ "$loud" -le -6 ] \
+  && ok "clicking the sound in the playlist plays it at once, with Fade out and a Volume slider at 100%, and the meter reads $loud dB" || fail "cueing the sound: engine $(playing), app $(cat "$evidence/play.json")"
 
 ask turned '{const v=d.$("#volume");v.value="50";v.dispatchEvent(new Event("input"));}await d.until(s=>s.out==="50%");await d.hold(2500)'
 quiet="$(db turned)"
@@ -70,11 +71,17 @@ wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio
 
 ask bin 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===2&&s.bar==="Not playing"&&s.pp==="Play")'
 [ "$(ui bin tracks)" = '["hymn|0:06", "walk-in|0:06"]' ] && ok "the Audio shelf lists each sound with its length" || fail "the Audio shelf: $(cat "$evidence/bin.json")"
-ask binplay 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").click();await d.until(s=>s.bar==="hymn \u00b7 1 of 2"&&s.on==="hymn"&&s.pp==="Pause"&&s.left!=="")'
+ask binpick 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").click();await d.until(s=>s.picked==="hymn"&&!d.$("#audioAdd").disabled);await d.hold(1000)'
+[ "$(playing)" = None ] && [ "$(ui binpick bar)" = "Not playing" ] && ok "clicking a track picks it and plays nothing" || fail "clicking a track: engine $(playing), app $(cat "$evidence/binpick.json")"
+before="$("$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; print(sum(c.get("media")=="hymn" for p in json.load(sys.stdin)["playlists"] if p["id"]=="before" for c in p["items"]))')"
+ask binadd 'd.$("#audioAdd").click();await d.until(s=>s.plsheet);d.$("#plList [data-playlist=before] .btn:not([data-replace])").click();await d.until(s=>!s.plsheet)'
+after="$("$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; print(sum(c.get("media")=="hymn" for p in json.load(sys.stdin)["playlists"] if p["id"]=="before" for c in p["items"]))')"
+[ "$((after - before))" = 1 ] && [ "$(ui binadd plh)" = "Add hymn to a playlist" ] && ok "Add to playlist adds the picked track to Before service" || fail "adding the track: hymn in it $before then $after times, app $(cat "$evidence/binadd.json")"
+ask binplay 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));await d.until(s=>s.bar==="hymn \u00b7 1 of 2"&&s.on==="hymn"&&s.pp==="Pause"&&s.left!=="")'
 ask counted 'const from=d.snap("").left;await d.hold(1000);await d.until(s=>s.left!==""&&s.left!==from)'
 started="$(secs "$(ui binplay left)")"; counted="$(secs "$(ui counted left)")"
 [ "$(queued)" = hymn,walk-in ] && [ "$started" -ge 4 ] && [ "$started" -le 6 ] && [ "$counted" -lt "$started" ] \
-  && ok "clicking a track plays the shelf through from it, round to the top, with a countdown from $(ui binplay left) to $(ui counted left)" || fail "playing from the Audio shelf: engine $(queued), app $(cat "$evidence/binplay.json") then $(cat "$evidence/counted.json")"
+  && ok "double-clicking a track plays the shelf through from it, round to the top, with a countdown from $(ui binplay left) to $(ui counted left)" || fail "playing from the Audio shelf: engine $(queued), app $(cat "$evidence/binplay.json") then $(cat "$evidence/counted.json")"
 width="$(ui counted npw)"
 [ "$(ui counted np)" = '["audio|hymn"]' ] && [ "$(ui counted npleft)" = "$(ui counted left)" ] && [ -n "$width" ] && [ "$width" != 0% ] \
   && ok "the Live column shows hymn playing, $(ui counted npleft) left and its bar at $width" || fail "the Live column's audio: $(cat "$evidence/counted.json")"
@@ -91,6 +98,10 @@ on="$(held)"
 ask binfade 'd.$("#audioFade").click();await d.until(s=>s.bar==="Not playing"&&s.left===""&&s.on==="");await d.until(s=>s.np.length===0)'
 [ "$(ui binfade bar)" = "Not playing" ] && wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio status' && ok "Fade out on the Audio shelf ends the music" || fail "fading the Audio shelf: engine $(playing), app $(cat "$evidence/binfade.json")"
 [ "$(ui binfade np)" = '[]' ] && ok "the Live column drops the music once it ends" || fail "the Live column after the fade: $(cat "$evidence/binfade.json")"
+ask binpicked 'await d.until(s=>s.pp==="Play"&&!d.$("#audioPlay").disabled);d.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.picked==="walk-in");d.$("#audioPlay").click();await d.until(s=>s.on==="walk-in"&&s.pp==="Pause")'
+[ "$(queued)" = walk-in,hymn ] && ok "Play plays the picked track, the shelf on round from it" || fail "Play with a track picked: engine $(queued), app $(cat "$evidence/binpicked.json")"
+ask binstop 'd.$("#audioFade").click();await d.until(s=>s.bar==="Not playing")'
+wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio status' || fail "the last fade never ended: $(playing)"
 
 ask video 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("welcome"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="welcome").click();await d.until(s=>s.vol&&!s.sound&&s.out==="100%");{const v=d.$("#volume");v.value="30";v.dispatchEvent(new Event("input"));}await d.hold(1000)'
 [ "$(volume welcome)" = 30 ] && [ -z "$(ui video err)" ] \
