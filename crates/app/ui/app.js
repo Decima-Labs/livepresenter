@@ -354,12 +354,21 @@ function row(key, title, meta, { current, live, onPick, warning = null }) {
 function cueRow(cue, meta, from = null) {
   const key = cueKey(cue);
   const here = (place) => !from || (place?.playlist === from.playlist && place.at === from.at);
-  return row(key, cueLabel(cue), meta, {
+  const button = row(key, cueLabel(cue), meta, {
     current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
     live: cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
     onPick: () => pickCue(cue, from),
     warning: cueWarning(cue),
   });
+  if (cue.kind === "song") button.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    const playlist = from ? named("playlists", from.playlist) : null;
+    targetMenu(menuAt(event, button), [
+      { where: "song", song: cue.song, label: cueLabel(cue) },
+      ...(playlist ? [playlistTarget(playlist)] : []),
+    ]);
+  });
+  return button;
 }
 
 function emptyState(head, why) {
@@ -642,6 +651,10 @@ function renderShelf() {
   $("#dupesBtn").hidden = app.shelf !== "songs";
   $("#newPlBtn").hidden = app.shelf !== "playlists";
   $("#newSvcBtn").hidden = app.shelf !== "playlists" || !shelfList("playlists").length;
+  if (app.shelf === "themes") {
+    $("#shelf").replaceChildren(themeShelf());
+    return;
+  }
   const shelf = app.library[app.shelf];
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
@@ -735,6 +748,10 @@ function renderPick() {
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), (face.text ?? "").split("\n")[0]));
     card.dataset.index = String(i);
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
+    card.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      targetMenu(menuAt(event, card), slideTargets(cue, groups?.[i]));
+    });
     return card;
   }));
   $("#cueSlides .card.is-found")?.scrollIntoView({ block: "nearest" });
@@ -2933,28 +2950,134 @@ function renderThemeUse() {
   $("#themeUseWhy").textContent = song || playlist ? "" : "Open a song or a playlist in the library to use this theme for it, one of its sections or every song and passage in it.";
 }
 
-async function useTheme(where) {
+function useTheme(where) {
   const theme = themeById(app.themeUse);
   const { song, playlist } = themeTargets();
   if (!theme || (where === "playlist" ? !playlist : !song)) return;
-  const section = $("#themeUseSection").value;
+  if (where === "playlist") applyTheme(theme, playlistTarget(playlist));
+  else if (where === "song") applyTheme(theme, { where, song: song.id, label: song.title });
+  else applyTheme(theme, sectionTarget(song, $("#themeUseSection").value));
+}
+
+// A target is where a theme goes: { where: "section", song, section }, { where: "song", song }
+// or { where: "playlist", playlist }, each with the label the operator reads.
+function sectionTarget(song, section) {
+  return { where: "section", song: song.id, section, label: `${sectionLabel(section)} of ${song.title}` };
+}
+
+function playlistTarget(playlist) {
+  return { where: "playlist", playlist: playlist.id, label: `Every song and passage in ${playlist.name}` };
+}
+
+async function applyTheme(theme, target) {
   try {
-    if (where === "playlist") {
-      storePlaylist(await invoke("playlist_theme", { id: playlist.id, theme: theme.id }));
-      toast(`Every song and passage in ${playlist.name} shows in ${theme.name}`);
-    } else {
-      const fresh = await invoke("song", { id: song.id });
-      await invoke("song_replace", { song: where === "song"
+    if (target.where === "playlist") storePlaylist(await invoke("playlist_theme", { id: target.playlist, theme: theme.id }));
+    else {
+      const fresh = await invoke("song", { id: target.song });
+      await invoke("song_replace", { song: target.where === "song"
         ? { ...fresh, theme: theme.id }
-        : { ...fresh, sections: fresh.sections.map((s) => (s.id === section ? { ...s, theme: theme.id } : s)) } });
-      toast(where === "song" ? `${song.title} shows in ${theme.name}` : `${sectionLabel(section)} of ${song.title} shows in ${theme.name}`);
+        : { ...fresh, sections: fresh.sections.map((s) => (s.id === target.section ? { ...s, theme: theme.id } : s)) } });
     }
   } catch (fault) {
     toast(`${theme.name} wasn't used: ${faultText(fault)}`);
     return;
   }
+  toast(`${target.label} shows in ${theme.name}`);
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
 }
+
+// Where a slide's theme can go: its group, its song and the playlist it was opened from.
+function slideTargets(cue, section) {
+  const song = cue.kind === "song" && app.slides?.song?.id === cue.song ? app.slides.song : null;
+  const playlist = app.pick.from ? named("playlists", app.pick.from.playlist) : null;
+  return [
+    ...(song && section ? [sectionTarget(song, section)] : []),
+    ...(song ? [{ where: "song", song: song.id, label: song.title }] : []),
+    ...(playlist ? [playlistTarget(playlist)] : []),
+  ];
+}
+
+// The Themes shelf: each theme as a picture of words in it; clicking one offers it for the open
+// song, each of its groups and the playlist it came from.
+function themeShelf() {
+  if (!app.themes.length) return emptyState(...(app.themesFault ? ["Can't read the themes", faultText(app.themesFault)] : ["Reading the themes", ""]));
+  const shown = app.themes.filter((theme) => matches(theme.name, theme.id));
+  if (!shown.length) return emptyState("Nothing matches", `No theme has \u201c${$("#find").value.trim()}\u201d in its name.`);
+  return el("div", { className: "themes shelf-themes" }, ...shown.map((theme) => {
+    const button = el("button", { className: "theme", type: "button", "aria-haspopup": "menu" }, slide(THEME_SAMPLE, theme), theme.name);
+    button.dataset.theme = theme.id;
+    const open = (event) => {
+      event.preventDefault();
+      const { song, playlist } = themeTargets();
+      const targets = [
+        ...(song ? song.sections.map((s) => sectionTarget(song, s.id)) : []),
+        ...(song ? [{ where: "song", song: song.id, label: song.title }] : []),
+        ...(playlist ? [playlistTarget(playlist)] : []),
+      ];
+      openMenu(menuAt(event, button), [
+        { head: targets.length ? `Use ${theme.name} for` : "Open a song or a playlist to use this theme for it" },
+        ...targets.map((target) => ({ label: target.label, run: () => applyTheme(theme, target) })),
+        { label: "Edit theme…", run: () => editTheme(theme) },
+      ]);
+    };
+    button.addEventListener("click", open);
+    button.addEventListener("contextmenu", open);
+    return button;
+  }));
+}
+
+function targetMenu(at, targets) {
+  if (!targets.length || !app.themes.length) return;
+  openMenu(at, [
+    { head: "Apply theme to" },
+    ...targets.map((target) => ({ label: `${target.label}…`, run: () => openMenu(at, [
+      { head: `Apply to ${target.label}` },
+      ...app.themes.map((theme) => ({ theme, label: theme.name, run: () => applyTheme(theme, target) })),
+    ]) })),
+  ]);
+}
+
+// Where a menu opens: at the pointer, or under the element when the keyboard asked for it.
+function menuAt(event, anchor) {
+  if (event.clientX || event.clientY) return { x: event.clientX, y: event.clientY, anchor };
+  const box = anchor.getBoundingClientRect();
+  return { x: box.left, y: box.bottom + 4, anchor };
+}
+
+function openMenu(at, items) {
+  const menu = $("#themeMenu");
+  menu.replaceChildren(...items.map((item) => {
+    if (item.head) return el("div", { className: "menu-head", role: "presentation" }, item.head);
+    const button = el("button", { className: "menu-item", type: "button", role: "menuitem" },
+      ...(item.theme ? [slide(THEME_SAMPLE, item.theme)] : []), el("span", {}, item.label));
+    button.addEventListener("click", () => { closeMenu(false); item.run(); });
+    return button;
+  }));
+  menu.hidden = false;
+  app.menuFrom = at.anchor;
+  const box = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - box.width - 8, at.x))}px`;
+  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - box.height - 8, at.y))}px`;
+  menu.querySelector(".menu-item")?.focus();
+}
+
+function closeMenu(refocus) {
+  if ($("#themeMenu").hidden) return;
+  $("#themeMenu").hidden = true;
+  if (refocus && app.menuFrom?.isConnected) app.menuFrom.focus();
+}
+
+$("#themeMenu").addEventListener("keydown", (event) => {
+  const items = [...$("#themeMenu").querySelectorAll(".menu-item")];
+  const at = items.indexOf(document.activeElement);
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (event.key === "Escape" || event.key === "Tab") closeMenu(true);
+  else if (step) items[(at + step + items.length) % items.length]?.focus();
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+});
+document.addEventListener("pointerdown", (event) => { if (!$("#themeMenu").contains(event.target)) closeMenu(false); }, true);
 
 $("#themeUseSectionBtn").addEventListener("click", () => useTheme("section"));
 $("#themeUseSong").addEventListener("click", () => useTheme("song"));

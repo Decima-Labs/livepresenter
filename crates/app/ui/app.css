@@ -100,6 +100,13 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .theme .slide { border-radius: 8px; box-shadow: 0 0 0 1px var(--line); transition: box-shadow .18s var(--ease); }
 .theme:hover .slide { box-shadow: 0 0 0 2px var(--line-2); }
 .theme[aria-pressed=true] .slide { box-shadow: 0 0 0 2px var(--text); }
+.shelf-themes { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px 8px; padding: 2px; }
+.menu { width: 280px; max-height: min(70vh, 560px); overflow: auto; gap: 2px; padding: 6px; }
+.menu-head { padding: 6px 8px 4px; font-size: 11px; color: var(--text-3); }
+.menu-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; text-align: left; font-size: 13px; color: var(--text); }
+.menu-item:hover, .menu-item:focus-visible { background: var(--hover); outline: none; }
+.menu-item:disabled { color: var(--text-3); }
+.menu-item .slide { width: 72px; flex: none; border-radius: 5px; box-shadow: 0 0 0 1px var(--line); }
 .theme[aria-pressed=true] { color: var(--text); font-weight: 600; }
 
 .dock { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--panel); }
