@@ -10,6 +10,8 @@
   --brand: #eb1d24;
   --ease: cubic-bezier(.3,.7,.2,1);
   --spring: cubic-bezier(.2,.9,.25,1);
+  /* The main window's spacing: each column's edge, the space between controls of one group, and between groups. */
+  --edge: 16px; --edge-wide: 24px; --gap: 8px; --group: 18px;
   --g-verse: #4f8fe8; --g-chorus: #d9a43a; --g-bridge: #9b7be0; --g-tag: #45b48f; --g-other: #8a8f98;
 }
 :root, [data-theme=dark] {
@@ -92,7 +94,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .col:last-child { border-right: 0; }
 .scroll { overflow: auto; min-height: 0; flex: 1; }
 /* The item's title, then one row of its actions; the rest of its settings wait in Options. */
-.itemhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px 20px 10px; min-width: 0; }
+.itemhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: var(--edge) var(--edge-wide) 12px; min-width: 0; }
 .titlerow { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
 .itemhead h1 { margin: 0; font: 760 24px/1.15 var(--display); font-stretch: 88%; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .itemhead .meta { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -106,7 +108,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .actions:not(:has(> :not([hidden]))) { display: none; }
 .actions .inline { display: contents; }
 .actions select.input { height: 32px; padding: 0 10px; font-size: 13px; border-radius: 8px; max-width: 220px; }
-.body { padding: 8px 24px 24px; display: flex; flex-direction: column; gap: 18px; }
+.body { padding: 4px var(--edge-wide) var(--edge-wide); display: flex; flex-direction: column; gap: var(--group); }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field label, .lab { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 0 0 8px; }
 .input { border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg); padding: 10px 14px; outline: 0; transition: border-color .15s, box-shadow .15s; }
@@ -127,7 +129,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .menu-item .slide { width: 72px; flex: none; border-radius: 5px; box-shadow: 0 0 0 1px var(--line); }
 .theme[aria-pressed=true] { color: var(--text); font-weight: 600; }
 
-.dock { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--panel); }
+.dock { display: flex; align-items: center; gap: 10px; padding: 12px var(--edge-wide); border-top: 1px solid var(--line); background: var(--panel); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; flex: none; height: 40px; padding: 0 16px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); font-weight: 560; color: var(--text); transition: transform .12s var(--ease), background .15s, border-color .15s; }
 .btn:hover { border-color: var(--line-2); background: var(--hover); }
 .btn:active { transform: scale(.97); }
@@ -139,7 +141,12 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 32px 16px; color: var(--text-3); font-size: 13px; }
 .empty-state b { color: var(--text); font: 700 16px/1.2 var(--display); }
 
-.livecol { padding: 12px 14px 14px; gap: 10px; overflow: auto; }
+/* The Live column in three groups: the monitor with what's on it and what's next (a line kept for it, so
+   Back and Next never move), Back and Next with the Clear panel and screen switches, then the other screens
+   and the sound. */
+.livecol { padding: var(--edge); gap: var(--gap); overflow: auto; }
+.livecol > .program { margin-top: 4px; }
+.livecol > .minis { margin-top: calc(var(--group) - var(--gap)); }
 .livehead { display: flex; align-items: center; gap: 8px; }
 .livehead h2 { margin: 0; font-size: 13px; font-weight: 650; color: var(--text-2); }
 .onair { font: 700 10.5px var(--font); letter-spacing: .08em; color: var(--live-ink); background: var(--live); padding: 4px 8px; border-radius: 6px; }
@@ -148,7 +155,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .program.clear { background: var(--line-2); }
 .program .slide { border-radius: 9px; }
 .whatson { font-size: 13px; color: var(--text-2); min-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nextup { min-height: 17px; margin-top: -4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nextup { min-height: 17px; margin-top: -6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .whatson b { color: var(--text); font-weight: 600; }
 .livecol .btn { height: 40px; }
 .nav { display: grid; grid-template-columns: 1fr 1.4fr; gap: 6px; }
@@ -186,8 +193,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .mini .slide { border-radius: 7px; box-shadow: 0 0 0 1px var(--line); }
 .mini .lbl { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
 
-.colhead { padding: 14px 12px 8px; display: flex; flex-direction: column; gap: 8px; }
-.colfoot { padding: 8px 10px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px; }
+.colhead { padding: var(--edge) 12px var(--gap); display: flex; flex-direction: column; gap: var(--gap); }
+.colfoot { padding: 10px 12px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px; }
 .colfoot:not(:has(> :not([hidden]))) { display: none; }
 .btn.sq { width: 32px; padding: 0; }
 .btn.grow { flex: 1; }
@@ -247,7 +254,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .arr :is(span, button)::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--gc, var(--g-other)); }
 .arr button:not(:disabled) { cursor: pointer; }
 .arr button:not(:disabled):hover { color: var(--text); }
-.arr { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px 10px; }
+.arr { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 var(--edge-wide) 12px; }
 .arr :is(span, button) { display: inline-flex; align-items: center; gap: 5px; font: 600 11px var(--font); padding: 3px 7px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
 .card.is-live { box-shadow: 0 0 0 3px var(--live); }
 .card.is-next { box-shadow: 0 0 0 2px var(--next); }
