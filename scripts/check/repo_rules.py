@@ -479,6 +479,18 @@ def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
                             "`no_keychain_dialogs` before it, which fails the run if a dialog comes up")
 
 
+CLIPBOARD = re.compile(r"clipboard|pasteboard", re.I)
+
+
+def page_clipboard_only(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if name.startswith("crates/app/") and not name.startswith("crates/app/ui/") and path.suffix in (".rs", ".toml", ".json") and CLIPBOARD.search(path.read_text()):
+            problems.append(f"{name}: the app reaches the Mac's clipboard only through its page's navigator.clipboard, which "
+                            "scripts/verify/app_drive.sh stubs so a loop never touches the clipboard of whoever sits at this "
+                            "Mac; a Tauri command or plugin can't be stubbed there, so call navigator.clipboard from the page")
+
+
 APP_ICON = "crates/app/icons/icon.png"
 
 
@@ -593,7 +605,7 @@ def main() -> int:
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
-                  every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens):
+                  page_clipboard_only, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)

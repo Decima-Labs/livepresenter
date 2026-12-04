@@ -93,6 +93,11 @@ prelude='window.__drive={report:(o)=>window.__TAURI_INTERNALS__.invoke("drive_re
 # the step fails, so a step stubs click on the input it means to use. Any window that still appears
 # stops the loop at once.
 prelude+='for(const k of ["click","showPicker"]){const own=HTMLInputElement.prototype[k];HTMLInputElement.prototype[k]=function(...a){if(this.type!=="file")return own.apply(this,a);window.__drive.picker="#"+(this.id||this.name||"a file input")}};'
+# The clipboard is the Mac's own, shared with whoever sits at it. The prelude swaps every way in for
+# a stub that touches nothing and fails the step it ran in or the next one, so a step that means to
+# copy stubs that call itself. Tauri's invoke can't be replaced from the page, so repo_rules.py keeps
+# clipboard commands and plugins out of the app instead.
+prelude+='{const took=(how)=>{window.__drive.report({tag:"clipboard-reached",how})};const stub={};for(const k of ["writeText","write","readText","read"])stub[k]=()=>(took("navigator.clipboard."+k),Promise.resolve(k.startsWith("read")?(k==="read"?[]:""):undefined));Object.defineProperty(navigator,"clipboard",{value:stub,configurable:true});const exec=document.execCommand.bind(document);document.execCommand=(c,...a)=>/^(copy|cut|paste)$/i.test(c)?(took("document.execCommand(\""+c+"\")"),false):exec(c,...a);}'
 
 # ask <tag> <js body>: runs the body in the app, then reports a snapshot of the UI tagged <tag>.
 # It waits as long as the app is up and the body may still be waiting, since a busy Mac stretches
@@ -105,8 +110,10 @@ ask() {
   printf '(async()=>{const d=window.__drive;d.picker=null;try{%s}catch(e){d.report({tag:"%s",error:String(e),picker:d.picker||undefined});return}if(d.picker){d.report({tag:"%s",picker:d.picker});return}d.report(d.snap("%s"))})();\n' "$body" "$tag" "$tag" "$tag" >&3
   wait_for --within 120 "the app to answer $tag" 'grep -m1 "\"tag\":\"$tag\"" "$report" > "$evidence/$tag.json" 2>/dev/null || ! kill -0 "$app_pid" 2>/dev/null'
   [ -s "$evidence/$tag.json" ] || echo '{}' > "$evidence/$tag.json"
-  local picker
+  local picker reached
   picker="$(field "$evidence/$tag.json" picker 2>/dev/null)" && fail "$tag: the step asked for the Mac's file panel from $picker; stub that input's click in the step"
+  [ -e "$evidence/clipboard.json" ] || { reached="$(grep -m1 '"tag":"clipboard-reached"' "$report")" && printf '%s\n' "$reached" > "$evidence/clipboard.json" \
+    && fail "$tag: the app reached for the Mac's clipboard through $(field "$evidence/clipboard.json" how); stub that call in the step"; }
   no_windows "$tag"
 }
 
