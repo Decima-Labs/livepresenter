@@ -7,14 +7,15 @@
 # connected, that a live read answered late (through `slow_engine.py`) never puts LIVE back after a Clear, that a
 # token without `library:read` still runs the screens, that a token that isn't valid UTF-8 or carries a newline is
 # called invalid rather than swapped for the engine's own, that no token reaches the evidence, that it says so when
-# the engine stops, and that no window ever reaches the screen
+# the engine stops, that with nothing up the Live monitor and the stream overlay's preview each say so, and that no
+# window ever reaches the screen
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-live
 usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, puts them back on Z until something else goes live, follows changes made elsewhere, and says so when the engine stops"
-snap='return {tag,link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
+snap='return {tag,empties:["#program","#miniWords"].map(q=>(($(q+" .empty")||{}).textContent||"").replace(/\n/g," / ")).join(" | "),link:$("#link").dataset.state||"",onair:$("#onair").textContent,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:$("#clearAll").disabled,toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 start_engine
 
@@ -22,13 +23,17 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 
 "$cli" theme list > "$evidence/engine-themes.json" 2>> "$log"
 want_themes="$(python3 -I -c 'import json,sys; print(json.dumps([t["id"] for t in json.load(open(sys.argv[1]))["themes"]]))' "$evidence/engine-themes.json")"
-ask connected 'await d.until(s=>s.link==="up"&&s.themes.length>0&&s.whatson==="clear")'
+ask connected 'await d.until(s=>s.link==="up"&&s.themes.length>0&&s.whatson==="clear"&&s.empties.includes("stream"))'
 [ "$(ui connected link)" = up ] && [ "$(ui connected onair)" = CLEAR ] && [ "$(ui connected themes)" = "$want_themes" ] && [ "$(ui connected showDisabled)" = True ] \
   && ok "it finds the engine with its token, shows the screens clear and lists the engine's themes in order: $want_themes" \
   || fail "on connect: want link up, CLEAR, themes $want_themes and Show disabled; got $(cat "$evidence/connected.json")"
 [ "$(ui connected brand)" = "read:LivePresenter shown:LivePresenter" ] \
   && ok "the top bar names LivePresenter in words, to the eye and to a screen reader, with no other brand" \
   || fail "the top bar's brand: want read:LivePresenter shown:LivePresenter; got $(ui connected brand)"
+
+[ "$(ui connected empties)" = "Nothing on screen / Click a slide to put it up | No slide over the stream" ] \
+  && ok "with nothing up, the Live monitor and the stream overlay's preview each say so in words" \
+  || fail "the empty monitors: want 'Nothing on screen / Click a slide to put it up | No slide over the stream'; got '$(ui connected empties)'"
 
 words="Grace upon grace"
 ask shown "d.type(\"#words\",\"$words\");d.\$('#themes [data-theme=lyrics]').click();d.\$('#showBtn').click();await d.until(s=>s.onair===\"LIVE\")"

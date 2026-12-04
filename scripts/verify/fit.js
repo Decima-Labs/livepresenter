@@ -130,7 +130,8 @@ window.__fit = () => {
 
 /* Every page an operator reaches: the Run view on each shelf with an item open and with Type words,
    each Setup pane, every sheet that opens without picking a file, and the welcome card. Each one gets
-   what __fit finds, and with keep, its markup with input values written in, so it renders as seen. */
+   what __fit finds, and with keep, its markup with input values written in and each canvas's picture as a
+   data-png PNG, so it renders as seen. */
 window.__tour = async (d, keep) => {
   const pages = {};
   const html = {};
@@ -151,7 +152,16 @@ window.__tour = async (d, keep) => {
     if (keep) {
       for (const e of document.querySelectorAll("input, textarea")) e.type === "checkbox" || e.type === "radio" ? e.toggleAttribute("checked", e.checked) : e.setAttribute("value", e.value);
       for (const e of document.querySelectorAll("select")) for (const o of e.options) o.toggleAttribute("selected", o.selected);
+      const drawn = [...document.querySelectorAll("canvas")];
+      for (const c of drawn) {
+        const small = document.createElement("canvas");
+        small.width = 480;
+        small.height = Math.round((480 * c.height) / c.width) || 270;
+        small.getContext("2d").drawImage(c, 0, 0, small.width, small.height);
+        c.setAttribute("data-png", small.toDataURL("image/png"));
+      }
       html[name] = document.documentElement.outerHTML;
+      for (const c of drawn) c.removeAttribute("data-png");
     }
   };
   const shelf = async (name) => {
