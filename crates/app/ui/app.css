@@ -387,6 +387,8 @@ svg[hidden] { display: none; }
 .fmt .input { height: 32px; padding: 0 8px; font-size: 13px; border-radius: 8px; }
 .fmt input[type=number] { width: 64px; }
 .fmt input[type=color] { width: 40px; padding: 3px; }
+#edGroups .row { width: 100%; gap: 6px; align-items: center; margin-top: 4px; }
+#edGroups input[type=color] { width: 40px; height: 32px; padding: 3px; border-radius: 8px; }
 .fmt .sep { width: 1px; height: 20px; background: var(--line-2); }
 .edtext { flex: 1; min-height: 360px; resize: none; padding: 16px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raised); color: var(--text); font: 400 14px/1.6 var(--mono); }
 .edtr { display: flex; flex-direction: column; gap: 6px; }

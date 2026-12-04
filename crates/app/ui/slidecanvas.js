@@ -8,6 +8,7 @@ const SNAP_PX = 12;
 const BOX_MIN = 40;
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 const BOXES_MOST = 32;
+const EDIT_HISTORY = 100;
 const SPACING_CHOICES = [["", "Theme's spacing"], ["100", "Spacing 1"], ["125", "Spacing 1.25"], ["150", "Spacing 1.5"], ["200", "Spacing 2"]];
 const FONT_CHOICES = [["", "Theme's font"], ["sans", "Sans"], ["serif", "Serif"], ["monospace", "Mono"]];
 const ALIGN_CHOICES = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
@@ -101,6 +102,8 @@ function boxNode(e, item, at, here, theme, cqw) {
 }
 
 function typed(e, at, kind, words, theme) {
+  const run = `box:${e.at}:${at}`;
+  if (e.typing !== run) remember(e, run);
   const text = words.innerText.replace(/\n+$/, "");
   if (kind === "words") {
     e.sections[e.at[0]].slides[e.at[1]] = text;
@@ -140,6 +143,7 @@ function centred(across, down) {
 }
 
 function changeBoxes(e, theme, change) {
+  remember(e);
   change(ownItems(e, theme));
   renderEditor();
   saveEdit();
@@ -237,6 +241,30 @@ function formatBar(e, theme, items) {
   return parts;
 }
 
+// The song's words, groups, boxes and order as they stand, for undo and redo.
+function editSnapshot(e) {
+  return JSON.stringify({ sections: e.sections, at: e.at, arrangement: e.arrangement, arrangements: e.arrangements });
+}
+
+// Called before each change. A run of typing in one place is one step, so `typing` names that place
+// and the keystrokes after the first add nothing.
+function remember(e, typing = null) {
+  e.undo.push(editSnapshot(e));
+  if (e.undo.length > EDIT_HISTORY) e.undo.shift();
+  e.redo = [];
+  e.typing = typing;
+}
+
+function undoEdit(back) {
+  const e = app.edit;
+  const [from, to] = back ? [e.undo, e.redo] : [e.redo, e.undo];
+  if (!from.length) return;
+  to.push(editSnapshot(e));
+  Object.assign(e, JSON.parse(from.pop()), { box: null, typing: null });
+  renderEditor();
+  saveEdit();
+}
+
 // Moves a dragged edge or middle onto the canvas's edge or middle when it comes within SNAP_PX.
 function snapped(at, length, size, moving) {
   const marks = [0, size / 2, size];
@@ -322,6 +350,7 @@ function boxDown(e, face, theme, event) {
     const picked = e.box === at;
     e.box = at;
     if (frame) {
+      remember(e);
       ownItems(e, theme)[at].frame = frame;
       renderEditor();
       saveEdit();
