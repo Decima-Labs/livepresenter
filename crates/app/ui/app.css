@@ -580,8 +580,9 @@ svg[hidden] { display: none; }
 .laycanvas { position: relative; aspect-ratio: 16 / 9; width: 100%; overflow: hidden; border-radius: var(--r-sm); touch-action: none; user-select: none; }
 .lbox { position: absolute; box-sizing: border-box; border: 1px dashed var(--screen-hint); cursor: move; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .lbox span { font-size: var(--t-xs); color: var(--screen-ink); text-shadow: 0 1px 2px var(--screen); padding: var(--s-1) var(--s-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.lbox[aria-selected="true"] { border: 2px solid var(--accent); z-index: 1; }
-.lbox .grip { position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; background: var(--accent); cursor: nwse-resize; }
+/* The canvas is the black screen in both looks, so the chosen box takes the screen's own ink. */
+.lbox[aria-selected="true"] { border: 2px solid var(--screen-ink); z-index: 1; }
+.lbox .grip { position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; background: var(--screen-ink); cursor: nwse-resize; }
 .laypanel { display: flex; flex-direction: column; gap: var(--s-4); }
 .laypanel .row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-4); }
 .laypreview { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-sm); background: var(--screen); }

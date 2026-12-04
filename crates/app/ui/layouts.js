@@ -139,7 +139,8 @@ function renderLayouts() {
   if (!$("#sheetLayouts").open) return;
   const stored = lay.stored;
   const list = stored?.list ?? [];
-  emptyInto("lay", !stored ? ["Loading", ""] : stored.fault ? ["Can't read the layouts", faultText(stored.fault)] : null);
+  emptyInto("lay", !stored ? ["Loading", ""] : stored.fault ? ["Can't read the layouts", faultText(stored.fault)]
+    : !list.length ? ["No layouts yet", "Click New layout to place words, text, shapes and pictures on a slide."] : null);
   $("#layList").replaceChildren(...list.map((layout) => {
     const button = el("button", { className: "layrow", type: "button" }, layout.name);
     button.dataset.layout = layout.id;
