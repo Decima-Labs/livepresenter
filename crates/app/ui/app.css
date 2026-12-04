@@ -384,7 +384,7 @@ svg[hidden] { display: none; }
 .layer[aria-pressed=true] { border-color: var(--warn); background: var(--warn-soft); }
 .toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
 .lookrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
-.lookrow .tog[aria-pressed=true] { border-color: var(--line-2); background: var(--hover); }
+.lookrow .tog[aria-pressed=true] { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
 .lookrow .tog[aria-pressed=true] .lamp { background: var(--next); }
 #looksHead, .propshelf .lab, #stageLayHead { margin-bottom: var(--s-3); }
 .props { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }

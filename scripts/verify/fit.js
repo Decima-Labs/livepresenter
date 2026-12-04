@@ -187,6 +187,14 @@ window.__fit = () => {
       if (!e.matches("input.input, select.input, textarea.input") || !e.parentElement) continue;
       if (lum(behind(e)) + .02 < lum(behind(e.parentElement))) say("filled darker than its panel", e);
     }
+  /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
+     across a desk without hunting for its lamp. */
+  for (const row of document.querySelectorAll("[data-one]")) {
+    if (!shown(row)) continue;
+    const on = row.querySelector("[aria-pressed=true]");
+    const off = row.querySelector("[aria-pressed=false]");
+    if (on && off && ratio(behind(on), behind(off)) < 1.5) say("chosen doesn't stand out", on);
+  }
   /* A sheet opens with nothing ringed: never on its close button. */
   if (dialog && document.activeElement?.matches("[data-close]")) say("takes the first focus", document.activeElement);
   return [...problems].sort();
