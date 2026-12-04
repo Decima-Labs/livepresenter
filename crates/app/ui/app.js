@@ -1005,11 +1005,15 @@ function drawPick() {
   $("#plTransition").value = shown ? (shown.kind === "cut" ? "cut" : `${shown.kind}:${shown.ms}`) : "";
   $("#plTransition").disabled = !up || !from;
   let next = 0;
-  const arrs = item?.kind === "song" ? app.slides?.song?.arrangements ?? [] : [];
+  // A song from the Songs shelf is picked in an arrangement before it goes in a playlist, and
+  // Add to playlist takes it in that one.
+  const sung = from ? item : cue;
+  const arrs = sung?.kind === "song" ? app.slides?.song?.arrangements ?? [] : [];
   $("#arrPick").hidden = !arrs.length;
   $("#plArr").replaceChildren(el("option", { value: "" }, "Song's order"), ...arrs.map((named) => el("option", { value: named.name }, named.name)));
-  $("#plArr").value = arrs.some((named) => named.name === item.arrangement) ? item.arrangement : "";
-  $("#plArr").disabled = !up || !from;
+  $("#plArr").value = arrs.some((named) => named.name === sung.arrangement) ? sung.arrangement : "";
+  $("#plArr").disabled = !up;
+  $("#plArr").title = from ? "The song's arrangement this playlist item is sung in" : "The arrangement to show the song in and add it to a playlist in";
   $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song, cue) : []).map((id) => {
     const at = next;
     const count = sectionSlides(app.slides.song, id);
@@ -1608,9 +1612,16 @@ async function setItemTransition() {
   await changeItem(({ transition: _, ...bare }) => (kind ? { ...bare, transition: { kind, ms: Number(ms ?? 500) } } : bare));
 }
 
-// The item's slides are laid out in the arrangement it picks, so they open again in the new order.
+// The item's slides, or the shelf song's, are laid out in the arrangement it picks, so they open
+// again in the new order.
 async function setItemArrangement() {
   const name = $("#plArr").value;
+  if (!app.pick.from) {
+    const { arrangement: _, ...bare } = app.pick.cue;
+    app.pick.cue = name ? { ...bare, arrangement: name } : bare;
+    loadSlides(app.pick.cue);
+    return;
+  }
   await changeItem(({ arrangement: _, ...bare }) => (name ? { ...bare, arrangement: name } : bare));
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
 }

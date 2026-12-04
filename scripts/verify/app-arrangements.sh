@@ -1,6 +1,8 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a song that has a named Sunday arrangement in a playlist, and the
-# operator app headless against it, through `app_drive.sh`. It checks that the song view's own Arrangement picker,
+# operator app headless against it, through `app_drive.sh`. It checks that the song opened from the Songs shelf
+# offers its arrangements too, lays its slides out in Sunday when Sunday is picked, and goes into the playlist in
+# Sunday through Add to playlist; that the song view's own Arrangement picker,
 # shown without opening Options, offers the song's own order and Sunday; that picking Sunday keeps it on the item in the engine and lays the item's slides and group chips
 # out in that order; that B then puts that order's Bridge live; that picking the song's own order takes it off again;
 # and that in the editor dragging a group onto another moves it there and saves the song in that order, that with
@@ -10,7 +12,7 @@
 # used is turned away, saying why.
 # Paths: ^crates/app/
 loop=app-arrangements
-usage="usage: scripts/verify/app-arrangements.sh [--bin <dir>]: starts the engine with a song that has a named Sunday arrangement in a playlist and the operator app headless against it, then checks the song view's Arrangement picker shows without Options and offers the song's own order and Sunday, that picking Sunday keeps it on the item in the engine and lays the slides and group chips out in that order, that B then puts that order's Bridge live, that picking the song's own order takes it off again, and that the editor reorders groups by dragging, by Alt and an arrow, by Delete and by each chip's ✕, adds a named arrangement and turns away a repeated name"
+usage="usage: scripts/verify/app-arrangements.sh [--bin <dir>]: starts the engine with a song that has a named Sunday arrangement in a playlist and the operator app headless against it, then checks a song from the Songs shelf can be picked in Sunday and added to the playlist in it, that the song view's Arrangement picker shows without Options and offers the song's own order and Sunday, that picking Sunday keeps it on the item in the engine and lays the slides and group chips out in that order, that B then puts that order's Bridge live, that picking the song's own order takes it off again, and that the editor reorders groups by dragging, by Alt and an arrow, by Delete and by each chip's ✕, adds a named arrangement and turns away a repeated name"
 snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),arr:v("#arrPick")?$("#plArr").value:"hidden",seen:$("#plArr").getClientRects().length>0&&!$("#plArr").closest("#itemOpts"),arrs:$$("#plArr option").map(o=>o.textContent),chips:$$("#cueArr button").map(b=>b.textContent),slides:$$("#cueSlides .card").length,edChips:$$("#edArr button:not(.x)").map(b=>b.textContent),xs:$$("#edArr button.x").map(b=>b.getAttribute("aria-label")),edPick:($("#edArrPick")||{}).value??"",edErr:v("#edArrErr")?$("#edArrErr").textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -28,14 +30,21 @@ setup_to /dev/null "$cli" playlist create sunday "Sunday"
 setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"harbour"}'
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
-# picked_arr: the arrangement the engine keeps on the playlist item, or "none".
-picked_arr() { "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["items"][0].get("arrangement", "none"))'; }
+# picked_arr [n]: the arrangement the engine keeps on the playlist's first item, or its nth, or "none".
+picked_arr() { "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["items"][int(sys.argv[1])].get("arrangement", "none"))' "${1:-0}"; }
 # choose <value>: picks that option in the item's arrangement menu, as the operator does.
 choose() { printf 'const a=d.$("#plArr");a.value=%s;a.dispatchEvent(new Event("change",{bubbles:true}));' "$1"; }
 # choose_ed <value>: picks that arrangement to edit in the editor.
 choose_ed() { printf 'const p=d.$("#edArrPick");p.value=%s;p.dispatchEvent(new Event("change",{bubbles:true}));' "$1"; }
 
-ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Harbour Song"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.until(s=>s.arr===""&&s.slides===4)'
+ask shelf 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.rows.includes("Harbour Song"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.until(s=>s.arr===""&&s.slides===4)'
+[ "$(ui shelf arrs)" = '["Song'"'"'s order", "Sunday"]' ] && [ "$(ui shelf seen)" = True ] \
+  && ok "the song opened from the Songs shelf offers the song's own order and Sunday" || fail "the Songs shelf's arrangement menu: $(cat "$evidence/shelf.json")"
+ask shelf-sunday "$(choose '"Sunday"')await d.until(s=>s.slides===6&&s.chips.length===6);"'d.$("#addToBtn").click();await d.until(()=>d.$("#sheetPlaylist").open);d.$$("#plList > div").find(r=>r.textContent.startsWith("Sunday")).querySelector("button:not([data-replace])").click();await d.until(()=>!d.$("#sheetPlaylist").open)'
+[ "$(ui shelf-sunday arr)" = Sunday ] && [ "$(picked_arr 1)" = Sunday ] \
+  && ok "picking Sunday lays the shelf song out in Sunday, and Add to playlist puts it in the playlist in Sunday" || fail "the shelf song in Sunday: engine $(picked_arr 1), app $(cat "$evidence/shelf-sunday.json")"
+
+ask picked 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Harbour Song"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.until(s=>s.arr===""&&s.slides===4)'
 [ "$(ui picked arrs)" = '["Song'"'"'s order", "Sunday"]' ] && [ "$(ui picked chips)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] \
   && ok "the playlist item offers the song's own order and Sunday, and opens in the song's own" || fail "the arrangement menu: $(cat "$evidence/picked.json")"
 [ "$(ui picked seen)" = True ] && ok "the Arrangement picker shows in the song view itself, not behind Options" \
