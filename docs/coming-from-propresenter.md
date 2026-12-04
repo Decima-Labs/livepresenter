@@ -74,6 +74,9 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Smaller slides | ⌘- |
 | **Backup Mac** | |
 | Take over from the main Mac | ⇧⌘T |
+| **Song editor** | |
+| Redo | ⇧⌘Z |
+| Undo | ⌘Z |
 | **Help** | |
 | Keyboard shortcuts | ? or ⌘/ |
 | **Search box** | |
