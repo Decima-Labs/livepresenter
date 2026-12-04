@@ -2050,7 +2050,7 @@ function groupChip(id, className = "", tag = "span") {
 }
 
 const EDIT_SCREENS = {
-  audience: "The slide as the room sees it. Click the words to type.",
+  audience: "The slide as the room sees it. Drag a box to move it or a handle to size it; click it again to type.",
   words: "Words only, for the stream's key and fill, shown over a checkerboard where it's clear.",
   stage: "What the people on stage see on this slide, with the next one, drawn by the engine. Switch to Audience to type.",
 };
@@ -2074,7 +2074,7 @@ function openEditor() {
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "" })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: lookSlots(s) })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -2082,7 +2082,9 @@ function openEditor() {
     saved: "",
     saving: null,
     screen: "audience",
+    box: null,
   };
+  loadCanvasShape();
   const cue = app.pick.cue;
   const from = app.pick.from;
   if (from && cue?.kind === "song" && cue.song === song.id) {
@@ -2106,6 +2108,13 @@ function shownTheme(e) {
   return e.theme ?? app.settings?.song_theme ?? "lyrics";
 }
 
+// Each slide's own boxes, or null, beside its words.
+function lookSlots(section) {
+  const slots = [];
+  for (const look of section.looks ?? []) slots[look.slide] = look.items;
+  return Array.from(section.text.split("\n\n").filter((chunk) => chunk.trim()), (_, i) => slots[i] ?? null);
+}
+
 function editRows() {
   return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text })));
 }
@@ -2114,14 +2123,17 @@ function editedSong() {
   const e = app.edit;
   // A blank line would split a slide in two, so one slide's words never hold one.
   const sections = e.sections
-    .map((s) => ({ id: s.id, text: s.slides.map((t) => t.trim().replace(/\n\s*\n/g, "\n")).filter(Boolean).join("\n\n"), translation: s.translation?.trim() || undefined }))
+    .map((s) => {
+      // Each slide keeps its own boxes as emptied slides drop out before it.
+      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i] })).filter((k) => k.text);
+      const looks = kept.flatMap((k, slide) => (k.items ? [{ slide, items: k.items }] : []));
+      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: looks.length ? looks : undefined };
+    })
     .filter((s) => s.text)
     .map((s) => {
       // Chords stay only on words left as they were; changed words would no longer match them.
       const was = e.song.sections.find((o) => o.id === s.id);
-      const count = s.text.split("\n\n").length;
-      const looks = (was?.looks ?? []).filter((l) => l.slide < count);
-      const own = { ...s, theme: was?.theme, color: was?.color, looks: looks.length ? looks : undefined };
+      const own = { ...s, theme: was?.theme, color: was?.color };
       return was?.chords && was.text === s.text ? { ...own, chords: was.chords } : own;
     });
   const kept = new Set(sections.map((s) => s.id));
@@ -2326,23 +2338,9 @@ function renderEditLive() {
   $("#edLiveNote").hidden = !e || at !== `${e.at[0]},${e.at[1]}`;
 }
 
-function renderEditor() {
-  const e = app.edit;
-  const rows = editRows();
-  const theme = themeById(shownTheme(e));
-  const cur = rows.findIndex((r) => r.at[0] === e.at[0] && r.at[1] === e.at[1]);
-  $("#edTitle").textContent = e.song.title;
-  $("#edSub").textContent = `Song · ${rows.length} slide${rows.length === 1 ? "" : "s"}`;
-  $("#elist").replaceChildren(...rows.map((r, i) => {
-    const row = el("button", { className: "erow", type: "button", "aria-current": String(i === cur) },
-      slide(r.text, theme), el("span", {}, groupChip(r.id, "grp"), el("span", { className: "t" }, r.text)));
-    row.addEventListener("click", () => { e.at = r.at; renderEditor(); });
-    return row;
-  }));
-  const here = rows[cur];
+// The words overlay shows the words alone in the stream's lower-third style, typed as on the slide.
+function wordsView(e, here, theme, cur) {
   const face = slide(here?.text || " ", editLook(e));
-  $("#edScreenNote").textContent = EDIT_SCREENS[e.screen];
-  $$("#edScreens [data-ls]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ls === e.screen)));
   const words = face.querySelector(".txt");
   Object.assign(words, { contentEditable: "true", spellcheck: false });
   words.setAttribute("aria-label", "Slide words");
@@ -2355,7 +2353,26 @@ function renderEditor() {
     row.querySelector(".slide").replaceWith(slide(text, theme));
     saveEdit(400);
   });
-  $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : face);
+  return face;
+}
+
+function renderEditor() {
+  const e = app.edit;
+  const rows = editRows();
+  const theme = themeById(shownTheme(e));
+  const cur = rows.findIndex((r) => r.at[0] === e.at[0] && r.at[1] === e.at[1]);
+  $("#edTitle").textContent = e.song.title;
+  $("#edSub").textContent = `Song · ${rows.length} slide${rows.length === 1 ? "" : "s"}`;
+  $("#elist").replaceChildren(...rows.map((r, i) => {
+    const row = el("button", { className: "erow", type: "button", "aria-current": String(i === cur) },
+      slide(r.text, theme), el("span", {}, groupChip(r.id, "grp"), el("span", { className: "t" }, r.text)));
+    row.addEventListener("click", () => { e.at = r.at; e.box = null; renderEditor(); });
+    return row;
+  }));
+  const here = rows[cur];
+  $("#edScreenNote").textContent = EDIT_SCREENS[e.screen];
+  $$("#edScreens [data-ls]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ls === e.screen)));
+  $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : e.screen === "words" ? wordsView(e, here, theme, cur) : slideCanvas(e, here));
   $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
     button.style.setProperty("--gc", groupChip(id).style.getPropertyValue("--gc"));
@@ -2447,6 +2464,7 @@ function addSlide(copy) {
   const [si, i] = e.at;
   const section = e.sections[si];
   section.slides.splice(i + 1, 0, copy ? section.slides[i] : "New slide");
+  section.looks?.splice(i + 1, 0, copy && section.looks[i] ? structuredClone(section.looks[i]) : null);
   e.at = [si, i + 1];
   renderEditor();
   saveEdit();
@@ -2458,13 +2476,15 @@ function moveSlide(id) {
   const [si, i] = e.at;
   if (e.sections[si].id === id) return;
   const [text] = e.sections[si].slides.splice(i, 1);
+  const [look] = e.sections[si].looks?.splice(i, 1) ?? [];
   let to = e.sections.findIndex((s) => s.id === id);
   if (to < 0) {
-    e.sections.push({ id, slides: [] });
+    e.sections.push({ id, slides: [], looks: [] });
     to = e.sections.length - 1;
     if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
   }
   e.sections[to].slides.push(text);
+  (e.sections[to].looks ??= [])[e.sections[to].slides.length - 1] = look ?? null;
   if (!e.sections[si].slides.length) {
     e.sections.splice(si, 1);
     if (e.arrangement) e.arrangement = e.arrangement.filter((a) => e.sections.some((s) => s.id === a));
@@ -2523,7 +2543,11 @@ function textTyped() {
   const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
   const ids = sections.map((s) => s.id);
   if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
-  e.sections = sections.map((s) => ({ ...s, translation: e.sections.find((o) => o.id === s.id)?.translation }));
+  // Typed as text, a group keeps its slides' own boxes in order.
+  e.sections = sections.map((s) => {
+    const was = e.sections.find((o) => o.id === s.id);
+    return { ...s, translation: was?.translation, looks: was?.looks?.slice(0, s.slides.length) };
+  });
   e.at = [0, 0];
   renderEditor();
   saveEdit(400);
