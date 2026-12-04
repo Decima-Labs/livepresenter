@@ -5635,7 +5635,7 @@ function renderFits(up) {
     row("Left / right", "x", -960, 960, () => fit.x, (v) => { fit.x = v; }),
     row("Up / down", "y", -540, 540, () => fit.y, (v) => { fit.y = v; }),
     edge("Trim left", "left"), edge("Trim right", "right"), edge("Trim top", "top"), edge("Trim bottom", "bottom"),
-    el("div", { className: "fit-wall" }, el("span", { className: "k small" }, "Back wall"), wallPick, colour),
+    el("label", { className: "fit-row" }, el("span", { className: "k" }, "Back wall"), wallPick, colour),
     el("div", { className: "row" }, reset, el("span", { className: "small", id: "fitNote", role: "status" }))));
   paint();
 }

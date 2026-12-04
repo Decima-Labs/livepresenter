@@ -359,10 +359,8 @@ svg[hidden] { display: none; }
 .fit-controls { display: flex; flex-direction: column; gap: 10px; }
 .fit-row { display: grid; grid-template-columns: 92px 1fr 72px; gap: 10px; align-items: center; font-size: 13px; }
 .fit-row .k { color: var(--text-2); }
-.fit-row .input { height: 30px; font-size: 13px; }
-.fit-wall { display: flex; gap: 8px; align-items: center; }
-.fit-wall .input { flex: 1; min-width: 0; height: 30px; font-size: 13px; }
-.fit-wall input[type=color] { width: 44px; height: 30px; padding: 2px; border-radius: 8px; border: 1px solid var(--line); background: transparent; }
+.fit-row .input { height: 30px; padding: 0 10px; font-size: 13px; border-radius: 8px; }
+.fit-row input[type=color] { width: 100%; height: 30px; padding: 2px; border-radius: 8px; border: 1px solid var(--line); background: transparent; }
 .checks { display: flex; gap: 6px; flex-wrap: wrap; }
 .check { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); font-size: 12.5px; color: var(--text-3); }
 .check[aria-pressed=true] { color: var(--text); border-color: var(--line-2); background: var(--raised); }

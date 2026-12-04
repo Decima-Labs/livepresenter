@@ -34,7 +34,7 @@ window.__fit = () => {
     }
     return { box, cut };
   };
-  const words = (e) => (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 48);
+  const words = (e) => ((e.tagName === "SELECT" ? e.selectedOptions[0]?.text : e.innerText) || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 48);
   const name = (e) => {
     if (e.id) return "#" + e.id;
     const host = e.closest("[id]");
@@ -77,6 +77,12 @@ window.__fit = () => {
         });
       });
       if (hidden) say("covered", e);
+    }
+    /* A form control draws its words itself, so there's no text to measure: its words are cut when its padding leaves
+       less room than a line of them. */
+    if (e.matches("select, input:not([type=range], [type=checkbox], [type=radio], [type=color], [type=file])") && words(e)) {
+      const room = e.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      if (room < parseFloat(cs.fontSize) * 1.15) say("cut", e);
     }
     const hides = cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis";
     if (hides && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && words(e) && !e.matches(PROSE)) say("cut", e);
