@@ -201,24 +201,57 @@ fn relative(folder: &Path, path: &Path) -> String {
         .to_string()
 }
 
+/// What a file left in iCloud Drive and not downloaded yet is said to be, with how to fix it.
+pub const IN_ICLOUD: &str = "it's in iCloud, not downloaded yet. In Finder, right-click the \
+                             ProPresenter folder and choose Download Now, then import again";
+
+/// Why a file with these BSD flags can't be read, if they say: iCloud Drive leaves a file it
+/// hasn't downloaded dataless, its name and size here and its bytes in the cloud.
+#[must_use]
+pub fn why_unreadable(flags: u32) -> Option<&'static str> {
+    const SF_DATALESS: u32 = 0x4000_0000;
+    (flags & SF_DATALESS != 0).then_some(IN_ICLOUD)
+}
+
+#[cfg(target_os = "macos")]
+fn bsd_flags(meta: &std::fs::Metadata) -> u32 {
+    std::os::macos::fs::MetadataExt::st_flags(meta)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn bsd_flags(_: &std::fs::Metadata) -> u32 {
+    0
+}
+
 /// A regular file's bytes, opened without following a link or blocking on a FIFO, and refused
-/// past the size a `ProPresenter` file can be.
+/// past the size a `ProPresenter` file can be. A file iCloud hasn't downloaded is refused
+/// saying so, before a read that would fail or wait on the network.
 fn file_bytes(path: &Path) -> Result<Vec<u8>, String> {
     use rustix::fs::{Mode, OFlags, open};
+    let in_cloud = || {
+        std::fs::symlink_metadata(path)
+            .ok()
+            .and_then(|meta| why_unreadable(bsd_flags(&meta)))
+    };
     let fd = open(
         path,
         OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|_| "it couldn't be opened".to_owned())?;
+    .map_err(|_| in_cloud().unwrap_or("it couldn't be opened").to_owned())?;
     let file = std::fs::File::from(fd);
-    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return Err("it isn't a file".to_owned());
+    let meta = file
+        .metadata()
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .ok_or_else(|| "it isn't a file".to_owned())?;
+    if let Some(why) = why_unreadable(bsd_flags(&meta)) {
+        return Err(why.to_owned());
     }
     let mut bytes = Vec::new();
     file.take(PRO_FILE_MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| "it couldn't be read".to_owned())?;
+        .map_err(|_| in_cloud().unwrap_or("it couldn't be read").to_owned())?;
     if bytes.len() > PRO_FILE_MAX_BYTES {
         return Err(super::ProError::TooBig.to_string());
     }
