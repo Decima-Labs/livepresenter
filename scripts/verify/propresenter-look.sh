@@ -2,7 +2,8 @@
 # Proves: A made-up ProPresenter 7 `.pro` whose slides carry their own design imports looking as it did. Written
 # field by field in python, it holds fonts, sizes, colours, bold and italic, a text shadow and outline, text boxes
 # placed on 1920 and 1280 wide slides, a slide's own background colour, a presentation background behind the slides
-# with none, a coloured shape, group label colours, a slide label, a picture on a slide and a media cue. The imported
+# with none, a coloured shape, group label colours, a slide label, a picture on a slide and a media cue, and bold
+# serif and bold monospace words, which must keep their family: serif feet and evenly wide letters. The imported
 # song must carry each slide's boxes, frames scaled to the 1920 canvas, style and effects exactly as written, and each
 # group's colour; each slide is cued and its audience frame rendered headless, and the background, shape, words,
 # shadow and outline colours must be drawn where the file put them. What can't come in, the pictures and media by
@@ -165,11 +166,17 @@ two = slide_action("C-2", [
 three = slide_action("C-3", [
     text_box("Words", (0, 0, 1920, 1080), rtf("Rise", "Avenir Next", 600, white, "qr"), vertical=1),
 ], 1920, 1080)
+four = slide_action("C-4", [
+    text_box("Words", (0, 0, 1920, 1080), rtf("lll", "Georgia", 400, white, "qc", bold=True), vertical=1),
+], 1920, 1080)
+five = slide_action("C-5", [
+    text_box("Words", (0, 0, 1920, 1080), rtf("iiii\\par mmmm", "Menlo", 240, white, "ql", bold=True), vertical=1),
+], 1920, 1080)
 
 pro = (ld(1, ld(1, "made-up app info")) + uuid(2, "P-1") + ld(3, "Harbour Made Up")
        + ld(8, color(1, navy) + vi(3, 1))
-       + group("G-1", "Verse 1", verse_colour, "C-1", "C-2") + group("G-2", "Chorus", chorus_colour, "C-3")
-       + cue("C-1", one) + cue("C-2", two, media_action("C-2", "made-up-sunrise.jpg")) + cue("C-3", three)
+       + group("G-1", "Verse 1", verse_colour, "C-1", "C-2") + group("G-2", "Chorus", chorus_colour, "C-3", "C-4", "C-5")
+       + cue("C-1", one) + cue("C-2", two, media_action("C-2", "made-up-sunrise.jpg")) + cue("C-3", three) + cue("C-4", four) + cue("C-5", five)
        + ld(14, ld(3, "Harbour Made Up") + vi(6, 7000042)))
 open(os.path.join(d, "look.pro"), "wb").write(pro)
 
@@ -202,6 +209,16 @@ expect = {
                 words(canvas, color=hexed(white), font="sans", size=240, align="right", position="middle",
                       bold=False, italic=False, effects=none),
             ]},
+            {"slide": 1, "items": [
+                fill(navy),
+                words(canvas, color=hexed(white), font="serif", size=200, align="center", position="middle",
+                      bold=True, italic=False, effects=none),
+            ]},
+            {"slide": 2, "items": [
+                fill(navy),
+                words(canvas, color=hexed(white), font="monospace", size=120, align="left", position="middle",
+                      bold=True, italic=False, effects=none),
+            ]},
         ],
     },
     "frames": [
@@ -209,6 +226,10 @@ expect = {
          "align": "center", "shadow": magenta, "outline": cyan, "size": 72},
         {"slide": 1, "background": navy, "at": [1900, 1060], "words": [white, [60, 60, 960, 360]], "align": "left", "size": 72},
         {"slide": 2, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]], "align": "right", "size": 240},
+        {"slide": 3, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]], "align": "center", "size": 200,
+         "serif": True},
+        {"slide": 4, "background": navy, "at": [1900, 20], "words": [white, [0, 0, 1920, 1080]], "align": "left", "size": 120,
+         "lines": 2, "mono": True},
     ],
     "left_out": ["made-up-sunrise.jpg", "made-up-texture.png", "Intro", "Georgia", "Menlo", "Avenir Next", "240"],
 }
@@ -280,6 +301,23 @@ if "shape" in want:
 for effect in ("shadow", "outline"):
     if effect in want:
         out[effect] = box(want[effect], 30)
+inked = lambda y: [x for x in range(width) if near(rows[y][x * 4:x * 4 + 3], want["words"][0], 60)]
+if out["words"] and want.get("serif"):
+    x0, y0, x1, y1 = out["words"]
+    out["serif"] = [len(inked(y1 - 3)), len(inked((y0 + y1) // 2))]
+if out["words"] and want.get("mono"):
+    x0, y0, x1, y1 = out["words"]
+    lines, line = [], []
+    for y in range(y0, y1 + 1):
+        xs = inked(y)
+        if xs:
+            line += [min(xs), max(xs)]
+        elif line:
+            lines.append(max(line) - min(line))
+            line = []
+    if line:
+        lines.append(max(line) - min(line))
+    out["mono"] = lines
 print(json.dumps(out))
 PY
 }
@@ -307,7 +345,7 @@ else:
     if want["align"] == "right" and words[2] < x1 - 80:
         bad.append(f"right-aligned words end at {words[2]}")
     tall = words[3] - words[1]
-    if not 0.55 * want["size"] <= tall <= 1.15 * want["size"]:
+    if not 0.55 * want["size"] <= tall <= (1.15 + 1.4 * (want.get("lines", 1) - 1)) * want["size"]:
         bad.append(f"words {tall} tall for size {want['size']}")
     for effect, dx in (("shadow", 1), ("outline", 0)):
         if effect in want:
@@ -316,6 +354,14 @@ else:
                 bad.append(f"no {effect}")
             elif effect == "shadow" and seen[2] <= words[2]:
                 bad.append(f"shadow at {seen} not down and right of the words at {words}")
+if want.get("serif"):
+    foot, stem = got.get("serif") or [0, 0]
+    if foot < 1.5 * stem:
+        bad.append(f"bold serif words drawn without serifs: {foot} inked at the foot, {stem} at the stem")
+if want.get("mono"):
+    lines = got.get("mono") or []
+    if len(lines) < 2 or not 0.85 <= max(lines[:-1]) / max(lines[-1], 1) <= 1.15:
+        bad.append(f"bold monospace lines iiii and mmmm are {lines} wide, not the same")
 print("ok" if not bad else "; ".join(bad))
 PY
 }
