@@ -1600,7 +1600,7 @@ function renderServiceSheet() {
   const up = app.link === "up";
   const hasName = $("#svcName").value.trim() !== "";
   $("#svcList").replaceChildren(...shelfList("playlists").map((playlist) => {
-    const copy = el("button", { className: "btn sm primary", type: "button", disabled: !up || !hasName }, "Copy");
+    const copy = el("button", { className: "btn sm", type: "button", disabled: !up || !hasName }, "Copy");
     copy.addEventListener("click", () => copyPlaylist(playlist));
     const n = playlist.items.length;
     const line = el("div", {},
@@ -1650,7 +1650,7 @@ function renderPlaylistSheet() {
   $("#plList").hidden = !lists.length;
   $("#plList").replaceChildren(...lists.map((playlist) => {
     const has = playlist.items.some((item) => cueKey(item) === cueKey(cue));
-    const add = el("button", { className: "btn sm primary", type: "button", disabled: !up }, has ? "Add again" : "Add");
+    const add = el("button", { className: "btn sm", type: "button", disabled: !up }, has ? "Add again" : "Add");
     add.addEventListener("click", () => addToPlaylist(playlist, false));
     const held = heldAt(playlist);
     const swap = held < 0 ? [] : [el("button", { className: "btn sm", type: "button", disabled: !up, "data-replace": "" }, `Replace ${cueLabel(playlist.items[held])}`)];
@@ -1662,8 +1662,12 @@ function renderPlaylistSheet() {
     line.dataset.playlist = playlist.id;
     return line;
   }));
-  $("#plCreate").textContent = cue ? "Make and add" : "Make playlist";
+  $("#plCreate").textContent = "Make and add";
   $("#plCreate").disabled = !up || !$("#plName").value.trim();
+  $("#plCreate").hidden = !cue;
+  $("#plCancel").hidden = Boolean(cue);
+  $("#plDone").textContent = cue ? "Done" : "Make playlist";
+  $("#plDone").disabled = !cue && $("#plCreate").disabled;
 }
 
 // The playlist item last opened from this playlist, if it's still there: a song added to the
@@ -5382,7 +5386,7 @@ async function loadPlaces() {
     bar.querySelectorAll("[data-place]").forEach((button) => button.remove());
     const buttons = app.places.map((place, i) => el("button", {
       type: "button",
-      className: i === 0 ? "btn sm primary" : "btn sm",
+      className: "btn sm",
       textContent: `Use ${place.service}`,
       title: place.folder,
       "data-place": "",
@@ -6405,6 +6409,7 @@ $("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistS
 $("#plName").addEventListener("input", renderPlaylistSheet);
 $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#plCreate").addEventListener("click", createPlaylist);
+$("#plDone").addEventListener("click", () => (app.plFor ? $("#sheetPlaylist").close() : createPlaylist()));
 $("#plFolder").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#shelf").addEventListener("dragover", (event) => {
   if (!app.dragging && !app.draggingItem) return;

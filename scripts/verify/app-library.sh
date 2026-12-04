@@ -264,9 +264,9 @@ ask sheet-item 'd.$("#cueSlides .sheethead[data-at=\"0\"]").click();await d.unti
 # passage, then Move up, the item's own transition and Remove on a playlist item, each stored by the engine; the
 # transition is picked in the Options popover, which opens from its button and closes on Escape.
 pl_items() { "$cli" playlist show "$1" | python3 -I -c 'import json,sys; print(json.dumps([c.get("song") or c.get("passage",{}).get("book") or c.get("media") for c in json.load(sys.stdin)["items"]]))'; }
-ask pl-new 'd.$("#newPlBtn").click();await d.until(s=>s.plOpen);d.type("#plName","Youth Night");d.$("#plCreate").click();await d.until(s=>!s.plOpen&&s.groups.includes("Youth Night"))'
+ask pl-new 'd.$("#newPlBtn").click();await d.until(s=>s.plOpen);d.type("#plName","Youth Night");await d.until(()=>d.$("#plCreate").hidden&&d.$("#plDone").textContent==="Make playlist"&&!d.$("#plDone").disabled);d.$("#plDone").click();await d.until(s=>!s.plOpen&&s.groups.includes("Youth Night"))'
 [ "$(ui run-last newPl)" = True ] && [ "$(ui pl-new groups)" = '["Evening", "Nothing in it yet", "Sunday Morning", "Youth Night", "Nothing in it yet"]' ] && [ "$(pl_items youth-night)" = '[]' ] \
-  && ok "New playlist on the Playlists shelf makes Youth Night from just a name" || fail "New playlist: $(cat "$evidence/pl-new.json") engine $(pl_items youth-night 2>&1)"
+  && ok "New playlist on the Playlists shelf makes Youth Night from just a name, with its one Make playlist button" || fail "New playlist: $(cat "$evidence/pl-new.json") engine $(pl_items youth-night 2>&1)"
 ask pl-song "$(shelf songs)$(pick "Harbour Lights")"'d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plRows.length===3);d.report(d.snap("pl-sheet"));d.$("#plList [data-playlist=youth-night] button").click();await d.until(s=>!s.plOpen)'
 grep -m1 '"tag":"pl-sheet"' "$report" > "$evidence/pl-sheet.json"
 [ "$(ui pl-sheet plH)" = "Add Harbour Lights to a playlist" ] && [ "$(ui pl-sheet plRows)" = '["empty-one: 0 items", "sunday: 3 items, already has it", "youth-night: 0 items"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights"]' ] \
@@ -295,7 +295,7 @@ ask pl-remove 'd.$("#plRemove").click();await d.until(s=>!s.plCtl)'
   || fail "Move up then Remove: after Move up $up_order, after Remove $(pl_items youth-night); app $(cat "$evidence/pl-pick.json")"
 "$cli" playlist add youth-night '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
 ask pl-held "$(shelf playlists)"'await d.until(s=>s.rows.length===5);d.$$("#shelf .item")[3].click();await d.until(s=>s.title==="Harbour Lights"&&s.plCtl)'
-ask pl-after "$(shelf bibles)$(pick "Loop Made-Up Translation")"'d.type("#ref","John 3:16");await d.until(s=>s.slides.length>0&&s.addTo);d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plSwap.length===1);d.report(d.snap("pl-swap-offer"));d.$("#plList [data-playlist=youth-night] button.primary").click();await d.until(s=>!s.plOpen)'
+ask pl-after "$(shelf bibles)$(pick "Loop Made-Up Translation")"'d.type("#ref","John 3:16");await d.until(s=>s.slides.length>0&&s.addTo);d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plSwap.length===1);d.report(d.snap("pl-swap-offer"));d.$("#plList [data-playlist=youth-night] button:not([data-replace])").click();await d.until(s=>!s.plOpen)'
 grep -m1 '"tag":"pl-swap-offer"' "$report" > "$evidence/pl-swap-offer.json"
 after_order="$(pl_items youth-night)"
 ask pl-swap "$(shelf media)$(pick "Red card")"'d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plSwap.length===1);d.report(d.snap("pl-swap-sheet"));d.$("#plList [data-playlist=youth-night] [data-replace]").click();await d.until(s=>!s.plOpen&&s.toast.startsWith("Put"))'
