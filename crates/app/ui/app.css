@@ -22,7 +22,7 @@
   /* The main window's spacing: each column's edge, the space between controls of one group, and between groups. */
   --edge: 16px; --edge-wide: 24px; --gap: 8px; --group: 18px;
   /* Colours that don't change with the theme: an output screen is black with white words whatever the app's theme. */
-  --screen: #000; --screen-ink: #fff; --screen-dim: rgba(255,255,255,.35); --screen-hint: rgba(255,255,255,.62); --screen-line: rgba(255,255,255,.22);
+  --screen: #000; --screen-ink: #fff; --screen-dim: rgba(255,255,255,.35); --screen-hint: rgba(255,255,255,.62); --screen-line: rgba(255,255,255,.22); --checker: rgba(255,255,255,.1);
   --group-ink: #0b0d12; --fit-pic: #2a3550; --tint: rgba(127,127,127,.22); --scrim: rgba(8,6,6,.55);
   --shadow-sm: 0 1px 3px rgba(0,0,0,.25); --shadow-pop: 0 12px 32px rgba(0,0,0,.35); --shadow-sheet: 0 24px 60px rgba(0,0,0,.45);
   --g-verse: #4f8fe8; --g-chorus: #d9a43a; --g-bridge: #9b7be0; --g-tag: #45b48f; --g-other: #8a8f98;
@@ -211,6 +211,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .mini { display: flex; flex-direction: column; gap: var(--s-2); text-align: left; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .mini:hover .slide { box-shadow: 0 0 0 2px var(--line-2); }
 .mini .slide { border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--line); }
+/* The stream overlay is keyed over the camera, so its clear parts show as a checkerboard, as an editor shows transparency. */
+#miniWords .slide { background: repeating-conic-gradient(var(--checker) 0 25%, var(--screen) 0 50%) 0 0 / 12px 12px; }
 .mini .lbl { font-size: var(--t-sm); color: var(--text-2); display: flex; align-items: center; gap: var(--s-3); }
 
 .colhead { padding: var(--edge) var(--s-6) var(--gap); display: flex; flex-direction: column; gap: var(--gap); }
