@@ -4,12 +4,15 @@
 # the song's sections, the song and the playlist. That section takes it, so the engine shows only that section's
 # slides in it; the song takes a second, so its other slides show in that and the section keeps its own; editing the
 # song's words keeps the section's theme; and the playlist takes a third, set on its song item, which the section's
-# own theme still beats.
+# own theme still beats. The library's Themes shelf shows every theme as a picture; clicking one offers it for each
+# section, the song and the playlist, and its Verse 1 choice sets that section. Right-clicking a slide offers its group,
+# song and playlist, then every theme as a picture, and picking one sets that group; right-clicking a song on the Songs
+# shelf offers the song; and Escape closes the menu.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/songs\.rs$
 loop=app-theme-apply
-usage="usage: scripts/verify/app-theme-apply.sh [--bin <dir>]: starts the engine with a song in a playlist and the operator app headless against it, then, with the song open, picks themes in Setup's Themes pane and uses them for one section, the song and the playlist, checking the engine shows each slide in the right theme, that the section's own theme beats the song's and the playlist's, and that editing the song's words keeps it"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),slides:$$("#cueSlides .card").length,themesPane:v("#pane-themes"),use:v("#themeUse"),useName:text("#themeUseName"),useSong:text("#themeUseSong"),usePlaylist:text("#themeUsePlaylist"),sections:$$("#themeUseSection option").map(o=>o.value).join(),pressed:$$("#themeGrid [aria-pressed=true]").map(b=>b.dataset.theme).join(),toast:text("#toastText"),erows:$$("#elist .erow").length,saved:text("#edSaved")}'
+usage="usage: scripts/verify/app-theme-apply.sh [--bin <dir>]: starts the engine with a song in a playlist and the operator app headless against it, then, with the song open, picks themes in Setup's Themes pane and uses them for one section, the song and the playlist, checking the engine shows each slide in the right theme, that the section's own theme beats the song's and the playlist's, that editing the song's words keeps it, that the library's Themes shelf shows every theme as a picture and offers each for the song's sections, the song and the playlist, that right-clicking a slide or a song offers its group, song and playlist and then every theme, and that Escape closes the menu"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),slides:$$("#cueSlides .card").length,themesPane:v("#pane-themes"),use:v("#themeUse"),useName:text("#themeUseName"),useSong:text("#themeUseSong"),usePlaylist:text("#themeUsePlaylist"),sections:$$("#themeUseSection option").map(o=>o.value).join(),pressed:$$("#themeGrid [aria-pressed=true]").map(b=>b.dataset.theme).join(),toast:text("#toastText"),erows:$$("#elist .erow").length,saved:text("#edSaved"),shelfThemes:$$("#shelf .theme").length,thumbs:$$("#shelf .theme .slide").length,menu:v("#themeMenu"),items:$$("#themeMenu .menu-item").map(b=>b.lastChild.textContent),itemThumbs:$$("#themeMenu .menu-item .slide").length}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -55,6 +58,32 @@ ask playlist "$(use "$three")"'d.$("#themeUsePlaylist").click();await d.until(s=
 cue="$(item)"
 [[ "$cue" == *"\"theme\": \"$three\""* ]] && [ "$(shown "$cue")" = "$three,$one,$three" ] \
   && ok "the playlist sets its song item in $three, and the chorus's own theme still beats it" || fail "the playlist's theme: item $cue, engine $(shown "$cue"), app $(cat "$evidence/playlist.json")"
+
+count="$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["themes"]))' "$evidence/themes.json")"
+# pick_item <label>: clicks the menu item with that label.
+pick_item() { printf 'd.$$("#themeMenu .menu-item").find(b=>b.lastChild.textContent==="%s").click();' "$1"; }
+# right_click <selector>: opens the element's context menu at its middle, as a right-click does.
+right_click() { printf 'const e=d.$("%s");const r=e.getBoundingClientRect();e.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));' "$1"; }
+ask shelf 'd.$("[data-mode=run]").click();await d.until(s=>s.slides===3);d.$("#shelves [data-shelf=themes]").click();await d.until(s=>s.shelfThemes>0);d.$("#shelf .theme[data-theme=\"'"$two"'\"]").click();await d.until(s=>s.menu)'
+[ "$(ui shelf shelfThemes)" = "$count" ] && [ "$(ui shelf thumbs)" = "$count" ] \
+  && [ "$(ui shelf items)" = '["Verse 1 of Harbour Song", "Chorus of Harbour Song", "Harbour Song", "Every song and passage in Sunday", "Edit theme…"]' ] \
+  && ok "the Themes shelf shows all $count themes as pictures, and clicking one offers each section, the song and the playlist" || fail "the Themes shelf: $(cat "$evidence/shelf.json")"
+ask shelf-use "$(pick_item "Verse 1 of Harbour Song")"'await d.until(s=>!s.menu&&s.toast.startsWith("Verse 1 of Harbour Song"))'
+[ "$(kept_on verse-1)" = "$two" ] && [ "$(kept_on chorus)" = "$one" ] \
+  && ok "picking Verse 1 on the Themes shelf sets that section alone in $two" || fail "the shelf's section choice: verse-1 $(kept_on verse-1), app $(cat "$evidence/shelf-use.json")"
+
+ask slide-menu "$(right_click '#cueSlides .card[data-index=\"1\"]')"'await d.until(s=>s.menu)'
+[ "$(ui slide-menu items)" = '["Chorus of Harbour Song…", "Harbour Song…", "Every song and passage in Sunday…"]' ] \
+  && ok "right-clicking the chorus slide offers its group, its song and its playlist" || fail "the slide's menu: $(cat "$evidence/slide-menu.json")"
+ask slide-themes "$(pick_item "Chorus of Harbour Song…")"'await d.until(s=>s.menu&&s.itemThumbs>0)'
+ask slide-use "$(pick_item "$(python3 -I -c 'import json,sys; print([t["name"] for t in json.load(open(sys.argv[1]))["themes"] if t["id"]==sys.argv[2]][0])' "$evidence/themes.json" "$three")")"'await d.until(s=>!s.menu&&s.toast.startsWith("Chorus of Harbour Song"))'
+[ "$(ui slide-themes itemThumbs)" = "$count" ] && [ "$(kept_on chorus)" = "$three" ] \
+  && ok "then it lists all $count themes as pictures, and picking one sets the chorus in $three" || fail "applying from the slide: chorus $(kept_on chorus), app $(cat "$evidence/slide-themes.json") $(cat "$evidence/slide-use.json")"
+
+ask song-menu 'd.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.rows.includes("Harbour Song"));'"$(right_click '#shelf .item')"'await d.until(s=>s.menu);d.report(d.snap("song-menu-open"));document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));await d.until(s=>!s.menu)'
+grep -m1 '"tag":"song-menu-open"' "$report" > "$evidence/song-menu-open.json"
+[ "$(ui song-menu-open items)" = '["Harbour Song…"]' ] && [ "$(ui song-menu menu)" = False ] \
+  && ok "right-clicking a song on the Songs shelf offers the song, and Escape closes the menu" || fail "the song's menu: $(cat "$evidence/song-menu-open.json") $(cat "$evidence/song-menu.json")"
 
 "$cli" live transition audience cut > /dev/null 2>> "$log"
 "$cli" live cue "$cue" --slide 1 > /dev/null 2>> "$log"
