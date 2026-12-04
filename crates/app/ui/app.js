@@ -1338,6 +1338,15 @@ async function closeWelcome() {
   }
 }
 
+// The Live column says it scrolls by fading its bottom edge while more of it is below.
+function markMore() {
+  const col = $(".livecol");
+  col.classList.toggle("more", col.scrollHeight - col.clientHeight - col.scrollTop > 1);
+}
+$(".livecol").addEventListener("scroll", markMore, { passive: true });
+new ResizeObserver(markMore).observe($(".livecol"));
+for (const child of $(".livecol").children) new ResizeObserver(markMore).observe(child);
+
 function renderLink() {
   const states = {
     looking: ["off", "Starting", "Starting the screens"],
