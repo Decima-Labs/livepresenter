@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use livepresenter_api::library::TimerId;
 use livepresenter_api::timers::{
-    ClockTime, TIMERS_MAX, Timer, TimerKind, TimerReading, clock_text,
+    ClockTime, Overrun, TIMERS_MAX, Timer, TimerKind, TimerReading, clock_text,
 };
 
 use crate::app::TimerOp;
@@ -136,6 +136,10 @@ impl Clocks {
                     ),
                     TimerKind::CountUp {} => elapsed.div_euclid(1000),
                     TimerKind::TimeOfDay { at } => ceil_seconds(until(wall, at)),
+                };
+                let seconds = match clock.timer.overrun {
+                    Overrun::CountOn => seconds,
+                    Overrun::Stop => seconds.max(0),
                 };
                 TimerReading {
                     timer: clock.timer.id.clone(),

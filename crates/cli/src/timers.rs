@@ -3,7 +3,9 @@ use clap::{ArgGroup, Args, Subcommand};
 use livepresenter_api::audio::FadeMs;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::{Label, PlaylistId, PlaylistPlace, TimerId};
-use livepresenter_api::timers::{AtZero, ClockTime, CountdownSeconds, Timer, TimerKind, TimerRef};
+use livepresenter_api::timers::{
+    AtZero, ClockTime, CountdownSeconds, Overrun, Timer, TimerKind, TimerRef,
+};
 use livepresenter_api::{Command, LiveCmd};
 
 #[derive(Debug, Subcommand)]
@@ -44,6 +46,9 @@ pub struct TimerArgs {
     /// At zero, fade the walk-in music out over this many milliseconds
     #[arg(long, value_name = "MS")]
     fade_music: Option<u32>,
+    /// Stop at 0:00 rather than count on past zero in red
+    #[arg(long)]
+    stop_at_zero: bool,
 }
 
 pub fn run(action: TimerAction, client: &Client) -> Result<String> {
@@ -96,6 +101,11 @@ fn timer(args: TimerArgs) -> Result<Timer> {
         name: Label::try_from(args.name)?,
         kind,
         at_zero,
+        overrun: if args.stop_at_zero {
+            Overrun::Stop
+        } else {
+            Overrun::CountOn
+        },
     })
 }
 

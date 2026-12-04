@@ -6,8 +6,9 @@
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
 # a panel that scrolls sideways, a panel marked data-whole (the Clear panel) not wholly in sight, a sheet,
 # the welcome card or a boxed Setup card with more than one primary button, a Setup pane whose help sits right of its
-# label, a field named only by its placeholder, uneven gaps between cards or steps numbered with a gap, and a top toolbar button whose words are
-# under 13px or icon under 22px. A name cut short
+# label, a field named only by its placeholder, uneven gaps between cards or steps numbered with a gap, a top toolbar
+# button whose words are under 13px or icon under 22px, a button whose words are under 4.5:1 on its fill (3:1 while it
+# can't be pressed), and, at 1280 where the app runs light, a field filled darker than its panel. A name cut short
 # with an ellipsis passes only off a button and when hovering shows it whole. Each one found must be listed in
 # app-fit.known, and each one listed must still happen, so the list only shrinks. Each page's markup at each size is
 # kept in the evidence to render as a picture.
@@ -58,8 +59,10 @@ found="$evidence/found.txt"
 first=1
 for size in 1024x800 1280x800 1440x900 1920x1080; do
   width="${size%x*}"
+  look=dark
+  [ "$width" = 1280 ] && look=light
   start_app "$width" "LIVEPRESENTER_APP_SIZE=$size" && ok "the app runs the loop's script at $size" || { fail "the app never ran the loop's script at $size: $(tail -3 "$evidence/app.log")"; exit 1; }
-  ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];await d.until(s=>s.link===\"up\")"
+  ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];setAppearance(\"$look\");await d.until(s=>s.link===\"up\")"
   [ "$(ui "link-$width" width)" = "$width" ] || { fail "the window is $(ui "link-$width" width) wide, not $width"; continue; }
   if [ "$first" = 1 ]; then
     ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'

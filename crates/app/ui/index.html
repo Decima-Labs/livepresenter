@@ -41,6 +41,7 @@
           <button type="button" data-shelf="songs" aria-pressed="false">Songs</button>
           <button type="button" data-shelf="bibles" aria-pressed="false">Bible</button>
           <button type="button" data-shelf="media" aria-pressed="false">Media</button>
+          <button type="button" data-shelf="audio" aria-pressed="false">Audio</button>
           <button type="button" data-shelf="themes" aria-pressed="false">Themes</button>
         </div>
         <input class="input" id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Search this shelf" aria-label="Search this shelf" aria-keyshortcuts="Meta+F">
@@ -143,6 +144,7 @@
       <div class="program clear" id="program"></div>
       <div class="whatson" id="whatson"></div>
       <div class="small nextup" id="nextUp"></div>
+      <div class="nowplaying" id="nowPlaying" aria-label="Playing now"></div>
       <div class="nav">
         <button class="btn" type="button" id="backBtn" disabled aria-label="Back one slide">Back <kbd>←</kbd></button>
         <button class="btn primary" type="button" id="nextBtn" disabled aria-label="Next slide">Next <kbd>→</kbd> <kbd>Space</kbd></button>
@@ -162,7 +164,7 @@
       </div>
       <section aria-labelledby="looksHead">
         <h3 class="lab" id="looksHead">Looks</h3>
-        <div class="lookrow" id="lookRow" role="group" aria-labelledby="looksHead"></div>
+        <div class="lookrow" id="lookRow" role="group" data-one aria-labelledby="looksHead"></div>
       </section>
       <section class="propshelf" aria-labelledby="propsHead">
         <h3 class="lab" id="propsHead">Props</h3>

@@ -146,6 +146,12 @@ async fn view(
         }
         (None, Live::Nothing) => (None, None, None),
     };
+    let layout = state
+        .screens
+        .stage_layout
+        .as_ref()
+        .and_then(|id| shared.stage_layouts.find(id));
+    let timer = timer.or_else(|| layout.as_ref().and_then(|layout| layout.timer.clone()));
     let timer = state
         .timers
         .into_iter()
@@ -160,11 +166,7 @@ async fn view(
         shows: state.screens.look.stage,
         note: state.screens.note,
         notes,
-        boxes: state
-            .screens
-            .stage_layout
-            .and_then(|id| shared.stage_layouts.find(&id))
-            .map(|layout| layout.boxes),
+        boxes: layout.map(|layout| layout.boxes),
     })
 }
 

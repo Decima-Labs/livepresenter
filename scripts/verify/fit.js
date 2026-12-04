@@ -5,6 +5,8 @@ window.__fit = () => {
   const CONTROL = "button, .btn, .chip, select, [role=tab], .seg-ctl > *, .modes > *, h1, h2, h3, .lab, label, th, .k, .t";
   const LEAF = "button, .btn, .chip, select, input, textarea, kbd, h1, h2, h3, .lab, label, .k, .v, .t, .m, .small";
   const PROSE = ".card, .card *, .slide, .slide *, .frame, .frame *, .sr, .sr *, .toast, .toast *, .pop, .pop *";
+  /* A headless window may never tick a colour's transition, so each one is run to its end before reading colours. */
+  for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
   const dialog = [...document.querySelectorAll("dialog[open]")].pop();
   const card = document.querySelector("#welcome:not([hidden])");
   const scope = dialog || card;
@@ -185,6 +187,47 @@ window.__fit = () => {
     const r = e.getBoundingClientRect();
     const seen = clipped(e, r).box;
     if (!seen || seen.bottom < r.bottom - 1 || seen.top > r.top + 1 || r.bottom > innerHeight + 1) problems.add("out of sight " + name(e));
+  }
+  /* A button's words stand out from its own fill: 4.5:1, or 3:1 while it can't be pressed, so a dimmed button still
+     reads. The fill and words are each laid over what's behind, at the opacity of the button and its holders. In a
+     light window, a field is filled no darker than the panel it sits on, as a Mac text field is, so it doesn't look
+     switched off. */
+  const rgba = (c) => { const n = (c.match(/[\d.]+/g) || []).map(Number); return n.length < 3 ? [0, 0, 0, 0] : [n[0], n[1], n[2], n.length > 3 ? n[3] : 1]; };
+  const over = (top, under, a) => top.slice(0, 3).map((v, i) => v * a + under[i] * (1 - a));
+  const behind = (e) => {
+    const fills = [];
+    for (let a = e; a; a = a.parentElement) {
+      const c = rgba(getComputedStyle(a).backgroundColor);
+      if (c[3] > 0) fills.push(c);
+      if (c[3] >= 1) break;
+    }
+    return fills.reverse().reduce((under, c) => over(c, under, c[3]), [255, 255, 255]);
+  };
+  const lum = (c) => { const f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+  for (const e of all) {
+    if (!e.matches("button.btn") || !words(e)) continue;
+    let fade = 1;
+    for (let a = e; a; a = a.parentElement) fade *= Number(getComputedStyle(a).opacity);
+    const room = e.parentElement ? behind(e.parentElement) : [255, 255, 255];
+    const own = rgba(getComputedStyle(e).backgroundColor);
+    const fill = over(over(own, room, own[3]), room, fade);
+    const ink = rgba(getComputedStyle(e).color);
+    const shown = over(over(ink, over(own, room, own[3]), ink[3]), room, fade);
+    if (ratio(shown, fill) < (e.disabled ? 3 : 4.5)) say("words too faint", e);
+  }
+  if (getComputedStyle(document.documentElement).colorScheme === "light")
+    for (const e of all) {
+      if (!e.matches("input.input, select.input, textarea.input") || !e.parentElement) continue;
+      if (lum(behind(e)) + .02 < lum(behind(e.parentElement))) say("filled darker than its panel", e);
+    }
+  /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
+     across a desk without hunting for its lamp. */
+  for (const row of document.querySelectorAll("[data-one]")) {
+    if (!shown(row)) continue;
+    const on = row.querySelector("[aria-pressed=true]");
+    const off = row.querySelector("[aria-pressed=false]");
+    if (on && off && ratio(behind(on), behind(off)) < 1.5) say("chosen doesn't stand out", on);
   }
   /* A sheet opens with nothing ringed: never on its close button. */
   if (dialog && document.activeElement?.matches("[data-close]")) say("takes the first focus", document.activeElement);

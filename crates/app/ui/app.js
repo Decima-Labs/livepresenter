@@ -18,7 +18,9 @@ const SHELF_EMPTY = {
   songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Bring over from ProPresenter, and pick your ProPresenter folder."],
   bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
   media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
+  audio: ["No audio yet", "Bring in walk-in music or sound effects with Import below."],
 };
+const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
   + "1Kgs:1_Kings 2Kgs:2_Kings 1Chr:1_Chronicles 2Chr:2_Chronicles Ezra Neh:Nehemiah Esth:Esther Job Ps:Psalms Prov:Proverbs "
   + "Eccl:Ecclesiastes Song:Song_of_Songs Isa:Isaiah Jer:Jeremiah Lam:Lamentations Ezek:Ezekiel Dan:Daniel Hos:Hosea Joel Amos "
@@ -533,20 +535,19 @@ function mediaTile(item) {
   const cue = { kind: "media", media: item.id };
   const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind);
   const pic = tile.querySelector(".pic");
-  if (item.kind !== "audio") mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
-  if (item.duration_ms != null && (item.kind === "video" || item.kind === "audio")) {
+  mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
+  if (item.duration_ms != null && item.kind === "video") {
     pic.append(el("span", { className: "dur" }, clockText(Math.round(item.duration_ms / 1000))));
   }
   return tile;
 }
 
-// One click puts a picture, video or camera live, as a media bin does in a service; a sound is only
-// picked, since its player holds Play and the fade.
+// One click puts a picture, video or camera live, as a media bin does in a service.
 function binTile(button, kind) {
   button.classList.add("tile");
   button.dataset.kind = kind;
   button.prepend(el("span", { className: "pic" }));
-  if (kind !== "audio") button.addEventListener("click", () => {
+  button.addEventListener("click", () => {
     if (app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
   });
   return button;
@@ -700,7 +701,7 @@ async function fileDropped(event) {
 function renderShelf() {
   const find = $("#find").value.trim();
   findSongs(find);
-  if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find)) return;
+  if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find, app.shelf === "audio" && app.audio?.playing?.media)) return renderAudioBar();
   for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
   $("#newSongBtn").hidden = app.shelf !== "songs";
@@ -711,28 +712,128 @@ function renderShelf() {
     $("#shelf").replaceChildren(themeShelf());
     return;
   }
-  const shelf = app.library[app.shelf];
+  const shelf = app.library[app.shelf === "audio" ? "media" : app.shelf];
+  const list = app.shelf === "audio" ? shelf?.list?.filter((item) => item.kind === "audio")
+    : app.shelf === "media" ? shelf?.list?.filter((item) => item.kind !== "audio") : shelf?.list;
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
-  else if (!shelf.list.length) rows = [...(app.shelf === "media" ? mediaBin(inputRows()) : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
-  else if (app.shelf === "playlists") rows = playlistShelf(shelf.list, find);
+  else if (!list.length) rows = [...(app.shelf === "media" ? mediaBin(inputRows()) : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
+  else if (app.shelf === "playlists") rows = playlistShelf(list, find);
   else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
-    rows = found ? found.map(foundRow) : shelf.list.filter((song) => matches(song.title, song.ccli, song.author))
+    rows = found ? found.map(foundRow) : list.filter((song) => matches(song.title, song.ccli, song.author))
       .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
   } else if (app.shelf === "media") {
-    rows = mediaBin([...inputRows(), ...shelf.list.filter((item) => matches(item.name)).map(mediaTile)]);
+    rows = mediaBin([...inputRows(), ...list.filter((item) => matches(item.name)).map(mediaTile)]);
+  } else if (app.shelf === "audio") {
+    const tracks = list.filter((item) => matches(item.name)).map(trackRow);
+    rows = tracks.length ? [audioBar(), el("div", { className: "tracks" }, ...tracks)] : [];
   } else {
-    rows = shelf.list.filter((bible) => matches(bible.name, bible.id)).map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
+    rows = list.filter((bible) => matches(bible.name, bible.id)).map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
       current: app.pick.kind === "bible" && app.pick.bible === bible.id,
       live: liveCue()?.cue.kind === "scripture" && liveCue().cue.bible === bible.id,
       onPick: () => pickBible(bible.id),
     }));
-    if (find && !rows.length) rows = shelf.list.map((bible) => row(`find|${bible.id}`, find, `Open in ${bible.name}`, { current: false, live: false, onPick: () => findPassage(bible.id, find) }));
+    if (find && !rows.length) rows = list.map((bible) => row(`find|${bible.id}`, find, `Open in ${bible.name}`, { current: false, live: false, onPick: () => findPassage(bible.id, find) }));
   }
-  if (shelf?.list?.length && !rows.length) rows = [emptyState("Nothing matches", `Nothing on this shelf has \u201c${find}\u201d in it.`)];
+  if (list?.length && !rows.length) rows = [emptyState("Nothing matches", `Nothing on this shelf has \u201c${find}\u201d in it.`)];
   $("#shelf").replaceChildren(...rows);
+  renderAudioBar();
+}
+
+function audioOrder() {
+  return shelfList("media").filter((item) => item.kind === "audio").map((item) => item.id);
+}
+
+// A track plays and the bin plays on through from it, round to the top, as walk-in music runs.
+function playFrom(id) {
+  const order = audioOrder();
+  const at = Math.max(0, order.indexOf(id));
+  soundCommand("audio_play", { play: { media: [...order.slice(at), ...order.slice(0, at)], repeat: true } });
+}
+
+function trackRow(item) {
+  const on = app.audio?.playing?.media === item.id;
+  const button = el("button", { className: `item track${on ? " is-playing" : ""}`, type: "button", "aria-current": String(on), title: item.name },
+    el("span", { className: "t" }, item.name),
+    el("span", { className: "m" }, item.duration_ms == null ? "" : clockText(Math.round(item.duration_ms / 1000))));
+  button.addEventListener("click", () => { if (app.link === "up" && app.audio !== undefined) playFrom(item.id); });
+  return button;
+}
+
+function audioBar() {
+  const play = el("button", { className: "btn primary", type: "button", id: "audioPlay" }, "Play");
+  const fade = el("button", { className: "btn", type: "button", id: "audioFade" }, "Fade out");
+  play.addEventListener("click", () => {
+    const audio = app.audio;
+    if (audio?.playing) soundCommand("audio_pause", { pause: { paused: !audio.paused } });
+    else if (audioOrder().length) playFrom(audioOrder()[0]);
+  });
+  fade.addEventListener("click", fadeSound);
+  return el("div", { className: "audiobar", id: "audioBar" },
+    el("span", { className: "now", id: "audioNow" }), el("span", { className: "left", id: "audioLeft" }),
+    el("div", { className: "prog" }, el("i", { id: "audioProg" })), el("div", { className: "ctl" }, play, fade));
+}
+
+function renderAudioBar() {
+  if (!$("#audioBar")) return;
+  const up = app.link === "up";
+  const audio = app.audio;
+  const playing = audio?.playing;
+  const item = playing ? named("media", playing.media) : null;
+  put($("#audioPlay"), playing && !audio.paused ? "Pause" : "Play");
+  $("#audioPlay").disabled = !up || audio === undefined || !!audio?.fading_out;
+  $("#audioFade").disabled = !up || !playing || !!audio.fading_out;
+  const state = !playing ? "" : audio.fading_out ? " \u00b7 Fading out" : audio.paused ? " \u00b7 Paused" : "";
+  put($("#audioNow"), !playing ? "Not playing"
+    : `${item?.name ?? playing.media}${audio.media.length > 1 ? ` \u00b7 ${playing.index + 1} of ${audio.media.length}` : ""}${state}`);
+  const left = playing && item?.duration_ms != null ? Math.max(0, Math.ceil((item.duration_ms - playing.position_ms) / 1000)) : null;
+  put($("#audioLeft"), left === null ? "" : `\u2212${clockText(left)}`);
+  const done = playing && item?.duration_ms ? Math.min(1, playing.position_ms / item.duration_ms) : 0;
+  $("#audioProg").style.width = `${(done * 100).toFixed(1)}%`;
+  $("#audioBar").classList.toggle("is-paused", !!audio?.paused);
+}
+
+// What plays under the slides, video and music, with how far each has got and how long is left,
+// so the operator sees when the walk-in ends without leaving the Live column.
+function nowPlaying() {
+  const rows = [];
+  const live = liveCue();
+  if (live?.slide.kind === "video" && app.video) {
+    const item = named("media", live.cue.media);
+    const length = item?.duration_ms;
+    // A video that has run out stops a frame or so short of its length and holds there.
+    const ended = !app.video.playing && length != null && length - app.video.position_ms < 250;
+    const state = app.video.looping ? "Looping" : ended ? "Ended" : app.video.playing ? "" : "Paused";
+    rows.push({ kind: "video", name: item?.name ?? live.cue.media, state, at: ended ? length : app.video.position_ms, length, held: !app.video.playing });
+  }
+  const playing = app.audio?.playing;
+  if (playing) {
+    const item = named("media", playing.media);
+    const state = app.audio.fading_out ? "Fading out" : app.audio.paused ? "Paused" : "";
+    rows.push({ kind: "audio", name: item?.name ?? playing.media, state, at: playing.position_ms, length: item?.duration_ms, held: !!app.audio.paused });
+  }
+  return rows;
+}
+
+function renderNowPlaying() {
+  const rows = nowPlaying();
+  const box = $("#nowPlaying");
+  box.hidden = rows.length === 0;
+  fill(box, JSON.stringify(rows.map((row) => [row.kind, row.name])), () => rows.map((row) =>
+    el("div", { className: "np", "data-kind": row.kind },
+      el("span", { className: "k" }, row.kind === "video" ? "Video" : "Audio"),
+      el("span", { className: "n" }), el("span", { className: "left" }),
+      el("div", { className: "prog" }, el("i")))));
+  rows.forEach((row, i) => {
+    const line = box.children[i];
+    const left = row.length != null ? Math.max(0, Math.ceil((row.length - row.at) / 1000)) : null;
+    put(line.querySelector(".n"), row.state ? `${row.name} \u00b7 ${row.state}` : row.name);
+    put(line.querySelector(".left"), left === null ? "" : `\u2212${clockText(left)}`);
+    line.querySelector(".prog i").style.width = `${row.length ? Math.min(100, (row.at / row.length) * 100).toFixed(1) : 0}%`;
+    line.classList.toggle("is-held", row.held);
+  });
 }
 
 function renderPick() {
@@ -1293,6 +1394,7 @@ function renderLive() {
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
+  renderNowPlaying();
   renderButtons();
   renderShelf();
   renderMessage();
@@ -3927,6 +4029,8 @@ async function soundCommand(command, args) {
     $("#cueErr").hidden = false;
   }
   renderSoundCue();
+  renderNowPlaying();
+  if (app.shelf === "audio") renderShelf();
 }
 
 // A drag sends each new value as the last one lands, so the sound follows the slider without
@@ -4371,6 +4475,7 @@ function took(state) {
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
   app.level = state?.sound ?? null;
+  if (state && app.audio !== undefined) app.audio = state.audio ?? NO_AUDIO;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
   adoptLiveFrom();
@@ -4406,6 +4511,7 @@ async function poll() {
   renderFollow();
   followLive();
   renderMeter();
+  if (app.shelf === "audio") renderShelf();
   if (app.link === "up" && libraryStale(was)) {
     app.pollsSinceLibrary = 0;
     loadThemes();

@@ -23,6 +23,27 @@ pub struct Timer {
     /// What happens as a countdown reaches zero; left out, it runs on past zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_zero: Option<AtZero>,
+    /// Whether a countdown or time of day counts on past zero, shown red, or stops at 0:00.
+    #[serde(default, skip_serializing_if = "Overrun::counts_on")]
+    pub overrun: Overrun,
+}
+
+/// What a countdown or time of day does past zero, as ProPresenter's "allow overrun" sets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Overrun {
+    /// Counts on past zero with a minus sign, which the stage shows red.
+    #[default]
+    CountOn,
+    /// Stops at 0:00.
+    Stop,
+}
+
+impl Overrun {
+    #[must_use]
+    pub fn counts_on(&self) -> bool {
+        *self == Self::CountOn
+    }
 }
 
 /// What happens as a countdown or time of day reaches zero, as the slides before a service give
