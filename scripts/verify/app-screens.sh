@@ -3,7 +3,9 @@
 # checks that the live column has Clear words, Freeze and All screens; that the Words overlay picture is the engine's
 # stream screen with the live words on it; that Clear words takes the words off the audience and stream screens while
 # what is live stays, and Words back returns them; that Freeze holds the screens and says FROZEN; that All screens
-# puts the audience picture on the stage, and off gives it its slides view again; and that clicking a screen's picture
+# puts the audience picture on the stage, and off gives it its slides view again; that the Looks row shows Everything
+# in use, Room only takes every layer off the stream, Words only leaves the slides, messages and lower thirds on both
+# screens, a look no preset matches presses none, and Everything puts every layer back; and that clicking a screen's picture
 # opens Setup › Screens, where each card shows its screen's whole picture scaled to fit, where the stage can be set to show slides with chords, the stream can draw its words in a theme of its own, and the audience screen's Shows on lists
 # the Mac's displays from a made-up list, puts it full screen on the projector picked, and says when that projector is
 # unplugged that nothing shows until it's back, and lists a display plugged in while the pane stays open; the stage
@@ -16,7 +18,7 @@
 # Paths: ^crates/app/
 loop=app-screens
 usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the live column's screen controls: the Words overlay picture is the engine's stream screen, Clear slide (F2) takes the words off the audience and stream screens and Slide back (F2 again) returns them, Freeze holds the screens, All screens puts the audience picture on the stage, and clicking a screen's picture opens Setup › Screens"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,cardFit:[...document.querySelectorAll(".scard")].filter(a=>a.querySelector(".slide > .frame")).map(a=>{const f=a.querySelector(".slide > .frame").getBoundingClientRect(),b=a.querySelector(".slide").getBoundingClientRect();return a.dataset.screen+(f.width<=b.width+1&&f.height<=b.height+1?" fits":" spills "+Math.round(f.width)+"x"+Math.round(f.height))}).join(", "),link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords canvas")||{dataset:{}}).dataset.frame??"").slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,cardFit:[...document.querySelectorAll(".scard")].filter(a=>a.querySelector(".slide > .frame")).map(a=>{const f=a.querySelector(".slide > .frame").getBoundingClientRect(),b=a.querySelector(".slide").getBoundingClientRect();return a.dataset.screen+(f.width<=b.width+1&&f.height<=b.height+1?" fits":" spills "+Math.round(f.width)+"x"+Math.round(f.height))}).join(", "),link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords canvas")||{dataset:{}}).dataset.frame??"").slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),looks:$$("#lookRow [aria-pressed=true]").map(b=>b.dataset.look).join(","),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
@@ -69,6 +71,19 @@ ask all 'd.$("#allTog").click();await d.until(s=>s.all==="true")'
 ask single 'd.$("#allTog").click();await d.until(s=>s.all==="false")'
 [ -z "$(ui single error)" ] && [ "$(status 's.get("screens")')" = null ] \
   && ok "turning All screens off gives the stage its own slides view again" || fail "All screens off: engine $(status 's.get("screens")'), app $(cat "$evidence/single.json")"
+
+[ "$(ui single looks)" = everything ] && ok "the Looks row shows Everything as the look in use" || fail "the Looks row at first: $(cat "$evidence/single.json")"
+ask room 'd.$("#lookRow [data-look=room]").click();await d.until(s=>s.looks==="room")'
+[ "$(status 'sorted(set(s["screens"]["look"]["audience"].values())), sorted(set(s["screens"]["look"]["stream"].values()))')" = '[[true], [false]]' ] \
+  && ok "Room only keeps every layer in the room and takes every one off the stream" || fail "Room only: engine $(status 's.get("screens")'), app $(cat "$evidence/room.json")"
+ask wordsonly 'd.$("#lookRow [data-look=words]").click();await d.until(s=>s.looks==="words")'
+[ "$(status '[sorted(k for k, v in s["screens"]["look"][screen].items() if v) for screen in ("audience", "stream")]')" = '[["lower_third", "message", "slide"], ["lower_third", "message", "slide"]]' ] \
+  && ok "Words only leaves the slides, messages and lower thirds on both screens" || fail "Words only: engine $(status 's.get("screens")'), app $(cat "$evidence/wordsonly.json")"
+ask unmatched 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="Slide back")'
+[ "$(ui unmatched looks)" = "" ] && ok "a look no preset matches, Words only with the slide cleared, presses none" || fail "the Looks row after F2: $(cat "$evidence/unmatched.json")"
+ask everything 'd.$("#lookRow [data-look=everything]").click();await d.until(s=>s.looks==="everything"&&s.clearWords==="Slide")'
+[ -z "$(ui everything error)" ] && [ "$(status 's.get("screens")')" = null ] \
+  && ok "Everything puts every layer back on both screens" || fail "Everything: engine $(status 's.get("screens")'), app $(cat "$evidence/everything.json")"
 
 ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d.$$("[data-goto-screens]")[1].click();await d.until(s=>s.setup&&s.pane==="screens")'
 [ "$(ui mini setup)" = True ] && [ "$(ui mini pane)" = screens ] \

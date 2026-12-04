@@ -354,7 +354,10 @@ svg[hidden] { display: none; }
 .layer:disabled svg { opacity: .6; }
 .layer[aria-pressed=true] { border-color: var(--warn); background: var(--warn-soft); }
 .toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.propshelf .lab { margin-bottom: 6px; }
+.lookrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.lookrow .tog[aria-pressed=true] { border-color: var(--line-2); background: var(--hover); }
+.lookrow .tog[aria-pressed=true] .lamp { background: var(--next); }
+#looksHead, .propshelf .lab { margin-bottom: 6px; }
 .props { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .props:empty { display: none; }
 .prop { padding: 2px; border-radius: var(--r); border: 1px solid var(--line); background: var(--raised); transition: transform .12s var(--ease), border-color .15s; }
