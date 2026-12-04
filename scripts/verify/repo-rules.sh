@@ -6,8 +6,9 @@
 # append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
 # outlasts a step that takes 6 s, longer than the fixed 5 s waits it replaced, and that one which runs out fails
 # naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the loops that own a layouts change, none for
-# docs, the loops that read a helper when it changes, the old header's loops beside a narrowed one, and every loop
-# for a path nothing names, a shared crate and a symlink
+# docs, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
+# expects a message word for word when the message changes, the loops that read a list when a row goes into it, and
+# every loop for a path nothing names, a shared crate and a symlink
 # Paths: ^scripts/check/repo_rules\.py$
 # Paths: ^\.githooks/
 # Paths: ^\.gitleaks\.toml$
@@ -298,6 +299,9 @@ picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
 picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
+picks "a message a loop expects word for word" "app-fit.sh app-follow.sh app-library.sh " 'sed -i "" "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js'
+row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
+picks "a row added to a list a loop reads" "app-audio-import.sh app-fit.sh app-follow.sh app-import.sh " 'python3 -I -c "$row"'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 
