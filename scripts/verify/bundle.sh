@@ -19,7 +19,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 # Paths: ^scripts/release\.sh$
 # Paths: ^scripts/notarized\.sh$
-# Paths: ^scripts/assemble-app\.sh$
+# Paths: ^scripts/(assemble-app|app-icon)\.sh$
 # Paths: ^scripts/(decklink-shim\.sh|(engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
