@@ -10,6 +10,7 @@ mod engine;
 mod layouts;
 mod lock;
 mod place;
+mod stage_layouts;
 
 // One list of commands; a debug build adds the loops' drive report to it.
 macro_rules! handler {
@@ -134,6 +135,9 @@ macro_rules! handler {
             layouts::layout_save,
             layouts::layout_delete,
             layouts::layout_preview,
+            stage_layouts::stage_layouts,
+            stage_layouts::stage_layout_save,
+            stage_layouts::stage_layout_delete,
         ]
     };
 }

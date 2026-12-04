@@ -208,7 +208,7 @@ window.__tour = async (d, keep) => {
   setMode("run");
   const sheets = { messages: openPage, "lower thirds": openLower, "new playlist": () => openPlaylistSheet(null),
     "new song": openNewSong, "new service": openServiceSheet, import: () => click("#importBtn"), shortcuts: openShortcuts,
-    duplicates: openDuplicates, timers: openTimers, layouts: openLayouts, macros: openMacros, theme: () => openTheme(), welcome: openWelcome };
+    duplicates: openDuplicates, timers: openTimers, layouts: openLayouts, "stage layouts": openStageLayouts, macros: openMacros, theme: () => openTheme(), welcome: openWelcome };
   for (const [name, open] of Object.entries(sheets)) await look(name, open);
   shut();
   return { pages, html };

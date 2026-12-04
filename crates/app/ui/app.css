@@ -363,8 +363,14 @@ svg[hidden] { display: none; }
 .lookrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
 .lookrow .tog[aria-pressed=true] { border-color: var(--line-2); background: var(--hover); }
 .lookrow .tog[aria-pressed=true] .lamp { background: var(--next); }
-#looksHead, .propshelf .lab { margin-bottom: var(--s-3); }
+#looksHead, .propshelf .lab, #stageLayHead { margin-bottom: var(--s-3); }
 .props { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }
+.stagepick .row { flex-wrap: nowrap; gap: var(--s-3); }
+.stlpresets { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.stlcanvas { background: var(--screen); }
+.stlcanvas .lbox[aria-selected="true"] { border-color: var(--screen-ink); }
+.stlcanvas .lbox .grip { background: var(--screen-ink); }
+.stlcanvas .lbox span { font-size: var(--t-sm); }
 .props:empty { display: none; }
 .prop { padding: var(--s-1); border-radius: var(--r); border: 1px solid var(--line); background: var(--raised); transition: transform .12s var(--ease), border-color .15s; }
 .prop img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border-radius: var(--r-sm); background: var(--bg); }
