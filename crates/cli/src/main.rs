@@ -795,6 +795,7 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
                         .transpose()?,
                     people: kept.people,
                     welcomed: kept.welcomed,
+                    outputs: kept.outputs,
                 })?,
             )?
         }

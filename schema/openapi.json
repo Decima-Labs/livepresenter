@@ -1763,6 +1763,41 @@
         "minimum": 1,
         "type": "integer"
       },
+      "Crop": {
+        "additionalProperties": false,
+        "description": "Canvas pixels cut off each edge of an output's picture.",
+        "properties": {
+          "bottom": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 480,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "left": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 480,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "right": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 480,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "top": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 480,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "Cue": {
         "description": "Something the operator can cue: it opens as one or more slides.",
         "oneOf": [
@@ -4262,6 +4297,70 @@
         ],
         "type": "object"
       },
+      "OutputFit": {
+        "additionalProperties": false,
+        "description": "One output's picture: its size, where its middle sits, how much is cut off each edge, and the\nback wall shown around it. Lengths are in pixels of the 1920 by 1080 canvas.",
+        "properties": {
+          "crop": {
+            "$ref": "#/components/schemas/Crop"
+          },
+          "scale": {
+            "default": 100,
+            "description": "The picture's size as a percentage of the output's; 100 fills it.",
+            "format": "uint16",
+            "maximum": 200,
+            "minimum": 10,
+            "type": "integer"
+          },
+          "wall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Wall"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What shows around the picture and where its edges are cut; black without one."
+          },
+          "x": {
+            "default": 0,
+            "description": "How far right of the output's middle the picture's middle sits.",
+            "format": "int16",
+            "maximum": 1920,
+            "minimum": -1920,
+            "type": "integer"
+          },
+          "y": {
+            "default": 0,
+            "description": "How far below the output's middle the picture's middle sits.",
+            "format": "int16",
+            "maximum": 1920,
+            "minimum": -1920,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Outputs": {
+        "additionalProperties": false,
+        "description": "Where each output's picture sits on what shows it, and what fills the rest: the audience and\nstage windows, NDI and DeckLink.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/OutputFit"
+          },
+          "decklink": {
+            "$ref": "#/components/schemas/OutputFit"
+          },
+          "ndi": {
+            "$ref": "#/components/schemas/OutputFit"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/OutputFit"
+          }
+        },
+        "type": "object"
+      },
       "PairPhone": {
         "additionalProperties": false,
         "description": "Asks for a PIN that pairs one phone.",
@@ -5576,6 +5675,10 @@
               }
             ],
             "description": "The theme lower thirds are set in: its font and text colour for the name, its translation\nstyle for the second line, and its background for the band. Without it the starter lower third."
+          },
+          "outputs": {
+            "$ref": "#/components/schemas/Outputs",
+            "description": "Where each output's picture sits on what shows it, and the back wall around it."
           },
           "people": {
             "description": "The people kept for a quick lower third, in the operator's order, at most 100.",
@@ -7466,6 +7569,45 @@
         "maximum": 100,
         "minimum": 0,
         "type": "integer"
+      },
+      "Wall": {
+        "description": "An output's back wall: a colour, or a picture from Media filling the output, a video showing\nits poster frame.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "colour": {
+                "$ref": "#/components/schemas/Rgb"
+              },
+              "kind": {
+                "const": "colour",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "colour"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "media",
+                "type": "string"
+              },
+              "media": {
+                "$ref": "#/components/schemas/MediaId"
+              }
+            },
+            "required": [
+              "kind",
+              "media"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "securitySchemes": {

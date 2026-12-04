@@ -1,4 +1,5 @@
 mod fade;
+mod fit;
 mod lower;
 mod pattern;
 mod placed;
@@ -17,8 +18,8 @@ use livepresenter_api::layouts::{BoxStyle, Content};
 use livepresenter_api::library::Slide;
 use livepresenter_api::props::{Corner, PropPlace};
 use livepresenter_api::screens::{
-    Languages, Layers, Look, MovingScreen, NoteText, Pattern, Screens, StageShows, Transition,
-    TransitionKind, TransitionMs,
+    Languages, Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Screens,
+    StageShows, Transition, TransitionKind, TransitionMs,
 };
 
 /// How long a soft loop dissolves into the video's first frame.
@@ -123,6 +124,8 @@ pub struct Renderer {
     name_band: Page,
     /// The audience and stream screens still moving to what went live last.
     fades: Vec<Fade>,
+    /// Each output whose picture is resized, moved or cut, or has a back wall.
+    fits: Vec<fit::Fitting>,
 }
 
 /// The picture on screen, kept so a video's next frame of the same size reuses its texture.
@@ -336,7 +339,23 @@ impl Renderer {
             name,
             name_band,
             fades: Vec::new(),
+            fits: Vec::new(),
         })
+    }
+
+    /// Sizes, moves and cuts `output`'s picture as `fit` says, over its back wall; `wall` is the
+    /// wall's picture when it has one.
+    pub fn set_output(&mut self, output: OutputName, fit: &OutputFit, wall: Option<&Picture>) {
+        self.fits.retain(|fitting| fitting.output != output);
+        if fit.is_plain() {
+            return;
+        }
+        let picture = wall.map(|wall| self.pages.upload(&self.device, &self.queue, wall));
+        self.fits.push(fit::Fitting {
+            output,
+            fit: fit.clone(),
+            picture,
+        });
     }
 
     /// Lays out a message in a band along the bottom of the screen, over whatever is live; None
@@ -723,9 +742,13 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = (target.config.width, target.config.height);
+        let output = match on {
+            OnWindow::Audience => OutputName::Audience,
+            OnWindow::Stage => OutputName::Stage,
+        };
         match pattern {
             Some(pattern) => self.draw_pattern(&view, pattern, width, height),
-            None => self.draw_what(&view, width, height, what, name)?,
+            None => self.draw_fitted(&view, (width, height), what, Some(output), name)?,
         }
         self.queue.present(frame);
         Ok(())
@@ -783,8 +806,14 @@ impl Renderer {
         self.queue.submit([encoder.finish()]);
     }
 
-    pub fn capture(&mut self, what: Draw<'_>, name: Option<&str>) -> Result<Capture> {
-        let (pixels, bgra) = self.render_offscreen(CANVAS_WIDTH, CANVAS_HEIGHT, what, name)?;
+    pub fn capture(
+        &mut self,
+        what: Draw<'_>,
+        output: Option<OutputName>,
+        name: Option<&str>,
+    ) -> Result<Capture> {
+        let (pixels, bgra) =
+            self.render_offscreen((CANVAS_WIDTH, CANVAS_HEIGHT), what, output, name)?;
         Ok(Capture { pixels, bgra })
     }
 
@@ -795,10 +824,11 @@ impl Renderer {
         height: u32,
         layers: Layers,
         screen: MovingScreen,
+        output: OutputName,
         name: Option<&str>,
     ) -> Result<Vec<u8>> {
-        let (pixels, bgra) =
-            self.render_offscreen(width, height, Draw::Feed(layers, Some(screen)), name)?;
+        let what = Draw::Feed(layers, Some(screen));
+        let (pixels, bgra) = self.render_offscreen((width, height), what, Some(output), name)?;
         Ok(if bgra { pixels } else { swap_red_blue(pixels) })
     }
 
@@ -809,9 +839,11 @@ impl Renderer {
         width: u32,
         height: u32,
         layers: Layers,
+        output: OutputName,
         name: Option<&str>,
     ) -> Result<Vec<u8>> {
-        let (pixels, bgra) = self.render_offscreen(width, height, Draw::Keyed(layers), name)?;
+        let what = Draw::Keyed(layers);
+        let (pixels, bgra) = self.render_offscreen((width, height), what, Some(output), name)?;
         Ok(if bgra { pixels } else { swap_red_blue(pixels) })
     }
 
@@ -819,9 +851,9 @@ impl Renderer {
     /// whether that is BGRA rather than RGBA.
     fn render_offscreen(
         &mut self,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
         what: Draw<'_>,
+        output: Option<OutputName>,
         name: Option<&str>,
     ) -> Result<(Vec<u8>, bool)> {
         let format = self.format;
@@ -840,7 +872,7 @@ impl Renderer {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.draw_what(&view, width, height, what, name)?;
+        self.draw_fitted(&view, (width, height), what, output, name)?;
 
         let row_bytes = width * 4;
         let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -893,6 +925,70 @@ impl Renderer {
         drop(padded);
         readback.unmap();
         Ok((pixels, bgra))
+    }
+
+    /// Draws `what` as `output` shows it: sized, moved and cut over its back wall when it has a fit.
+    fn draw_fitted(
+        &mut self,
+        view: &wgpu::TextureView,
+        (width, height): (u32, u32),
+        what: Draw<'_>,
+        output: Option<OutputName>,
+        name: Option<&str>,
+    ) -> Result<()> {
+        let Some(at) = output.and_then(|output| self.fits.iter().position(|f| f.output == output))
+        else {
+            return self.draw_what(view, width, height, what, name);
+        };
+        let texture = self.layer_texture(width, height, "fitted output");
+        let inner = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.draw_what(&inner, width, height, what, name)?;
+        let Some(fitting) = self.fits.get(at) else {
+            return Ok(());
+        };
+        let (place, shown) = fit::placed(&fitting.fit);
+        let page = self.pages.page(&self.device, &self.queue, texture, place);
+        self.queue
+            .write_buffer(&page.place, 0, &crop_bytes(place, 1.0, shown));
+        // A keyed output's clear is its key, so it keeps no wall.
+        let keyed = matches!(what, Draw::Keyed(_));
+        let wall = fitting.picture.as_ref().filter(|_| !keyed);
+        if let Some(wall) = wall {
+            let size = wall.texture.size();
+            let cover = fit::covering(size.width, size.height, width, height);
+            self.queue
+                .write_buffer(&wall.place, 0, &place_bytes(cover, 1.0));
+        }
+        let clear = if keyed {
+            wgpu::Color::TRANSPARENT
+        } else {
+            clear_color(fitting.colour(), self.format)
+        };
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("fitted output"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pages.pipeline);
+            for page in [wall, Some(&page)].into_iter().flatten() {
+                pass.set_bind_group(0, &page.bind, &[]);
+                pass.draw(0..4, 0..1);
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+        Ok(())
     }
 
     /// Draws a feed, part way from the last slide to the next while `screen` is moving.
@@ -1664,11 +1760,17 @@ impl PageDrawing {
     }
 }
 
-/// A page's place and opacity as its uniform holds them.
+/// A page's place and opacity as its uniform holds them, showing all of its texture.
 fn place_bytes(place: [f32; 4], opacity: f32) -> Vec<u8> {
+    crop_bytes(place, opacity, fit::WHOLE)
+}
+
+/// A page's place and opacity as its uniform holds them, showing the `shown` part of its texture.
+fn crop_bytes(place: [f32; 4], opacity: f32, shown: [f32; 4]) -> Vec<u8> {
     place
         .iter()
         .chain(&[opacity, 0.0, 0.0, 0.0])
+        .chain(&shown)
         .flat_map(|value| value.to_ne_bytes())
         .collect()
 }
@@ -1686,7 +1788,7 @@ fn write_picture(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: &Picture
     );
 }
 
-const PLACE_BYTES: u64 = 32;
+const PLACE_BYTES: u64 = 48;
 
 /// The left, top, right and bottom edges, in clip space, of a picture as large as the canvas
 /// holds it with its shape kept.

@@ -5484,6 +5484,7 @@ function renderSetup() {
   if (app.mode !== "setup") return;
   const up = app.link === "up";
   $("#identifyBtn").disabled = !up;
+  renderFits(up);
   const { look, patterns = {} } = app.screens;
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
@@ -5548,6 +5549,111 @@ function renderSetup() {
     card("stream", "Words overlay", "The stream's words, over a clear background for keying", el("div", { className: "places" }, streamPick, layers("stream"))),
     card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage, languages("stage"))),
   );
+}
+
+const FIT_OUTPUTS = { audience: "Audience", stage: "Stage", ndi: "NDI", decklink: "DeckLink" };
+const PLAIN_FIT = { scale: 100, x: 0, y: 0, crop: { left: 0, right: 0, top: 0, bottom: 0 }, wall: null };
+
+// The engine leaves out an output that isn't changed, and a crop edge or wall that isn't set.
+function keptFit(output) {
+  const kept = app.settings?.outputs?.[output] ?? {};
+  return { ...PLAIN_FIT, ...kept, crop: { ...PLAIN_FIT.crop, ...kept.crop }, wall: kept.wall ?? null };
+}
+
+// Each output's picture sized, moved and trimmed over its back wall. The preview follows each
+// change at once and the engine gets it a moment later, so a drag doesn't send every step.
+function renderFits(up) {
+  const kept = JSON.stringify(app.settings?.outputs ?? {});
+  if (kept !== app.fitKept) {
+    app.fitKept = kept;
+    app.fitDraft = {};
+  }
+  app.fitOutput ??= "audience";
+  const output = app.fitOutput;
+  const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
+  if (unchanged("fits", JSON.stringify([up, output, kept, app.fitReset ?? 0, pictures.map((p) => [p.id, p.name])]))) return;
+  const fit = app.fitDraft[output] ??= keptFit(output);
+  const tabs = el("div", { className: "seg-ctl", role: "group", ariaLabel: "The output to fit" },
+    ...Object.entries(FIT_OUTPUTS).map(([value, label]) => {
+      const button = el("button", { type: "button", "aria-pressed": String(value === output) }, label);
+      button.dataset.fitOutput = value;
+      button.addEventListener("click", () => { app.fitOutput = value; renderFits(app.link === "up"); });
+      return button;
+    }));
+  const pic = el("div", { className: "fit-pic" }, `${FIT_OUTPUTS[output]} picture`);
+  const preview = el("div", { className: "fit-preview", id: "fitPreview" }, pic);
+  const paint = () => {
+    const { scale, x, y, crop, wall } = fit;
+    Object.assign(pic.style, {
+      width: `${scale}%`, height: `${scale}%`,
+      left: `${50 + x / 19.2 - scale / 2}%`, top: `${50 + y / 10.8 - scale / 2}%`,
+      clipPath: `inset(${crop.top / 10.8}% ${crop.right / 19.2}% ${crop.bottom / 10.8}% ${crop.left / 19.2}%)`,
+    });
+    preview.style.backgroundColor = wall?.kind === "colour" ? wall.colour : "#000";
+    preview.style.backgroundImage = "";
+    if (wall?.kind === "media") mediaThumb(wall.media).then((url) => { if (url && fit.wall === wall) preview.style.backgroundImage = `url("${url}")`; });
+  };
+  const changed = () => { paint(); saveFits(); };
+  const row = (label, key, min, max, get, set) => {
+    const range = el("input", { type: "range", min, max, step: 1, value: get(), disabled: !up, ariaLabel: label });
+    const number = el("input", { className: "input", type: "number", min, max, step: 1, value: get(), disabled: !up, ariaLabel: `${label}, exactly` });
+    range.dataset.fit = key;
+    number.dataset.fitNumber = key;
+    const take = (from, to) => {
+      const value = Math.round(Math.min(max, Math.max(min, Number(from.value) || 0)));
+      set(value);
+      to.value = String(value);
+      changed();
+    };
+    range.addEventListener("input", () => take(range, number));
+    number.addEventListener("change", () => { take(number, range); number.value = range.value; });
+    return el("label", { className: "fit-row" }, el("span", { className: "k" }, label), range, number);
+  };
+  const edge = (label, side) => row(label, `crop-${side}`, 0, 480, () => fit.crop[side], (v) => { fit.crop[side] = v; });
+  const wallPick = el("select", { className: "input", id: "fitWall", disabled: !up, ariaLabel: "Back wall" },
+    el("option", { value: "", selected: !fit.wall }, "Black"),
+    el("option", { value: "colour", selected: fit.wall?.kind === "colour" }, "A colour"),
+    ...pictures.map((item) => el("option", { value: `media:${item.id}`, selected: fit.wall?.kind === "media" && fit.wall.media === item.id }, item.kind === "video" ? `${item.name} (still)` : item.name)));
+  const colour = el("input", { type: "color", id: "fitColour", value: fit.wall?.kind === "colour" ? fit.wall.colour : "#1d2a44", disabled: !up, ariaLabel: "Back wall colour" });
+  colour.hidden = fit.wall?.kind !== "colour";
+  wallPick.addEventListener("change", () => {
+    const value = wallPick.value;
+    fit.wall = !value ? null : value === "colour" ? { kind: "colour", colour: colour.value } : { kind: "media", media: value.slice(6) };
+    colour.hidden = value !== "colour";
+    changed();
+  });
+  colour.addEventListener("input", () => { fit.wall = { kind: "colour", colour: colour.value }; changed(); });
+  const reset = el("button", { className: "btn sm", type: "button", id: "fitReset", disabled: !up }, `Reset ${FIT_OUTPUTS[output]}`);
+  reset.addEventListener("click", () => {
+    app.fitDraft[output] = structuredClone(PLAIN_FIT);
+    app.fitReset = (app.fitReset ?? 0) + 1;
+    saveFits();
+    renderFits(app.link === "up");
+  });
+  $("#outputFits").replaceChildren(tabs, preview, el("div", { className: "fit-controls" },
+    row("Size %", "scale", 10, 200, () => fit.scale, (v) => { fit.scale = v; }),
+    row("Left / right", "x", -960, 960, () => fit.x, (v) => { fit.x = v; }),
+    row("Up / down", "y", -540, 540, () => fit.y, (v) => { fit.y = v; }),
+    edge("Trim left", "left"), edge("Trim right", "right"), edge("Trim top", "top"), edge("Trim bottom", "bottom"),
+    el("div", { className: "fit-wall" }, el("span", { className: "k small" }, "Back wall"), wallPick, colour),
+    el("div", { className: "row" }, reset, el("span", { className: "small", id: "fitNote", role: "status" }))));
+  paint();
+}
+
+function saveFits() {
+  clearTimeout(app.fitTimer);
+  app.fitTimer = setTimeout(async () => {
+    const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => [o, app.fitDraft[o] ?? keptFit(o)]));
+    try {
+      app.settings = await invoke("settings_set", { settings: { ...app.settings, outputs } });
+      app.fitKept = JSON.stringify(app.settings.outputs ?? {});
+      $("#fitNote").textContent = "";
+      app.frameFor = "";
+      app.stageFor = "";
+    } catch (fault) {
+      $("#fitNote").textContent = `Not kept: ${faultText(fault)}`;
+    }
+  }, 150);
 }
 
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });

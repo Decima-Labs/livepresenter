@@ -369,6 +369,168 @@ pub struct ShowPattern {
     pub pattern: Pattern,
 }
 
+/// Where each output's picture sits on what shows it, and what fills the rest: the audience and
+/// stage windows, NDI and DeckLink.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Outputs {
+    #[serde(default, skip_serializing_if = "OutputFit::is_plain")]
+    pub audience: OutputFit,
+    #[serde(default, skip_serializing_if = "OutputFit::is_plain")]
+    pub stage: OutputFit,
+    #[serde(default, skip_serializing_if = "OutputFit::is_plain")]
+    pub ndi: OutputFit,
+    #[serde(default, skip_serializing_if = "OutputFit::is_plain")]
+    pub decklink: OutputFit,
+}
+
+impl Outputs {
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
+    #[must_use]
+    pub fn of(&self, output: OutputName) -> &OutputFit {
+        match output {
+            OutputName::Audience => &self.audience,
+            OutputName::Stage => &self.stage,
+            OutputName::Ndi => &self.ndi,
+            OutputName::Decklink => &self.decklink,
+        }
+    }
+}
+
+/// An output a picture is sent to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputName {
+    Audience,
+    Stage,
+    Ndi,
+    Decklink,
+}
+
+impl OutputName {
+    pub const ALL: [Self; 4] = [Self::Audience, Self::Stage, Self::Ndi, Self::Decklink];
+}
+
+/// The largest share of the picture's width or height cut off one edge, in canvas pixels.
+pub const CROP_MAX: u16 = 480;
+/// How far the picture's middle moves from the output's, in canvas pixels either way.
+pub const SHIFT_MAX: i16 = 1920;
+pub const SCALE_MIN: u16 = 10;
+pub const SCALE_MAX: u16 = 200;
+
+/// One output's picture: its size, where its middle sits, how much is cut off each edge, and the
+/// back wall shown around it. Lengths are in pixels of the 1920 by 1080 canvas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutputFit {
+    /// The picture's size as a percentage of the output's; 100 fills it.
+    #[serde(default = "full_scale")]
+    #[schemars(range(min = 10, max = 200))]
+    pub scale: u16,
+    /// How far right of the output's middle the picture's middle sits.
+    #[serde(default)]
+    #[schemars(range(min = -1920, max = 1920))]
+    pub x: i16,
+    /// How far below the output's middle the picture's middle sits.
+    #[serde(default)]
+    #[schemars(range(min = -1920, max = 1920))]
+    pub y: i16,
+    #[serde(default, skip_serializing_if = "Crop::is_none")]
+    pub crop: Crop,
+    /// What shows around the picture and where its edges are cut; black without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall: Option<Wall>,
+}
+
+fn full_scale() -> u16 {
+    100
+}
+
+impl Default for OutputFit {
+    fn default() -> Self {
+        Self {
+            scale: full_scale(),
+            x: 0,
+            y: 0,
+            crop: Crop::default(),
+            wall: None,
+        }
+    }
+}
+
+impl OutputFit {
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Why the fit can't be used, if it can't.
+    #[must_use]
+    pub fn fault(&self) -> Option<String> {
+        if !(SCALE_MIN..=SCALE_MAX).contains(&self.scale) {
+            return Some(format!(
+                "an output's scale is {SCALE_MIN} to {SCALE_MAX} percent"
+            ));
+        }
+        if self.x.abs() > SHIFT_MAX || self.y.abs() > SHIFT_MAX {
+            return Some(format!(
+                "an output's picture moves at most {SHIFT_MAX} pixels each way"
+            ));
+        }
+        let Crop {
+            left,
+            right,
+            top,
+            bottom,
+        } = self.crop;
+        if [left, right, top, bottom]
+            .into_iter()
+            .any(|edge| edge > CROP_MAX)
+        {
+            return Some(format!("at most {CROP_MAX} pixels come off one edge"));
+        }
+        None
+    }
+}
+
+/// Canvas pixels cut off each edge of an output's picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Crop {
+    #[serde(default)]
+    #[schemars(range(max = 480))]
+    pub left: u16,
+    #[serde(default)]
+    #[schemars(range(max = 480))]
+    pub right: u16,
+    #[serde(default)]
+    #[schemars(range(max = 480))]
+    pub top: u16,
+    #[serde(default)]
+    #[schemars(range(max = 480))]
+    pub bottom: u16,
+}
+
+impl Crop {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// An output's back wall: a colour, or a picture from Media filling the output, a video showing
+/// its poster frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Wall {
+    Colour { colour: crate::theme::Rgb },
+    Media { media: crate::library::MediaId },
+}
+
 pub(crate) const FREEZE: Operation = Operation {
     id: "live_freeze",
     path: "/v1/live/freeze",

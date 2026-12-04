@@ -356,7 +356,7 @@ impl Media {
     /// pixel of a page the average of the ones it covers so fine lines and words don't break up.
     pub fn thumbnail(&self, id: &MediaId) -> Result<Picture> {
         if self.lock().items.get(id).map(|item| item.kind) == Some(MediaKind::Video) {
-            return self.poster(id);
+            return self.poster(id, MEDIA_THUMBNAIL_WIDTH, MEDIA_THUMBNAIL_HEIGHT);
         }
         let page = self.page(id, 0)?;
         let (width, height) = fit(
@@ -368,9 +368,18 @@ impl Media {
         Ok(shrink(&page, width, height))
     }
 
+    /// The item's first page, or a video's poster as large as the canvas holds it, for a back wall.
+    pub fn backdrop(&self, id: &MediaId) -> Result<Picture> {
+        match self.lock().items.get(id).map(|item| item.kind) {
+            Some(MediaKind::Video) => self.poster(id, CANVAS_WIDTH, CANVAS_HEIGHT),
+            Some(MediaKind::Audio) => bail!("{id} is sound"),
+            _ => self.page(id, 0),
+        }
+    }
+
     /// A video's picture a second in, past the black many clips open on, or halfway through a
-    /// shorter one, fitted inside the thumbnail box.
-    fn poster(&self, id: &MediaId) -> Result<Picture> {
+    /// shorter one, fitted inside a box `wide` by `high`.
+    fn poster(&self, id: &MediaId, wide: u32, high: u32) -> Result<Picture> {
         let tools = self.tools()?;
         let source = self.folder(id).join(SOURCE);
         if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
@@ -383,12 +392,7 @@ impl Media {
             .map_or(POSTER_AT, |seconds| {
                 POSTER_AT.min(Duration::from_secs_f64(seconds / 2.0))
             });
-        let (width, height) = fit(
-            probe.width,
-            probe.height,
-            MEDIA_THUMBNAIL_WIDTH,
-            MEDIA_THUMBNAIL_HEIGHT,
-        );
+        let (width, height) = fit(probe.width, probe.height, wide, high);
         let rgba = tools.still(&source, at, width, height)?;
         Ok(Picture {
             width,

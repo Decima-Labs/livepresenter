@@ -351,6 +351,18 @@ svg[hidden] { display: none; }
 .scard .places, .scard .shows-on { display: flex; flex-direction: column; gap: 8px; }
 .scard .shows-on .input { flex: 1; min-width: 0; }
 .scard .shows-on p { margin: 0; color: var(--text-2); }
+.fit-head { margin: 28px 0 4px; font-size: 18px; font-weight: 660; }
+.fits { display: grid; grid-template-columns: minmax(280px, 1.2fr) minmax(260px, 1fr); gap: 20px; align-items: start; border: 1px solid var(--line); background: var(--panel); border-radius: 16px; padding: 16px; }
+.fits > .seg-ctl { grid-column: 1 / -1; justify-self: start; flex: none; width: 380px; }
+.fit-preview { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000 center / cover no-repeat; box-shadow: 0 0 0 1px var(--line); }
+.fit-pic { position: absolute; display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 600; background: #2a3550; background-image: linear-gradient(rgba(255,255,255,.18) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.18) 1px, transparent 1px); background-size: 6.25% 11.11%; outline: 1px solid rgba(255,255,255,.5); outline-offset: -1px; }
+.fit-controls { display: flex; flex-direction: column; gap: 10px; }
+.fit-row { display: grid; grid-template-columns: 92px 1fr 72px; gap: 10px; align-items: center; font-size: 13px; }
+.fit-row .k { color: var(--text-2); }
+.fit-row .input { height: 30px; font-size: 13px; }
+.fit-wall { display: flex; gap: 8px; align-items: center; }
+.fit-wall .input { flex: 1; min-width: 0; height: 30px; font-size: 13px; }
+.fit-wall input[type=color] { width: 44px; height: 30px; padding: 2px; border-radius: 8px; border: 1px solid var(--line); background: transparent; }
 .checks { display: flex; gap: 6px; flex-wrap: wrap; }
 .check { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); font-size: 12.5px; color: var(--text-3); }
 .check[aria-pressed=true] { color: var(--text); border-color: var(--line-2); background: var(--raised); }

@@ -338,6 +338,7 @@ async fn serve(
     remote_routes::open_kept(&shared).await;
     network_routes::open_kept(&shared).await;
     settings_routes::send_stream_theme(&shared);
+    settings_routes::send_outputs(&shared).await;
     let router = router(shared, Door::Local);
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {

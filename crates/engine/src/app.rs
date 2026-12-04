@@ -13,8 +13,8 @@ use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::ShownProp;
 use livepresenter_api::screens::{
-    Layers, Look, MovingScreen, NoteText, Pattern, Patterns, ScreenName, Screens, SetLook,
-    SetTransition, StageShows, Transition, Transitions,
+    Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Patterns, ScreenName,
+    Screens, SetLook, SetTransition, StageShows, Transition, Transitions,
 };
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, Theme};
@@ -86,6 +86,8 @@ pub enum UserEvent {
     /// The theme the stream screen's words and the Words Overlay are drawn in; None gives the
     /// stream the room's words.
     StreamTheme(Option<Box<Theme>>),
+    /// Where each output's picture sits and its back wall, with the wall's picture if it has one.
+    Outputs(Box<[(OutputName, OutputFit, Option<Picture>); 4]>),
     /// A message's words filled in again, taken only while the message still shows the first.
     Retext(SlideText, ShownMessage),
     Shutdown,
@@ -537,6 +539,7 @@ impl App {
                     None,
                 ),
                 None,
+                None,
             )
             .map_err(|e| format!("{e:#}"))
     }
@@ -630,14 +633,17 @@ impl App {
         if let Some(pattern) = self.state.screens.patterns.on(which) {
             return Ok(Capture::pattern(pattern));
         }
-        let draw = match shot {
-            Shot::Audience => Draw::Feed(look.audience, Some(MovingScreen::Audience)),
-            Shot::Stream => Draw::Feed(look.stream, Some(MovingScreen::Stream)),
-            Shot::Stage(view) => stage_draw(look, view),
+        let (draw, output) = match shot {
+            Shot::Audience => (
+                Draw::Feed(look.audience, Some(MovingScreen::Audience)),
+                Some(OutputName::Audience),
+            ),
+            Shot::Stream => (Draw::Feed(look.stream, Some(MovingScreen::Stream)), None),
+            Shot::Stage(view) => (stage_draw(look, view), Some(OutputName::Stage)),
         };
         screen
             .renderer
-            .capture(draw, named)
+            .capture(draw, output, named)
             .map_err(|e| format!("{e:#}"))
     }
 
@@ -887,12 +893,16 @@ impl Screen {
                     height,
                     look.audience,
                     MovingScreen::Audience,
+                    OutputName::Decklink,
                     named,
                 ),
-                (Role::Overlay, _, None) => {
-                    self.renderer
-                        .capture_overlay(width, height, look.stream, named)
-                }
+                (Role::Overlay, _, None) => self.renderer.capture_overlay(
+                    width,
+                    height,
+                    look.stream,
+                    OutputName::Decklink,
+                    named,
+                ),
             };
             match drawn {
                 Ok(bgra) => decklink.send(
@@ -921,6 +931,7 @@ impl Screen {
                     height,
                     look.audience,
                     MovingScreen::Audience,
+                    OutputName::Ndi,
                     named,
                 ),
                 (NdiFeed::Stream, None) => self.renderer.capture_bgra(
@@ -928,12 +939,16 @@ impl Screen {
                     height,
                     look.stream,
                     MovingScreen::Stream,
+                    OutputName::Ndi,
                     named,
                 ),
-                (NdiFeed::Overlay, None) => {
-                    self.renderer
-                        .capture_overlay(width, height, look.stream, named)
-                }
+                (NdiFeed::Overlay, None) => self.renderer.capture_overlay(
+                    width,
+                    height,
+                    look.stream,
+                    OutputName::Ndi,
+                    named,
+                ),
             };
             match drawn {
                 Ok(bgra) => ndi.send(
@@ -1119,6 +1134,14 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::StreamTheme(theme) => {
                 if let Some(screen) = &mut self.screen {
                     screen.renderer.set_stream(theme.map(|theme| *theme));
+                }
+                self.redraw();
+            }
+            UserEvent::Outputs(fits) => {
+                if let Some(screen) = &mut self.screen {
+                    for (output, fit, wall) in &*fits {
+                        screen.renderer.set_output(*output, fit, wall.as_ref());
+                    }
                 }
                 self.redraw();
             }

@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use livepresenter_api::lower_thirds::PEOPLE_MAX;
+use livepresenter_api::screens::{OutputName, Wall};
 use livepresenter_api::settings::Settings;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
@@ -69,16 +70,67 @@ async fn set(
             &format!("{logo} isn't in the media library; see livepresenter media list"),
         );
     }
+    if let Some(fault) = OutputName::ALL
+        .into_iter()
+        .find_map(|output| settings.outputs.of(output).fault())
+    {
+        return problem(ProblemCode::InvalidRequest, &fault);
+    }
+    if let Some(media) = OutputName::ALL
+        .into_iter()
+        .filter_map(|output| match &settings.outputs.of(output).wall {
+            Some(Wall::Media { media }) => Some(media),
+            _ => None,
+        })
+        .find(|media| !shared.media.holds(media))
+    {
+        return problem(
+            ProblemCode::MediaNotFound,
+            &format!("{media} isn't in the media library; see livepresenter media list"),
+        );
+    }
+    let outputs_changed = shared.settings.get().outputs != settings.outputs;
     match shared.settings.set(settings) {
         Ok(settings) => {
             tracing::info!(by = caller.id, ?settings, "changed the settings");
             send_stream_theme(&shared);
+            if outputs_changed {
+                send_outputs(&shared).await;
+            }
             Json(settings).into_response()
         }
         Err(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't save the settings");
             problem(ProblemCode::SettingsStoreFailed, "see the engine log")
         }
+    }
+}
+
+/// Tells the screens where each output's picture sits and its back wall, as stored now.
+pub(super) async fn send_outputs(shared: &Shared) {
+    let outputs = shared.settings.get().outputs;
+    let media = std::sync::Arc::clone(&shared.media);
+    let fits = tokio::task::spawn_blocking(move || {
+        OutputName::ALL.map(|output| {
+            let fit = outputs.of(output).clone();
+            let wall = match &fit.wall {
+                Some(Wall::Media { media: id }) => media
+                    .backdrop(id)
+                    .inspect_err(|error| {
+                        tracing::warn!(error = format!("{error:#}"), "couldn't read a back wall");
+                    })
+                    .ok(),
+                _ => None,
+            };
+            (output, fit, wall)
+        })
+    })
+    .await;
+    match fits {
+        Ok(fits) => {
+            let _ = shared.proxy.send_event(UserEvent::Outputs(Box::new(fits)));
+        }
+        Err(error) => tracing::warn!(%error, "couldn't read the back walls"),
     }
 }
 

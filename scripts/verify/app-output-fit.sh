@@ -1,0 +1,84 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`. In
+# Setup › Screens, Fit and back wall sizes the audience picture to half over a red back wall, so the engine's audience
+# frame is red at its corners and not in its middle; moves it right, so the frame's left half is red and its right
+# half isn't; trims its left edge, so the trimmed strip shows the wall; puts the stage at half over a blue wall in the
+# stage frame; keeps NDI's and DeckLink's fits in the settings; refuses a size out of range and a wall picture that
+# isn't in Media, keeping what was set; and Reset puts the audience picture back whole
+# Paths: ^crates/engine/src/render
+# Paths: ^crates/engine/src/(app|media)\.rs$
+# Paths: ^crates/engine/src/server/settings_routes\.rs$
+# Paths: ^crates/api/src/(screens|settings)\.rs$
+# Paths: ^crates/app/ui/
+loop=app-output-fit
+usage="usage: scripts/verify/app-output-fit.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then in Setup › Screens sizes the audience picture to half over a red back wall, moves it right, trims its left edge, puts the stage at half over a blue wall, keeps NDI's and DeckLink's fits, refuses a size out of range and a wall picture that isn't in Media, and Reset puts the audience picture back whole"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",output:($("#outputFits [aria-pressed=true]")||{dataset:{}}).dataset.fitOutput||"",scale:($("[data-fit=scale]")||{}).value||"",note:text("#fitNote")}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+start_engine
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+# outputs <expr>: evaluates a Python expression over the kept settings' outputs, as `o`.
+outputs() { "$cli" settings show 2>> "$log" | python3 -I -c 'import json,sys; o=json.load(sys.stdin).get("outputs",{}); print(json.dumps(eval(sys.argv[1])))' "$1"; }
+# pixels <png> <x,y>...: prints each point's colour as r,g,b.
+pixels() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from png_stats import decode; w, h, rows = decode(open(sys.argv[2], "rb").read()); print(" ".join(",".join(str(c) for c in rows[int(p.split(",")[1])][4*int(p.split(",")[0]):4*int(p.split(",")[0])+3]) for p in sys.argv[3:]))' "$root/scripts/verify" "$@"; }
+# shot <screen> <name>: saves the engine's frame of the audience or stage screen.
+shot() { if [ "$1" = stage ]; then "$cli" stage frame --out "$evidence/$2.png"; else "$cli" frame --screen audience --out "$evidence/$2.png"; fi > /dev/null 2>> "$log"; }
+# set_fit <tag> <output> <js>: picks the output's tab, then runs the js with `set(key, value)` to move a slider.
+set_fit() { ask "$1" 'const set=(k,v)=>{const r=d.$(`[data-fit="${k}"]`);r.value=String(v);r.dispatchEvent(new Event("input"))};d.$(`[data-fit-output="'"$2"'"]`).click();await d.until(s=>s.output==="'"$2"'");'"$3"; }
+
+ask pane 'd.$("[data-mode=setup]").click();d.$(".snav [data-pane=screens]").click();await d.until(s=>s.link==="up"&&s.pane==="screens"&&s.output==="audience"&&s.scale==="100")'
+[ -z "$(ui pane error)" ] && ok "Setup › Screens has Fit and back wall, starting on the audience picture at full size" || fail "the fit editor: $(cat "$evidence/pane.json")"
+
+red='const w=d.$("#fitWall");w.value="colour";w.dispatchEvent(new Event("change"));const c=d.$("#fitColour");c.value="#ff0000";c.dispatchEvent(new Event("input"));'
+set_fit half audience "set('scale',50);$red"
+wait_for "the audience fit to be kept" '[ "$(outputs "o[\"audience\"][\"scale\"], o[\"audience\"][\"wall\"]")" = "[50, {\"kind\": \"colour\", \"colour\": \"#ff0000\"}]" ]' "outputs o"
+shot audience half
+read -r corner other middle < <(pixels "$evidence/half.png" 20,20 1900,1060 960,540)
+[ "$corner $other" = "255,0,0 255,0,0" ] && [ "$middle" != 255,0,0 ] \
+  && ok "half size over a red wall: the audience frame is red at its corners ($corner) and not in its middle ($middle)" \
+  || fail "half size over a red wall: corners $corner $other, middle $middle, kept $(outputs 'o')"
+
+set_fit right audience "set('x',480)"
+wait_for "the audience to move right" '[ "$(outputs "o[\"audience\"].get(\"x\")")" = 480 ]' "outputs o"
+shot audience right
+read -r left right < <(pixels "$evidence/right.png" 480,540 1440,540)
+[ "$left" = 255,0,0 ] && [ "$right" != 255,0,0 ] \
+  && ok "moved right by 480: the frame's left half is wall ($left) and its right half picture ($right)" \
+  || fail "moved right: left $left, right $right, kept $(outputs 'o')"
+
+set_fit trim audience "set('crop-left',480)"
+wait_for "the audience's left edge to be trimmed" '[ "$(outputs "o[\"audience\"][\"crop\"][\"left\"]")" = 480 ]' "outputs o"
+shot audience trim
+read -r cut kept < <(pixels "$evidence/trim.png" 1100,540 1500,540)
+[ "$cut" = 255,0,0 ] && [ "$kept" != 255,0,0 ] \
+  && ok "trimmed left by 480: the trimmed strip shows the wall ($cut) and the rest the picture ($kept)" \
+  || fail "trimmed left: strip $cut, rest $kept, kept $(outputs 'o')"
+
+set_fit stage stage "set('scale',50);"'const w=d.$("#fitWall");w.value="colour";w.dispatchEvent(new Event("change"));const c=d.$("#fitColour");c.value="#0000ff";c.dispatchEvent(new Event("input"));'
+wait_for "the stage fit to be kept" '[ "$(outputs "o[\"stage\"][\"scale\"]")" = 50 ]' "outputs o"
+shot stage stage
+read -r corner middle < <(pixels "$evidence/stage.png" 20,20 960,540)
+[ "$corner" = 0,0,255 ] && [ "$middle" != 0,0,255 ] \
+  && ok "the stage at half over a blue wall: its frame is blue at the corner ($corner) and not in the middle ($middle)" \
+  || fail "the stage fit: corner $corner, middle $middle, kept $(outputs 'o')"
+
+set_fit ndi ndi "set('scale',80);set('y',-100)"
+set_fit decklink decklink "set('scale',90)"
+wait_for "the NDI and DeckLink fits to be kept" '[ "$(outputs "o[\"ndi\"][\"scale\"], o[\"ndi\"][\"y\"], o[\"decklink\"][\"scale\"]")" = "[80, -100, 90]" ]' "outputs o"
+[ "$(outputs 'o["ndi"]["scale"], o["ndi"]["y"], o["decklink"]["scale"], o["audience"]["scale"]')" = "[80, -100, 90, 50]" ] \
+  && ok "NDI and DeckLink keep fits of their own, and the audience keeps its" || fail "the NDI and DeckLink fits: $(outputs 'o')"
+
+ask refused 'const tryIt=async(outputs)=>{try{await invoke("settings_set",{settings:{...app.settings,outputs}});return "kept"}catch(fault){return JSON.stringify(fault)}};const big=await tryIt({audience:{scale:500}});const lost=await tryIt({audience:{wall:{kind:"media",media:"no-such-picture"}}});d.report({tag:"refusals",big,lost})'
+refusals=$(grep -m1 '"tag":"refusals"' "$report")
+[[ "$refusals" == *422* && "$refusals" != *'"big":"kept"'* && "$refusals" != *'"lost":"kept"'* ]] && [ "$(outputs 'o["audience"]["scale"]')" = 50 ] \
+  && ok "a size out of range and a wall picture not in Media are refused, and the fits stay as set" || fail "the refusals: $refusals, kept $(outputs 'o')"
+
+ask reset 'd.$("[data-fit-output=audience]").click();await d.until(s=>s.output==="audience");d.$("#fitReset").click();await d.until(s=>s.scale==="100")'
+wait_for "the audience fit to be reset" '[ "$(outputs "o.get(\"audience\")")" = null ]' "outputs o"
+shot audience reset
+read -r corner < <(pixels "$evidence/reset.png" 20,20)
+[ "$corner" != 255,0,0 ] && [ "$(outputs 'o["stage"]["scale"]')" = 50 ] \
+  && ok "Reset puts the audience picture back whole ($corner at the corner) and leaves the stage's fit" || fail "Reset: corner $corner, kept $(outputs 'o')"
+
+finish
