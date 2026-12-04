@@ -1038,7 +1038,7 @@ function drawPick() {
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      const edit = cue.kind === "song" && app.slides?.song?.id === cue.song ? [{ label: "Edit slide…", run: () => openEditor(i) }] : [];
+      const edit = slideEditable(cue) ? [{ label: "Edit slide…", run: () => openEditor(i) }] : [];
       targetMenu(menuAt(event, card), slideTargets(cue, groups?.[i]), edit);
     });
     return card;
@@ -2580,6 +2580,9 @@ const GROUPS = ["verse-1", "verse-2", "verse-3", "verse-4", "chorus", "bridge", 
 
 // The editor works on each section's slides as a list, so an emptied slide keeps its place while typing.
 // It opens on the slide `shown` (its place among the picked song's slides in Run), else the live one.
+// A song's slide opens in the editor when the song itself is what's shown.
+const slideEditable = (cue) => cue?.kind === "song" && app.slides?.song?.id === cue.song;
+
 function openEditor(shown) {
   if (locked()) return;
   const song = app.slides.song;
@@ -6922,6 +6925,11 @@ $("#newPlBtn").addEventListener("click", () => openPlaylistSheet(null));
 $("#newSvcBtn").addEventListener("click", openServiceSheet);
 $("#svcName").addEventListener("input", renderServiceSheet);
 $("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); });
+// As in ProPresenter: a double-click's first click puts the slide live, and the double-click opens the editor on it.
+$("#cueSlides").addEventListener("dblclick", (event) => {
+  const card = event.target.closest(".card");
+  if (card && card.dataset.at === undefined && slideEditable(app.pick.cue)) openEditor(Number(card.dataset.index));
+});
 $("#plName").addEventListener("input", renderPlaylistSheet);
 $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#plCreate").addEventListener("click", createPlaylist);

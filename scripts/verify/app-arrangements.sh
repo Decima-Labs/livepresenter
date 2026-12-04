@@ -5,7 +5,8 @@
 # Sunday through Add to playlist; that the song view's own Arrangement picker,
 # shown without opening Options, offers the song's own order and Sunday; that picking Sunday keeps it on the item in the engine and lays the item's slides and group chips
 # out in that order; that B then puts that order's Bridge live; that right-clicking Sunday's last Chorus and choosing
-# Edit slide… opens the editor on that Chorus, not on the live Bridge; that picking the song's own order takes it off again;
+# Edit slide… opens the editor on that Chorus, not on the live Bridge; that double-clicking Verse 2 puts Verse 2 live
+# with its first click and opens the editor on it; that picking the song's own order takes it off again;
 # and that in the editor dragging a group onto another moves it there and saves the song in that order, that with
 # Sunday picked Alt and an arrow move a group, Delete takes one out and each chip's ✕ takes out just that one, changing
 # only Sunday, that Add makes a named
@@ -64,6 +65,12 @@ ask edit-slide 'const c=d.$$("#cueSlides .card")[5];c.dispatchEvent(new MouseEve
 [ "$(ui edit-slide edAt)" = 1,0 ] && [[ "$(ui edit-slide menu)" == '["Edit slide…", '* ]] \
   && ok "right-clicking Sunday's last Chorus offers Edit slide… first, and it opens the editor on that Chorus, not the live Bridge" || fail "Edit slide… from Run: $(cat "$evidence/edit-slide.json")"
 ask edit-slide-done 'd.$("#edDone").click();await d.until(s=>s.mode==="run"&&s.slides===6)'
+# dbl: a real double-click, as WebKit sends it: click, click, then dblclick, each on the card under the pointer then.
+ask dbl 'const at=()=>d.$$("#cueSlides .card")[2];const m=(t,n)=>at().dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,detail:n}));m("click",1);await d.hold(120);m("click",2);m("dblclick",2);await d.until(s=>s.mode==="edit")'
+"$cli" live status > "$evidence/dbl-live.json" 2>> "$log"
+[ "$(field "$evidence/dbl-live.json" live index)" = 2 ] && [ "$(field "$evidence/dbl-live.json" live slide text)" = "Second verse" ] && [ "$(ui dbl edAt)" = 2,0 ] \
+  && ok "double-clicking Verse 2 puts Verse 2 live with its first click and opens the editor on it" || fail "double-click in Run: live $(head -c 300 "$evidence/dbl-live.json"), app $(cat "$evidence/dbl.json")"
+ask dbl-done 'd.$("#edDone").click();await d.until(s=>s.mode==="run"&&s.slides===6)'
 
 ask own "$(choose '""')await d.until(s=>s.slides===4)"
 [ "$(picked_arr)" = none ] && [ "$(ui own chips)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] \
