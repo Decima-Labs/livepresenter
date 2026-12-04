@@ -140,7 +140,11 @@ echo "$sha" > "$(git rev-parse --git-path pre-pr-passed)"
 echo "pre-pr: passed for ${sha:0:9}: ${timings[*]/%/;}" >&2
 "$all" && exit 0
 branch="$(git symbolic-ref -q --short HEAD)" || { echo "pre-pr: check out a branch so the pass can be pushed and marked" >&2; exit 1; }
-git push -q origin "$sha:refs/heads/$branch"
+# A branch rebased onto main no longer fast-forwards, so the push replaces it, but only if GitHub still holds
+# what this clone last saw there; a push from anywhere else since then is refused, not overwritten
+seen="$(git rev-parse -q --verify "refs/remotes/origin/$branch" || true)"
+git push -q --force-with-lease="refs/heads/$branch:$seen" origin "$sha:refs/heads/$branch" \
+  || { echo "pre-pr: GitHub's $branch isn't ${seen:-absent} as this clone last saw it, so ${sha:0:9} wasn't pushed over it; git fetch origin $branch, look at what's there, then run scripts/pre-pr.sh again" >&2; exit 1; }
 git branch -q --set-upstream-to "origin/$branch" "$branch"
 repo="$(git remote get-url origin | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')"
 gh api "repos/$repo/statuses/$sha" --silent -f state=success -f context=pre-pr \
