@@ -84,11 +84,25 @@ const STAGE_SMALLEST: f32 = 24.0;
 pub(crate) const SANS: &str = "Mona Sans";
 const SERIF: &str = "Source Serif 4";
 const MONOSPACE: &str = "DM Mono";
-const FONTS: [&[u8]; 3] = [
+/// Each family carries the faces bold asks for, because a family missing the weight asked for is
+/// passed over for a system font and bold words would show in another family. Mona Sans is
+/// variable; DM Mono has no bold, so its bold is Medium (see [`bold`]).
+const FONTS: [&[u8]; 5] = [
     include_bytes!("../fonts/MonaSans.ttf"),
     include_bytes!("../fonts/SourceSerif4-Regular.ttf"),
+    include_bytes!("../fonts/SourceSerif4-Bold.ttf"),
     include_bytes!("../fonts/DMMono-Regular.ttf"),
+    include_bytes!("../fonts/DMMono-Medium.ttf"),
 ];
+
+/// The heaviest weight `family` has bundled, so bold words stay in their family.
+fn bold(family: &str) -> Weight {
+    if family == MONOSPACE {
+        Weight::MEDIUM
+    } else {
+        Weight::BOLD
+    }
+}
 
 pub struct Renderer {
     device: wgpu::Device,

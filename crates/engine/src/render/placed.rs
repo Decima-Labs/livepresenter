@@ -12,7 +12,9 @@ use livepresenter_api::theme::{
     Align, FontFamily, LineSpacing, Position, Rgb, TextEffects, TextStyle, TranslationStyle,
 };
 
-use super::{MONOSPACE, Picture, SANS, SERIF, canvas_height, canvas_width, f32_from, text_height};
+use super::{
+    MONOSPACE, Picture, SANS, SERIF, bold, canvas_height, canvas_width, f32_from, text_height,
+};
 
 /// An ellipse is drawn from a mask at most this many pixels across, smoothed as it is scaled up.
 const MASK_MOST: u32 = 512;
@@ -152,18 +154,19 @@ impl TextBox {
             .as_ref()
             .map(livepresenter_api::FontName::as_str)
             .filter(|name| over.font.is_none() && has_family(fs, name));
-        let family = Family::Name(installed.unwrap_or(match over.font.unwrap_or(theme.font) {
+        let name = installed.unwrap_or(match over.font.unwrap_or(theme.font) {
             FontFamily::Sans => SANS,
             FontFamily::Serif => SERIF,
             FontFamily::Monospace => MONOSPACE,
-        }));
+        });
+        let family = Family::Name(name);
         let align = match over.align.unwrap_or(theme.align) {
             Align::Left => glyphon::cosmic_text::Align::Left,
             Align::Center => glyphon::cosmic_text::Align::Center,
             Align::Right => glyphon::cosmic_text::Align::Right,
         };
         let weight = if over.bold.unwrap_or(theme.bold) {
-            Weight::BOLD
+            bold(name)
         } else {
             Weight::NORMAL
         };
