@@ -315,7 +315,7 @@ function undoEdit(back) {
   const [from, to] = back ? [e.undo, e.redo] : [e.redo, e.undo];
   if (!from.length) return;
   to.push(editSnapshot(e));
-  Object.assign(e, JSON.parse(from.pop()), { box: null, typing: null });
+  Object.assign(e, JSON.parse(from.pop()), { box: null, typing: null, sel: null, anchor: null });
   renderEditor();
   saveEdit();
 }
