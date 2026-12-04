@@ -1303,6 +1303,7 @@ async function loadLibrary() {
     localStorage.removeItem("logo");
     const per = $(`#perSlide [data-per="${settings.verses_per_slide ?? ""}"]`) ?? $('#perSlide [data-per=""]');
     $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === per)));
+    renderBrightness();
   }
   app.loaded += 1;
   renderShelf();
@@ -6476,6 +6477,47 @@ function saveFits() {
   }, 150);
 }
 
+// The Live column's brightness for each screen the engine sends, kept as Setup › Screens keeps
+// it, so a dim or glaring screen is fixed without leaving Run.
+function renderBrightness() {
+  if (!$("#brightness").open) return;
+  const up = app.link === "up";
+  const shown = Object.keys(FIT_OUTPUTS).filter((o) => o === "audience" || o === "stage" || fitSize(o) !== "Not sending");
+  $("#brightRows").replaceChildren(...shown.map((output) => {
+    const value = app.brightDraft?.[output] ?? keptFit(output).colour.brightness;
+    const said = (v) => (v > 0 ? `+${v}` : String(v));
+    const range = el("input", { type: "range", min: -100, max: 100, step: 1, value, disabled: !up, ariaLabel: `${FIT_OUTPUTS[output]} brightness` });
+    const shows = el("span", { className: "small v" }, said(value));
+    range.dataset.bright = output;
+    range.addEventListener("input", () => {
+      (app.brightDraft ??= {})[output] = Number(range.value);
+      shows.textContent = said(Number(range.value));
+      saveBrightness();
+    });
+    range.addEventListener("dblclick", () => { range.value = "0"; range.dispatchEvent(new Event("input")); });
+    return el("label", { className: "brightrow" }, el("span", { className: "k" }, FIT_OUTPUTS[output]), range, shows);
+  }));
+}
+
+function saveBrightness() {
+  clearTimeout(app.brightTimer);
+  app.brightTimer = setTimeout(async () => {
+    const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => [o, keptFit(o)]));
+    for (const [o, v] of Object.entries(app.brightDraft ?? {})) outputs[o].colour = { ...outputs[o].colour, brightness: v };
+    try {
+      app.settings = await invoke("settings_set", { settings: { ...app.settings, outputs } });
+      app.brightDraft = {};
+      $("#brightNote").textContent = "";
+      app.frameFor = "";
+      app.stageFor = "";
+    } catch (fault) {
+      $("#brightNote").textContent = `Not kept: ${faultText(fault)}`;
+    }
+  }, 150);
+}
+
+$("#brightness").addEventListener("toggle", renderBrightness);
+document.addEventListener("pointerdown", (event) => { if ($("#brightness").open && !$("#brightness").contains(event.target)) $("#brightness").open = false; });
 $("#words").addEventListener("input", () => { renderThemes(); renderButtons(); });
 $("#showBtn").addEventListener("click", showWords);
 $("#sheetBtn").addEventListener("click", () => pickSheet(app.pick.from.playlist));
@@ -6745,6 +6787,7 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented) return;
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
+  if (event.key === "Escape" && $("#brightness").open) { $("#brightness").open = false; $("#brightness summary").focus(); return; }
   if (event.key === "Escape" && !$("#itemOpts").hidden) { closeItemOpts(); $("#itemOptsBtn").focus(); return; }
   const target = event.target;
   const typing = target instanceof HTMLInputElement ? "line"

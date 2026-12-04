@@ -254,6 +254,15 @@ dialog.sheet > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .mini .slide { border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--line); }
 /* The stream overlay is keyed over the camera, so its clear parts show as a checkerboard, as an editor shows transparency. */
 #miniWords .slide { background: repeating-conic-gradient(var(--checker) 0 25%, var(--screen) 0 50%) 0 0 / 12px 12px; }
+.brightness { position: relative; margin: calc(var(--s-3) * -1) 0 calc(var(--s-3) * -1) auto; }
+.brightness > summary { list-style: none; }
+.brightpop { position: absolute; right: 0; top: calc(100% + var(--s-3)); z-index: 20; width: 300px; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-5) var(--s-6); background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); }
+.brightness > summary::-webkit-details-marker { display: none; }
+.brightness[open] > summary { background: var(--hover); border-color: var(--line-2); }
+.brightrows { display: flex; flex-direction: column; gap: var(--s-3); }
+.brightrow { display: grid; grid-template-columns: 5.5em 1fr 3em; align-items: center; gap: var(--s-4); font-size: var(--t-sm); }
+.brightrow .v { text-align: right; font-variant-numeric: tabular-nums; }
+#brightNote:empty { display: none; }
 .mini .lbl { font-size: var(--t-sm); color: var(--text-2); display: flex; align-items: center; gap: var(--s-3); }
 
 .colhead { padding: var(--edge) var(--s-6) var(--gap); display: flex; flex-direction: column; gap: var(--gap); }
