@@ -971,7 +971,11 @@ async function loadLibrary() {
     if (settings) offerWelcome();
     return;
   }
+  const wasEmpty = firstRun();
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
+  // Songs brought in some other way while the card still offers ways in answer it, so it goes on
+  // to the screens, as each of its own ways does.
+  if (wasEmpty && !firstRun() && app.welcome?.step === "start") welcomeScreens();
   app.findWords = "";
   app.missingMedia = missing;
   if (settings) {
