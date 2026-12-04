@@ -334,7 +334,17 @@ svg[hidden] { display: none; }
 .layer:disabled { color: var(--text-3); background: none; cursor: default; }
 .layer:disabled svg { opacity: .6; }
 .layer[aria-pressed=true] { border-color: var(--warn); background: var(--warn-soft); }
-.toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.propshelf .lab { margin-bottom: 6px; }
+.props { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.props:empty { display: none; }
+.prop { padding: 2px; border-radius: var(--r); border: 1px solid var(--line); background: var(--raised); transition: transform .12s var(--ease), border-color .15s; }
+.prop img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border-radius: var(--r-sm); background: var(--bg); }
+.prop:hover:not(:disabled) { border-color: var(--line-2); }
+.prop:active:not(:disabled) { transform: scale(.96); }
+.prop:disabled { opacity: .45; cursor: default; }
+.prop[aria-pressed=true] { border-color: var(--live); box-shadow: 0 0 0 1px var(--live); }
+#propWhat { margin: 6px 0 0; }
 .tog { display: flex; align-items: center; justify-content: center; gap: 7px; height: var(--h-sm); padding: 0 8px; min-width: 0; border-radius: var(--r); border: 1px solid var(--line); background: var(--raised); color: var(--text-2); font-size: var(--t-sm); font-weight: var(--w-semi); white-space: nowrap; transition: background .15s, border-color .15s; }
 .tog:hover:not(:disabled) { border-color: var(--line-2); color: var(--text); }
 .tog:disabled { opacity: .45; cursor: default; }

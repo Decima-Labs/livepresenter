@@ -5,16 +5,18 @@
 # a video or an unknown item is refused as a prop; a small opaque logo shown with `--corner top-right` sits small in
 # that corner, inset from the edges, leaving the middle of the slide uncovered, and with `--width 20` sits wider, while
 # a width past 50 or one without a corner is refused; `live clear --props` takes the prop down and leaves the words, and
-# `live clear --all` takes the words, the message and the prop down together; and in the app, Use as prop on a picture in Media and the Props
-# switch put it up and take it down, the prop's place picker moves the prop that is up into a corner, and F4
-# (ProPresenter's Clear props) takes it down
+# `live clear --all` takes the words, the message and the prop down together; and in the app, Add to props on a picture in Media
+# puts it on the Live column's props shelf, a click on its tile puts it up and a second click takes it down, the
+# prop's place picker moves the prop that is up into a corner, F4 and the Clear panel's Props key (ProPresenter's
+# Clear props) take it down and unpress its tile, a prop put up from the CLI gets a pressed tile, and Remove from props
+# takes the tile off the shelf
 # Paths: ^crates/engine/src/(render|app)\.rs$
 # Paths: ^crates/api/src/(props|screens|command)\.rs$
 # Paths: ^crates/cli/src/(props|screens)\.rs$
 # Paths: ^crates/app/ui/
 loop=props
-usage="usage: scripts/verify/props.sh [--bin <dir>]: imports a made-up logo picture with clear parts, puts it up as a prop over live words with the CLI and with the app's Props switch, headless, and proves from the audience and stream frames that it sits above the words on the screens whose look shows props, stays up through live clear and comes down with prop clear, and that a video or an unknown item is refused"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),propSet:v("#propSet")?t("#propSet"):"",tog:($("#propTog")||{}).ariaPressed||"",togOff:!!($("#propTog")||{}).disabled,what:t("#propWhat")}'
+usage="usage: scripts/verify/props.sh [--bin <dir>]: imports a made-up logo picture with clear parts, puts it up as a prop over live words with the CLI and from the app's props shelf, headless, and proves from the audience and stream frames that it sits above the words on the screens whose look shows props, stays up through live clear and comes down with prop clear, and that a video or an unknown item is refused"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),propSet:v("#propSet")?t("#propSet"):"",tiles:$$("#propShelf .prop").map(b=>b.dataset.prop).join(","),pressed:$$("#propShelf .prop[aria-pressed=true]").map(b=>b.dataset.prop).join(","),tilesOff:$$("#propShelf .prop:disabled").length,key:$("#clearPropBtn").title,keyOff:$("#clearPropBtn").disabled,what:t("#propWhat")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
@@ -107,23 +109,36 @@ frame all-gone
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; finish; }
 ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Church logo"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Church logo").click();await d.until(s=>s.propSet!=="")'
-[ "$(ui picked propSet)" = "Use as prop" ] && [ "$(ui picked togOff)" = True ] && ok "a picked picture offers Use as prop, and Props waits for one" || fail "the picked picture: $(cat "$evidence/picked.json")"
-ask chosen 'd.$("#propSet").click();await d.until(s=>s.propSet==="This is the prop"&&!s.togOff)'
-[ "$(ui chosen what)" = "Church logo above the slides" ] && ok "Use as prop makes it the prop and Props names it" || fail "after Use as prop: $(cat "$evidence/chosen.json")"
-ask on 'd.$("#propTog").click();await d.until(s=>s.tog==="true")'
+[ "$(ui picked propSet)" = "Add to props" ] && [ "$(ui picked tiles)" = "" ] && [ "$(ui picked what)" = "Pick a picture in Media and choose Add to props." ] \
+  && ok "a picked picture offers Add to props, and the empty props shelf says how to fill it" || fail "the picked picture: $(cat "$evidence/picked.json")"
+ask shelved 'd.$("#propSet").click();await d.until(s=>s.tiles==="church-logo"&&s.propSet==="Remove from props")'
+[ "$(ui shelved pressed)" = "" ] && [ "$(ui shelved tilesOff)" = 0 ] && [ "$(ui shelved what)" = "Click a prop to show it above the slides." ] \
+  && ok "Add to props puts the picture's tile on the shelf, ready and not up" || fail "after Add to props: $(cat "$evidence/shelved.json")"
+ask on 'd.$("#propShelf [data-prop=church-logo]").click();await d.until(s=>s.pressed==="church-logo")'
 "$cli" live status > "$evidence/app-on.out" 2>> "$log"
 frame app-on
-grep -qF '"prop":{"media":"church-logo"}' "$evidence/app-on.out" && red app-on && ok "the Props switch puts the logo up" || fail "the Props switch on: $(head -c 300 "$evidence/app-on.out") $(at "$evidence/app-on.png" 1740 120)"
-ask off 'd.$("#propTog").click();await d.until(s=>s.tog==="false")'
+grep -qF '"prop":{"media":"church-logo"}' "$evidence/app-on.out" && red app-on && ok "a click on the logo's tile puts it up and presses the tile" || fail "the tile on: $(head -c 300 "$evidence/app-on.out") $(at "$evidence/app-on.png" 1740 120)"
+[ "$(ui on key)" = "Take Church logo off" ] && [ "$(ui on keyOff)" = False ] && ok "the Clear panel's Props key names the prop it takes off" || fail "the Props key: $(cat "$evidence/on.json")"
+ask off 'd.$("#propShelf [data-prop=church-logo]").click();await d.until(s=>s.pressed==="")'
 frame app-off
-! red app-off && ok "the Props switch takes it down" || fail "the Props switch off: $(at "$evidence/app-off.png" 1740 120)"
-ask cornered 'const c=d.$("#propCorner");c.value="top_left";c.dispatchEvent(new Event("change"));d.$("#propTog").click();await d.until(s=>s.tog==="true")'
+! red app-off && ok "a second click on the tile takes it down" || fail "the tile off: $(at "$evidence/app-off.png" 1740 120)"
+ask cornered 'const c=d.$("#propCorner");c.value="top_left";c.dispatchEvent(new Event("change"));d.$("#propShelf [data-prop=church-logo]").click();await d.until(s=>s.pressed==="church-logo")'
 "$cli" live status > "$evidence/app-corner.out" 2>> "$log"
-grep -qF '"place":{"corner":"top_left","width":12}' "$evidence/app-corner.out" && ok "with the place picker on the top left, Props puts the prop there" || fail "the app's corner prop: $(head -c 300 "$evidence/app-corner.out")"
-ask moved 'const c=d.$("#propCorner");c.value="bottom_right";c.dispatchEvent(new Event("change"));await d.until(s=>s.tog==="true")'
+grep -qF '"place":{"corner":"top_left","width":12}' "$evidence/app-corner.out" && ok "with the place picker on the top left, the tile puts the prop there" || fail "the app's corner prop: $(head -c 300 "$evidence/app-corner.out")"
+ask moved 'const c=d.$("#propCorner");c.value="bottom_right";c.dispatchEvent(new Event("change"));await d.until(s=>s.pressed==="church-logo")'
 wait_for "the prop that is up to move to the bottom right" '"$cli" live status 2>/dev/null | grep -qF "\"corner\":\"bottom_right\""' '"$cli" live status' && ok "picking another place moves the prop that is up" || fail "the prop didn't move"
-ask f4 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F4",bubbles:true,cancelable:true}));await d.until(s=>s.tog==="false")'
+ask f4 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F4",bubbles:true,cancelable:true}));await d.until(s=>s.pressed==="")'
 "$cli" live status > "$evidence/app-f4.out" 2>> "$log"
-grep -qF '"prop"' "$evidence/app-f4.out" && fail "F4 left the prop up: $(head -c 300 "$evidence/app-f4.out")" || ok "F4, ProPresenter's Clear props, takes the prop down"
+grep -qF '"prop"' "$evidence/app-f4.out" && fail "F4 left the prop up: $(head -c 300 "$evidence/app-f4.out")" || ok "F4, ProPresenter's Clear props, takes the prop down and unpresses its tile"
+ask key 'd.$("#propShelf [data-prop=church-logo]").click();await d.until(s=>s.pressed==="church-logo"&&!s.keyOff);d.$("#clearPropBtn").click();await d.until(s=>s.pressed==="")'
+"$cli" live status > "$evidence/app-key.out" 2>> "$log"
+[ "$(ui key error)" = "" ] && ! grep -qF '"prop"' "$evidence/app-key.out" && [ "$(ui key keyOff)" = True ] \
+  && ok "the Clear panel's Props key takes the prop down, unpresses its tile and greys out" || fail "the Props key: $(cat "$evidence/key.json") $(head -c 300 "$evidence/app-key.out")"
+"$cli" prop show bug > /dev/null 2>> "$log"
+ask cli 'await d.until(s=>s.pressed==="bug")'
+[ "$(ui cli tiles)" = "church-logo,bug" ] && ok "a prop put up from the CLI gets a pressed tile on the shelf" || fail "the CLI's prop on the shelf: $(cat "$evidence/cli.json")"
+"$cli" prop clear > /dev/null 2>> "$log"
+ask removed 'await d.until(s=>s.tiles==="church-logo");d.$("#propSet").click();await d.until(s=>s.propSet==="Add to props")'
+[ "$(ui removed tiles)" = "" ] && ok "Remove from props takes the tile off the shelf" || fail "after Remove from props: $(cat "$evidence/removed.json")"
 
 finish
