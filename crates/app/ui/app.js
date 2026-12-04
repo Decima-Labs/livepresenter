@@ -2830,7 +2830,7 @@ function renderEditLive() {
 function wordsView(e, here, theme, cur) {
   const face = slide(here?.text || " ", editLook(e));
   const words = face.querySelector(".txt");
-  Object.assign(words, { contentEditable: "true", spellcheck: false });
+  Object.assign(words, { contentEditable: "true", spellcheck: true });
   words.setAttribute("aria-label", "Slide words");
   words.textContent = here?.text ?? "";
   words.addEventListener("input", () => {

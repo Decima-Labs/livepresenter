@@ -85,7 +85,7 @@ function boxNode(e, item, at, here, theme, cqw) {
   box.dataset.at = at;
   frameBox(box, item.frame);
   if (content.kind === "words" || content.kind === "text") {
-    const words = el("div", { className: "txt", contentEditable: "true", spellcheck: false, style: boxStyle(theme, content.style, cqw) });
+    const words = el("div", { className: "txt", contentEditable: "true", spellcheck: true, style: boxStyle(theme, content.style, cqw) });
     words.setAttribute("aria-label", content.kind === "words" ? "Slide words" : "Text box");
     words.textContent = content.kind === "words" ? here?.text ?? "" : content.text;
     words.addEventListener("input", () => typed(e, at, content.kind, words, theme));
