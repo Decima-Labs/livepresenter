@@ -383,6 +383,7 @@ svg[hidden] { display: none; }
 .boxes .guide[hidden] { display: none; }
 .boxes .guide.v { top: 0; bottom: 0; width: 1px; }
 .boxes .guide.h { left: 0; right: 0; height: 1px; }
+.canvas .scope { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; min-height: 32px; }
 .canvas .fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
 .fmt .input { height: 32px; padding: 0 8px; font-size: 13px; border-radius: 8px; }
 .fmt input[type=number] { width: 64px; }

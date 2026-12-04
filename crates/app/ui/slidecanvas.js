@@ -132,7 +132,7 @@ function slideCanvas(e, here) {
   const bar = el("div", { className: "fmt", role: "toolbar", "aria-label": "Slide boxes" });
   bar.append(...formatBar(e, theme, items));
   const shown = document.createDocumentFragment();
-  shown.append(bar, face);
+  shown.append(layoutScope(e, theme), bar, face);
   return shown;
 }
 
@@ -239,6 +239,61 @@ function formatBar(e, theme, items) {
     choose("spacing", String(own.line_spacing ?? ""), SPACING_CHOICES, (v) => restyle(e, theme, "line_spacing", v ? Number(v) : "")),
     effect("Shadow"), effect("Outline"));
   return parts;
+}
+
+// A change on the canvas is this slide's own. "Apply to theme" makes the slide's boxes its theme's, for
+// every slide that follows the theme, and the slide follows it again; a starter theme is never
+// changed, so it becomes a new theme the song then uses.
+function layoutScope(e, theme) {
+  const own = e.sections[e.at[0]]?.looks?.[e.at[1]];
+  const row = el("div", { className: "scope", "data-scope": own ? "slide" : "theme" });
+  if (!own) {
+    row.append(el("span", { className: "small" }, `This slide follows ${theme?.name ?? "its theme"}. A change here is for this slide only.`));
+    return row;
+  }
+  const apply = el("button", { className: "btn sm", type: "button", "data-fmt": "apply-theme", disabled: !theme, title: "Every slide that follows the theme takes this slide's boxes" }, `Apply to ${theme?.name ?? "theme"}`);
+  apply.addEventListener("click", () => applyToTheme(e, theme));
+  const revert = el("button", { className: "btn sm", type: "button", "data-fmt": "use-theme", title: "Drop this slide's own boxes" }, "Use the theme's layout");
+  revert.addEventListener("click", () => {
+    remember(e);
+    e.sections[e.at[0]].looks[e.at[1]] = null;
+    e.box = null;
+    renderEditor();
+    saveEdit();
+  });
+  row.append(el("span", { className: "small" }, "This slide has its own layout."), apply, revert);
+  return row;
+}
+
+async function applyToTheme(e, theme) {
+  const [si, i] = e.at;
+  const items = e.sections[si].looks[i];
+  e.saved = "Saving";
+  $("#edSaved").textContent = e.saved;
+  try {
+    app.starters ??= await invoke("theme_starters");
+    const starter = app.starters.includes(theme.id);
+    const next = { ...structuredClone(theme), items: structuredClone(items) };
+    if (starter) Object.assign(next, { id: freeId(theme.name, new Set(app.themes.map((t) => t.id)), 40, "theme"), name: `${Array.from(theme.name).slice(0, 75).join("")} copy` });
+    const saved = await invoke(starter ? "theme_add" : "theme_update", { theme: next });
+    const at = app.themes.findIndex((t) => t.id === saved.id);
+    if (at < 0) app.themes.push(saved);
+    else app.themes[at] = saved;
+    app.loaded += 1;
+    toast(`${saved.name} saved`);
+    loadThemes();
+    if (app.edit !== e || e.sections[si]?.looks?.[i] !== items) return renderEditor();
+    remember(e);
+    e.sections[si].looks[i] = null;
+    e.box = null;
+    if (starter) e.theme = saved.id;
+    renderEditor();
+    saveEdit();
+    if (starter && e.svc?.on) saveServiceLook(e);
+  } catch (fault) {
+    e.saved = faultText(fault);
+    if (app.edit === e) $("#edSaved").textContent = e.saved;
+  }
 }
 
 // The song's words, groups, boxes and order as they stand, for undo and redo.
