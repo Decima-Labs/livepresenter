@@ -1,5 +1,6 @@
 #!/bin/bash
-# Proves: Launches the engine on a scratch home holding the sample service, two dozen songs and six playlists with long
+# Proves: Launches the engine on a scratch home holding the sample service, two dozen songs (each with a long-named and a
+# short named arrangement, so a playlist song shows its Arrangement picker) and six playlists with long
 # real-world names and three pictures on the props shelf with one up, and the operator app headless against it, through `app_drive.sh`, at 1024x800, 1280x800, 1440x900
 # and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, Type words,
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
@@ -44,7 +45,7 @@ songs=("Great Is Thy Faithfulness" "How Great Thou Art (Then Sings My Soul)" "Co
   "Jesus Paid It All / Nothing But the Blood (Medley)" "O Holy Night (Christmas Eve Candlelight Arrangement)"
   "King of Kings" "Turn Your Eyes Upon Jesus")
 for i in "${!songs[@]}"; do
-  setup_to "$scratch/song-$i.json" python3 -I -c 'import json,sys; print(json.dumps({"id": "song-" + sys.argv[1], "title": sys.argv[2], "sections": [{"id": "verse-1", "text": "Morning light across the water\nEvery shadow turns to gold"}, {"id": "chorus", "text": "Sing it out, sing it out\nLet the whole wide valley hear"}]}))' "$i" "${songs[$i]}"
+  setup_to "$scratch/song-$i.json" python3 -I -c 'import json,sys; print(json.dumps({"id": "song-" + sys.argv[1], "title": sys.argv[2], "sections": [{"id": "verse-1", "text": "Morning light across the water\nEvery shadow turns to gold"}, {"id": "chorus", "text": "Sing it out, sing it out\nLet the whole wide valley hear"}], "arrangements": [{"name": "Sunday Full Band (Extended Ending)", "order": ["verse-1", "chorus", "verse-1", "chorus", "chorus"]}, {"name": "Acoustic", "order": ["verse-1", "chorus"]}]}))' "$i" "${songs[$i]}"
   setup_to /dev/null "$cli" song add "$scratch/song-$i.json"
 done
 playlists=("Sunday 9:30am Contemporary Service — Easter Celebration" "Wednesday Night Youth Worship & Prayer"
