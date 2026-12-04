@@ -130,6 +130,19 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// The poll redraws every second; a node rewritten with what it already holds is a new node each
+// time, which the web view piles up through a long service, so only a change is written.
+function put(node, text) {
+  const value = text == null ? "" : String(text);
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function fill(node, key, parts) {
+  if (node.dataset.drawn === key) return;
+  node.dataset.drawn = key;
+  node.replaceChildren(...parts());
+}
+
 function themeById(id) {
   return app.themes.find((theme) => theme.id === id) ?? null;
 }
@@ -924,10 +937,19 @@ async function loadLibrary() {
     Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf] }), (fault) => ({ fault })))),
     invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
   ]);
+  const settings = await invoke("settings").catch(() => null);
+  // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
+  // changed grew the web view by about 300 MB an hour with 200 songs.
+  const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
+  const same = held(answers, missing, settings ?? app.settings) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, app.settings);
+  app.libraryLoading = false;
+  if (same) {
+    if (settings) offerWelcome();
+    return;
+  }
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
   app.findWords = "";
   app.missingMedia = missing;
-  const settings = await invoke("settings").catch(() => null);
   if (settings) {
     app.settings = settings;
     app.logo = settings.logo ?? null;
@@ -939,7 +961,6 @@ async function loadLibrary() {
     $$("#perSlide button").forEach((b) => b.setAttribute("aria-pressed", String(b === per)));
   }
   app.loaded += 1;
-  app.libraryLoading = false;
   renderShelf();
   renderPick();
   renderLive();
@@ -1102,8 +1123,8 @@ function renderLink() {
   const [dot, chip, foot] = states[app.link];
   $("#linkDot").className = `dot ${dot}`;
   $("#footDot").className = `dot ${dot}`;
-  $("#linkText").textContent = chip;
-  $("#footText").textContent = foot;
+  put($("#linkText"), chip);
+  put($("#footText"), foot);
   $("#link").dataset.state = app.link;
   renderSyncFoot();
   renderOutputs();
@@ -1127,17 +1148,17 @@ function renderLive() {
   const shown = describeLive(app.live);
   const known = app.live !== null;
   const frozen = known && app.screens.frozen;
-  $("#onair").textContent = !known ? "UNKNOWN" : frozen ? "FROZEN" : shown ? "LIVE" : "CLEAR";
+  put($("#onair"), !known ? "UNKNOWN" : frozen ? "FROZEN" : shown ? "LIVE" : "CLEAR");
   $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
   $("#program").className = `program${shown ? "" : " clear"}`;
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   if (!unchanged("program", liveKey(), frame)) {
     const picture = slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen" : "Not connected");
-    if (frame) picture.append(el("img", { className: "frame", src: frame, alt: "" }));
+    if (frame) picture.append(frameCanvas(frame));
     $("#program").replaceChildren(picture);
   }
   const theme = shown && themeById(shown.theme);
-  $("#whatson").replaceChildren(...(frozen
+  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known]), () => (frozen
     ? [el("b", {}, "Frozen."), " Screens hold the last picture. Turn Freeze off to send changes."]
     : shown
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
@@ -1155,7 +1176,7 @@ function renderLive() {
 
 function renderScreenControls() {
   const ready = app.link === "up" && !app.sending && app.live !== null;
-  $("#clearWordsText").textContent = wordsCleared() ? "Slide back" : "Clear slide";
+  put($("#clearWordsText"), wordsCleared() ? "Slide back" : "Clear slide");
   $("#clearWords").disabled = !ready;
   $("#freezeTog").setAttribute("aria-pressed", String(app.screens.frozen));
   $("#freezeTog").disabled = !ready;
@@ -1164,7 +1185,7 @@ function renderScreenControls() {
   const prop = named("media", app.prop?.media ?? app.propPick);
   $("#propTog").setAttribute("aria-pressed", String(!!app.prop));
   $("#propTog").disabled = !ready || !prop;
-  $("#propWhat").textContent = prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop";
+  put($("#propWhat"), prop ? `${prop.name} above the slides` : "Pick a picture and choose Use as prop");
 }
 
 // Props puts the chosen picture above the slides on each screen whose look shows props, or takes it down.
@@ -3528,9 +3549,9 @@ function renderButtons() {
   const after = last ? neighbour(1) : null;
   $("#backBtn").disabled = !up || app.sending || !cue || (cue.index === 0 && !neighbour(-1));
   $("#nextBtn").disabled = !up || app.sending || !cue || (last && !after);
-  $("#nextUp").textContent = !cue || count === undefined ? ""
+  put($("#nextUp"), !cue || count === undefined ? ""
     : after ? `Next: ${cueLabel(after.cue)}, the next item in ${named("playlists", after.playlist)?.name ?? "the playlist"}`
-    : last ? "Last slide of this item" : `Next: ${(slideFace(app.liveSlides[cue.index + 1]).text ?? "").split("\n")[0]}`;
+    : last ? "Last slide of this item" : `Next: ${(slideFace(app.liveSlides[cue.index + 1]).text ?? "").split("\n")[0]}`);
   renderPick();
 }
 
@@ -3676,7 +3697,7 @@ function renderMeter() {
   fill.classList.toggle("hot", db !== null && db > -12);
   fill.classList.toggle("clip", db !== null && db > -1);
   $("#meterBar").setAttribute("aria-valuenow", String(db ?? -60));
-  $("#meterDb").textContent = app.link !== "up" ? "Unknown" : db === null ? "Silent" : `${db} dB`;
+  put($("#meterDb"), app.link !== "up" ? "Unknown" : db === null ? "Silent" : `${db} dB`);
 }
 
 let scrubbing = null;
@@ -3725,6 +3746,37 @@ function drop(url) {
   if (url) URL.revokeObjectURL(url);
 }
 
+// The web view holds on to every picture it decodes from a blob URL long after the URL is let go:
+// the stage's picture, new each minute for its clock, grew it by about 50 MB an hour. So what's
+// live is decoded once into a bitmap, drawn onto a canvas, and closed when the next replaces it.
+const frames = new Map();
+let framesMade = 0;
+async function pngFrame(command) {
+  const bitmap = await createImageBitmap(new Blob([await invoke(command)], { type: "image/png" }));
+  const id = `frame-${(framesMade += 1)}`;
+  frames.set(id, bitmap);
+  return id;
+}
+
+function dropFrame(id) {
+  frames.get(id)?.close();
+  frames.delete(id);
+}
+
+function paint(canvas, id) {
+  const bitmap = frames.get(id);
+  if (!bitmap) return canvas;
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d").drawImage(bitmap, 0, 0);
+  canvas.dataset.frame = id;
+  return canvas;
+}
+
+function frameCanvas(id) {
+  return paint(el("canvas", { className: "frame" }), id);
+}
+
 // The editor redraws on every click, so each picture is fetched once per run rather than per redraw.
 const mediaThumbs = new Map();
 function mediaThumb(id) {
@@ -3737,7 +3789,7 @@ async function loadFrame(key, shows) {
   let url;
   app.frameLoading = true;
   try {
-    url = await pngUrl("frame");
+    url = await pngFrame("frame");
   } catch {
     // A picture a busy engine didn't answer for is asked for again on the next poll.
     if (app.frameFor === key) app.frameFor = "";
@@ -3749,12 +3801,12 @@ async function loadFrame(key, shows) {
   // returns before the next poll, rather than leaving the monitor blank.
   if (liveKey() !== shows) {
     if (app.frameFor === key) app.frameFor = "";
-    return drop(url);
+    return dropFrame(url);
   }
   const old = app.frame?.url;
   app.frame = { key: shows, url };
   renderLive();
-  drop(old);
+  dropFrame(old);
 }
 
 // The stage changes with what's live, the first started timer and the minute on its clock.
@@ -3765,23 +3817,23 @@ function stageKey() {
 async function loadStage(key) {
   let url;
   try {
-    url = await pngUrl("stage_frame");
+    url = await pngFrame("stage_frame");
   } catch {
     if (app.stageFor === key) app.stageFor = "";
     return;
   }
-  if (app.stageFor !== key) return drop(url);
+  if (app.stageFor !== key) return dropFrame(url);
   const old = app.stage;
   app.stage = url;
   renderStage();
-  drop(old);
+  dropFrame(old);
 }
 
 async function loadWords(key, shows) {
   let url;
   app.wordsLoading = true;
   try {
-    url = await pngUrl("stream_frame");
+    url = await pngFrame("stream_frame");
   } catch {
     if (app.wordsFor === key) app.wordsFor = "";
     return;
@@ -3790,12 +3842,12 @@ async function loadWords(key, shows) {
   }
   if (liveKey() !== shows) {
     if (app.wordsFor === key) app.wordsFor = "";
-    return drop(url);
+    return dropFrame(url);
   }
   const old = app.words;
   app.words = url;
   renderWordsMini();
-  drop(old);
+  dropFrame(old);
 }
 
 function renderWordsMini() {
@@ -3803,7 +3855,7 @@ function renderWordsMini() {
   const url = app.link === "up" ? app.words : null;
   if (unchanged("words", url)) return;
   const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
-  if (url) picture.append(el("img", { className: "frame", src: url, alt: "" }));
+  if (url) picture.append(frameCanvas(url));
   $("#miniWords").replaceChildren(picture);
   $("#miniWords").dataset.state = url ? "shown" : "none";
 }
@@ -3812,8 +3864,15 @@ function renderStage() {
   renderSetup();
   const url = app.link === "up" ? app.stage : null;
   if (unchanged("stage", url)) return;
+  // The stage carries a clock, so its picture changes each minute; drawing over the canvas keeps
+  // that from adding a node to the page every minute of a service.
+  const held = $("#miniStage canvas.frame");
+  if (url && held) {
+    paint(held, url);
+    return;
+  }
   const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
-  if (url) picture.append(el("img", { className: "frame", src: url, alt: "" }));
+  if (url) picture.append(frameCanvas(url));
   $("#miniStage").replaceChildren(picture);
   $("#miniStage").dataset.state = url ? "shown" : "none";
 }
@@ -4011,7 +4070,11 @@ async function loadThemes() {
   if (app.themesLoading) return;
   app.themesLoading = true;
   try {
-    app.themes = (await invoke("themes")).themes;
+    const themes = (await invoke("themes")).themes;
+    const held = JSON.stringify(themes);
+    if (!app.themesFault && held === app.themesHeld && held === JSON.stringify(app.themes)) return;
+    app.themesHeld = held;
+    app.themes = themes;
     app.themesFault = null;
     app.loaded += 1;
     if (!themeById(app.themeId)) app.themeId = app.themes[0]?.id ?? null;
@@ -4096,7 +4159,7 @@ function renderSyncFoot() {
     // The verdict goes before the title, so a long title can't push it out of sight or fake it.
     text += ` · Kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two Macs at once`;
   }
-  $("#syncText").textContent = text;
+  put($("#syncText"), text);
   $("#syncText").dataset.state = sync?.state ?? "unknown";
   renderSyncChip(sync, at);
 }
@@ -4112,20 +4175,20 @@ function renderSyncChip(sync, at) {
   const dot = { unknown: "dot off", soon: "dot off", stopped: "dot warn", synced: "dot" }[state];
   $("#syncDot").className = $("#popDot").className = dot;
   $("#syncChip").dataset.state = state;
-  $("#syncChipText").textContent = { unknown: "Sync unknown", soon: "Syncing soon", stopped: "Sync stopped · show is safe", synced: "Synced" }[state];
-  $("#popTitle").textContent = {
+  put($("#syncChipText"), { unknown: "Sync unknown", soon: "Syncing soon", stopped: "Sync stopped · show is safe", synced: "Synced" }[state]);
+  put($("#popTitle"), {
     unknown: "Can't read sync",
     soon: "First pass soon",
     stopped: pass && `Sync stopped at ${at(pass.at)}`,
     synced: pass && `Synced at ${at(pass.at)}`,
-  }[state];
+  }[state]);
   const did = pass?.done ? ` Last pass sent ${pass.done.pushed} and took in ${pass.done.applied}.` : "";
-  $("#popBody").textContent = {
+  put($("#popBody"), {
     unknown: faultText(app.sync?.fault) || "The engine didn't say.",
     soon: "This Mac shares its library through a folder; the engine syncs it on its own.",
     stopped: `${pass?.problem ?? ""} Nothing on screen depends on it; the next pass tries again.`,
     synced: `Songs, services and themes match the other Macs.${did}`,
-  }[state];
+  }[state]);
   const recent = on ? sync.conflicts.filter((conflict) => Date.now() - Date.parse(conflict.at) < 86400000) : [];
   $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
     el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)));
@@ -4593,7 +4656,7 @@ function renderOutputs() {
     const button = $(`.status [data-out=${screen}]`);
     const problems = (list ?? []).filter((o) => o.problem).map((o) => `${o.text}: ${o.problem}`);
     button.querySelector(".dot").className = `dot ${!list?.length ? "off" : problems.length ? "fail" : ""}`;
-    button.querySelector("[data-text]").textContent = `${name} · ${outputsText(list)}`;
+    put(button.querySelector("[data-text]"), `${name} · ${outputsText(list)}`);
     button.title = [...problems, "Opens Setup › Screens & outputs"].join("\n");
   }
   renderSetup();
@@ -4953,7 +5016,9 @@ async function loadSync() {
     read = { fault };
   }
   if (app.sync?.busy || app.syncAsked !== asked) return;
-  app.sync = { ...app.sync, ...read };
+  const sync = { ...app.sync, ...read };
+  if (JSON.stringify(sync) === JSON.stringify(app.sync)) return;
+  app.sync = sync;
   renderSync();
 }
 
@@ -5367,20 +5432,20 @@ function renderFollow() {
   banner.dataset.state = quiet ? "quiet" : state;
   $("#followDot").className = `dot${quiet ? " warn" : state === "took_over" ? " off" : ""}`;
   const heard = status?.heard_ago_ms;
-  $("#followText").textContent = state === "took_over" ? `Running on its own after taking over from ${status.main}`
+  put($("#followText"), state === "took_over" ? `Running on its own after taking over from ${status.main}`
     : !quiet ? `Following ${status?.main ?? ""}, heard ${followAgo(heard ?? 0)}`
-    : heard === undefined ? `${status.main} hasn't answered yet` : `${status.main} stopped answering ${followAgo(heard)}`;
+    : heard === undefined ? `${status.main} hasn't answered yet` : `${status.main} stopped answering ${followAgo(heard)}`);
   const more = app.followError ? faultText(app.followError) : quiet ? (status.problem ?? "Take over to run the screens from this Mac.") : following && status.waiting ? `Can't show ${status.waiting}` : "";
-  $("#followMore").textContent = more;
+  put($("#followMore"), more);
   const act = $("#followAct");
-  act.replaceChildren(...(following ? ["Take over ", el("kbd", {}, "⇧⌘T")] : ["Follow again"]));
+  fill(act, String(following), () => (following ? ["Take over ", el("kbd", {}, "⇧⌘T")] : ["Follow again"]));
   act.className = `btn sm${quiet ? " primary" : ""}`;
   act.disabled = !!app.followBusy;
   emptyInto("follow", app.followFault ? ["Can't read whether this Mac is a backup", faultText(app.followFault)] : null);
   $("#followFacts").hidden = !status || state === "off";
   $("#followForm").hidden = !status || state !== "off";
-  $("#followState").textContent = state === "took_over" ? `Took over from ${status.main}. Follow again from the banner in Run.` : following ? $("#followText").textContent : "";
-  $("#followAddress").textContent = status?.address ?? "";
+  put($("#followState"), state === "took_over" ? `Took over from ${status.main}. Follow again from the banner in Run.` : following ? $("#followText").textContent : "");
+  put($("#followAddress"), status?.address ?? "");
   $("#followGo").disabled = $("#followStop").disabled = !!app.followBusy;
   sheetError($("#followErr"), app.mode === "setup" ? app.followError ?? null : null);
 }
@@ -5513,7 +5578,7 @@ function renderSetup() {
       })));
   const card = (screen, name, what, controls) => {
     const picture = slide(null, null, up ? "" : "Not connected");
-    if (up && pictures[screen]) picture.append(el("img", { className: "frame", src: pictures[screen], alt: "" }));
+    if (up && pictures[screen]) picture.append(frameCanvas(pictures[screen]));
     const article = el("article", { className: "scard" }, picture,
       el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls, pattern(screen)));
     article.dataset.screen = screen;

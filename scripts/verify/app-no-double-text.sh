@@ -7,7 +7,7 @@
 # Paths: ^crates/engine/src/render
 loop=app-no-double-text
 usage="usage: scripts/verify/app-no-double-text.sh [--bin <dir>]: with the audience and stream screens on a 3 s dissolve, and no LIVEPRESENTER_CUT, puts one slide and then another live, and checks that once the dissolve has ended the operator app's program monitor and Words picture each match the engine's audience and stream frames read then, and that the audience frame at rest matches the same slide cut straight in"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,onair:text("#onair"),live:JSON.stringify(app.live),program:!!$("#program img.frame"),words:!!$("#miniWords img")}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,onair:text("#onair"),live:JSON.stringify(app.live),program:!!$("#program canvas.frame"),words:!!$("#miniWords canvas")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 unset LIVEPRESENTER_CUT
 
@@ -18,14 +18,14 @@ lp() { "$cli" "$@" > "$evidence/cli.out" 2>> "$log" < /dev/null || fail "livepre
 lp live transition audience dissolve --ms 3000
 lp live transition stream dissolve --ms 3000
 
-# pixels(src) reads a picture into RGBA bytes; differ(a, b) counts the pixels whose channels differ by more than 64.
+# pixels(src) reads a picture, by its address or as a canvas, into RGBA bytes; differ(a, b) counts the pixels whose channels differ by more than 64.
 # The pictures go into the report as PNG data so the evidence keeps what each screen showed.
-helpers='const load=(src)=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});const pixels=async(src)=>{const i=await load(src);const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext("2d");g.drawImage(i,0,0);return {w:c.width,h:c.height,p:g.getImageData(0,0,c.width,c.height).data,png:c.toDataURL("image/png")}};const differ=(a,b)=>{if(a.w!==b.w||a.h!==b.h)return -1;let n=0;for(let k=0;k<a.p.length;k+=4)if(Math.abs(a.p[k]-b.p[k])>64||Math.abs(a.p[k+1]-b.p[k+1])>64||Math.abs(a.p[k+2]-b.p[k+2])>64)n++;return n};'
+helpers='const load=(src)=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});const pixels=async(src)=>{const i=typeof src==="string"?await load(src):src;const c=document.createElement("canvas");c.width=i.naturalWidth??i.width;c.height=i.naturalHeight??i.height;const g=c.getContext("2d");g.drawImage(i,0,0);return {w:c.width,h:c.height,p:g.getImageData(0,0,c.width,c.height).data,png:c.toDataURL("image/png")}};const differ=(a,b)=>{if(a.w!==b.w||a.h!==b.h)return -1;let n=0;for(let k=0;k<a.p.length;k+=4)if(Math.abs(a.p[k]-b.p[k])>64||Math.abs(a.p[k+1]-b.p[k+1])>64||Math.abs(a.p[k+2]-b.p[k+2])>64)n++;return n};'
 
 lp live show "FIRST SLIDE WORDS"
 ask first 'await d.until(s=>s.live.includes("FIRST")&&s.program&&s.words);await d.hold(4000);'
 lp live show "SECOND LINE HERE"
-ask rest "$helpers"'await d.until(s=>s.live.includes("SECOND")&&s.program&&s.words);await d.hold(6000);const monitor=await pixels(d.$("#program img.frame").src);const words=await pixels(d.$("#miniWords img").src);const out=await pixels(await pngUrl("frame"));const stream=await pixels(await pngUrl("stream_frame"));window.__rest=out;d.report({tag:"rest-px",program:differ(monitor,out),words:differ(words,stream),monitor:monitor.png,out:out.png});'
+ask rest "$helpers"'await d.until(s=>s.live.includes("SECOND")&&s.program&&s.words);await d.hold(6000);const monitor=await pixels(d.$("#program canvas.frame"));const words=await pixels(d.$("#miniWords canvas"));const out=await pixels(await pngUrl("frame"));const stream=await pixels(await pngUrl("stream_frame"));window.__rest=out;d.report({tag:"rest-px",program:differ(monitor,out),words:differ(words,stream),monitor:monitor.png,out:out.png});'
 grep -m1 '"tag":"rest-px"' "$report" > "$evidence/rest-px.json"
 program=$(ui rest-px program) words=$(ui rest-px words)
 [ "${program:-x}" -ge 0 ] 2>/dev/null && [ "$program" -lt 200 ] \
