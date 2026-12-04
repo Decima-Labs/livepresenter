@@ -296,6 +296,7 @@ function timerKind(kind) {
 
 function timerLine(timer) {
   const go = timer.at_zero?.go;
+  if (timer.at_zero?.next) return `${timerKind(timer.kind)}, then the playlist's next item`;
   return go ? `${timerKind(timer.kind)}, then starts ${named("playlists", go.playlist)?.name ?? go.playlist}` : timerKind(timer.kind);
 }
 
@@ -321,6 +322,7 @@ function cueLabel(cue) {
     case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Live input";
     case "placeholder": return cue.title;
     case "layout": return lay.stored?.list?.find((l) => l.id === cue.layout)?.name ?? cue.layout;
+    case "timer": return app.timerNames?.get(cue.timer) ?? cue.timer;
     default: return "Cue";
   }
 }
@@ -328,7 +330,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout ?? cue.timer, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout].join("|");
 }
 
 function liveCue() {
@@ -668,7 +670,7 @@ function shutPlaylist(id) {
 }
 
 function itemRow(playlist, cue, at) {
-  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : "Media", { playlist: playlist.id, at });
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : cue.kind === "timer" ? "Timer" : "Media", { playlist: playlist.id, at });
   Object.assign(item, { draggable: true, title: `${cueLabel(cue)} · drag to move it in the playlist` });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);
@@ -1279,6 +1281,8 @@ async function loadLibrary() {
     invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
   ]);
   const settings = await invoke("settings").catch(() => null);
+  const timers = await invoke("timers").catch(() => null);
+  if (timers) app.timerNames = new Map(timers.timers.map((timer) => [timer.id, timer.name]));
   // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
   // changed grew the web view by about 300 MB an hour with 200 songs.
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
@@ -1891,6 +1895,7 @@ function openPlaylistSheet(cue) {
 function renderPlaylistSheet() {
   if (!$("#sheetPlaylist").open) return;
   const cue = app.plFor;
+  renderPlaylistBackground(cue);
   const lists = cue ? shelfList("playlists") : [];
   const up = app.link === "up";
   $("#plList").hidden = !lists.length;
@@ -1921,6 +1926,30 @@ function renderPlaylistSheet() {
 function heldAt(playlist) {
   const held = app.held;
   return held?.playlist === playlist.id && playlist.items[held.at] ? held.at : -1;
+}
+
+// A countdown going into a playlist can have a picture or video from Media behind it.
+function renderPlaylistBackground(cue) {
+  const timer = cue?.kind === "timer";
+  $("#plBgField").hidden = !timer;
+  if (!timer) return;
+  const pictures = shelfList("media").filter((item) => item.kind === "image" || item.kind === "video");
+  $("#plBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
+    const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === (cue.background ?? null)) }, item.name);
+    if (item.id) {
+      button.dataset.media = item.id;
+      if (item.kind === "video") button.title = "Plays on a loop behind the countdown";
+      const picture = el("img", { alt: "" });
+      mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
+      button.prepend(picture);
+    }
+    button.addEventListener("click", () => {
+      const { background: _, ...rest } = cue;
+      app.plFor = item.id ? { ...rest, background: item.id } : rest;
+      renderPlaylistSheet();
+    });
+    return button;
+  }));
 }
 
 async function addToPlaylist(playlist, replace) {
@@ -2055,6 +2084,9 @@ function renderTimers() {
         title: blank ? "Show this countdown on the audience screens" : "Rename this timer with letters, digits and spaces to show it on screens" }, "Show on screens");
       show.dataset.act = "show";
       show.addEventListener("click", () => showTimer(timer));
+      const add = el("button", { className: "btn sm", type: "button", disabled: busy, title: "Put this countdown in a playlist, as an item that counts on the screens" }, "Add to playlist");
+      add.dataset.to = "playlist";
+      add.addEventListener("click", () => { $("#sheetTimers").close(); openPlaylistSheet({ kind: "timer", timer: timer.id }); });
       const line = el("div", {},
         el("div", { className: "grow" }, el("div", { className: "k" }, timer.name), el("div", { className: "v" }, timerLine(timer))),
         idTag(timer.id),
@@ -2063,7 +2095,7 @@ function renderTimers() {
           act(r && !r.running ? "Carry on" : "Start", "start_timer", r?.running, true),
           act("Stop", "stop_timer", !r?.running),
           act("Reset", "reset_timer", !r),
-          ...(counts ? [el("span", { className: "spacer" }), show] : [])));
+          ...(counts ? [el("span", { className: "spacer" }), add, show] : [])));
       line.dataset.timer = timer.id;
       return line;
     }));
@@ -2073,6 +2105,9 @@ function renderTimers() {
 
 const TIMER_VALUE = { countdown: ["How long", "5:00"], time_of_day: ["What time", "10:30"], count_up: null };
 
+// At zero's choice for a countdown that is a playlist item; no playlist id starts with a dash.
+const NEXT_ITEM = "-next";
+
 function renderTimerNew() {
   for (const button of $$("#timKinds button")) button.setAttribute("aria-pressed", String(button.dataset.kind === app.timKind));
   const value = TIMER_VALUE[app.timKind];
@@ -2080,11 +2115,11 @@ function renderTimerNew() {
   $("#timZeroRow").hidden = !value;
   const then = $("#timNewThen").value;
   const playlists = shelfList("playlists");
-  const options = [["", "Nothing else happens"], ...playlists.map((p) => [p.id, `Fades the music and starts ${p.name}`])];
+  const options = [["", "Nothing else happens"], [NEXT_ITEM, "Puts the playlist's next item up, as a playlist item"], ...playlists.map((p) => [p.id, `Fades the music and starts ${p.name}`])];
   if (app.drawn.timThen !== JSON.stringify(options)) {
     app.drawn.timThen = JSON.stringify(options);
     $("#timNewThen").replaceChildren(...options.map(([id, label]) => el("option", { value: id }, label)));
-    $("#timNewThen").value = playlists.some((p) => p.id === then) ? then : "";
+    $("#timNewThen").value = then === NEXT_ITEM || playlists.some((p) => p.id === then) ? then : "";
   }
   if (value) {
     $("#timValueLab").textContent = value[0];
@@ -2120,7 +2155,7 @@ async function addTimer() {
     return;
   }
   const go = kind.type === "count_up" ? "" : $("#timNewThen").value;
-  const atZero = go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
+  const atZero = go === NEXT_ITEM ? { next: true } : go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
   const overrun = kind.type === "count_up" ? null : $("#timNewOverrun").value;
   if (await storeTimer($("#timNewName").value.trim(), kind, atZero, overrun)) {
     $("#timNewName").value = "";

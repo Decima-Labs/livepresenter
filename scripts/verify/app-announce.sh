@@ -50,8 +50,8 @@ ask by-hand '{const a=d.$("#advSel");a.value="";a.dispatchEvent(new Event("chang
 wait_for --within 10 "the seconds to come off" '[ "$(advance)" = none ]' advance
 [ "$(advance)" = none ] && ok "Advance by hand takes the seconds off the item" || fail "advancing by hand: engine $(advance), app $(cat "$evidence/by-hand.json")"
 
-ask sheet 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&Array.isArray(s.then)&&s.then.length===4)'
-[ "$(ui sheet then)" = '["Nothing else happens", "Fades the music and starts Before", "Fades the music and starts Loop", "Fades the music and starts Service"]' ] \
+ask sheet 'd.$("#timersBtn").click();await d.until(s=>s.timersOpen&&Array.isArray(s.then)&&s.then.length===5)'
+[ "$(ui sheet then)" = '["Nothing else happens", "Puts the playlist'"'"'s next item up, as a playlist item", "Fades the music and starts Before", "Fades the music and starts Loop", "Fades the music and starts Service"]' ] \
   && ok "the Timers sheet's At zero offers each playlist" || fail "the At zero choices: $(cat "$evidence/sheet.json")"
 ask added 'd.type("#timNewName","Service starts");d.type("#timNewValue","0:03");{const t=d.$("#timNewThen");t.value="service";t.dispatchEvent(new Event("change",{bubbles:true}));}d.$("#timAdd").click();await d.until(s=>s.timerRows.length===1)'
 [ "$(timer)" = '{"go":{"playlist":"service","at":0},"fade_music_ms":3000}' ] && [ "$(ui added timerRows)" = '["Service starts / Counts down from 0:03, then starts Service"]' ] \
@@ -63,11 +63,13 @@ wait_for --within 10 "the service at zero" '[ "$(now)" = "first-carol service:0"
 [ "$(now)" = "first-carol service:0" ] && ok "the countdown started from the sheet puts the service's first item up at zero" || fail "at zero: $(now), app $(cat "$evidence/started.json")"
 
 f7='document.dispatchEvent(new KeyboardEvent("keydown",{key:"F7",bubbles:true,cancelable:true}));await d.hold(1500)'
-ask f7-service "$f7"
+# F7 acts on what the app last read as live, so each press waits until the app's shelf shows that playlist live.
+seen() { printf 'await d.until(()=>d.$$("#shelf .item.is-live").some(b=>b.dataset.playlist==="%s"));' "$1"; }
+ask f7-service "$(seen service)$f7"
 service_after="$(now)"
 setup_to /dev/null "$cli" playlist go loop 0
 wait_for --within 10 "the loop to step to its second slide" '[ "$(now)" = "coffee loop:1" ]' now
-ask f7-loop "$f7"
+ask f7-loop "$(seen loop)$f7"
 loop_after="$(now)"
 hold 1.5
 [ "$service_after" = "first-carol service:0" ] && [ "$loop_after" = none ] && [ "$(now)" = none ] \

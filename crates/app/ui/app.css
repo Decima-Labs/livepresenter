@@ -542,9 +542,9 @@ svg[hidden] { display: none; }
 .groups { display: flex; flex-wrap: wrap; gap: var(--s-3); }
 .gbtn { display: inline-flex; align-items: center; gap: var(--s-4); height: var(--h-sm); padding: 0 var(--s-6); border-radius: var(--r); border: 1px solid var(--line); font-size: var(--t-sm); font-weight: var(--w-medium); color: var(--text-2); }
 .gbtn[aria-pressed=true] { border-color: var(--text); color: var(--text); }
-#edBgs .gbtn::before { content: none; }
-#edBgs .gbtn:has(img) { height: auto; padding: var(--s-2) var(--s-6) var(--s-2) var(--s-2); }
-#edBgs img { width: 64px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-xs); background: var(--line); }
+:is(#edBgs, #plBgs) .gbtn::before { content: none; }
+:is(#edBgs, #plBgs) .gbtn:has(img) { height: auto; padding: var(--s-2) var(--s-6) var(--s-2) var(--s-2); }
+:is(#edBgs, #plBgs) img { width: 64px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-xs); background: var(--line); }
 .snav { padding: var(--s-6) var(--s-4); gap: var(--s-1); }
 .snav button { text-align: left; padding: var(--s-4) var(--s-6); border-radius: var(--r); color: var(--text-2); font-weight: var(--w-medium); }
 .snav button:hover { background: var(--hover); color: var(--text); }
