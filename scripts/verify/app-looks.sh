@@ -88,7 +88,7 @@ ask wrong "$(pick "#themeFile" x "$files/wrong.json")"'await d.until(s=>s.theme&
 ask bibles 'd.$("#sheetTheme").close();d.$("[data-pane=bibles]").click();await d.until(s=>s.biblesPane&&s.bibleEmptyPane!=="")'
 [[ "$(ui bibles bibleEmptyPane)" == "No Bibles yet"* ]] && ok "Setup's Bibles pane says when there are no Bibles yet" || fail "the empty Bibles pane: $(cat "$evidence/bibles.json")"
 
-ask books "$(pick "#bibleFile" x "$files/jhn.usfm" "$files/mrk.usfm")"'await d.until(s=>s.bible&&s.bibleKind.startsWith("USFM"));'"$(set_field "#bibleName" "Loop Translation")$(set_field "#bibleAbbr" "LOOP")$(set_field "#bibleLicense" "Made up for the loop")"'await d.until(s=>s.bibleImport==="on:Import");d.report(d.snap("books-form"));d.$("#bibleImport").click();await d.until(s=>!s.bible&&s.bibles!=="")'
+ask books "$(pick "#bibleFile" x "$files/jhn.usfm" "$files/mrk.usfm")"'await d.until(s=>s.bible&&s.bibleKind.startsWith("USFM"));'"$(set_field "#bibleName" "Loop Translation")$(set_field "#bibleAbbr" "LOOP")$(set_field "#bibleLicense" "Made up for the loop")"'await d.until(s=>s.bibleImport==="on:Import Bible");d.report(d.snap("books-form"));d.$("#bibleImport").click();await d.until(s=>!s.bible&&s.bibles!=="")'
 kept books-form
 [[ "$(ui books-form bibleKind)" == "USFM · 2 book files · "* ]] && [ "$(ui books toast)" = "Loop Translation: 2 books, 3 verses" ] \
   && [ "$("$cli" bible list | python3 -I -c 'import json,sys; print(" ".join(f"{b["id"]}:{b["name"]}:{b["license"]}" for b in json.load(sys.stdin)["bibles"]))')" = "loop:Loop Translation:Made up for the loop" ] \

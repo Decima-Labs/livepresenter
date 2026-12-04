@@ -5,7 +5,7 @@
 # announcements, F12 Logo, the slide keys, the song group keys, and the keys that work only
 # in a box), read from the same table the key handlers use; that Done closes it; that ? opens it too, but types
 # a ? in the search box; that docs/coming-from-propresenter.md lists the same keys as the sheet, row for row; that the
-# sheet's Coming from ProPresenter button asks the app to open that page; that ⌘F puts the cursor in the
+# sheet's Open ProPresenter guide button asks the app to open that page; that ⌘F puts the cursor in the
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
 # and Esc closes a sheet without clearing them.
@@ -61,7 +61,7 @@ if seen != want:
 PY
 
 ask pro-link 'd.$("#keysPro").click();await d.until(s=>s.linkErr!=="")'
-[ "$(ui pro-link linkErr)" = "links don't open in a headless run" ] && ok "the sheet's Coming from ProPresenter button asks the app to open the guide" || fail "the guide's link: $(cat "$evidence/pro-link.json")"
+[ "$(ui pro-link linkErr)" = "links don't open in a headless run" ] && ok "the sheet's Open ProPresenter guide button asks the app to open the guide" || fail "the guide's link: $(cat "$evidence/pro-link.json")"
 
 ask done 'd.$("#sheetKeys [data-close]").click();await d.until(s=>!s.open)'
 [ "$(ui done open)" = False ] && ok "Done closes the sheet" || fail "the sheet stayed open: $(cat "$evidence/done.json")"

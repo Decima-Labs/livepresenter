@@ -3316,7 +3316,7 @@ function renderBibleSheet() {
   emptyInto("bible", b.fault ? ["Can't import it", faultText(b.fault)] : !b.bytes ? ["Reading the file", ""] : null);
   const filled = ["#bibleName", "#bibleAbbr", "#bibleLicense"].every((field) => $(field).value.trim());
   $("#bibleImport").disabled = app.link !== "up" || b.busy || !b.bytes || !filled;
-  $("#bibleImport").textContent = b.busy ? "Importing…" : "Import";
+  $("#bibleImport").textContent = b.busy ? "Importing…" : "Import Bible";
 }
 
 async function importBible() {
