@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret, a workflow
 # and the old brand's name in a file and in a path. Each must be refused by the commit hook. It also commits, then
-# edits a file, while `pre-pr.sh` runs there; each time `pre-pr.sh` must refuse, pushing and marking nothing. It runs
+# edits a file, while `pre-pr.sh` runs there; each time `pre-pr.sh` must refuse, pushing and marking nothing. It checks
+# `pre-pr.sh` pushes a branch rebased onto a newer main, and refuses to push over a push it never saw. It runs
 # failing writes through `setup_step.sh` (into a missing folder, past a file size limit, from a helper function, an
 # append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
 # outlasts a step that takes 6 s, longer than the fixed 5 s waits it replaced, and that one which runs out fails
@@ -254,6 +255,43 @@ git -C "$scratch" clean -qfd
 git -C "$scratch" switch -q main
 guard "a commit while pre-pr runs" race "HEAD moved"
 guard "an edit while pre-pr runs" dirty "the tree changed"
+
+# A branch rebased onto a newer main must still reach GitHub from pre-pr, but never over a push it hasn't seen.
+lease() {
+  local label="$1" out="$evidence/lease-${1// /-}.log"
+  (cd "$scratch" && PATH="$guards:$PATH" scripts/pre-pr.sh) > "$out" 2>&1
+  echo "$?|$out"
+}
+git -C "$scratch" switch -q -C rebased main
+echo "lease" >> "$scratch/README.md"
+git -C "$scratch" commit -q --no-verify -am "Change the readme for the lease check"
+first="$(lease "first push")"
+git -C "$scratch" switch -q main
+echo "newer main" >> "$scratch/CONTRIBUTING.md"
+git -C "$scratch" commit -q --no-verify -am "Move main past the branch"
+git -C "$scratch" switch -q rebased
+git -C "$scratch" rebase -q main
+rebased="$(lease "rebased push")"
+if [ "${first%%|*}" = 0 ] && [ "${rebased%%|*}" = 0 ] && [ "$(git -C "$remote" rev-parse refs/heads/rebased)" = "$(git -C "$scratch" rev-parse HEAD)" ]; then
+  note "ok   pre-pr pushes a branch rebased onto a newer main over its last push"
+else
+  note "FAIL pre-pr didn't push the rebased branch: $(tail -1 "${rebased#*|}")"
+  failures=$((failures + 1))
+fi
+other="$(git -C "$scratch" commit-tree -p HEAD -m "Pushed from another clone" "HEAD^{tree}")"
+git -C "$remote" fetch -q "$scratch" "+$other:refs/heads/rebased"
+git -C "$scratch" commit -q --no-verify --amend -m "Change the readme again for the lease check"
+stale="$(lease "stale push")"
+if [ "$(git -C "$remote" rev-parse refs/heads/rebased)" != "$other" ]; then
+  note "FAIL pre-pr pushed over a commit another clone pushed that it never saw"
+  failures=$((failures + 1))
+elif [ "${stale%%|*}" != 0 ] && grep -q "as this clone last saw it" "${stale#*|}"; then
+  note "ok   pre-pr refuses to push over a push it never saw: $(grep -m1 "last saw" "${stale#*|}")"
+else
+  note "FAIL pre-pr's stale push was refused for the wrong reason: $(tail -1 "${stale#*|}")"
+  failures=$((failures + 1))
+fi
+git -C "$scratch" switch -q main
 
 # pre-pr runs only the loops a change touches, and every loop when it can't tell.
 every="$(cd "$scratch" && ls scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|setup_step.sh' | LC_ALL=C sort | tr '\n' ' ')"
