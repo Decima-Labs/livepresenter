@@ -209,7 +209,7 @@ hold 0.6
 
 # A slide's own transition takes the place of its item's and the screen's.
 quiet live transition clear dissolve
-python3 -I -c '
+setup python3 -I -c '
 import json, sys
 own = [{"slide": 1, "transition": {"kind": "cut", "ms": 500}}]
 song = {"id": "harbour", "title": "Harbour", "background": "blue", "sections": [{"id": "verse-1", "text": "A\n\nB", "transitions": own}]}
