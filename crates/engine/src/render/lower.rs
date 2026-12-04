@@ -9,7 +9,7 @@ use livepresenter_api::theme::{FontFamily, LINE_SPACING, Rgb, Theme};
 
 use super::{
     MONOSPACE, Page, Picture, Renderer, SANS, SERIF, canvas_height, canvas_width, pixel,
-    text_height,
+    place_bytes, text_height,
 };
 
 /// The band sits this far in from the left edge and up from the bottom, inside a broadcast's
@@ -25,8 +25,24 @@ const BAND_ALPHA: u8 = 224;
 
 pub(super) struct Lower {
     band: Page,
+    /// The band's left, top, right and bottom edges on the canvas.
+    edges: [f32; 4],
     top: f32,
     audience: bool,
+}
+
+impl Lower {
+    /// Puts the band where its edges are on the canvas as it is now shaped.
+    pub(super) fn replace(&self, queue: &wgpu::Queue) {
+        queue.write_buffer(&self.band.place, 0, &place_bytes(clip(self.edges), 1.0));
+    }
+}
+
+/// A box's left, top, right and bottom edges on the canvas, in clip space.
+fn clip([left, top, right, bottom]: [f32; 4]) -> [f32; 4] {
+    let x = |at: f32| 2.0 * at / canvas_width() - 1.0;
+    let y = |at: f32| 1.0 - 2.0 * at / canvas_height();
+    [x(left), y(top), x(right), y(bottom)]
 }
 
 fn color(Rgb([red, green, blue]): Rgb) -> Color {
@@ -93,16 +109,13 @@ impl Renderer {
             height: 1,
             rgba: vec![red, green, blue, BAND_ALPHA],
         };
-        let x = |at: f32| 2.0 * at / canvas_width() - 1.0;
-        let y = |at: f32| 1.0 - 2.0 * at / canvas_height();
-        let band = self.pages.upload_at(
-            &self.device,
-            &self.queue,
-            &band,
-            [x(INSET), y(top), x(right), y(bottom)],
-        );
+        let edges = [INSET, top, right, bottom];
+        let band = self
+            .pages
+            .upload_at(&self.device, &self.queue, &band, clip(edges));
         self.lower = Some(Lower {
             band,
+            edges,
             top: top + PAD,
             audience: shown.on == LowerThirdOn::StreamAndAudience,
         });

@@ -24,6 +24,8 @@ const PICTURE_SCALE_MOST: f32 = 2.0;
 #[derive(Debug)]
 pub struct Placed {
     pub items: Items,
+    /// Each shape and picture with its left, top, width and height on the canvas, put in clip
+    /// space only when drawn, as the canvas may change shape while it shows.
     pub(super) drawn: Vec<(Picture, [f32; 4])>,
 }
 
@@ -318,7 +320,7 @@ pub(super) fn rect(frame: Frame) -> [f32; 4] {
 }
 
 /// A box on the canvas as left, top, right and bottom edges in clip space.
-fn clip([left, top, width, height]: [f32; 4]) -> [f32; 4] {
+pub(super) fn clip([left, top, width, height]: [f32; 4]) -> [f32; 4] {
     let across = |x: f32| x / canvas_width() * 2.0 - 1.0;
     let down = |y: f32| 1.0 - y / canvas_height() * 2.0;
     [
@@ -364,7 +366,7 @@ fn shaped(
             }
         }
     };
-    (picture, clip(rect(frame)))
+    (picture, rect(frame))
 }
 
 /// A picture placed in its box: the whole of it inside the box, or cropped to fill it.
@@ -383,12 +385,9 @@ fn fitted_in(picture: Picture, fit: Fit, frame: Frame) -> (Picture, [f32; 4]) {
                 shown_width,
                 shown_height,
             ];
-            (shrunk(picture, shown_width, shown_height), clip(place))
+            (shrunk(picture, shown_width, shown_height), place)
         }
-        Fit::Fill => (
-            shrunk(cropped(&picture, frame), width, height),
-            clip(rect(frame)),
-        ),
+        Fit::Fill => (shrunk(cropped(&picture, frame), width, height), rect(frame)),
     }
 }
 
