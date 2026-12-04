@@ -10,7 +10,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use livepresenter_api::audio::{AudioOutputChoice, AudioPlay, AudioStatus, AudioStop, TRACKS_MAX};
+use livepresenter_api::audio::{
+    AudioOutputChoice, AudioPause, AudioPlay, AudioStatus, AudioStop, TRACKS_MAX,
+};
 use livepresenter_api::library::MediaId;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
@@ -32,6 +34,10 @@ pub(super) fn routes() -> Router<Shared> {
         .route(
             routes::AUDIO_STOP,
             guarded(Access::Scope(Scope::LiveControl), post(stop)),
+        )
+        .route(
+            routes::AUDIO_PAUSE,
+            guarded(Access::Scope(Scope::LiveControl), post(pause)),
         )
         .route(
             routes::AUDIO_OUTPUT,
@@ -156,6 +162,27 @@ async fn stop(
         }
         Err(_) => problem(ProblemCode::AudioFailed, "the music player stopped"),
     }
+}
+
+async fn pause(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+        return refusal;
+    }
+    let request: AudioPause = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
+    };
+    let status = shared.audio.pause(request.paused);
+    tracing::info!(
+        by = caller.id,
+        paused = request.paused,
+        "walk-in music held or played on"
+    );
+    Json(status).into_response()
 }
 
 async fn outputs(State(shared): State<Shared>) -> Response {

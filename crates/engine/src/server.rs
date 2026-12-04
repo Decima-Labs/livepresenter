@@ -1443,7 +1443,10 @@ async fn health() -> Json<Health> {
 
 async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
     match ask(&shared.proxy, None, UserEvent::State).await {
-        Ok(state) => Json::<State>(state).into_response(),
+        Ok(state) => {
+            let audio = Some(shared.audio.status()).filter(|status| status.playing.is_some());
+            Json(State { audio, ..state }).into_response()
+        }
         Err(response) => response,
     }
 }

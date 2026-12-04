@@ -1,8 +1,8 @@
 use anyhow::Result;
 use clap::Subcommand;
 use livepresenter_api::audio::{
-    AudioOutputChoice, AudioPlay, AudioStop, CROSSFADE_DEFAULT_MS, FADE_DEFAULT_MS, FADE_MAX_MS,
-    FadeMs,
+    AudioOutputChoice, AudioPause, AudioPlay, AudioStop, CROSSFADE_DEFAULT_MS, FADE_DEFAULT_MS,
+    FADE_MAX_MS, FadeMs,
 };
 use livepresenter_api::client::Client;
 use livepresenter_api::library::MediaId;
@@ -29,6 +29,10 @@ pub enum AudioAction {
         #[arg(long, default_value_t = FADE_DEFAULT_MS, value_parser = clap::value_parser!(u32).range(..=i64::from(FADE_MAX_MS)))]
         fade_ms: u32,
     },
+    /// Hold the walk-in music where it is
+    Pause,
+    /// Play the walk-in music on from where it was held
+    Resume,
     /// List the Mac's sound outputs and the one walk-in music and video sound play through, as JSON
     Outputs,
     /// Choose the sound output walk-in music, and video sound until it has its own, play through
@@ -85,6 +89,12 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
                 fade_ms: FadeMs::try_from(fade_ms)?,
             };
             serde_json::to_string(&client.audio_stop(&stop)?)?
+        }
+        AudioAction::Pause => {
+            serde_json::to_string(&client.audio_pause(&AudioPause { paused: true })?)?
+        }
+        AudioAction::Resume => {
+            serde_json::to_string(&client.audio_pause(&AudioPause { paused: false })?)?
         }
         AudioAction::Outputs => serde_json::to_string(&client.audio_outputs()?)?,
         AudioAction::Output { device, pair, .. } => {
