@@ -84,6 +84,8 @@ struct Item {
     /// The file names of a folder of pictures' pages, by page.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     titles: BTreeMap<u32, Label>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shelf_folder: Option<Label>,
 }
 
 /// A probe of an original, which holds only while the original's inode, size and time are as
@@ -251,6 +253,25 @@ impl Media {
         *store = next;
         self.levels.set(id, volume);
         Ok(kept)
+    }
+
+    /// Files the item in a folder on its shelf, or takes it out of one, or None when the
+    /// library has no such item.
+    pub fn set_shelf_folder(
+        &self,
+        id: &MediaId,
+        folder: Option<Label>,
+    ) -> Result<Option<MediaSummary>> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let Some(item) = next.items.get_mut(id) else {
+            return Ok(None);
+        };
+        item.shelf_folder = folder;
+        let kept = summary(item);
+        self.save(&mut next)?;
+        *store = next;
+        Ok(Some(kept))
     }
 
     /// Whether a video loops when it ends, when it has been set while the video was live.
@@ -552,6 +573,7 @@ impl Media {
                     looping: None,
                     notes: BTreeMap::new(),
                     titles: BTreeMap::new(),
+                    shelf_folder: None,
                     name,
                     kind: MediaKind::Audio,
                     pages: 0,
@@ -601,6 +623,7 @@ impl Media {
                 looping: None,
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
+                shelf_folder: None,
                 name,
                 kind,
                 pages: 1,
@@ -704,6 +727,7 @@ impl Media {
                 duration_ms: None,
                 notes,
                 titles,
+                shelf_folder: None,
             },
         )
     }
@@ -789,6 +813,7 @@ impl Media {
                 looping: bundled.looping,
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
+                shelf_folder: None,
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,
@@ -970,6 +995,7 @@ fn summary(item: &Item) -> MediaSummary {
         kind: item.kind,
         duration_ms: item.duration_ms,
         volume: matches!(item.kind, MediaKind::Video | MediaKind::Audio).then_some(item.volume),
+        folder: item.shelf_folder.clone(),
     }
 }
 

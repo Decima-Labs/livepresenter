@@ -1566,6 +1566,15 @@ pub fn bible_file_import(
 }
 
 #[tauri::command(async)]
+pub fn media_folder(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+    folder: livepresenter_api::library::MediaFolder,
+) -> Result<MediaSummary, Fault> {
+    Ok(engine.client()?.media_folder(&id, &folder)?)
+}
+
+#[tauri::command(async)]
 pub fn media_volume(
     engine: tauri::State<'_, Engine>,
     id: MediaId,

@@ -3647,6 +3647,23 @@
         ],
         "type": "object"
       },
+      "MediaFolder": {
+        "additionalProperties": false,
+        "description": "Puts a media item in a folder on its shelf, or takes it out of the one it's in when `folder`\nis left out. A folder holds whatever is put in it and goes when its last item leaves.",
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MediaId": {
         "description": "The id of a video, image or presentation, such as welcome-loop",
         "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
@@ -3736,6 +3753,17 @@
               "integer",
               "null"
             ]
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The folder the item sits in on the Media or Audio shelf; absent when it's in none."
           },
           "id": {
             "$ref": "#/components/schemas/MediaId"
@@ -10024,6 +10052,57 @@
         },
         "summary": "Add a video or image to the media library, sent as the body; the engine decides which it is from the file itself",
         "x-cli": "media import",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/media/{id}/folder": {
+      "post": {
+        "operationId": "media_folder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item in its folder"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a media item in a folder on its shelf, or take it out of one",
+        "x-cli": "media folder",
         "x-scope": "library:write"
       }
     },

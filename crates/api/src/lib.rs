@@ -132,6 +132,7 @@ pub mod routes {
     pub const MEDIA: &str = "/v1/library/media";
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
     pub const MEDIA_VOLUME: &str = "/v1/library/media/{id}/volume";
+    pub const MEDIA_FOLDER: &str = "/v1/library/media/{id}/folder";
     pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
     pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
     pub const MEDIA_RELINK: &str = "/v1/library/media-relink";

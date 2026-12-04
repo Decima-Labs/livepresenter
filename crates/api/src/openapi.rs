@@ -393,6 +393,7 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
         }),
     );
     add_media_volume(paths, generator, problems, &id);
+    add_media_folder(paths, generator, problems, &id);
     add_missing_media(paths, generator, problems);
     paths.insert(
         routes::MEDIA_THUMBNAIL.into(),
@@ -439,6 +440,30 @@ fn add_media_volume(
             "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::library::MediaVolume>().to_value() } } },
             "responses": {
                 "200": { "description": "The item with its volume", "content": { "application/json": { "schema": item } } },
+                "default": problems,
+            },
+        }}),
+    );
+}
+
+fn add_media_folder(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+    id: &Value,
+) {
+    let item = generator.subschema_for::<MediaSummary>().to_value();
+    paths.insert(
+        routes::MEDIA_FOLDER.into(),
+        json!({ "post": {
+            "operationId": "media_folder",
+            "summary": "Put a media item in a folder on its shelf, or take it out of one",
+            "x-scope": "library:write",
+            "x-cli": "media folder",
+            "parameters": [id],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::library::MediaFolder>().to_value() } } },
+            "responses": {
+                "200": { "description": "The item in its folder", "content": { "application/json": { "schema": item } } },
                 "default": problems,
             },
         }}),

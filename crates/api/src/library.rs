@@ -704,6 +704,9 @@ pub struct MediaSummary {
     /// How loud a video or sound item plays; absent for pictures and presentations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<Volume>,
+    /// The folder the item sits in on the Media or Audio shelf; absent when it's in none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Label>,
 }
 
 /// How loud a video or sound item plays, from 0 for silent to 100 for as it was recorded.
@@ -771,6 +774,15 @@ impl JsonSchema for Volume {
 #[serde(deny_unknown_fields)]
 pub struct MediaVolume {
     pub volume: Volume,
+}
+
+/// Puts a media item in a folder on its shelf, or takes it out of the one it's in when `folder`
+/// is left out. A folder holds whatever is put in it and goes when its last item leaves.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaFolder {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Label>,
 }
 
 /// The largest file the media library takes.
