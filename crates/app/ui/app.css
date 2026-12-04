@@ -345,6 +345,26 @@ svg[hidden] { display: none; }
 .canvas { border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--line-2); }
 .canvas .stageview { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
 .canvas .txt { outline: 0; cursor: text; white-space: pre-wrap; }
+.canvas:has(.boxes) { overflow: visible; box-shadow: none; border-radius: 0; }
+.slide.boxes { margin: 0 auto; border-radius: 12px; box-shadow: 0 0 0 1px var(--line-2); touch-action: none; user-select: none; }
+.boxes .bx { position: absolute; box-sizing: border-box; cursor: move; outline: 1px dashed rgb(255 255 255 / .28); outline-offset: -1px; }
+.boxes .bx .txt { cursor: inherit; }
+.boxes .bx .txt:focus { cursor: text; user-select: text; }
+.boxes .bx[aria-selected=true] { outline: 2px solid var(--focus); z-index: 1; }
+.boxes .bx img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.boxes .hd { position: absolute; width: 10px; height: 10px; box-sizing: border-box; background: var(--focus); border: 1px solid #fff; border-radius: 2px; z-index: 2; }
+.boxes .hd[data-hd=nw] { left: 0; top: 0; cursor: nwse-resize; }
+.boxes .hd[data-hd=n] { left: calc(50% - 5px); top: 0; cursor: ns-resize; }
+.boxes .hd[data-hd=ne] { right: 0; top: 0; cursor: nesw-resize; }
+.boxes .hd[data-hd=e] { right: 0; top: calc(50% - 5px); cursor: ew-resize; }
+.boxes .hd[data-hd=se] { right: 0; bottom: 0; cursor: nwse-resize; }
+.boxes .hd[data-hd=s] { left: calc(50% - 5px); bottom: 0; cursor: ns-resize; }
+.boxes .hd[data-hd=sw] { left: 0; bottom: 0; cursor: nesw-resize; }
+.boxes .hd[data-hd=w] { left: 0; top: calc(50% - 5px); cursor: ew-resize; }
+.boxes .guide { position: absolute; background: var(--focus); pointer-events: none; z-index: 3; }
+.boxes .guide[hidden] { display: none; }
+.boxes .guide.v { top: 0; bottom: 0; width: 1px; }
+.boxes .guide.h { left: 0; right: 0; height: 1px; }
 .edtext { flex: 1; min-height: 360px; resize: none; padding: 16px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raised); color: var(--text); font: 400 14px/1.6 var(--mono); }
 .edtr { display: flex; flex-direction: column; gap: 6px; }
 .edtr textarea { resize: vertical; font: inherit; }
