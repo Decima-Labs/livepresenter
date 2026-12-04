@@ -1589,6 +1589,14 @@ pub fn audio_stop(
 }
 
 #[tauri::command(async)]
+pub fn audio_pause(
+    engine: tauri::State<'_, Engine>,
+    pause: livepresenter_api::audio::AudioPause,
+) -> Result<livepresenter_api::audio::AudioStatus, Fault> {
+    Ok(engine.client()?.audio_pause(&pause)?)
+}
+
+#[tauri::command(async)]
 pub fn audio_status(
     engine: tauri::State<'_, Engine>,
 ) -> Result<livepresenter_api::audio::AudioStatus, Fault> {

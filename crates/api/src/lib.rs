@@ -90,6 +90,7 @@ pub mod routes {
     pub const AUDIO: &str = "/v1/audio";
     pub const AUDIO_PLAY: &str = "/v1/audio/play";
     pub const AUDIO_STOP: &str = "/v1/audio/stop";
+    pub const AUDIO_PAUSE: &str = "/v1/audio/pause";
     pub const AUDIO_OUTPUT: &str = "/v1/audio/output";
     pub const INPUTS: &str = "/v1/inputs";
     pub const OPENAPI: &str = "/v1/openapi.json";
@@ -387,6 +388,9 @@ pub struct State {
     /// nothing louder than -60 dBFS has gone out in the last quarter second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<SoundLevel>,
+    /// The walk-in music and where it is; present only while a track is playing or held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<audio::AudioStatus>,
 }
 
 /// The sound going out, for a level meter.

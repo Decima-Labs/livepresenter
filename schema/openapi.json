@@ -200,6 +200,19 @@
         ],
         "type": "object"
       },
+      "AudioPause": {
+        "additionalProperties": false,
+        "description": "Whether to hold the walk-in music where it is or play on.",
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paused"
+        ],
+        "type": "object"
+      },
       "AudioPlay": {
         "additionalProperties": false,
         "description": "Sound items to play in turn, each dissolving into the next.",
@@ -248,6 +261,11 @@
               "$ref": "#/components/schemas/MediaId"
             },
             "type": "array"
+          },
+          "paused": {
+            "default": false,
+            "description": "Whether the music is held where it is.",
+            "type": "boolean"
           },
           "playing": {
             "anyOf": [
@@ -6840,6 +6858,17 @@
       "State": {
         "additionalProperties": false,
         "properties": {
+          "audio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The walk-in music and where it is; present only while a track is playing or held."
+          },
           "live": {
             "$ref": "#/components/schemas/Live"
           },
@@ -7868,6 +7897,46 @@
         "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
         "x-cli": "audio output",
         "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/audio/pause": {
+      "post": {
+        "operationId": "audio_pause",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioPause"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                }
+              }
+            },
+            "description": "The music is held, or playing on"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Hold the walk-in music where it is, or play on from there",
+        "x-cli": "audio pause",
+        "x-scope": "live:control"
       }
     },
     "/v1/audio/play": {

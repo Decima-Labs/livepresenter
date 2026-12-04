@@ -33,6 +33,7 @@ macro_rules! handler {
             engine::audio_play,
             engine::audio_status,
             engine::audio_stop,
+            engine::audio_pause,
             engine::media_volume,
             engine::outputs,
             engine::decklink,
