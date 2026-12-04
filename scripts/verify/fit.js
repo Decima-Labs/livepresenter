@@ -137,6 +137,13 @@ window.__fit = () => {
         problems.add("overlaps " + name(ea) + ' "' + words(ea) + '" and ' + name(eb) + ' "' + words(eb) + '"');
     }
   }
+  /* A sheet, the welcome card and each boxed Setup card have one main action, so at most one primary button. */
+  const mains = new Map();
+  for (const e of all.filter((e) => e.matches(".btn.primary"))) {
+    const group = e.closest("dialog, #welcome, .boxed");
+    if (group) mains.set(group, [...(mains.get(group) || []), e]);
+  }
+  for (const [group, buttons] of mains) if (buttons.length > 1) problems.add("primary buttons " + buttons.length + " in " + name(group));
   /* A panel marked data-whole, such as the Clear panel, and an open sheet's title bar and buttons row must be wholly
      in sight without scrolling. */
   for (const e of document.querySelectorAll("[data-whole], dialog[open] > header, dialog[open] > footer")) {
