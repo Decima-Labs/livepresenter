@@ -146,6 +146,16 @@ window.__fit = () => {
     if (group) mains.set(group, [...(mains.get(group) || []), e]);
   }
   for (const [group, buttons] of mains) if (buttons.length > 1) problems.add("primary buttons " + buttons.length + " in " + name(group));
+  /* An item's actions sit in one place for every kind of item: on their own row under its title, starting where the
+     title starts, so a short title never pulls them up beside it. */
+  for (const head of document.querySelectorAll("#cuePane .itemhead")) {
+    const acts = head.querySelector(".actions");
+    const title = head.querySelector(".titlerow");
+    if (!shown(head) || !acts || !shown(acts) || !title) continue;
+    const a = acts.getBoundingClientRect();
+    const t = title.getBoundingClientRect();
+    if (a.top < t.bottom - 1 || Math.abs(a.left - t.left) > 1) say("actions beside the title", acts);
+  }
   /* A Library row shows its whole title, says nothing every song would say, and is no taller than its lines; a
      playlist's header folds it away and its items sit indented under it. */
   for (const row of document.querySelectorAll("#shelf .item:not(.tile):not(.track)")) {
