@@ -12,7 +12,8 @@ use crate::SlideText;
 use crate::library::{Label, LayoutId, MediaId};
 use crate::routes;
 use crate::theme::{
-    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, FontSize, Position, Rgb, ThemeId,
+    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, FontSize, LineSpacing, Position, Rgb,
+    TextEffects, ThemeId,
 };
 
 pub const LAYOUTS_MAX: usize = 100;
@@ -93,6 +94,15 @@ pub struct BoxStyle {
     /// Where the words sit in the box's height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_spacing: Option<LineSpacing>,
+    /// The box's own shadow, outline and glow, in place of the theme's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<TextEffects>,
 }
 
 impl BoxStyle {

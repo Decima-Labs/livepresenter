@@ -123,7 +123,7 @@ async fn preview(State(shared): State<Shared>, body: Body) -> Response {
         theme: look.id.clone(),
         layout: Some(preview.layout.id.clone()),
     };
-    let placed = match place(&shared, preview.layout).await {
+    let placed = match place(&shared, preview.layout.items).await {
         Ok(placed) => placed,
         Err(response) => return *response,
     };
