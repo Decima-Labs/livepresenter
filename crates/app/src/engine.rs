@@ -794,8 +794,8 @@ pub fn open_link(link: Link) -> Result<(), Fault> {
 }
 
 #[tauri::command]
-pub fn app_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+pub fn app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
 }
 
 fn headless() -> bool {

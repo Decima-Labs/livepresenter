@@ -1,0 +1,206 @@
+#!/bin/bash
+# Proves: Lays out LivePresenter.app from the build three times, as 0.8.0, 0.9.0-beta.1 and 0.9.0-beta.2, signed ad hoc,
+# packs them as updates with `scripts/update-sign.sh pack` and a throwaway key, and serves the update feed from this
+# Mac. It opens the apps headless through `app_drive.sh` and checks: a stable app isn't offered a beta, even from its
+# own feed; a beta isn't offered an older release; an update whose archive was changed after signing, or whose app
+# isn't signed with Decima's Developer ID, is refused and the app stays as it was; an update pressed while words are
+# live waits, changing nothing, until the screens are cleared; then it swaps the app in place and reopens it headless
+# as the new version, with a new engine from the new app, the same songs and settings, and no window or dialog.
+# A signed archive that won't unpack is refused before anything moves, and an app killed with the update downloaded
+# reopens as the version it was.
+# Owns: ^crates/app/src/updates\.rs$
+# Owns: ^scripts/update-sign\.sh$
+# Paths: ^crates/app/
+# Paths: ^scripts/assemble-app\.sh$
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/(engine|ffmpeg)\.entitlements$
+# Paths: ^Cargo\.lock$
+export LIVEPRESENTER_HEADLESS=1
+loop=app-update
+usage="usage: scripts/verify/app-update.sh [--bin <dir>]: lays out LivePresenter.app from the build as three versions, serves signed updates from this Mac, and proves the app offers only newer releases on its channel, refuses an update with a bad signature or without Decima's Developer ID, waits while anything is live, then swaps itself in place and reopens headless with the library and settings intact. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
+snap='const chip=$("#updateChip");return {tag,state:chip.dataset.state||"",text:$("#updateText").textContent,hidden:chip.hidden,link:$("#link").dataset.state||""}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+no_keychain_dialogs
+no_cameras "$scratch/no-cameras"
+# Tauri won't update an app whose path runs through a symlink, as /var does to /private/var
+real="$(cd "$scratch" && pwd -P)"
+
+server_pid=""
+# An app the update reopened isn't this shell's child, so everything running from the loop's own apps is stopped
+ours() { pgrep -f "^$real/" | tr '\n' ' '; }
+cleanup() {
+  exec 3>&-
+  stop "$app_pid"
+  # shellcheck disable=SC2046
+  stop_pid $(ours)
+  stop "$server_pid"
+  rm -rf "${scratch:?}"
+}
+
+# One layout, signed ad hoc as release.sh signs with Developer ID, nested code first
+built="$("$root/scripts/assemble-app.sh" --bin "$bin" --version 0.9.0-beta.1 --out "$real/assembly" 2>>"$log")" || { note "scripts/assemble-app.sh couldn't lay out the app: $(tail -c 400 "$log")"; exit 2; }
+sign_app() {
+  local binary entitlements
+  for binary in "$1/Contents/MacOS/"*; do
+    [ "$(basename "$binary")" = livepresenter-app ] && continue
+    entitlements=()
+    [ "$(basename "$binary")" = livepresenterd ] && entitlements=(--entitlements "$root/scripts/engine.entitlements")
+    [ "$(basename "$binary")" = ffmpeg ] && entitlements=(--entitlements "$root/scripts/ffmpeg.entitlements")
+    setup codesign --force --sign - --options runtime ${entitlements[@]+"${entitlements[@]}"} "$binary"
+  done
+  setup codesign --force --sign - --options runtime "$1"
+}
+# made <name> <version>: a copy of the layout at $real/<name>/LivePresenter.app that says it is <version>
+made() {
+  local app="$real/$1/LivePresenter.app"
+  setup mkdir -p "$real/$1"
+  setup ditto "$built" "$app"
+  setup plutil -replace LivePresenterVersion -string "$2" "$app/Contents/Info.plist"
+  setup plutil -replace CFBundleShortVersionString -string "${2%%-*}" "$app/Contents/Info.plist"
+  setup plutil -replace CFBundleVersion -string "${2%%-*}" "$app/Contents/Info.plist"
+  [ "$1" != new ] || setup_to "$app/Contents/Resources/update-marker.txt" printf 'beta.2\n'
+  sign_app "$app"
+}
+made stable 0.8.0
+made old 0.9.0-beta.1
+made new 0.9.0-beta.2
+installed="$real/old/LivePresenter.app"
+installed_bin="$installed/Contents/MacOS"
+
+key="$scratch/update-key.pem"
+setup "$root/scripts/update-sign.sh" new "$key"
+setup_into pubkey "$root/scripts/update-sign.sh" pubkey "$key"
+feed="$scratch/feed"
+setup mkdir -p "$feed/packs"
+server_log="$evidence/server.log"
+python3 -I -u -m http.server --bind 127.0.0.1 --directory "$feed" 0 > "$server_log" 2>&1 &
+server_pid=$!
+wait_for "the update feed to serve" 'grep -q "port [0-9]" "$server_log"' 'cat "$server_log"' || exit 2
+url="http://127.0.0.1:$(sed -nE 's/.* port ([0-9]+) .*/\1/p' "$server_log" | head -1)"
+# offer <feed file> <app name> <version>: puts that app on the feed as an update to <version>
+offer() {
+  setup_to "$feed/$1" "$root/scripts/update-sign.sh" pack "$key" "$real/$2/LivePresenter.app" "$3" "$url/packs" "$feed/packs"
+}
+update_env=("LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey")
+plist() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null; }
+unchanged() { [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && kill -0 "$app_pid" 2>/dev/null; }
+engine_now() { field "$home/engine.json" pid 2>/dev/null; }
+check='window.__TAURI_INTERNALS__.invoke("update_check");'
+
+# A stable app reads stable.json and takes only stable releases, even when a beta is put there
+offer stable.json new 0.9.0-beta.2
+app="$real/stable/LivePresenter.app/Contents/MacOS/livepresenter-app"
+start_app stable "${update_env[@]}" && ok "0.8.0 opened headless from its bundle" || { fail "the stable app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+wait_for --within 60 "the app to start its engine" '[ -n "$(engine_now)" ]' || exit 1
+ask stable-check "$check"'await d.until(s=>s.state==="current"||s.state==="available"||s.state==="failed")'
+[ "$(ui stable-check state)" = current ] && ok "a stable app isn't offered the beta 0.9.0-beta.2: $(ui stable-check text)" || fail "the stable app was offered a beta: $(cat "$evidence/stable-check.json")"
+exec 3>&-
+stop "$app_pid"
+stop_pid "$(engine_now)"
+
+# The beta, with Decima's Developer ID required as a shipped app requires it
+offer beta.json stable 0.8.0
+app="$installed_bin/livepresenter-app"
+start_app beta "${update_env[@]}" && ok "0.9.0-beta.1 opened headless from its bundle" || { fail "the beta never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+wait_for --within 60 "the app to start its engine" '[ -n "$(engine_now)" ]' || exit 1
+ask downgrade "$check"'await d.until(s=>s.state==="current"||s.state==="available"||s.state==="failed")'
+[ "$(ui downgrade state)" = current ] && ok "a feed offering the older 0.8.0 offers nothing: $(ui downgrade text)" || fail "0.9.0-beta.1 was offered 0.8.0: $(cat "$evidence/downgrade.json")"
+
+offer beta.json new 0.9.0-beta.2
+ask unsigned "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="failed")'
+[[ "$(ui unsigned text)" == *"Developer ID"* ]] && unchanged \
+  && ok "an update not signed with Decima's Developer ID is refused, and the app is as it was: $(ui unsigned text)" \
+  || fail "an ad hoc signed update: $(cat "$evidence/unsigned.json"), installed version $(plist "$installed" LivePresenterVersion)"
+exec 3>&-
+stop "$app_pid"
+
+# The rest accept the ad hoc signature in place of Decima's
+update_env+=("LIVEPRESENTER_UPDATE_REQUIREMENT=identifier \"org.decimalabs.livepresenter\"")
+python3 -I - "$feed/beta.json" "$feed/packs" <<'PY' || { note "couldn't make the changed archive"; exit 2; }
+import json, shutil, sys
+feed, packs = sys.argv[1:]
+manifest = json.load(open(feed))
+entry = manifest["platforms"]["darwin-aarch64"]
+shutil.copy(f"{packs}/LivePresenter-0.9.0-beta.2.app.tar.gz", f"{packs}/changed.tar.gz")
+with open(f"{packs}/changed.tar.gz", "ab") as archive:
+    archive.write(b"\0" * 512)
+entry["url"] = entry["url"].replace("LivePresenter-0.9.0-beta.2.app.tar.gz", "changed.tar.gz")
+json.dump(manifest, open(feed.replace("beta.json", "changed.json"), "w"))
+PY
+setup mv "$feed/beta.json" "$feed/good.json"
+setup mv "$feed/changed.json" "$feed/beta.json"
+start_app trusted "${update_env[@]}" && ok "0.9.0-beta.1 opened again" || { fail "the beta never ran the loop's script again: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask changed "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="failed")'
+[[ "$(ui changed text)" == *"isn't signed by LivePresenter"* ]] && unchanged \
+  && ok "an update whose archive changed after it was signed is refused, and the app is as it was: $(ui changed text)" \
+  || fail "a changed archive: $(cat "$evidence/changed.json"), installed version $(plist "$installed" LivePresenterVersion)"
+
+# A release whose archive was cut short before it was signed: the signature holds, the app in it doesn't
+python3 -I - "$feed/good.json" "$feed/packs" <<'PY' || { note "couldn't make the cut archive"; exit 2; }
+import json, os, sys
+feed, packs = sys.argv[1:]
+whole = open(f"{packs}/LivePresenter-0.9.0-beta.2.app.tar.gz", "rb").read()
+open(f"{packs}/cut.tar.gz", "wb").write(whole[: len(whole) // 2])
+PY
+setup_into cut_signature "$root/scripts/update-sign.sh" sign "$key" "$feed/packs/cut.tar.gz" 0.9.0-beta.2
+python3 -I - "$feed/good.json" "$feed/beta.json" "$cut_signature" <<'PY' || { note "couldn't offer the cut archive"; exit 2; }
+import json, sys
+good, out, signature = sys.argv[1:]
+manifest = json.load(open(good))
+entry = manifest["platforms"]["darwin-aarch64"]
+entry["url"] = entry["url"].replace("LivePresenter-0.9.0-beta.2.app.tar.gz", "cut.tar.gz")
+entry["signature"] = signature
+json.dump(manifest, open(out, "w"))
+PY
+ask cut "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="failed")'
+[ "$(ui cut state)" = failed ] && unchanged && codesign --verify --deep --strict "$installed" 2>>"$log" \
+  && ok "a signed update that won't unpack is refused, and the app is whole and as it was: $(ui cut text)" \
+  || fail "a signed archive cut short: $(cat "$evidence/cut.json"), installed version $(plist "$installed" LivePresenterVersion)"
+
+setup mv "$feed/good.json" "$feed/beta.json"
+setup_to "$scratch/song.cho" printf '{title: Update Song}\n{start_of_verse}\nWords that stay\n{end_of_verse}\n'
+setup_to "$evidence/song.json" "$cli" song import "$scratch/song.cho"
+setup_append "$log" "$cli" settings set --verses-per-slide 2
+setup_to "$evidence/songs-before.json" "$cli" song list
+setup_to "$evidence/settings-before.json" "$cli" settings show
+setup_append "$log" "$cli" live show "Update words"
+# Killed outright with the update downloaded and waiting, the app reopens as it was
+ask killed "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="waiting")'
+stop_pid -KILL "$app_pid"
+start_app reopened "${update_env[@]}" && [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && codesign --verify --deep --strict "$installed" 2>>"$log" \
+  && ok "killed with the update downloaded and waiting ($(ui killed text)), the app reopens as 0.9.0-beta.1, whole" \
+  || fail "after the app was killed mid-update: $(cat "$evidence/killed.json"), installed version $(plist "$installed" LivePresenterVersion), $(tail -3 "$evidence/app.log")"
+
+engine_before="$(engine_now)"
+ask live "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="waiting");await d.hold(4000)'
+[ "$(ui live state)" = waiting ] && unchanged && [ "$(engine_now)" = "$engine_before" ] \
+  && ok "pressed while words are live, the update waits and changes nothing: $(ui live text)" \
+  || fail "an update pressed while live: $(cat "$evidence/live.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
+
+old_pid="$app_pid"
+setup_append "$log" "$cli" live clear
+new_app() { pgrep -f "^$installed_bin/livepresenter-app" | grep -vx "$old_pid" | head -1; }
+wait_for --within 120 "the new app to open" '[ -n "$(new_app)" ] && ! kill -0 "$old_pid" 2>/dev/null' 'ps -o pid,command -p "$(pgrep -d, -f "^$installed_bin/" || echo 0)"' \
+  && ok "once the screens were cleared, the app installed the update and reopened (pid $(new_app))" \
+  || fail "the app never reopened after the screens were cleared: $(tail -3 "$evidence/app.log")"
+relaunched="$(new_app)"
+stop "$old_pid"
+app_pid="$relaunched"
+printf '%s window.__drive.report({tag:"ready-updated"});\n' "$prelude" >&3
+wait_for --within 60 "the new app to run the loop's script" 'grep -q "\"tag\":\"ready-updated\"" "$report"' || fail "the reopened app never ran the loop's script"
+[ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.2 ] && [ -f "$installed/Contents/Resources/update-marker.txt" ] && codesign --verify --deep --strict "$installed" 2>>"$log" \
+  && ok "the app in place is now 0.9.0-beta.2, whole and validly signed" \
+  || fail "the app in place says $(plist "$installed" LivePresenterVersion), marker $(ls "$installed/Contents/Resources/update-marker.txt" 2>&1)"
+wait_for --within 60 "the new app's engine" '[ -n "$(engine_now)" ] && [ "$(engine_now)" != "$engine_before" ] && "$cli" health > /dev/null 2>&1' 'cat "$home/engine.json"'
+engine_pid="$(engine_now)"
+[ "$(ps -o comm= -p "${engine_pid:-0}")" = "$installed_bin/livepresenterd" ] && ! kill -0 "$engine_before" 2>/dev/null \
+  && ok "the old engine stopped and the new app started the new one beside it (pid $engine_before, then $engine_pid)" \
+  || fail "the engine after the update: pid $engine_pid running $(ps -o comm= -p "${engine_pid:-0}"), old $engine_before $(kill -0 "$engine_before" 2>/dev/null && echo 'still up')"
+"$cli" song list > "$evidence/songs-after.json" 2>>"$log"
+"$cli" settings show > "$evidence/settings-after.json" 2>>"$log"
+grep -q "Update Song" "$evidence/songs-after.json" && cmp -s "$evidence/songs-before.json" "$evidence/songs-after.json" && cmp -s "$evidence/settings-before.json" "$evidence/settings-after.json" \
+  && ok "the songs and settings are as they were before the update" \
+  || fail "the library after the update: songs $(head -c 200 "$evidence/songs-after.json"), settings $(head -c 200 "$evidence/settings-after.json")"
+ask after 'await d.hold(1500)'
+[ "$(ui after state)" != available ] && [ "$(ui after state)" != failed ] && ok "the new app offers nothing more" || fail "after the update the chip says: $(cat "$evidence/after.json")"
+finish

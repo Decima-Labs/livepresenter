@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg, then publishes GitHub release v<version>, a pre-release when the version ends -beta.N; --dry-run stops before publishing and needs no tag or green main"
+usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg, then publishes GitHub release v<version>, a pre-release when the version ends -beta.N, with the app packed and signed as an update with the key in LIVEPRESENTER_UPDATE_KEY (~/.config/livepresenter-signing/update-key.pem), and points the update feed on the updates release at it: beta.json for a beta, beta.json and stable.json for a stable release; --dry-run stops before publishing and needs no tag or green main"
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "$usage" >&2; exit 2; }
 version="$1"
 dry_run=false
@@ -22,6 +22,10 @@ fail() { echo "release: $*" >&2; exit 1; }
 sha="$(git rev-parse HEAD)"
 cargo_version="$(cargo metadata --format-version 1 --no-deps --offline | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
 [ "$cargo_version" = "$base" ] || fail "Cargo.toml's workspace version is $cargo_version; set it to $base in a PR first"
+# Apps check each update against the public key built into them, so a release signed with any other key reaches nobody
+update_key="${LIVEPRESENTER_UPDATE_KEY:-$HOME/.config/livepresenter-signing/update-key.pem}"
+trusted="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"])' crates/app/tauri.conf.json)"
+[ "$(scripts/update-sign.sh pubkey "$update_key")" = "$trusted" ] || fail "$update_key isn't the update key crates/app/tauri.conf.json trusts; set LIVEPRESENTER_UPDATE_KEY to it"
 if ! "$dry_run"; then
   # Main goes under a ref of its own, as a tag or branch called origin/main would win over the bare name
   git fetch -q origin +refs/heads/main:refs/release/main || fail "couldn't fetch main from origin"
@@ -117,7 +121,7 @@ read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
 
 step "assembling LivePresenter.app"
-app="$(scripts/assemble-app.sh --bin "$root/target/release" --version "$base" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
+app="$(scripts/assemble-app.sh --bin "$root/target/release" --version "$version" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
 
 step "signing with $identity"
@@ -151,6 +155,11 @@ notarize() {
   scripts/notarized.sh "$target" || fail "$(basename "$target") isn't stapled and accepted as notarized"
 }
 notarize "$app"
+step "packing the app as a signed update"
+feed="$work/feed"
+mkdir -p "$feed"
+scripts/update-sign.sh pack "$update_key" "$app" "$version" "https://github.com/$repo/releases/download/v$version" "$ship" > "$feed/beta.json"
+[ "${#prerelease[@]}" -gt 0 ] || cp "$feed/beta.json" "$feed/stable.json"
 
 dmg="$ship/LivePresenter-$version.dmg"
 mkdir -p "$work/image"
@@ -167,11 +176,11 @@ cp "$source_tarball" "$ship/"
 step "checking the shipped disk image as a user's Mac would"
 scripts/verify/bundle.sh --dmg "$dmg" || fail "the shipped disk image failed scripts/verify/bundle.sh; its evidence says why"
 
-(cd "$ship" && shasum -a 256 "LivePresenter-$version.dmg" "ffmpeg-$ffmpeg_version.tar.xz" > SHA256SUMS)
+(cd "$ship" && shasum -a 256 "LivePresenter-$version.dmg" "LivePresenter-$version.app.tar.gz" "ffmpeg-$ffmpeg_version.tar.xz" > SHA256SUMS)
 cat > "$ship/notes.md" <<NOTES
 LivePresenter $version for Macs with Apple Silicon, macOS $minimum_macos or newer.
 
-Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg, the fonts, and nine Bible translations: KJV, WEB, WEB British Edition, ASV, YLT, BSB, LSV, the Spanish Reina-Valera 1909 and the Korean Bible of 1910. Each one's source and licence is beside it in \`LivePresenter.app/Contents/Resources/bibles\`.
+Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Applications. Once it's installed, LivePresenter offers each new version itself: press the update button, and it installs once nothing is live. \`LivePresenter-$version.app.tar.gz\` is that update. Everything it needs is inside: the operator app, the engine, the \`livepresenter\` command-line tool, FFmpeg, the fonts, and nine Bible translations: KJV, WEB, WEB British Edition, ASV, YLT, BSB, LSV, the Spanish Reina-Valera 1909 and the Korean Bible of 1910. Each one's source and licence is beside it in \`LivePresenter.app/Contents/Resources/bibles\`.
 
 ### Not included: install these yourself if you need them
 
@@ -194,6 +203,13 @@ if "$dry_run"; then
 fi
 [ "$(shasum -a 256 "$dmg" | cut -d' ' -f1)" = "$checked" ] || fail "the disk image changed after Apple notarized it; publishing nothing"
 gh release create "v$version" -R "$repo" ${prerelease[@]+"${prerelease[@]}"} --target "$sha" --title "LivePresenter $version" --notes-file "$ship/notes.md" \
-  "$dmg" "$ship/ffmpeg-$ffmpeg_version.tar.xz" "$ship/SHA256SUMS"
+  "$dmg" "$ship/LivePresenter-$version.app.tar.gz" "$ship/ffmpeg-$ffmpeg_version.tar.xz" "$ship/SHA256SUMS"
 step "published https://github.com/$repo/releases/tag/v$version"
+# The apps read the feed from one address, assets on the updates release, so it moves to each release in turn
+if ! gh release view updates -R "$repo" >/dev/null 2>&1; then
+  gh release create updates -R "$repo" --prerelease --latest=false --target "$sha" --title "Update feed" \
+    --notes "LivePresenter reads stable.json and beta.json here to offer updates in the app. Download a release from the Releases page instead."
+fi
+gh release upload updates -R "$repo" --clobber "$feed/"*.json
+step "the update feed offers $version: $(cd "$feed" && ls | tr '\n' ' ')"
 released=true
