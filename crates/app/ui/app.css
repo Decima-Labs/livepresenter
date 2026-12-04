@@ -187,6 +187,11 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .welcome.tucked header { border-bottom: 0; padding: var(--s-5) var(--s-6); }
 .welcome.tucked header h2 { font-size: var(--t-md); }
 .sheet::backdrop { background: var(--scrim); }
+/* An open sheet keeps its title bar and buttons row in sight and scrolls only what's between them. */
+dialog.sheet[open] { display: flex; flex-direction: column; max-height: calc(100vh - 48px); overflow: hidden; }
+dialog.sheet:focus-visible { outline: none; }
+.sheet > header, .sheet > footer { flex: none; }
+dialog.sheet > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .sheet header, .sheet footer { display: flex; align-items: center; gap: var(--s-5); padding: var(--s-6) var(--group); }
 .sheet header { border-bottom: 1px solid var(--line); }
 .sheet header h2 { margin: 0; flex: 1; font: var(--w-bold) var(--t-xl) var(--display); }
