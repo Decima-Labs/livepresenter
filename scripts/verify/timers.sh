@@ -2,7 +2,7 @@
 # Proves: Stores a five-minute countdown, a count-up and a countdown to a time of day through `timer add`, then
 # starts, stops, carries on and resets them with `timer start|stop|reset`, reading each one's seconds and text from
 # `live status`. It checks a held countdown stays put, a reset one starts from its updated setting, a countdown runs
-# past zero with a minus sign while one set to stop at zero holds at 0:00, reset takes a timer off the stage, a time-of-day timer can't be held, a missing timer
+# past zero with a minus sign while one set to stop at zero holds at 0:00, reset takes a timer off the stage, a time-of-day timer can't be held and one started after its time counts to tomorrow's, a missing timer
 # exits 3, and on a day the clock goes back a time-of-day timer counts to the right 00:10. It refuses zero and
 # over-a-day countdowns, a length with a plus sign, unreadable, unpadded, out-of-range and full-width times, unknown
 # kinds, a count-up given a length, bidi and joiner-only names, repeated keys and unknown fields, each quoting nothing
@@ -124,6 +124,14 @@ between "$left" 60 181 && ok "the time-of-day timer counts to $service_at ($left
 expect stop-service 4 "(timer_cant_hold)" "a time-of-day timer can't be held (exit 4)" timer stop service
 expect reset-service 0 "" "timer reset takes the time-of-day timer away" timer reset service
 [ "$(reading gone service seconds)" = none ] && ok "the reset time-of-day timer has left the live state" || fail "the time-of-day timer is still there"
+# Started 51 minutes after its time, as an operator does when the service has begun, a time-of-day
+# timer counts to tomorrow's, not past today's.
+passed_at="$(python3 -I -c 'import datetime; print((datetime.datetime.now() - datetime.timedelta(minutes=51)).strftime("%H:%M"))')"
+"$cli" timer add passed "Passed" --at "$passed_at" > /dev/null 2>> "$log"
+"$cli" timer start passed > /dev/null 2>> "$log"
+left="$(reading passed passed seconds)"
+between "$left" $((86400 - 52 * 60)) $((86400 - 50 * 60)) && ok "a time-of-day timer started after its time counts to tomorrow's $passed_at ($left seconds)" || fail "started after $passed_at it reads $left seconds"
+"$cli" timer reset passed > /dev/null 2>> "$log"
 expect start-missing 3 "(timer_not_found)" "starting a timer that doesn't exist exits 3" timer start pre
 
 expect add-tiny 0 "" "a one-second countdown is stored" timer add tiny "Tiny" --countdown 1

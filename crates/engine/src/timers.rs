@@ -100,9 +100,19 @@ impl Clocks {
             TimerKind::CountUp {} => seconds.saturating_mul(1000),
             TimerKind::TimeOfDay { .. } => 0,
         };
+        // A time-of-day timer already past its time was started before it, so it counts on past
+        // that time here too rather than rolling to tomorrow's.
+        let since = match timer.kind {
+            TimerKind::TimeOfDay { .. } if seconds < 0 => now
+                .checked_sub(Duration::from_secs(
+                    seconds.unsigned_abs().saturating_add(1),
+                ))
+                .unwrap_or(now),
+            _ => now,
+        };
         let clock = Clock {
             timer,
-            since: running.then_some(now),
+            since: running.then_some(since),
             banked: Duration::from_millis(u64::try_from(elapsed_ms).unwrap_or(0)),
         };
         self.0.insert(clock.timer.id.clone(), clock);
@@ -135,7 +145,13 @@ impl Clocks {
                             .saturating_sub(elapsed),
                     ),
                     TimerKind::CountUp {} => elapsed.div_euclid(1000),
-                    TimerKind::TimeOfDay { at } => ceil_seconds(until(wall, at)),
+                    TimerKind::TimeOfDay { at } => {
+                        let running_ms = clock.since.map_or(0, |since| {
+                            i64::try_from(now.saturating_duration_since(since).as_millis())
+                                .unwrap_or(i64::MAX)
+                        });
+                        ceil_seconds(until(wall, running_ms, at))
+                    }
                 };
                 let seconds = match clock.timer.overrun {
                     Overrun::CountOn => seconds,
@@ -158,21 +174,27 @@ fn ceil_seconds(ms: i64) -> i64 {
         .saturating_add(i64::from(ms.rem_euclid(1000) > 0))
 }
 
-/// Milliseconds from `wall` to the nearest `hour:minute`, negative once it has passed, so a
-/// 00:10 start counts down from 23:55 and a 23:50 one counts past it after midnight. It looks at
+/// Milliseconds from `wall` to the first `hour:minute` at or after the timer started, `running_ms`
+/// before `wall`, negative once it has passed. Started at 11:20, a 10:30 timer counts to
+/// tomorrow's 10:30; started at 23:40, a 23:50 one counts past it after midnight. It looks at
 /// yesterday's, today's and tomorrow's on the clock, as a day that changes the clock isn't 24
 /// hours long.
-fn until(wall: &jiff::ZonedDateTime, at: ClockTime) -> i64 {
+fn until(wall: &jiff::ZonedDateTime, running_ms: i64, at: ClockTime) -> i64 {
     let now = wall.timestamp().as_millisecond();
+    let started = now.saturating_sub(running_ms);
     let date = wall.date();
-    [date.yesterday().ok(), Some(date), date.tomorrow().ok()]
+    let targets: Vec<i64> = [date.yesterday().ok(), Some(date), date.tomorrow().ok()]
         .into_iter()
         .flatten()
         .filter_map(|day| {
             let target = day.at(at.hour, at.minute, 0, 0);
             target.to_zoned_datetime(wall.time_zone().clone()).ok()
         })
-        .map(|target| target.timestamp().as_millisecond().saturating_sub(now))
-        .min_by_key(|ms| ms.unsigned_abs())
-        .unwrap_or(0)
+        .map(|target| target.timestamp().as_millisecond())
+        .collect();
+    targets
+        .iter()
+        .find(|&&target| target >= started)
+        .or(targets.last())
+        .map_or(0, |target| target.saturating_sub(now))
 }

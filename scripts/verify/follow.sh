@@ -10,7 +10,8 @@
 # follows again. A device's token can't set, stop or take over (exit 5); a person's `follow take-over` keeps the main's slide, takes
 # nothing more from the main, and Back there runs on from that slide; taken over survives a restart, and `follow
 # resume` shows the main's screens again. Its countdown shows the main's time left and holds with it; taken over
-# mid-countdown it keeps that time, and at zero puts the timer's playlist item up itself. While following, the backup
+# mid-countdown it keeps that time, and at zero puts the timer's playlist item up itself. A countdown to a time of
+# day that passed while the main ran counts on past it on a backup that follows again after it, not to tomorrow's. While following, the backup
 # logs no CCLI use of the main's songs. `follow stop` forgets the main and its key. No log or evidence holds a key, even
 # with the backup's HTTP client logging at trace, and no keychain dialog opens during the run
 # Owns: ^crates/engine/src/follow\.rs$
@@ -153,6 +154,10 @@ stdin="$scratch/watcher" expect "$backup" set-nowhere 1 "(follow_unreachable)" "
 
 stdin="$scratch/watcher" expect "$backup" set 0 '"state":"following"' "the watching key follows the main" follow set "$address"
 grep -qF '"main":"127.0.0.1"' "$evidence/set.out" && ok "the status names the main" || fail "follow set: $(cat "$evidence/set.out")"
+# A countdown to the next minute starts now and is checked after it has passed, once the backup follows again.
+doors_at="$(python3 -I -c 'import datetime; n=datetime.datetime.now(); print((n + datetime.timedelta(minutes=1 if n.second < 55 else 2)).strftime("%H:%M"))')"
+for home in "$main" "$backup"; do on "$home" timer add doors "Doors" --at "$doors_at" > /dev/null; done
+on "$main" timer start doors > /dev/null
 # The engine made the item, so its own binary is on the item's access list; the partition list lets the same
 # binary read it after a restart, and Apple's tools see it, without asking anyone.
 security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -k scratch -s "LivePresenter backup" -a "main key" "$keychain" > /dev/null 2>> "$log" \
@@ -210,9 +215,17 @@ expect "$backup" own-back 0 "" "the backup runs its own screens now" live back
 stop_pid "$pid_backup"
 start_backup && [ "$(status state)" = took_over ] && ok "taken over stays so after a restart" || fail "after a restart taken over: $(status)"
 
+doors() { on "$1" live status | python3 -I -c 'import json,sys
+t=[x for x in json.load(sys.stdin).get("timers",[]) if x["timer"]=="doors"]
+print(t[0]["seconds"] if t else "none")' 2> /dev/null; }
+# The backup, restarted while taken over, has no clocks; it takes the main's once that time has passed.
+wait_for --within 130 "the main's $doors_at countdown to pass it" '[ "$(doors "$main")" -lt 0 ] 2> /dev/null' 'doors "$main"' || fail "the main's $doors_at countdown reads $(doors "$main")"
 on "$main" live clear > /dev/null
 expect "$backup" resume 0 '"state":"following"' "follow resume follows the main again" follow resume
 wait_for "the backup to show the main's cleared screens" '[ "$(live "$backup" live type)" = nothing ]' 'live "$backup" live' && ok "and shows the main's screens again" || fail "after resume: $(live "$backup" live)"
+wait_for "the backup's $doors_at countdown" 'b="$(doors "$backup")"; m="$(doors "$main")"; [ "$b" -lt 0 ] 2> /dev/null && [ $((b - m)) -le 1 ] && [ $((m - b)) -le 1 ]' 'echo "backup $(doors "$backup"), main $(doors "$main")"' \
+  && ok "a countdown to a time of day that passed while the main ran counts on past it on the backup too, not to tomorrow's" || fail "past $doors_at: backup $(doors "$backup"), main $(doors "$main")"
+on "$main" timer reset doors > /dev/null
 
 on "$main" live show "Welcome" > /dev/null
 on "$main" timer start walk-in > /dev/null
