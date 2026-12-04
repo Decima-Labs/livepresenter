@@ -2,7 +2,10 @@
 # Proves: Sets the audience screen to dissolve, then push, with `live transition`, and the stream screen to cut, puts
 # a red and then a blue picture live, and checks that part way through the audience frame is the two mixed, or blue
 # going off to the left as red comes in, that the stream frame cut at once, and that each transition settles on the
-# new picture. It loops a clip that is red then blue: with `live loop on --soft` some frames read near the loop point
+# new picture. A fade through black reads red going dark and then blue coming up, never the two mixed, and a wipe
+# reads red uncovered on the left while blue still covers the right. Clear set to a 3 s dissolve reads red dimming
+# though the audience screen cuts, and Clear set to cut goes black at once though it dissolves. It loops a clip
+# that is red then blue: with `live loop on --soft` some frames read near the loop point
 # are blue and red mixed, even with FFmpeg slowed by 600 ms as on a busy Mac, and with a plain `live loop on` none
 # are. It checks a transition over 5000 ms, or one for
 # the stage, is refused. With the audience screen on a 3 s push, a blue prop going up over red, and coming down, dissolves
@@ -148,6 +151,59 @@ hold 0.6
 pushing="$(shot pushing audience)"
 [ "$(cut -d' ' -f1,3 <<< "$pushing")" = "blue red" ] && ok "part way through a push, the blue picture is going off to the left as red comes in from the right" || fail "the audience screen part way through a push: $pushing"
 wait_for "the push to end" '[ "$(shot pushed audience)" = "red red red" ]' && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
+
+# rgb <name> <screen>: the red, green and blue at the middle of the screen's middle row.
+rgb() {
+  local out="$evidence/frame-$1.png"
+  "$cli" frame --screen "$2" --out "$out" > /dev/null 2>> "$log"
+  python3 -I -B - "$root/scripts/verify" "$out" 2>> "$log" <<'PY' || echo "0 0 0"
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+width, height, rows = decode(open(sys.argv[2], "rb").read())
+print(*rows[height // 2][width // 2 * 4:width // 2 * 4 + 3])
+PY
+}
+expect black 0 '"audience":{"kind":"fade_through_black","ms":3000}' "live transition sets the audience screen to a 3 s fade through black" live transition audience fade-through-black --ms 3000
+quiet live cue "$blue"
+dark=0; mixed=0; reads=""
+for i in $(seq 1 16); do
+  read -r r g b <<< "$(rgb "black-$i" audience)"
+  reads+="$r,$g,$b "
+  [ "$r" -lt 150 ] && [ "$b" -lt 150 ] && dark=1
+  [ "$r" -gt 30 ] && [ "$b" -gt 30 ] && mixed=1
+  hold 0.2
+done
+[ "$dark" = 1 ] && [ "$mixed" = 0 ] && ok "part way through a fade through black, red goes dark before blue comes up, never the two mixed ($reads)" || fail "the audience screen through a fade through black: $reads"
+wait_for "the fade through black to end" '[ "$(shot faded audience)" = "blue blue blue" ]' && ok "once the fade through black is over the audience screen is blue" || fail "after the fade through black: $(shot faded audience)"
+
+expect wipe 0 '"audience":{"kind":"wipe","ms":3000}' "live transition sets the audience screen to a 3 s wipe" live transition audience wipe --ms 3000
+quiet live cue "$red"
+hold 0.6
+wiping="$(shot wiping audience)"
+[ "$(cut -d' ' -f1,3 <<< "$wiping")" = "red blue" ] && ok "part way through a wipe, red has uncovered the left while blue still covers the right" || fail "the audience screen part way through a wipe: $wiping"
+wait_for "the wipe to end" '[ "$(shot wiped audience)" = "red red red" ]' && ok "once the wipe is over the audience screen is red" || fail "after the wipe: $(shot wiped audience)"
+
+# Clear takes the screens to nothing in its own time, whatever each screen's own transition is.
+expect clear-fade 0 '"clear":{"kind":"dissolve","ms":3000}' "live transition sets Clear to a 3 s dissolve" live transition clear dissolve --ms 3000
+quiet live transition audience cut
+quiet live clear
+dimming=0; reads=""
+for i in $(seq 1 6); do
+  read -r r g b <<< "$(rgb "clearing-$i" audience)"
+  reads+="$r,$g,$b "
+  [ "$r" -gt 40 ] && [ "$r" -lt 200 ] && [ "$b" -lt 30 ] && dimming=1
+  hold 0.2
+done
+[ "$dimming" = 1 ] && ok "part way through Clear, red dissolves to black though the audience screen cuts ($reads)" || fail "the audience screen through a 3 s Clear: $reads"
+wait_for "Clear to end" '[ "$(rgb cleared audience)" = "0 0 0" ]' && ok "once Clear is over the audience screen is black" || fail "after Clear: $(rgb cleared audience)"
+quiet live cue "$red"
+wait_for "red to come back" '[ "$(shot red-again audience)" = "red red red" ]'
+quiet live transition clear cut
+quiet live transition audience dissolve --ms 3000
+quiet live clear
+hold 0.6
+[ "$(rgb clear-cut audience)" = "0 0 0" ] && ok "with Clear set to cut, Clear goes to black at once though the audience screen dissolves" || fail "a cutting Clear: $(rgb clear-cut audience)"
 
 # A playlist item's own transition takes the place of each screen's: a video item that cuts in while the slides fade.
 quiet live transition audience dissolve --ms 3000

@@ -3,8 +3,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use livepresenter_api::client::Client;
 use livepresenter_api::displays::{DisplayChoice, DisplayScreen, Placement};
 use livepresenter_api::screens::{
-    Languages, Layers, MovingScreen, Pattern, ScreenName, SetLook, SetTransition, StageShows,
-    TransitionKind, TransitionMs,
+    Languages, Layers, Pattern, ScreenName, SetLook, SetTransition, StageShows, TransitionKind,
+    TransitionMs, TransitionScreen,
 };
 use livepresenter_api::{Command, LiveCmd};
 
@@ -46,10 +46,11 @@ impl From<LanguagesArg> for Languages {
 
 #[derive(Debug, Args)]
 pub struct TransitionArgs {
-    /// The screen whose transition changes
+    /// The screen whose transition changes, or clear for how Clear takes both to nothing
     #[arg(value_enum)]
-    screen: Screen,
-    /// cut goes straight to the next slide, dissolve fades it in, push slides it in from the right
+    screen: TransitionFor,
+    /// cut goes straight to the next slide, dissolve fades it in, push slides it in from the right,
+    /// fade-through-black fades out to black and up again, wipe uncovers it from the left
     #[arg(value_enum)]
     kind: Kind,
     /// How long it takes, in milliseconds, up to 5000; 500 when left out
@@ -62,6 +63,15 @@ enum Kind {
     Cut,
     Dissolve,
     Push,
+    FadeThroughBlack,
+    Wipe,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum TransitionFor {
+    Audience,
+    Stream,
+    Clear,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -211,13 +221,16 @@ pub fn look(args: &LookArgs, client: &Client) -> Result<String> {
 pub fn transition(args: &TransitionArgs, client: &Client) -> Result<String> {
     let change = SetTransition {
         screen: match args.screen {
-            Screen::Audience => MovingScreen::Audience,
-            Screen::Stream => MovingScreen::Stream,
+            TransitionFor::Audience => TransitionScreen::Audience,
+            TransitionFor::Stream => TransitionScreen::Stream,
+            TransitionFor::Clear => TransitionScreen::Clear,
         },
         kind: match args.kind {
             Kind::Cut => TransitionKind::Cut,
             Kind::Dissolve => TransitionKind::Dissolve,
             Kind::Push => TransitionKind::Push,
+            Kind::FadeThroughBlack => TransitionKind::FadeThroughBlack,
+            Kind::Wipe => TransitionKind::Wipe,
         },
         ms: args.ms.map(TransitionMs::try_from).transpose()?,
     };

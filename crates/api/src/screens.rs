@@ -199,6 +199,10 @@ pub enum TransitionKind {
     Dissolve,
     /// The next slides in from the right, pushing the last off to the left.
     Push,
+    /// The last fades to black over the first half, then the next fades up from black.
+    FadeThroughBlack,
+    /// An edge sweeps from left to right, uncovering the next where it has passed.
+    Wipe,
 }
 
 /// A screen's transition and how long it takes.
@@ -241,6 +245,9 @@ pub enum MovingScreen {
 pub struct Transitions {
     pub audience: Transition,
     pub stream: Transition,
+    /// How Clear takes the audience and stream screens to nothing, in its own time.
+    #[serde(default)]
+    pub clear: Transition,
 }
 
 impl Transitions {
@@ -253,25 +260,39 @@ impl Transitions {
     }
 
     #[must_use]
-    pub fn with(self, screen: MovingScreen, transition: Transition) -> Self {
+    pub fn with(self, screen: TransitionScreen, transition: Transition) -> Self {
         match screen {
-            MovingScreen::Audience => Self {
+            TransitionScreen::Audience => Self {
                 audience: transition,
                 ..self
             },
-            MovingScreen::Stream => Self {
+            TransitionScreen::Stream => Self {
                 stream: transition,
+                ..self
+            },
+            TransitionScreen::Clear => Self {
+                clear: transition,
                 ..self
             },
         }
     }
 }
 
+/// Whose transition `set_transition` changes: a moving screen's, or Clear's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionScreen {
+    Audience,
+    Stream,
+    /// How Clear takes both moving screens to nothing.
+    Clear,
+}
+
 /// Sets how one screen goes from slide to slide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetTransition {
-    pub screen: MovingScreen,
+    pub screen: TransitionScreen,
     pub kind: TransitionKind,
     /// How long it takes, in milliseconds; 500 when left out, and ignored by a cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
