@@ -50,6 +50,7 @@ struct Report {
     library: String,
     last: Option<SyncLastPass>,
     conflicts: Vec<SyncConflict>,
+    macs: Option<u32>,
 }
 
 /// Never prints the key.
@@ -121,6 +122,7 @@ impl Sharing {
             library: memory.library().to_owned(),
             last: None,
             conflicts: memory.conflicts.iter().cloned().collect(),
+            macs: memory.macs(),
         };
         Ok(Self {
             path,
@@ -143,10 +145,10 @@ impl Sharing {
             Ok(done) => (Some(done.clone()), None),
             Err(refusal) => (None, Some(format!("{refusal:#}"))),
         };
-        let conflicts = if memory.library() == joined.library {
-            memory.conflicts.iter().cloned().collect()
+        let (conflicts, macs) = if memory.library() == joined.library {
+            (memory.conflicts.iter().cloned().collect(), memory.macs())
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = Report {
             library: joined.library,
@@ -156,6 +158,7 @@ impl Sharing {
                 problem,
             }),
             conflicts,
+            macs,
         };
         result
     }
@@ -177,6 +180,7 @@ impl Sharing {
             } else {
                 Vec::new()
             },
+            macs: report.macs.filter(|_| ours),
         }
     }
 
@@ -333,6 +337,7 @@ impl Joined {
             folder: self.folder.display().to_string(),
             last_pass: None,
             conflicts: Vec::new(),
+            macs: None,
         }
     }
 

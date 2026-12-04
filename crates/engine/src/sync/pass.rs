@@ -47,6 +47,8 @@ const LAMPORT_MAX: u64 = 1 << 48;
 /// stays well under the size an engine's own file may be.
 const READ_MAX: usize = 100_000;
 const CONFLICTS_MAX: usize = 20;
+/// Far more Macs than a church shares a library between, so the state stays small.
+const DEVICES_MAX: usize = 1000;
 const NAME_LABEL: &[u8] = b"livepresenter sync v1 name";
 const DATA_LABEL: &[u8] = b"livepresenter sync v1 data";
 
@@ -64,6 +66,10 @@ pub(super) struct Memory {
     /// Keyed hashes of the record files already read, whatever they held, so none is read again.
     #[serde(default)]
     read: BTreeSet<String>,
+    /// The engines whose records opened with the key, this one included once it runs a pass;
+    /// a rejoin drops the id it left.
+    #[serde(default)]
+    devices: BTreeSet<String>,
     #[serde(skip)]
     on_disk: Option<String>,
 }
@@ -173,6 +179,17 @@ impl Memory {
         self.conflicts.truncate(CONFLICTS_MAX);
     }
 
+    /// How many engines share the library, as far as their records show.
+    pub(super) fn macs(&self) -> Option<u32> {
+        u32::try_from(self.devices.len()).ok().filter(|n| *n > 0)
+    }
+
+    fn saw(&mut self, device: &str) {
+        if self.devices.len() < DEVICES_MAX && !self.devices.contains(device) {
+            self.devices.insert(device.to_owned());
+        }
+    }
+
     fn remember(&mut self, mark: String) {
         if self.read.len() < READ_MAX {
             self.read.insert(mark);
@@ -209,9 +226,12 @@ pub(super) fn run(
         };
     }
     if memory.device != joined.device {
+        let gone = std::mem::take(&mut memory.device);
+        memory.devices.remove(&gone);
         memory.device.clone_from(&joined.device);
         memory.conflicts.clear();
     }
+    memory.saw(&joined.device);
     let mut done = SyncPass::default();
     let before = memory.clone();
     let pulled = pull(
@@ -444,6 +464,7 @@ fn pull(
                 };
                 budget = left;
                 if let Some(record) = read_record(keys, &records, &folder, &name) {
+                    memory.saw(&record.device);
                     opened.push((mark.clone(), record));
                 } else {
                     done.refused += 1;

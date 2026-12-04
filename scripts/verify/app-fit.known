@@ -45,7 +45,6 @@
 1024 run songs: wraps #shelf span.t "It Is Well With My Soul (When Peace Like a River"
 1024 run songs: wraps #shelf span.t "The Blessing (Live from Elevation Ballantyne)"
 1024 run songs: wraps #wordsBtn "Type words"
-1024 setup cloud: wraps #cloudFacts span.k.grow "Turn it on"
 1024 type words: covered #importBtn "Import"
 1024 type words: spills #wordsBtn "Type words"
 1024 type words: wraps #allTog "All screens Stage shows the slide too"

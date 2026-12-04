@@ -11,6 +11,64 @@ use crate::routes;
 /// The folder made inside the chosen one to hold the library.
 pub const LIBRARY_FOLDER: &str = "LivePresenter Library";
 
+/// A folder a sync service already keeps the same on every Mac signed in to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncPlace {
+    pub service: &'static str,
+    pub folder: String,
+}
+
+/// iCloud Drive, Dropbox and Google Drive's folders on this Mac, each where the service puts it
+/// and only if it's there.
+#[must_use]
+pub fn sync_places() -> Vec<SyncPlace> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let storage = home.join("Library/CloudStorage");
+    let google = std::fs::read_dir(&storage)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("GoogleDrive-")
+        })
+        .map(|entry| entry.path().join("My Drive"))
+        .min();
+    let candidates = [
+        (
+            "iCloud Drive",
+            Some(home.join("Library/Mobile Documents/com~apple~CloudDocs")),
+        ),
+        ("Dropbox", Some(storage.join("Dropbox"))),
+        ("Dropbox", Some(home.join("Dropbox"))),
+        ("Google Drive", google),
+    ];
+    let mut places: Vec<SyncPlace> = Vec::new();
+    for (service, folder) in candidates {
+        // The engine keeps the folder's real path, so the pane can tell which service it is.
+        let Some(folder) = folder.and_then(|folder| std::fs::canonicalize(folder).ok()) else {
+            continue;
+        };
+        if !folder.is_dir() {
+            continue;
+        }
+        let Some(folder) = folder.to_str() else {
+            continue;
+        };
+        if !places.iter().any(|seen| seen.service == service) {
+            places.extend([SyncPlace {
+                service,
+                folder: folder.to_owned(),
+            }]);
+        }
+    }
+    places
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SyncStatus {
@@ -28,6 +86,9 @@ pub enum SyncStatus {
         /// Items two engines changed at once, newest first, the last 20. Each kept one edit
         /// and dropped the other, on every engine alike.
         conflicts: Vec<SyncConflict>,
+        /// How many engines have synced the library, this one included, as far as the records
+        /// read show: one that joined but never ran a pass isn't counted. None before a pass.
+        macs: Option<u32>,
     },
 }
 

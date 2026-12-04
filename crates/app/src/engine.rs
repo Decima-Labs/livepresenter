@@ -44,7 +44,9 @@ use livepresenter_api::settings::Settings;
 use livepresenter_api::song_find::{SongFind, SongHits};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
-use livepresenter_api::sync::{SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncStatus};
+use livepresenter_api::sync::{
+    SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncPlace, SyncStatus,
+};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
 use livepresenter_api::timers::{AtZero, Timer, TimerKind, TimerList};
 use livepresenter_api::usage::{Day, UsageList, between, report};
@@ -812,6 +814,12 @@ pub fn sync_create(
     create: SyncCreate,
 ) -> Result<SyncCreated, Fault> {
     Ok(engine.client()?.sync_create(&create)?)
+}
+
+/// The folders a sync service already shares between Macs, for the Cloud sync pane to offer.
+#[tauri::command]
+pub fn sync_places() -> Vec<SyncPlace> {
+    livepresenter_api::sync::sync_places()
 }
 
 /// The Mac's own folder picker, for the folder sync goes through. A headless run never opens it,

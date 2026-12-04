@@ -7,21 +7,25 @@
 # landing while the app makes a library leaves the pane free and the pairing code shown. The header's sync chip is
 # hidden while sync is off; once synced it says Synced, and its popover says when and what the last pass did, closes
 # on Escape, opens Setup at Cloud sync from Sync settings, lists the song changed on two Macs, and when a pass stops
-# warns that the show is safe and says why
+# warns that the show is safe and says why. On a Mac with iCloud Drive, Cloud sync offers Use iCloud Drive first, which
+# fills in that folder and starts the library in it, and its status line says when it last synced, how many Macs have
+# sent changes, and the edit two Macs made at once
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 export LIVEPRESENTER_HEADLESS=1
 loop=app-sync
-usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, says why a pass stopped, keeps the pairing code when a refresh lands while a library is being made, starts afresh after leaving and joining again, updates at once after sync now in the app, and says sync is unknown once the engine is gone; and that the header's sync chip is hidden while sync is off, says Synced with a popover naming the last pass, closes on Escape, opens Setup's Cloud sync from Sync settings, lists the conflict, and warns when a pass stopped while saying the show is safe"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const x=(s)=>($(s)||{}).textContent||"";return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||"",busy:!!app.sync?.busy,coded:!!app.sync?.code,chip:v("#syncChip")?x("#syncChipText"):"",chipState:($("#syncChip")||{dataset:{}}).dataset.state||"",pop:v("#syncPop"),popTitle:x("#popTitle"),popBody:x("#popBody"),popConflicts:[...document.querySelectorAll("#popConflicts li")].map(l=>l.textContent).join("|"),setup:v("#setup"),cloudPane:v("#pane-cloud")}'
+usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, says why a pass stopped, keeps the pairing code when a refresh lands while a library is being made, starts afresh after leaving and joining again, updates at once after sync now in the app, and says sync is unknown once the engine is gone; and that the header's sync chip is hidden while sync is off, says Synced with a popover naming the last pass, closes on Escape, opens Setup's Cloud sync from Sync settings, lists the conflict, and warns when a pass stopped while saying the show is safe; and that Cloud sync offers Use iCloud Drive first, starts the library there, and its status line says when it last synced, how many Macs, and any conflict"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const x=(s)=>($(s)||{}).textContent||"";return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||"",busy:!!app.sync?.busy,coded:!!app.sync?.code,chip:v("#syncChip")?x("#syncChipText"):"",chipState:($("#syncChip")||{dataset:{}}).dataset.state||"",pop:v("#syncPop"),popTitle:x("#popTitle"),popBody:x("#popBody"),popConflicts:[...document.querySelectorAll("#popConflicts li")].map(l=>l.textContent).join("|"),setup:v("#setup"),cloudPane:v("#pane-cloud"),places:[...document.querySelectorAll("#startPlaces button")].map(b=>b.textContent).join("|"),startFolder:$("#startFolder").value,when:x("#cloudWhen"),macs:x("#cloudMacs"),conflict:x("#cloudConflict"),through:x("#cloudFolder")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 shared="$scratch/shared"
 home_b="$scratch/home-b"
 files="$scratch/files"
-setup mkdir -p "$shared" "$home_b" "$files"
+icloud="$scratch/mac-home/Library/Mobile Documents/com~apple~CloudDocs"
+setup mkdir -p "$shared" "$home_b" "$files" "$icloud"
+icloud="$(cd "$icloud" && pwd -P)"
 pid_b=""
 trap 'stop "$pid_b"; cleanup' EXIT
 a() { "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
@@ -30,7 +34,7 @@ song_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))
 # footer <tag> <wait>: restarts the app, which loads the sync line at once rather than at its next
 # library refresh, and sets shown to the line once <wait> holds.
 footer() {
-  start_app "$1" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+  start_app "$1" HOME="$scratch/mac-home" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
   ask "$1" "await d.until(s=>$2)"
   shown="$(ui "$1" sync)"
 }
@@ -46,6 +50,14 @@ footer off 's.state==="off"'
 off="$shown"
 [ "$off" = "Everything runs on this Mac" ] && ok "with sync off the footer says everything runs on this Mac" || fail "with sync off the footer says '$off'"
 [ -z "$(ui off chip)" ] && ok "with sync off the header shows no sync chip" || fail "with sync off the header chip says '$(ui off chip)'"
+
+ask icloud 'showPane("cloud"); await d.until(s=>s.places.includes("iCloud")); d.$("#startPlaces button").click(); await d.until(s=>s.startFolder!=="")'
+[ "$(ui icloud places)" = "Use iCloud Drive|Choose folder…" ] && [ "$(ui icloud startFolder)" = "$icloud" ] \
+  && ok "Cloud sync offers Use iCloud Drive first, and one click fills in the iCloud Drive folder" || fail "the Cloud pane's folders: $(cat "$evidence/icloud.json")"
+ask icloudon 'd.$("#startForm").requestSubmit(); await d.until(s=>!s.busy&&s.coded)'
+[ -d "$icloud/LivePresenter Library" ] && [ "$(ui icloudon through)" = "Through iCloud Drive" ] \
+  && ok "Start makes the library in iCloud Drive and says it syncs through it" || fail "starting in iCloud Drive: $(cat "$evidence/icloudon.json")"
+a sync leave
 
 setup mkdir -p "$scratch/race"
 ask race "showPane(\"cloud\"); d.type(\"#startFolder\",\"$scratch/race\"); d.\$(\"#startForm\").requestSubmit(); loadSync(); await d.until(s=>!s.busy&&s.coded)"
@@ -73,6 +85,8 @@ ask chipesc 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bu
 ask chipsettings 'd.$("#syncChip").click();await d.until(s=>s.pop);d.$("#popSettings").click();await d.until(s=>s.setup&&s.cloudPane)'
 [ "$(ui chipesc pop)" = False ] && [ "$(ui chipsettings pop)" = False ] && [ "$(ui chipsettings cloudPane)" = True ] \
   && ok "Escape closes the sync popover, and Sync settings opens Setup at Cloud sync" || fail "closing the popover: $(cat "$evidence/chipesc.json") $(cat "$evidence/chipsettings.json")"
+[[ "$(ui chipsettings when)" == "Last synced at "* ]] && [ "$(ui chipsettings macs)" = "Only this Mac so far" ] && [ "$(ui chipsettings conflict)" = "No conflicts" ] \
+  && ok "before another Mac sends a change, Cloud sync says when it last synced, only this Mac so far, and no conflicts" || fail "the status line after a first pass: $(cat "$evidence/chipsettings.json")"
 
 song_as a "Harbour Lights (a)"
 song_as b "Harbour Lights (b)"
@@ -88,6 +102,10 @@ conflict="$shown"
 popover chipconflict
 [[ "$(ui chipconflict popConflicts)" == "Harbour Lights (b) was changed on two Macs at once; another Mac's edit was kept"* ]] \
   && ok "the sync popover lists the song changed on two Macs at once" || fail "the popover after the conflict: $(cat "$evidence/chipconflict.json")"
+ask paneconflict 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));showPane("cloud");await d.until(s=>s.macs!=="")'
+[[ "$(ui paneconflict when)" == "Last synced at "* ]] && [ "$(ui paneconflict macs)" = "2 Macs" ] \
+  && [ "$(ui paneconflict conflict)" = "1 conflict · kept another Mac's edit of Harbour Lights (b), changed on two Macs at once" ] \
+  && ok "after the other Mac's changes, Cloud sync says 2 Macs and names the conflict" || fail "the status line after the conflict: $(cat "$evidence/paneconflict.json")"
 
 setup mv "$shared" "$scratch/moved"
 a sync now
