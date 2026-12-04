@@ -91,11 +91,18 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .col { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
 .col:last-child { border-right: 0; }
 .scroll { overflow: auto; min-height: 0; flex: 1; }
-.itemhead { display: flex; flex-direction: column; gap: 10px; padding: 14px 20px 10px; min-width: 0; }
-.titlerow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* The item's title, then one row of its actions; the rest of its settings wait in Options. */
+.itemhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px 20px 10px; min-width: 0; }
+.titlerow { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
 .itemhead h1 { margin: 0; font: 760 24px/1.15 var(--display); font-stretch: 88%; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .itemhead .meta { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.opts { width: 320px; gap: 8px; }
+.optrow { display: grid; grid-template-columns: 96px minmax(0,1fr); align-items: center; gap: 10px; color: var(--text-2); }
+.optrow:not(:has(:is(select, button):not([hidden]))) { display: none; }
+.optrow select.input { width: 100%; height: 32px; padding: 0 28px 0 10px; font-size: 13px; border-radius: 8px; }
+.optrow .pair { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.optrow.foot { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--line); }
 .actions:not(:has(> :not([hidden]))) { display: none; }
 .actions .inline { display: contents; }
 .actions select.input { height: 32px; padding: 0 10px; font-size: 13px; border-radius: 8px; max-width: 220px; }

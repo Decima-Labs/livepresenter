@@ -697,6 +697,11 @@ function renderPick() {
   renderPlayer();
   renderSoundCue();
   renderTrack();
+  drawPick();
+  syncItemOpts();
+}
+
+function drawPick() {
   if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.propPick, $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
@@ -730,6 +735,7 @@ function renderPick() {
   $("#plItemCtl").hidden = !from;
   $("#plUp").disabled = !up || !from || from.at === 0;
   $("#plDown").disabled = !up || !from || from.at >= count - 1;
+  $("#plRemove").hidden = $("#plTransition").hidden = !from;
   $("#plRemove").disabled = !up || !from;
   const item = from ? named("playlists", from.playlist)?.items[from.at] : null;
   $("#advSel").hidden = !item;
@@ -4236,6 +4242,28 @@ function renderSyncChip(sync, at) {
     el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)));
 }
 
+// Options holds the picked item's settings that aren't run every service; it shows when any of them apply.
+function syncItemOpts() {
+  const any = app.pick.kind !== "sheet" && !$("#cuePane").hidden && [...$("#itemOpts").querySelectorAll("select, button")].some((control) => !control.hidden);
+  $("#itemOptsBtn").hidden = !any;
+  if (!any) closeItemOpts();
+}
+
+function openItemOpts() {
+  const button = $("#itemOptsBtn").getBoundingClientRect();
+  $("#itemOpts").style.top = `${button.bottom + 8}px`;
+  $("#itemOpts").style.left = `${Math.max(8, Math.min(window.innerWidth - 328, button.right - 320))}px`;
+  $("#itemOpts").hidden = false;
+  $("#itemOptsBtn").setAttribute("aria-expanded", "true");
+  $("#itemOpts").querySelector("select:not([hidden]), button:not([hidden])")?.focus();
+}
+
+function closeItemOpts() {
+  if ($("#itemOpts").hidden) return;
+  $("#itemOpts").hidden = true;
+  $("#itemOptsBtn").setAttribute("aria-expanded", "false");
+}
+
 function openSyncPop() {
   const chip = $("#syncChip").getBoundingClientRect();
   $("#syncPop").style.top = `${chip.bottom + 8}px`;
@@ -6040,6 +6068,7 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented) return;
   // Escape closes the sync popover first, so dismissing it never clears the screens.
   if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
+  if (event.key === "Escape" && !$("#itemOpts").hidden) { closeItemOpts(); $("#itemOptsBtn").focus(); return; }
   const target = event.target;
   const typing = target instanceof HTMLInputElement ? "line"
     : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable ? "text" : null;
@@ -6098,6 +6127,13 @@ $("#popSettings").addEventListener("click", () => {
 });
 document.addEventListener("click", (event) => {
   if (!$("#syncPop").hidden && !event.target.closest("#syncPop, #syncChip")) closeSyncPop();
+  // While times are recorded, Options stays open so Save is where Record was.
+  if (!app.record && !event.target.closest("#itemOpts, #itemOptsBtn")) closeItemOpts();
+});
+$("#itemOptsBtn").addEventListener("click", (event) => {
+  event.stopPropagation();
+  if ($("#itemOpts").hidden) openItemOpts();
+  else closeItemOpts();
 });
 $("#macrosBtn").addEventListener("click", openMacros);
 $("#macNewName").addEventListener("input", () => {
