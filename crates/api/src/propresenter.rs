@@ -1,5 +1,6 @@
 //! Reads a `ProPresenter` 7 presentation, the protobuf `.pro` file, for its words, the order
-//! they are sung in and its notes. Layout, media and everything else in the file is left behind.
+//! they are sung in, its notes, its group colours and each slide's background, shapes and text
+//! box placement. The words' style, media and everything else in the file is left behind.
 //! Field numbers follow the MIT-licensed schema at github.com/greyshirtguy/ProPresenter7-Proto.
 //!
 //! The reader walks only the fields that lead to words, checks every length against what is
@@ -13,13 +14,16 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::layouts::{Content, Frame, Item, Items, Opacity, ShapeKind};
 use crate::library::{Label, SongId};
-use crate::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, Song};
+use crate::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLook, Song};
 use crate::songselect::{Draft, ImportError, windows_1252};
+use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, Rgb};
 use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 
 #[cfg(feature = "client")]
 pub mod bring;
+mod design;
 pub mod playlists;
 mod pro6;
 
@@ -201,6 +205,7 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
     let arrangements = if order.is_empty() {
         Vec::new()
     } else {
+        dress(&mut song, &file, &kept, &words);
         arrange(&mut song, &kept, &words, &order, brought)
     };
     let left_out = left_out(
@@ -384,6 +389,91 @@ fn left_out(
     lines
 }
 
+/// Gives each section its group's label colour and each of its slides the look its cue had,
+/// over the slide's own background or else the presentation's, matching sections to groups as
+/// `arrange` does. A slide whose words box couldn't be placed keeps its theme's look.
+fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]) {
+    let mut ids = if song.arrangement.is_empty() {
+        song.sections.iter().map(|s| s.id.clone()).collect()
+    } else {
+        song.arrangement.clone()
+    }
+    .into_iter();
+    let cues: HashMap<&str, &str> = file
+        .cues
+        .iter()
+        .map(|(id, words)| (id.as_str(), words.as_str()))
+        .collect();
+    for (group, text) in kept.iter().zip(words) {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let Some(id) = ids.next() else {
+            break;
+        };
+        let Some(section) = song.sections.iter_mut().find(|s| s.id == id) else {
+            continue;
+        };
+        if section.color.is_none() {
+            section.color = group.color;
+        }
+        if !section.looks.is_empty() {
+            continue;
+        }
+        let mut slide = 0_usize;
+        for cue in &group.cues {
+            let Some(cue_words) = cues.get(cue.as_str()).filter(|w| !w.is_empty()) else {
+                continue;
+            };
+            let parts = cue_words
+                .split("\n\n")
+                .filter(|part| !part.trim().is_empty())
+                .count()
+                .max(1);
+            if let Some(items) = file
+                .looks
+                .get(cue)
+                .and_then(|look| items_of(look, file.background))
+            {
+                for at in slide..slide + parts {
+                    if let Ok(at) = u16::try_from(at) {
+                        section.looks.push(SlideLook {
+                            slide: at,
+                            items: items.clone(),
+                        });
+                    }
+                }
+            }
+            slide += parts;
+        }
+    }
+}
+
+/// A look's boxes over a background filling the canvas, when it places the slide's words.
+fn items_of(look: &design::Look, behind: Option<Rgb>) -> Option<Items> {
+    if !look.has_words {
+        return None;
+    }
+    let mut items = Vec::new();
+    if let Some(fill) = look.background.or(behind) {
+        items.push(Item {
+            frame: Frame {
+                x: 0,
+                y: 0,
+                width: u16::try_from(CANVAS_WIDTH).ok()?,
+                height: u16::try_from(CANVAS_HEIGHT).ok()?,
+            },
+            content: Content::Shape {
+                shape: ShapeKind::Rectangle,
+                fill,
+                opacity: Opacity::try_from(100).ok()?,
+            },
+        });
+    }
+    items.extend(look.items.iter().cloned());
+    Items::try_from(items).ok()
+}
+
 /// "2 groups no arrangement uses: Tag, Ending", naming a few, each cut short.
 fn counted(count: usize, noun: &str, rest: &str, names: &[&str]) -> String {
     let plural = if count == 1 { "" } else { "s" };
@@ -471,6 +561,10 @@ struct Presentation {
     /// Each cue's id and the notes on its slide, for the slides that have some.
     slide_notes: Vec<(String, String)>,
     ccli: Ccli,
+    /// The background behind every slide that draws none of its own.
+    background: Option<Rgb>,
+    /// Each cue's look, by its id; empty for a file whose design isn't read.
+    looks: HashMap<String, design::Look>,
 }
 
 #[derive(Default)]
@@ -485,6 +579,7 @@ struct Group {
     id: String,
     name: String,
     cues: Vec<String>,
+    color: Option<Rgb>,
 }
 
 #[derive(Default)]
@@ -502,6 +597,7 @@ impl Presentation {
         each(bytes, |field, value| {
             match (field, value) {
                 (3, Field::Bytes(name)) => file.name = text(name)?,
+                (8, Field::Bytes(background)) => file.background = design::background(background)?,
                 (7, Field::Bytes(notes)) => file.notes = text(notes)?,
                 (10, Field::Bytes(uuid)) => file.selected = Some(id(uuid)?),
                 (11, Field::Bytes(arrangement)) => {
@@ -520,13 +616,14 @@ impl Presentation {
                     if file.cues.len() >= CUES_MAX {
                         return Err(ProError::TooMany);
                     }
-                    let (uuid, words, notes) = cue_of(cue)?;
+                    let (uuid, words, notes, look) = cue_of(cue)?;
                     if file.cues.iter().any(|(id, _)| id == &uuid) {
                         return Err(ProError::Malformed);
                     }
                     if !notes.is_empty() {
                         file.slide_notes.push((uuid.clone(), notes));
                     }
+                    file.looks.insert(uuid.clone(), look);
                     file.cues.push((uuid, words));
                 }
                 (14, Field::Bytes(ccli)) => file.ccli = ccli_of(ccli)?,
@@ -567,6 +664,7 @@ fn group_of(bytes: &[u8]) -> Result<Group, ProError> {
                 match (field, value) {
                     (1, Field::Bytes(value)) => group.id = id(value)?,
                     (2, Field::Bytes(value)) => group.name = text(value)?,
+                    (3, Field::Bytes(value)) => group.color = design::rgb(value)?,
                     (1 | 2, _) => return Err(ProError::Malformed),
                     _ => {}
                 }
@@ -586,15 +684,18 @@ fn group_of(bytes: &[u8]) -> Result<Group, ProError> {
     Ok(group)
 }
 
-/// A cue's id, the words on its slide, each text box on a line of its own, and its notes.
-fn cue_of(bytes: &[u8]) -> Result<(String, String, String), ProError> {
+/// A cue's id, the words on its slide, each text box on a line of its own, its notes and its
+/// look.
+fn cue_of(bytes: &[u8]) -> Result<(String, String, String, design::Look), ProError> {
     let mut uuid = String::new();
     let mut boxes = Vec::new();
     let mut notes = Vec::new();
+    let mut look = design::Look::default();
     each(bytes, |field, value| {
         match (field, value) {
             (1, Field::Bytes(value)) => uuid = id(value)?,
             (10, Field::Bytes(action)) => {
+                design::action(action, &mut look)?;
                 // Action.slide, SlideType.presentation, PresentationSlide.base_slide,
                 // Slide.elements, Slide.Element.element, Graphics.Element.text, Text.rtf_data.
                 for rtf in path(action, &[23, 2, 1, 1, 1, 13, 5])? {
@@ -623,7 +724,7 @@ fn cue_of(bytes: &[u8]) -> Result<(String, String, String), ProError> {
     if words.chars().count() > SLIDE_TEXT_MAX_CHARS {
         return Err(ProError::Song(ImportError::Words));
     }
-    Ok((uuid, words, notes.join("\n")))
+    Ok((uuid, words, notes.join("\n"), look))
 }
 
 fn ccli_of(bytes: &[u8]) -> Result<Ccli, ProError> {
@@ -682,7 +783,8 @@ fn id(bytes: &[u8]) -> Result<String, ProError> {
 enum Field<'a> {
     Varint(u64),
     Bytes(&'a [u8]),
-    Fixed,
+    Fixed64(u64),
+    Fixed32(u32),
 }
 
 /// Calls `visit` with each field of a protobuf message, refusing a length past the end, a
@@ -700,8 +802,9 @@ fn each<'a>(
         let value = match key & 7 {
             0 => Field::Varint(varint(&mut bytes)?),
             1 => {
-                bytes = bytes.get(8..).ok_or(ProError::Malformed)?;
-                Field::Fixed
+                let (value, rest) = bytes.split_first_chunk::<8>().ok_or(ProError::Malformed)?;
+                bytes = rest;
+                Field::Fixed64(u64::from_le_bytes(*value))
             }
             2 => {
                 let len = usize::try_from(varint(&mut bytes)?).map_err(|_| ProError::Malformed)?;
@@ -710,8 +813,9 @@ fn each<'a>(
                 Field::Bytes(inner)
             }
             5 => {
-                bytes = bytes.get(4..).ok_or(ProError::Malformed)?;
-                Field::Fixed
+                let (value, rest) = bytes.split_first_chunk::<4>().ok_or(ProError::Malformed)?;
+                bytes = rest;
+                Field::Fixed32(u32::from_le_bytes(*value))
             }
             _ => return Err(ProError::Malformed),
         };

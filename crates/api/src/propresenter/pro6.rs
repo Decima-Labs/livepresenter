@@ -43,6 +43,7 @@ pub(super) fn presentation(bytes: &[u8]) -> Result<Presentation, ProError> {
             id: id(grouping, "uuid")?,
             name: attribute(grouping, "name"),
             cues: Vec::new(),
+            color: None,
         };
         for slide in listed(grouping, "slides", "RVDisplaySlide") {
             if file.cues.len() >= CUES_MAX {

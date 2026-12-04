@@ -1,0 +1,297 @@
+#!/bin/bash
+# Proves: A made-up ProPresenter 7 `.pro` whose slides carry their own design imports with its layout. Written field
+# by field in python, it holds text boxes placed on 1920 and 1280 wide slides, a slide's own background colour, a
+# presentation background behind the slides with none, a coloured shape and group label colours, with styled words,
+# a picture and a media cue the import doesn't read yet. The imported song must carry each slide's background, shape
+# and words box, frames scaled to the 1920 canvas, exactly as written, and each group's colour; each slide is cued and
+# its audience frame rendered headless, and the background, shape and words must be drawn where the file put them
+# Paths: ^crates/api/src/propresenter
+# Paths: ^crates/engine/src/server/song_routes\.rs$
+# Paths: ^crates/engine/src/render
+# Paths: ^crates/cli/
+# Paths: ^scripts/verify/png_stats\.py$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/propresenter-look.sh [--bin <dir>]: imports a made-up ProPresenter 7 .pro with designed slides on a scratch home, renders each slide headless and fails on any drift from the file's text box positions, shapes, backgrounds and label colours"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "propresenter-look: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "propresenter-look: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/propresenter-look/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/propresenter-look.XXXXXX"
+home="$scratch/home"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+export LIVEPRESENTER_DISPLAYS="$scratch/displays.json"
+no_cameras "$scratch/no-cameras"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$engine_pid"
+  rm -rf "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+# Every value below is made up for this loop; expect.json holds what the import must keep of it.
+setup python3 -I - "$scratch" <<'PY'
+import json, math, os, struct, sys
+d = sys.argv[1]
+
+def varint(n):
+    out = b""
+    while True:
+        byte = n & 0x7F
+        n >>= 7
+        if n:
+            out += bytes([byte | 0x80])
+        else:
+            return out + bytes([byte])
+
+def b(x):
+    return x if isinstance(x, bytes) else x.encode()
+
+def ld(field, value):
+    value = b(value)
+    return varint(field << 3 | 2) + varint(len(value)) + value
+
+def vi(field, n):
+    return varint(field << 3) + varint(n)
+
+def f64(field, x):
+    return varint(field << 3 | 1) + struct.pack("<d", x)
+
+def f32(field, x):
+    return varint(field << 3 | 5) + struct.pack("<f", x)
+
+def uuid(field, u):
+    return ld(field, ld(1, u))
+
+def color(field, rgb):
+    return ld(field, b"".join(f32(i + 1, c / 255) for i, c in enumerate(rgb)) + f32(4, 1.0))
+
+def hexed(rgb):
+    return "#%02x%02x%02x" % tuple(rgb)
+
+def size(field, w, h):
+    return ld(field, f64(1, w) + f64(2, h))
+
+def rect(x, y, w, h):
+    return ld(3, ld(1, f64(1, x) + f64(2, y)) + size(2, w, h))
+
+def rtf(words, font, half_points, rgb, align, bold=False, italic=False):
+    r, g, bl = rgb
+    return (b"{\\rtf1\\ansi\\ansicpg1252\\cocoartf2709\n{\\fonttbl\\f0\\fnil\\fcharset0 " + b(font) + b";}\n"
+            b"{\\colortbl;\\red255\\green255\\blue255;\\red%d\\green%d\\blue%d;}\n" % (r, g, bl)
+            + b"\\pard\\" + b(align) + b"\\f0" + (b"\\b" if bold else b"") + (b"\\i" if italic else b"")
+            + b"\\fs%d \\cf2 " % half_points + b(words) + b"}")
+
+def text_box(name, bounds, rtf_data, vertical=0, shadow=None, outline=None):
+    attributes = b""
+    if outline:
+        attributes = f64(11, outline[0]) + color(12, outline[1])
+    text = ld(3, attributes) + ld(5, rtf_data) + (vi(6, vertical) if vertical else b"")
+    if shadow:
+        angle, offset, rgb = shadow
+        text += ld(4, f64(2, angle) + f64(3, offset) + f64(4, 0) + color(5, rgb) + f64(6, 1) + vi(7, 1))
+    return ld(1, ld(1, uuid(1, name) + ld(2, name) + rect(*bounds) + f64(5, 1) + ld(13, text)))
+
+def shape_box(name, bounds, rgb):
+    path = ld(8, vi(1, 1) + ld(3, vi(1, 1)))
+    fill = ld(9, color(1, rgb) + vi(4, 1))
+    return ld(1, ld(1, uuid(1, name) + ld(2, name) + rect(*bounds) + f64(5, 1) + path + fill))
+
+def picture_box(name, bounds, file):
+    media = ld(3, uuid(1, name + "-media") + ld(2, ld(1, "file:///Users/made-up/Pictures/" + file) + vi(3, 1)))
+    return ld(1, ld(1, uuid(1, name) + ld(2, name) + rect(*bounds) + f64(5, 1) + ld(9, media + vi(4, 1))))
+
+def slide_action(cid, elements, width, height, background=None, label=None):
+    slide = b"".join(elements) + size(6, width, height)
+    if background:
+        slide += vi(4, 1) + color(5, background)
+    action = uuid(1, cid + "-slide") + vi(9, 11) + ld(23, ld(2, ld(1, slide)))
+    if label:
+        action += ld(3, ld(2, label[0]) + color(3, label[1]))
+    return ld(10, action)
+
+def media_action(cid, file):
+    media = ld(2, ld(1, "file:///Users/made-up/Pictures/" + file) + vi(3, 1))
+    return ld(10, uuid(1, cid + "-media") + vi(9, 2) + ld(20, ld(5, uuid(1, cid + "-m") + media)))
+
+def cue(cid, *actions):
+    return ld(13, uuid(1, cid) + b"".join(actions) + vi(12, 1))
+
+def group(gid, name, rgb, *cues):
+    return ld(12, ld(1, uuid(1, gid) + ld(2, name) + color(3, rgb)) + b"".join(uuid(2, c) for c in cues))
+
+navy, green, yellow, magenta, cyan, red, white = (20, 30, 90), (0, 120, 60), (255, 220, 0), (255, 0, 255), (0, 200, 255), (255, 0, 0), (255, 255, 255)
+verse_colour, chorus_colour = (230, 51, 51), (51, 102, 255)
+
+one = slide_action("C-1", [
+    shape_box("Corner", (1600, 60, 200, 100), red),
+    text_box("Words", (100, 600, 1720, 400), rtf("Made up harbour line", "Georgia", 144, yellow, "qc", bold=True),
+             shadow=(315, 10, magenta), outline=(4, cyan)),
+], 1920, 1080, background=green, label=("Intro", (10, 200, 10)))
+two = slide_action("C-2", [
+    picture_box("Texture", (0, 0, 640, 360), "made-up-texture.png"),
+    text_box("Words", (40, 40, 600, 200), rtf("Second made up line", "Menlo", 96, white, "ql", italic=True)),
+], 1280, 720)
+three = slide_action("C-3", [
+    text_box("Words", (0, 0, 1920, 1080), rtf("Rise", "Avenir Next", 600, white, "qr"), vertical=1),
+], 1920, 1080)
+
+pro = (ld(1, ld(1, "made-up app info")) + uuid(2, "P-1") + ld(3, "Harbour Made Up")
+       + ld(8, color(1, navy) + vi(3, 1))
+       + group("G-1", "Verse 1", verse_colour, "C-1", "C-2") + group("G-2", "Chorus", chorus_colour, "C-3")
+       + cue("C-1", one) + cue("C-2", two, media_action("C-2", "made-up-sunrise.jpg")) + cue("C-3", three)
+       + ld(14, ld(3, "Harbour Made Up") + vi(6, 7000042)))
+open(os.path.join(d, "look.pro"), "wb").write(pro)
+
+canvas = {"x": 0, "y": 0, "width": 1920, "height": 1080}
+def fill(rgb, frame=canvas):
+    return {"frame": frame, "content": {"kind": "shape", "shape": "rectangle", "fill": hexed(rgb), "opacity": 100}}
+def words(frame):
+    return {"frame": frame, "content": {"kind": "words"}}
+expect = {
+    "colours": {"verse-1": hexed(verse_colour), "chorus": hexed(chorus_colour)},
+    "looks": {
+        "verse-1": [
+            {"slide": 0, "items": [
+                fill(green),
+                fill(red, {"x": 1600, "y": 60, "width": 200, "height": 100}),
+                words({"x": 100, "y": 600, "width": 1720, "height": 400}),
+            ]},
+            {"slide": 1, "items": [
+                fill(navy),
+                words({"x": 60, "y": 60, "width": 900, "height": 300}),
+            ]},
+        ],
+        "chorus": [
+            {"slide": 0, "items": [
+                fill(navy),
+                words(canvas),
+            ]},
+        ],
+    },
+    "frames": [
+        {"slide": 0, "background": green, "at": [20, 20], "shape": [red, [1700, 110]], "words": [white, [100, 600, 1820, 1000]]},
+        {"slide": 1, "background": navy, "at": [1900, 1060], "words": [white, [60, 60, 960, 360]]},
+        {"slide": 2, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]]},
+    ],
+}
+json.dump(expect, open(os.path.join(d, "expect.json"), "w"), indent=1)
+PY
+setup cp "$scratch/expect.json" "$evidence/expect.json"
+setup_to "$LIVEPRESENTER_DISPLAYS" printf '%s\n' '[{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}]'
+
+"$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+
+"$cli" song import-pro "$scratch/look.pro" > "$evidence/import.out" 2> "$evidence/import.err" \
+  && ok "the designed .pro imports" || { fail "the designed .pro import: $(head -c 300 "$evidence/import.err")"; exit 1; }
+
+python3 -I - "$evidence/import.out" "$evidence/expect.json" > "$evidence/song-check.txt" <<'PY'
+import json, sys
+song, expect = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+sections = {s["id"]: s for s in song["sections"]}
+for id, colour in expect["colours"].items():
+    got = sections.get(id, {}).get("color")
+    print(("ok   " if got == colour else "FAIL ") + f"{id}'s label colour is {colour}" + ("" if got == colour else f", got {got}"))
+for id, looks in expect["looks"].items():
+    got = sections.get(id, {}).get("looks", [])
+    for want in looks:
+        have = next((look for look in got if look["slide"] == want["slide"]), None)
+        same = have == want
+        print(("ok   " if same else "FAIL ") + f"{id} slide {want['slide']} keeps its background, shapes and words box"
+              + ("" if same else f": want {json.dumps(want['items'])} got {json.dumps(have and have['items'])}"))
+PY
+while IFS= read -r line; do
+  case "$line" in
+    "ok   "*) ok "${line#ok   }" ;;
+    *) fail "${line#FAIL }" ;;
+  esac
+done < "$evidence/song-check.txt"
+
+# Reads frame $1: the colour at a point, the box of each colour asked for, and whether each pixel matched.
+measure() {
+  "$cli" frame --out "$evidence/frame-$1.png" > /dev/null 2>> "$log" || return 1
+  python3 -I -B - "$evidence/frame-$1.png" "$root/scripts/verify" "$evidence/expect.json" "$1" > "$evidence/frame-$1.json" 2>> "$log" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[2])
+from png_stats import decode
+width, height, rows = decode(open(sys.argv[1], "rb").read())
+want = json.load(open(sys.argv[3]))["frames"][int(sys.argv[4])]
+def pixel(x, y):
+    return list(rows[y][x * 4:x * 4 + 3])
+def near(a, b, by=6):
+    return all(abs(p - q) <= by for p, q in zip(a, b))
+def box(rgb, by=6):
+    found = None
+    for y in range(height):
+        row = rows[y]
+        for x in range(width):
+            if near(row[x * 4:x * 4 + 3], rgb, by):
+                found = [x, y, x, y] if found is None else [min(found[0], x), min(found[1], y), max(found[2], x), max(found[3], y)]
+    return found
+out = {"size": [width, height], "background": pixel(*want["at"]), "words": box(want["words"][0])}
+if "shape" in want:
+    out["shape"] = pixel(*want["shape"][1])
+print(json.dumps(out))
+PY
+}
+frame_check() {
+  python3 -I - "$evidence/frame-$1.json" "$evidence/expect.json" "$1" <<'PY'
+import json, sys
+got, want = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))["frames"][int(sys.argv[3])]
+near = lambda a, b: a is not None and all(abs(p - q) <= 6 for p, q in zip(a, b))
+bad = []
+if not near(got["background"], want["background"]):
+    bad.append(f"background {got['background']} not {want['background']}")
+if "shape" in want and not near(got["shape"], want["shape"][0]):
+    bad.append(f"shape {got['shape']} not {want['shape'][0]}")
+words, (x0, y0, x1, y1) = got["words"], want["words"][1]
+if words is None:
+    bad.append("no words in their colour")
+else:
+    if not (words[0] >= x0 - 4 and words[1] >= y0 - 4 and words[2] <= x1 + 4 and words[3] <= y1 + 4):
+        bad.append(f"words at {words} outside their box {want['words'][1]}")
+print("ok" if not bad else "; ".join(bad))
+PY
+}
+
+slides="$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["frames"]))' "$evidence/expect.json")"
+for ((n = 0; n < slides; n++)); do
+  "$cli" live cue '{"kind":"song","song":"harbour-made-up"}' --slide "$n" > /dev/null 2>> "$log" || fail "cueing slide $n: $(tail -n 2 "$log")"
+  wait_for --within 10 "slide $n drawn as its file has it" "measure $n && [ \"\$(frame_check $n)\" = ok ]" "frame_check $n" \
+    && ok "slide $n renders with its file's background, shapes and words box" \
+    || fail "slide $n render drifts from its file: $(frame_check "$n" | head -c 400)"
+done
+
+note "evidence: $evidence"
+[ "$failures" = 0 ] && { note "propresenter-look: all checks passed"; exit 0; }
+note "propresenter-look: $failures check(s) failed"
+exit 1
