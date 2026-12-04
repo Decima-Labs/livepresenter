@@ -37,7 +37,7 @@ use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterPlans,
     PlanningCenterStatus,
 };
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::remote::{PairPhone, PairingPin, PhoneRole, RemoteOn, RemoteStatus};
 use livepresenter_api::settings::Settings;
@@ -1045,6 +1045,17 @@ pub fn playlist_add(
     Ok(engine
         .client()?
         .playlist_add(&id, &PlaylistAdd { cue, at })?)
+}
+
+#[tauri::command(async)]
+pub fn playlist_theme(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    theme: Option<ThemeId>,
+) -> Result<Playlist, Fault> {
+    Ok(engine
+        .client()?
+        .playlist_theme(&id, &PlaylistTheme { theme })?)
 }
 
 #[tauri::command(async)]

@@ -238,6 +238,7 @@ impl Draft {
                 text: text.clone(),
                 chords,
                 translation: None,
+                theme: None,
             };
             let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
             if let Some(same) = sections
@@ -259,6 +260,7 @@ impl Draft {
                 text,
                 chords,
                 translation: None,
+                theme: None,
             });
         }
         if sections.is_empty() {

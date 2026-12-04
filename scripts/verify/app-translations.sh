@@ -38,7 +38,7 @@ ask type-chorus 'd.type("#edTr","Tráenos");await d.hold(100)'
 wait_for "the chorus's translation to reach the engine" '[ "$(translations)" = "verse-1=Faroles en el muro//La marea cambia|chorus=Tráenos" ]' translations \
   && ok "the chorus keeps its own translation and the verse's stays" || fail "the chorus's translation: engine $(translations)"
 
-ask theme 'd.$("#edDone").click();d.$("[data-mode=setup]").click();d.$("[data-pane=themes]").click();await d.until(s=>s.themesPane&&s.lyricsCard);d.$("#themeGrid [data-theme=lyrics]").click();await d.until(s=>s.theme);d.type("#thName","Duo");const on=d.$("#thTrOn");on.checked=true;on.dispatchEvent(new Event("change"));d.type("#thTrSize","64");d.type("#thTrColor","#ffcc00");await d.until(s=>s.prevTr!=="")'
+ask theme 'd.$("#edDone").click();d.$("[data-mode=setup]").click();d.$("[data-pane=themes]").click();await d.until(s=>s.themesPane&&s.lyricsCard);d.$("#themeGrid [data-theme=lyrics]").click();d.$("#themeEditBtn").click();await d.until(s=>s.theme);d.type("#thName","Duo");const on=d.$("#thTrOn");on.checked=true;on.dispatchEvent(new Event("change"));d.type("#thTrSize","64");d.type("#thTrColor","#ffcc00");await d.until(s=>s.prevTr!=="")'
 ask theme-saved 'd.$("#themeSave").click();await d.until(s=>!s.theme)'
 "$cli" theme list > "$evidence/themes.json" 2>> "$log"
 style="$(python3 -I -c 'import json,sys; print(json.dumps([t.get("translation") for t in json.load(open(sys.argv[1]))["themes"] if t["name"] == "Duo"], sort_keys=True))' "$evidence/themes.json" 2>> "$log")"

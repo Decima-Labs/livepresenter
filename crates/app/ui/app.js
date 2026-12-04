@@ -2078,7 +2078,8 @@ function editedSong() {
     .map((s) => {
       // Chords stay only on words left as they were; changed words would no longer match them.
       const was = e.song.sections.find((o) => o.id === s.id);
-      return was?.chords && was.text === s.text ? { ...s, chords: was.chords } : s;
+      const own = was?.theme ? { ...s, theme: was.theme } : s;
+      return was?.chords && was.text === s.text ? { ...own, chords: was.chords } : own;
     });
   const kept = new Set(sections.map((s) => s.id));
   const look = e.svc?.on ? e.own : e;
@@ -2899,12 +2900,66 @@ function renderThemePane() {
   $("#songTheme").value = songTheme;
   $("#themeGrid").replaceChildren(...app.themes.map((theme) => {
     const starter = app.starters?.includes(theme.id);
-    const button = el("button", { className: "theme", type: "button" }, slide(THEME_SAMPLE, theme), starter ? `${theme.name} · starter` : theme.name);
+    const button = el("button", { className: "theme", type: "button", "aria-pressed": String(app.themeUse === theme.id) }, slide(THEME_SAMPLE, theme), starter ? `${theme.name} · starter` : theme.name);
     button.dataset.theme = theme.id;
-    button.addEventListener("click", () => editTheme(theme));
+    button.addEventListener("click", () => { app.themeUse = theme.id; renderThemePane(); });
+    button.addEventListener("dblclick", () => editTheme(theme));
     return button;
   }));
+  renderThemeUse();
 }
+
+// What a theme can be used for: the song open in the library, and the playlist it was opened from.
+function themeTargets() {
+  const cue = app.pick.kind === "cue" ? app.pick.cue : null;
+  const song = cue?.kind === "song" && app.slides?.song?.id === cue.song ? app.slides.song : null;
+  const playlist = app.pick.kind === "sheet" ? app.pick.playlist : app.pick.from?.playlist ?? null;
+  return { song, playlist: playlist ? named("playlists", playlist) : null };
+}
+
+function renderThemeUse() {
+  const theme = app.themes.find((t) => t.id === app.themeUse);
+  $("#themeUse").hidden = !theme;
+  if (!theme) return;
+  const { song, playlist } = themeTargets();
+  $("#themeUseName").textContent = theme.name;
+  const section = $("#themeUseSection").value;
+  $("#themeUseSection").replaceChildren(...(song?.sections ?? []).map((s) => el("option", { value: s.id }, sectionLabel(s.id))));
+  if (song?.sections.some((s) => s.id === section)) $("#themeUseSection").value = section;
+  $("#themeUseSection").disabled = $("#themeUseSectionBtn").disabled = $("#themeUseSong").disabled = !song;
+  $("#themeUseSong").textContent = song ? `Song: ${song.title}` : "The open song";
+  $("#themeUsePlaylist").disabled = !playlist;
+  $("#themeUsePlaylist").textContent = playlist ? `Playlist: ${playlist.name}` : "The open playlist";
+  $("#themeUseWhy").textContent = song || playlist ? "" : "Open a song or a playlist in the library to use this theme for it, one of its sections or every song and passage in it.";
+}
+
+async function useTheme(where) {
+  const theme = themeById(app.themeUse);
+  const { song, playlist } = themeTargets();
+  if (!theme || (where === "playlist" ? !playlist : !song)) return;
+  const section = $("#themeUseSection").value;
+  try {
+    if (where === "playlist") {
+      storePlaylist(await invoke("playlist_theme", { id: playlist.id, theme: theme.id }));
+      toast(`Every song and passage in ${playlist.name} shows in ${theme.name}`);
+    } else {
+      const fresh = await invoke("song", { id: song.id });
+      await invoke("song_replace", { song: where === "song"
+        ? { ...fresh, theme: theme.id }
+        : { ...fresh, sections: fresh.sections.map((s) => (s.id === section ? { ...s, theme: theme.id } : s)) } });
+      toast(where === "song" ? `${song.title} shows in ${theme.name}` : `${sectionLabel(section)} of ${song.title} shows in ${theme.name}`);
+    }
+  } catch (fault) {
+    toast(`${theme.name} wasn't used: ${faultText(fault)}`);
+    return;
+  }
+  if (app.pick.kind === "cue") loadSlides(app.pick.cue);
+}
+
+$("#themeUseSectionBtn").addEventListener("click", () => useTheme("section"));
+$("#themeUseSong").addEventListener("click", () => useTheme("song"));
+$("#themeUsePlaylist").addEventListener("click", () => useTheme("playlist"));
+$("#themeEditBtn").addEventListener("click", () => { const theme = themeById(app.themeUse); if (theme) editTheme(theme); });
 
 async function setSongTheme(theme) {
   const { song_theme: _, ...rest } = app.settings ?? {};

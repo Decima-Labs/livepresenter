@@ -119,6 +119,7 @@ pub mod routes {
     pub const PLAYLIST_ITEM: &str = "/v1/library/playlists/{id}/items/{at}";
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
     pub const PLAYLIST_FOLDER: &str = "/v1/library/playlists/{id}/folder";
+    pub const PLAYLIST_THEME: &str = "/v1/library/playlists/{id}/theme";
     pub const PLAYLIST_BUNDLE: &str = "/v1/library/playlists/{id}/bundle";
     pub const BUNDLES: &str = "/v1/library/bundles";
     pub const USAGE: &str = "/v1/library/usage";

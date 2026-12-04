@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::library::{Cue, Label, Playlist, PlaylistId};
 use crate::routes;
+use crate::theme::ThemeId;
 
 pub const PLAYLISTS_MAX: usize = 500;
 pub const PLAYLIST_ITEMS_MAX: usize = 300;
@@ -34,6 +35,15 @@ pub struct PlaylistMove {
 pub struct PlaylistFolder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<Label>,
+}
+
+/// Sets every song and passage in a playlist in one theme, or gives each back its own when
+/// `theme` is left out; media and other items are left as they are.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistTheme {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeId>,
 }
 
 pub(crate) fn add_paths(
@@ -130,14 +140,15 @@ pub(crate) fn add_paths(
     paths.insert(
         routes::PLAYLIST_FOLDER.into(),
         json!({ "post": with_body(
-            operation(
-                "playlist_folder",
-                "Put a playlist in a folder on the Playlists shelf, or take it out of one",
-                true,
-                "folder",
-                json!([id]),
-            ),
+            operation("playlist_folder", "Put a playlist in a folder on the Playlists shelf, or take it out of one", true, "folder", json!([id])),
             generator.subschema_for::<PlaylistFolder>().to_value(),
+        ) }),
+    );
+    paths.insert(
+        routes::PLAYLIST_THEME.into(),
+        json!({ "post": with_body(
+            operation("playlist_theme", "Set a playlist's songs and passages in one theme", true, "theme", json!([id])),
+            generator.subschema_for::<PlaylistTheme>().to_value(),
         ) }),
     );
 }
