@@ -5347,6 +5347,13 @@ async function pcoConnect(event) {
   event.preventDefault();
   const appId = $("#pcoAppId").value;
   const secret = $("#pcoSecret").value;
+  const blank = [$("#pcoAppId"), $("#pcoSecret")].find((input) => !input.value.trim());
+  if (blank) {
+    app.pco = { ...app.pco, error: "Paste the application ID and the secret from Planning Center first.", done: null };
+    renderPco();
+    blank.focus();
+    return;
+  }
   await pcoDo(async () => {
     const status = await invoke("planning_center_connect", { appId, secret });
     $("#pcoAppId").value = "";
@@ -5368,8 +5375,19 @@ function pcoImport(plan) {
     const songs = imported.matched.length;
     const text = `${imported.replaced ? "Updated" : "Made"} the playlist ${imported.playlist.name} with ${songs} song${songs === 1 ? "" : "s"} from the library`
       + (missing ? `; ${missing} item${missing === 1 ? " isn't" : "s aren't"} in the library yet.` : ".");
-    return { done: text };
+    return { done: text, pulled: imported.playlist.id };
   });
+}
+
+function pcoOpen() {
+  const playlist = named("playlists", app.pco?.pulled);
+  if (!playlist) return;
+  setMode("run");
+  app.shelf = "playlists";
+  app.plShut.delete(playlist.id);
+  app.drawn.shelf = null;
+  if (playlist.items.length) pickCue(playlist.items[0], { playlist: playlist.id, at: 0 });
+  else renderShelf();
 }
 
 function renderPco() {
@@ -5393,6 +5411,8 @@ function renderPco() {
   $("#pcoErr").hidden = !error;
   $("#pcoErr").textContent = error ? faultText(error) : "";
   $("#pcoDone").hidden = !pco?.done;
+  $("#pcoPulled").hidden = !pco?.done;
+  $("#pcoOpen").hidden = !named("playlists", pco?.pulled);
   $("#pcoDone").textContent = pco?.done ?? "";
   const plans = on ? pco.plans : null;
   $("#pcoPlans").hidden = !plans?.length;
@@ -6373,6 +6393,7 @@ $("#pcoForm").addEventListener("submit", pcoConnect);
 $("#pcoDisconnect").addEventListener("click", () => { app.pco.asking = true; renderPco(); });
 $("#pcoAskNo").addEventListener("click", () => { app.pco.asking = false; renderPco(); });
 $("#pcoAskYes").addEventListener("click", pcoDisconnect);
+$("#pcoOpen").addEventListener("click", pcoOpen);
 $("#backupUndo").addEventListener("click",() => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
 $$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });

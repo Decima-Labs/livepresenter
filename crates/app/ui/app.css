@@ -516,6 +516,7 @@ svg[hidden] { display: none; }
 .spane { padding: var(--s-12) var(--s-16) var(--s-20); display: flex; flex-direction: column; gap: var(--s-8); max-width: 1100px; }
 .spane > h1 { margin: 0; font: var(--w-bold) var(--t-page)/1.1 var(--display); font-stretch: 85%; letter-spacing: -.01em; }
 .spane > p:not(.lead) { margin: 0; }
+#pcoPulled:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-5); }
 .spane > p.lead { margin: calc(var(--s-5) * -1) 0 0; color: var(--text-2); max-width: 62ch; }
 .identify { align-items: center; }
 .identify .small { color: var(--text-2); }

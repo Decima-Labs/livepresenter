@@ -1,17 +1,19 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and a scratch keychain, pointed at a stand-in Planning Center on
 # loopback, and the operator app headless against it, through `app_drive.sh`. In Setup › Planning Center it checks
-# that the pane starts with the token form and nothing connected, that a secret Planning Center refuses shows why and
+# that the pane starts with the token form and nothing connected, that Connect with nothing pasted asks for both
+# parts and puts the cursor in the first, that a secret Planning Center refuses shows why and
 # keeps nothing in the Keychain, that the right one connects naming the church, empties the secret field and lists the
 # next plans with their service type, that Pull into a playlist makes the plan's playlist in the engine and says how
-# many songs matched and how many items aren't in the library, that Disconnect asks first and Keep leaves it on, that
+# many songs matched and how many items aren't in the library, that Open the playlist goes to Run with its first
+# item open, that Disconnect asks first and Keep leaves it on, that
 # confirming takes the token out of the Keychain and brings the form back, and that the secret is in no file the
 # engine or the app wrote.
 # Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_routes\.rs)$
 # Paths: ^crates/app/
 loop=app-planning-center
 usage="usage: scripts/verify/app-planning-center.sh [--bin <dir>]: starts the engine against a stand-in Planning Center and the operator app headless, then in Setup › Planning Center refuses a wrong secret, connects with the right one, lists plans, pulls one into a playlist, and disconnects after asking"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#pane-pco"),form:v("#pcoForm"),on:v("#pcoOn"),org:v("#pcoOn")?$("#pcoOrg").textContent:"",asking:v("#pcoAsk"),secretEmpty:$("#pcoSecret").value==="",secretHidden:$("#pcoSecret").type==="password",plans:[...document.querySelectorAll("#pcoPlans > div")].map(r=>r.dataset.plan+"="+r.children[0].textContent+"|"+r.children[1].textContent),err:v("#pcoErr")?$("#pcoErr").textContent:"",done:v("#pcoDone")?$("#pcoDone").textContent:"",empty:v("#pcoEmpty")?$("#pcoEmptyHead").textContent:""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#pane-pco"),form:v("#pcoForm"),on:v("#pcoOn"),org:v("#pcoOn")?$("#pcoOrg").textContent:"",asking:v("#pcoAsk"),secretEmpty:$("#pcoSecret").value==="",secretHidden:$("#pcoSecret").type==="password",plans:[...document.querySelectorAll("#pcoPlans > div")].map(r=>r.dataset.plan+"="+r.children[0].textContent+"|"+r.children[1].textContent),err:v("#pcoErr")?$("#pcoErr").textContent:"",done:v("#pcoDone")?$("#pcoDone").textContent:"",empty:v("#pcoEmpty")?$("#pcoEmptyHead").textContent:"",mode:app.mode,shelf:app.shelf,picked:app.pick?.from?.playlist||"",focus:document.activeElement?.id||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 keychain="$scratch/scratch.keychain-db"
@@ -87,6 +89,10 @@ ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=s
 [ "$(ui opened on)" = False ] && [ "$(ui opened secretHidden)" = True ] && [ "$(ui opened plans)" = "[]" ] \
   && ok "Planning Center starts with the token form, its secret masked, and nothing connected" || fail "the pane at first: $(cat "$evidence/opened.json")"
 
+ask blank 'd.$("#pcoForm").requestSubmit();await d.until(s=>s.err!=="")'
+[ "$(ui blank err)" = "Paste the application ID and the secret from Planning Center first." ] && [ "$(ui blank focus)" = pcoAppId ] \
+  && ok "Connect with nothing pasted asks for both parts and puts the cursor in the first" || fail "connecting with nothing pasted: $(cat "$evidence/blank.json")"
+
 ask refused "d.type(\"#pcoAppId\",\"$app_id\");d.type(\"#pcoSecret\",\"not-the-secret\");d.\$(\"#pcoForm\").requestSubmit();await d.until(s=>s.err!==\"\")"
 [[ "$(ui refused err)" == *"Planning Center"* ]] && [ "$(ui refused on)" = False ] && [ "$(ui refused form)" = True ] && ! in_keychain \
   && ok "a secret Planning Center refuses shows why and keeps nothing in the Keychain" || fail "a refused secret: $(cat "$evidence/refused.json")"
@@ -103,6 +109,11 @@ ask pulled 'd.$("#pcoPlans [data-plan=\"9001\"] button").click();await d.until(s
   && ok "Pull into a playlist says how many songs matched and how many items aren't in the library" || fail "pulling a plan: $(cat "$evidence/pulled.json")"
 [ "$("$cli" playlist show planning-center-9001 < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print([(c["kind"], c.get("song") or c.get("title")) for c in json.load(sys.stdin)["items"]])')" = "[('song', 'harbour-lights'), ('placeholder', 'Unknown Hymn')]" ] \
   && ok "and the engine has the plan's playlist, the song matched and the rest a placeholder" || fail "the pulled playlist: $("$cli" playlist show planning-center-9001 2>&1 < /dev/null | head -c 300)"
+
+ask opened-playlist 'd.$("#pcoOpen").click();await d.until(s=>s.mode==="run")'
+[ "$(ui opened-playlist shelf)" = playlists ] && [ "$(ui opened-playlist picked)" = planning-center-9001 ] \
+  && ok "Open the playlist goes to Run with the pulled playlist's first item open" || fail "opening the pulled playlist: $(cat "$evidence/opened-playlist.json")"
+ask back 'd.$(".modes [data-mode=setup]").click();await d.until(s=>s.pane&&s.on)'
 
 ask kept 'd.$("#pcoDisconnect").click();await d.until(s=>s.asking);d.$("#pcoAskNo").click();await d.until(s=>!s.asking)'
 [ "$(ui kept on)" = True ] && in_keychain && ok "Disconnect asks first, and Keep leaves it connected" || fail "keeping the connection: $(cat "$evidence/kept.json")"
