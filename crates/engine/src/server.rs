@@ -949,7 +949,11 @@ async fn slides(
         Err(response) => return *response,
     };
     match cue_slides(&shared, &cue) {
-        Ok(slides) => Json(SlideList { slides }).into_response(),
+        Ok(slides) => Json(SlideList {
+            off: switched_off(&shared, &cue),
+            slides,
+        })
+        .into_response(),
         Err(response) => *response,
     }
 }
@@ -1661,13 +1665,12 @@ async fn stepped(shared: &Shared, step: Step) -> Result<ShowCue, Stepless> {
         .as_ref()
         .and_then(|place| item_at(shared, place))
         .unwrap_or(cue);
-    let last = u32::try_from(count).unwrap_or(u32::MAX).checked_sub(1);
+    let count = u32::try_from(count).unwrap_or(u32::MAX);
+    let off = switched_off(shared, &cue);
     let to = match step {
-        Step::Next => index.checked_add(1),
-        Step::Back if last.is_some_and(|last| index > last) => last,
-        Step::Back => index.checked_sub(1),
-    }
-    .filter(|to| usize::try_from(*to).is_ok_and(|to| to < count));
+        Step::Next => first_on(&off, index.saturating_add(1)..count),
+        Step::Back => first_on(&off, (0..index.min(count)).rev()),
+    };
     match (to, from) {
         (Some(slide), from) => Ok(ShowCue { cue, slide, from }),
         (None, Some(place)) => beyond(shared, place, step).ok_or(Stepless::PlaylistEdge(step)),
@@ -1698,18 +1701,44 @@ fn item_at(shared: &Shared, place: &PlaylistPlace) -> Option<Cue> {
 }
 
 /// The first slide of the playlist's item after the place, or the last slide of the one before,
-/// stepping over headers.
+/// stepping over headers, switched-off slides and items whose every slide is off.
 fn beyond(shared: &Shared, place: PlaylistPlace, step: Step) -> Option<ShowCue> {
     let items = shared.songs.playlist(&place.playlist)?.items;
-    let at = shown_after(&items, place.at, step)?;
-    let cue = items.get(usize::try_from(at).ok()?)?.clone();
-    let last = cue_slides(shared, &cue).ok()?.len().checked_sub(1)?;
-    let slide = match step {
-        Step::Next => 0,
-        Step::Back => u32::try_from(last).ok()?,
-    };
-    let from = Some(PlaylistPlace { at, ..place });
-    Some(ShowCue { cue, slide, from })
+    let mut at = place.at;
+    loop {
+        at = shown_after(&items, at, step)?;
+        let cue = items.get(usize::try_from(at).ok()?)?.clone();
+        if let Some(slide) = end_on(shared, &cue, step) {
+            let from = Some(PlaylistPlace { at, ..place });
+            return Some(ShowCue { cue, slide, from });
+        }
+    }
+}
+
+/// The places of the cue's switched-off slides.
+fn switched_off(shared: &Shared, cue: &Cue) -> Vec<u32> {
+    match cue {
+        Cue::Song {
+            song, arrangement, ..
+        } => shared.songs.switched_off(song, arrangement.as_ref()),
+        _ => Vec::new(),
+    }
+}
+
+/// The first of `slides` that isn't switched off.
+fn first_on(off: &[u32], mut slides: impl Iterator<Item = u32>) -> Option<u32> {
+    slides.find(|slide| !off.contains(slide))
+}
+
+/// The cue's first slide that is switched on, or its last going back; none when it has no slides
+/// or every one is off.
+fn end_on(shared: &Shared, cue: &Cue, step: Step) -> Option<u32> {
+    let count = u32::try_from(cue_slides(shared, cue).ok()?.len()).ok()?;
+    let off = switched_off(shared, cue);
+    match step {
+        Step::Next => first_on(&off, 0..count),
+        Step::Back => first_on(&off, (0..count).rev()),
+    }
 }
 
 /// The place of the first item past `at`, going the step's way, that isn't a header.

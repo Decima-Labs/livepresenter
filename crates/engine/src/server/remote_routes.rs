@@ -29,8 +29,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::{Instant, Sleep};
 
 use super::{
-    Access, Shared, Step, Stepless, ask, cue_slides, guarded, object_body, perform, problem,
-    stepped,
+    Access, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, object_body, perform,
+    problem, stepped,
 };
 use crate::app::UserEvent;
 use crate::remote::Login;
@@ -801,8 +801,8 @@ async fn go(
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), %playlist, at, "the phone remote put up a playlist item");
     let show = ShowCue {
+        slide: end_on(&shared, &cue, Step::Next).unwrap_or(0),
         cue,
-        slide: 0,
         from: Some(PlaylistPlace { playlist, at }),
     };
     let shown = perform(&shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;

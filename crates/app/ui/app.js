@@ -1022,6 +1022,7 @@ function drawPick() {
   const up = app.link === "up";
   const groups = slideGroups(app.slides?.song, list, cue);
   const labels = groups ? slideLabels(app.slides.song, cue) : [];
+  const off = app.slides?.off ?? [];
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
   $("#addToBtn").hidden = !cue || header;
@@ -1064,23 +1065,25 @@ function drawPick() {
     next += count;
     const chip = groupChip(id, "", "button", app.slides.song.sections);
     chip.type = "button";
-    chip.disabled = !up || app.sending || !count;
-    chip.addEventListener("click", () => showSlide(cue, at, app.pick.from));
+    const first = nextOn(off, at - 1);
+    chip.disabled = !up || app.sending || !(first < at + count);
+    chip.addEventListener("click", () => showSlide(cue, first, app.pick.from));
     return chip;
   }));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
-    const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
+    const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === nextOn(off, liveIndex) ? " is-next" : "") + (i === app.pick.at ? " is-found" : "") + (off.includes(i) ? " is-off" : "");
     const chip = groups ? groupChip(groups[i], "grp", "span", app.slides.song.sections) : null;
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slideCard(s),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
-    card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
+    offCard(card, off.includes(i));
+    card.addEventListener("click", () => off.includes(i) || showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      const edit = slideEditable(cue) ? [{ label: "Edit slide…", run: () => openEditor(i) }] : [];
+      const edit = slideEditable(cue) ? [{ label: "Edit slide…", run: () => openEditor(i) }, ...(groups ? [{ label: off.includes(i) ? "Enable slide" : "Disable slide", run: () => switchSlide(cue, i) }] : [])] : [];
       targetMenu(menuAt(event, card), slideTargets(cue, groups?.[i]), edit);
     });
     return card;
@@ -1167,7 +1170,7 @@ async function loadSlides(cue) {
       invoke("slides", { cue }),
       cue.kind === "song" ? invoke("song", { id: cue.song }).catch(() => null) : null,
     ]);
-    slides = { list: list.slides, song };
+    slides = { list: list.slides, off: list.off ?? [], song };
   } catch (fault) {
     slides = { fault };
   }
@@ -1218,7 +1221,7 @@ function pickSheet(playlist) {
 async function loadSheet(items) {
   const ticket = ++app.slidesTicket;
   const sheet = await Promise.all(items.map((cue) => cue.kind === "header" ? { cue, list: [] } : invoke("slides", { cue })
-    .then((answer) => ({ cue, list: answer.slides }), (fault) => ({ cue, fault }))));
+    .then((answer) => ({ cue, list: answer.slides, off: answer.off ?? [] }), (fault) => ({ cue, fault }))));
   if (ticket !== app.slidesTicket) return;
   app.sheet = sheet;
   app.loaded += 1;
@@ -1241,7 +1244,7 @@ function renderSheet() {
   $("#cueMeta").textContent = sheet ? `Run sheet · ${items.length} item${items.length === 1 ? "" : "s"} · ${slides} slide${slides === 1 ? "" : "s"}` : "Run sheet";
   const live = liveCue();
   const up = app.link === "up";
-  $("#cueSlides").replaceChildren(...(sheet ?? []).flatMap(({ cue, list, fault }, at) => {
+  $("#cueSlides").replaceChildren(...(sheet ?? []).flatMap(({ cue, list, off, fault }, at) => {
     const here = !!live && cueKey(live.cue) === cueKey(cue) && (!app.liveFrom || (app.liveFrom.playlist === playlist.id && app.liveFrom.at === at));
     const header = cue.kind === "header";
     const head = el("button", { className: `sheethead${header ? " plhead" : ""}`, type: "button", title: "Open this item on its own" },
@@ -1252,13 +1255,14 @@ function renderSheet() {
     head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
     return [head, ...(list ?? []).map((s, i) => {
       const face = slideFace(s);
-      const mark = here && i === live.index ? " is-live" : here && i === live.index + 1 ? " is-next" : "";
+      const mark = (here && i === live.index ? " is-live" : here && i === nextOn(off, live.index) ? " is-next" : "") + (off?.includes(i) ? " is-off" : "");
       const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
         slideCard(s),
         el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
       card.dataset.at = String(at);
       card.dataset.index = String(i);
-      card.addEventListener("click", () => showSlide(cue, i, { playlist: playlist.id, at }));
+      offCard(card, off?.includes(i));
+      card.addEventListener("click", () => off?.includes(i) || showSlide(cue, i, { playlist: playlist.id, at }));
       return card;
     })];
   }));
@@ -2595,6 +2599,45 @@ function slideLabels(song, cue) {
   });
 }
 
+// Each shown slide's group and its place in that group, in the order the cue sings the song.
+function slidePlaces(song, cue) {
+  return arrangement(song, cue).flatMap((id) => Array.from({ length: sectionSlides(song, id) }, (_, at) => ({ id, at })));
+}
+
+// The first slide after `index` that isn't disabled, as Next finds it.
+function nextOn(off, index) {
+  let at = index + 1;
+  while (off?.includes(at)) at += 1;
+  return at;
+}
+
+// A disabled slide stays in the grid, dimmed, and a click leaves it off the screens.
+function offCard(card, off) {
+  if (!off) return;
+  card.setAttribute("aria-disabled", "true");
+  card.title = "Disabled: Next and Back skip it. Right-click to enable it.";
+}
+
+// Disabling a slide keeps it in the song; Next, Back and an advancing item step over it.
+async function switchSlide(cue, i) {
+  const place = slidePlaces(app.slides.song, cue)[i];
+  if (!place || locked()) return;
+  const was = (app.slides.off ?? []).includes(i);
+  try {
+    const fresh = await invoke("song", { id: cue.song });
+    const sections = fresh.sections.map((s) => {
+      if (s.id !== place.id) return s;
+      const off = was ? (s.off ?? []).filter((n) => n !== place.at) : [...new Set([...(s.off ?? []), place.at])].sort((a, b) => a - b);
+      return { ...s, off: off.length ? off : undefined };
+    });
+    await invoke("song_replace", { song: { ...fresh, sections } });
+  } catch (fault) {
+    toast(`The slide wasn't ${was ? "enabled" : "disabled"}: ${faultText(fault)}`);
+    return;
+  }
+  if (app.pick.kind === "cue") loadSlides(app.pick.cue);
+}
+
 function sectionSlides(song, id) {
   const text = song.sections.find((s) => s.id === id)?.text ?? "";
   return text.split("\n\n").filter((chunk) => chunk.trim()).length;
@@ -2664,7 +2707,7 @@ function openEditor(shown) {
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), moves: slideSlots(s, "transitions", "transition"), color: s.color ?? null })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -2710,10 +2753,10 @@ function slideSlots(section, list, field) {
 }
 
 // What each slide has of its own besides its words, kept in step with them as slides come and go.
-const SLIDE_OWN = ["looks", "labels", "moves"];
+const SLIDE_OWN = ["looks", "labels", "moves", "offs"];
 
 function editRows() {
-  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null })));
+  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, off: Boolean(s.offs?.[i]) })));
 }
 
 function editedSong() {
@@ -2722,12 +2765,13 @@ function editedSong() {
   const sections = e.sections
     .map((s) => {
       // Each slide keeps its own boxes, label and transition as emptied slides drop out before it.
-      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], transition: s.moves?.[i] })).filter((k) => k.text);
+      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], transition: s.moves?.[i], off: s.offs?.[i] })).filter((k) => k.text);
       const own = (field) => {
         const list = kept.flatMap((k, slide) => (k[field] ? [{ slide, [field]: k[field] }] : []));
         return list.length ? list : undefined;
       };
-      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), transitions: own("transition"), color: s.color || undefined };
+      const off = kept.flatMap((k, slide) => (k.off ? [slide] : []));
+      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
     })
     .filter((s) => s.text)
     .map((s) => {
@@ -2969,7 +3013,7 @@ function renderEditor() {
   $("#edTitle").textContent = e.song.title;
   $("#edSub").textContent = `Song · ${rows.length} slide${rows.length === 1 ? "" : "s"}`;
   $("#elist").replaceChildren(...rows.map((r, i) => {
-    const row = el("button", { className: "erow", type: "button", "aria-current": String(i === cur) },
+    const row = el("button", { className: `erow${r.off ? " is-off" : ""}`, type: "button", "aria-current": String(i === cur) },
       slide(r.text, theme), el("span", {}, groupChip(r.id, "grp", "span", e.sections), ...(r.label ? [el("span", { className: "lbl" }, r.label)] : []), el("span", { className: "t" }, r.text)));
     if (e.sel?.has(`${r.at}`)) row.dataset.sel = "";
     Object.assign(row, { draggable: true, title: "Cmd-click or Shift-click to pick several; drag to move them" });
@@ -3036,7 +3080,8 @@ function renderEditor() {
   $("#edTrLabel").textContent = here ? `${sectionLabel(here.id)} in a second language` : "Second language";
   $("#edTr").disabled = !here;
   if (document.activeElement !== $("#edTr")) $("#edTr").value = here ? e.sections[here.at[0]].translation ?? "" : "";
-  $("#addSlide").disabled = $("#dupSlide").disabled = $("#edLabel").disabled = !here;
+  $("#addSlide").disabled = $("#dupSlide").disabled = $("#edLabel").disabled = $("#edOff").disabled = !here;
+  $("#edOff").checked = Boolean(here?.off);
   if (document.activeElement !== $("#edLabel")) $("#edLabel").value = here?.label ?? "";
   moveOptions($("#edMove"), "Screen's transition", here ? e.sections[here.at[0]].moves?.[here.at[1]] : null);
   $("#edMove").disabled = !here;
@@ -3151,7 +3196,7 @@ function moveSlides(id) {
   let to = e.sections.find((s) => s.id === id);
   const taken = takeSlides(e, ats);
   if (!to) {
-    to = { id, slides: [], looks: [], labels: [], moves: [] };
+    to = { id, slides: [], looks: [], labels: [], moves: [], offs: [] };
     e.sections.push(to);
     if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
   }
@@ -7094,6 +7139,17 @@ $("#edLabel").addEventListener("input", () => {
   row?.querySelector(".lbl")?.remove();
   if (section.labels[i]) row?.querySelector(".t").before(el("span", { className: "lbl" }, section.labels[i]));
   saveEdit(400);
+});
+// A disabled slide stays in the song, dimmed in Run, and Next and Back step over it.
+$("#edOff").addEventListener("change", () => {
+  const e = app.edit;
+  const [si, i] = e.at;
+  const section = e.sections[si];
+  if (!section) return;
+  remember(e);
+  (section.offs ??= [])[i] = $("#edOff").checked || null;
+  renderEditor();
+  saveEdit(0);
 });
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#edUndo").addEventListener("click", () => undoEdit(true));

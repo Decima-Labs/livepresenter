@@ -9,7 +9,10 @@ use livepresenter_api::Live;
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
 
-use super::{Shared, Step, UserEvent, ask, cue_slides, item_at, perform, placed, shown_after};
+use super::{
+    Shared, Step, UserEvent, ask, cue_slides, end_on, first_on, item_at, perform, placed,
+    shown_after, switched_off,
+};
 
 /// How often what is live is looked at, so a slide holds at most this much past its seconds.
 const LOOK: Duration = Duration::from_millis(100);
@@ -94,35 +97,41 @@ pub(super) fn advancing(
 }
 
 /// The slide after `index` of the item at `place`: its next slide, else the first of the
-/// playlist's next item, else of its first, stepping over headers.
+/// playlist's next item, else of its first, stepping over headers and switched-off slides.
 pub(super) fn onward(
     shared: &Shared,
     place: &PlaylistPlace,
     item: &Cue,
     index: u32,
 ) -> Option<ShowCue> {
-    let next = index.checked_add(1)?;
-    if usize::try_from(next).ok()? < cue_slides(shared, item).ok()?.len() {
+    let count = u32::try_from(cue_slides(shared, item).ok()?.len()).ok()?;
+    if let Some(slide) = first_on(&switched_off(shared, item), index.saturating_add(1)..count) {
         return Some(ShowCue {
             cue: item.clone(),
-            slide: next,
+            slide,
             from: Some(place.clone()),
         });
     }
     let items = shared.songs.playlist(&place.playlist)?.items;
-    let after = shown_after(&items, place.at, Step::Next).or_else(|| {
-        items
-            .iter()
-            .position(|item| !item.is_header())
-            .and_then(|at| u32::try_from(at).ok())
-    })?;
-    let cue = items.get(usize::try_from(after).ok()?)?.clone();
-    Some(ShowCue {
-        cue,
-        slide: 0,
-        from: Some(PlaylistPlace {
-            at: after,
-            ..place.clone()
-        }),
-    })
+    let mut at = place.at;
+    for _ in 0..items.len() {
+        at = shown_after(&items, at, Step::Next).or_else(|| {
+            items
+                .iter()
+                .position(|item| !item.is_header())
+                .and_then(|at| u32::try_from(at).ok())
+        })?;
+        let cue = items.get(usize::try_from(at).ok()?)?.clone();
+        if let Some(slide) = end_on(shared, &cue, Step::Next) {
+            return Some(ShowCue {
+                cue,
+                slide,
+                from: Some(PlaylistPlace {
+                    at,
+                    ..place.clone()
+                }),
+            });
+        }
+    }
+    None
 }

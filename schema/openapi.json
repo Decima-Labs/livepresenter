@@ -5779,6 +5779,16 @@
             },
             "type": "array"
           },
+          "off": {
+            "description": "Slides switched off, counted from 0: kept in the song, stepped over by Next, Back and an\nadvancing item, and not put live from the app.",
+            "items": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "text": {
             "$ref": "#/components/schemas/SlideText"
           },
@@ -6500,6 +6510,15 @@
       "SlideList": {
         "additionalProperties": false,
         "properties": {
+          "off": {
+            "description": "The places of the slides switched off in their song, counted from 0, which Next, Back and\nan advancing item step over.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "slides": {
             "items": {
               "$ref": "#/components/schemas/Slide"
