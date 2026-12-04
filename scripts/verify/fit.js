@@ -96,6 +96,23 @@ window.__fit = () => {
         if (ruler.measureText(drawn).width > width + 1) say("cut", e);
       }
     }
+    /* A control or its label with no gap from the words before it on the same line, such as "CCLIFrom". Nodes that
+       draw nothing, such as an empty status line, are stepped over. A control with no fill or border starts where
+       its words do. */
+    if (e.matches("button, .btn, select, input, label")) {
+      const box = e.getBoundingClientRect();
+      const bare = cs.backgroundColor === "rgba(0, 0, 0, 0)" && !parseFloat(cs.borderLeftWidth);
+      const start = box.left + (bare ? parseFloat(cs.paddingLeft) : 0);
+      for (let n = e.previousSibling; n; n = n.previousSibling) {
+        if (!n.textContent.trim() && n.nodeType === Node.TEXT_NODE) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const last = [...range.getClientRects()].filter((q) => q.width > 1).pop();
+        if (!last) continue;
+        if (last.bottom > box.top && last.top < box.bottom && start - last.right < 4) say("touches the words before it", e);
+        break;
+      }
+    }
     /* WebKit draws a select left to its own look as the Mac's small pop-up, ignoring the app's padding and height. */
     if (e.tagName === "SELECT" && (cs.webkitAppearance || cs.appearance) !== "none") say("drawn by the Mac", e);
     const hides = cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis";
