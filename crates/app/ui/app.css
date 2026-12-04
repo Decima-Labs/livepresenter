@@ -34,25 +34,25 @@
   --text:#f8f4f4; --text-2:#aca5a5; --text-3:#8f8787;
   --live:#ff4d55; --live-soft:rgba(255,77,85,.15); --live-ink:#fff;
   --next:#34d27b; --next-ink:#05230f; --warn:#ffbf3a; --warn-soft:rgba(255,191,58,.14);
-  --accent:#f8f4f4; --accent-ink:#0f0c0d; --focus:#8ab4ff;
+  --accent:#f8f4f4; --accent-ink:#0f0c0d; --focus:#8ab4ff; --field:#0f0c0d;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme=dark]) {
     color-scheme: light;
-    --bg:#ece8e8; --panel:#f7f5f5; --raised:#ffffff; --hover:#f2eeee; --line:rgba(70,20,20,.11); --line-2:rgba(70,20,20,.22);
+    --bg:#ece8e8; --panel:#f7f5f5; --raised:#ffffff; --hover:#f2eeee; --line:rgba(40,28,28,.12); --line-2:rgba(40,28,28,.22);
     --text:#171213; --text-2:#5d5657; --text-3:#6f6869;
     --live:#c8141b; --live-soft:rgba(217,26,33,.09);
     --next:#166d3b; --next-ink:#fff; --warn:#8f4f00; --warn-soft:rgba(163,90,0,.11);
-    --accent:#171213; --accent-ink:#ffffff; --focus:#2563eb;
+    --accent:#171213; --accent-ink:#ffffff; --focus:#2563eb; --field:#ffffff;
   }
 }
 [data-theme=light] {
   color-scheme: light;
-  --bg:#ece8e8; --panel:#f7f5f5; --raised:#ffffff; --hover:#f2eeee; --line:rgba(70,20,20,.11); --line-2:rgba(70,20,20,.22);
+  --bg:#ece8e8; --panel:#f7f5f5; --raised:#ffffff; --hover:#f2eeee; --line:rgba(40,28,28,.12); --line-2:rgba(40,28,28,.22);
   --text:#171213; --text-2:#5d5657; --text-3:#6f6869;
   --live:#c8141b; --live-soft:rgba(217,26,33,.09);
   --next:#166d3b; --next-ink:#fff; --warn:#8f4f00; --warn-soft:rgba(163,90,0,.11);
-  --accent:#171213; --accent-ink:#ffffff; --focus:#2563eb;
+  --accent:#171213; --accent-ink:#ffffff; --focus:#2563eb; --field:#ffffff;
 }
 
 * { box-sizing: border-box; }
@@ -126,7 +126,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .body { padding: var(--s-2) var(--edge-wide) var(--edge-wide); display: flex; flex-direction: column; gap: var(--group); }
 .field { display: flex; flex-direction: column; gap: var(--s-3); }
 .field label, .lab { font-size: var(--t-sm); font-weight: var(--w-semi); color: var(--text-2); margin: 0 0 var(--s-4); }
-.input { border-radius: var(--r); border: 1px solid var(--line-2); background: var(--bg); padding: var(--s-5) var(--s-6); outline: 0; transition: border-color .15s, box-shadow .15s; }
+.input { border-radius: var(--r); border: 1px solid var(--line-2); background: var(--field); padding: var(--s-5) var(--s-6); outline: 0; transition: border-color .15s, box-shadow .15s; }
 .input:focus { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 25%, transparent); }
 .input.big { font-size: var(--t-xl); font-weight: var(--w-semi); letter-spacing: -.015em; resize: vertical; min-height: 96px; }
 
@@ -151,7 +151,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .btn.danger { color: var(--live); border-color: color-mix(in srgb, var(--live) 35%, var(--line)); }
 .btn.danger:hover { background: var(--live-soft); }
-.btn:disabled { opacity: .42; cursor: not-allowed; transform: none; }
+/* A button that can't be pressed drops its fill, as a Mac default button does, and keeps its words readable. */
+.btn:disabled, .btn:disabled:hover, .btn.primary:disabled, .btn.danger:disabled { background: transparent; color: var(--text-3); border-color: var(--line); cursor: not-allowed; transform: none; }
 .err { color: var(--warn); font-size: var(--t-md); }
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--s-3); text-align: center; padding: var(--s-16) var(--s-8); color: var(--text-3); font-size: var(--t-md); }
 #fillPick { display: flex; flex-direction: column; gap: var(--s-3); width: min(420px, 100%); }
