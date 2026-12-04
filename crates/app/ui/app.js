@@ -3664,8 +3664,16 @@ function renderBiblePane() {
   const shelf = app.library.bibles;
   const list = shelf?.list ?? [];
   emptyInto("biblePane", shelf?.fault ? ["Can't read the Bibles", faultText(shelf.fault)] : !shelf ? ["Reading the Bibles", ""] : !list.length ? ["No Bibles yet", "Import a translation to show scripture."] : null);
-  $("#bibleList").hidden = !list.length;
-  $("#bibleList").replaceChildren(...list.map((bible) => el("div", {}, el("span", { className: "k grow" }, bible.name), el("span", { className: "v" }, `${bible.id.toUpperCase()} · ${bible.license}`))));
+  $("#bibleList").hidden = $("#bibleListHead").hidden = !list.length;
+  $("#bibleList").replaceChildren(...list.map((bible) => el("div", {}, el("span", { className: "k grow" }, bible.name), el("span", { className: "v" }, `${bible.id.toUpperCase()} · ${bible.license}`),
+    el("button", { className: "btn sm", type: "button", textContent: "Open", onclick: () => openBibleShelf(bible.id) }))));
+}
+
+// Open in a translation's row in Setup takes the operator to it on the Bible shelf.
+function openBibleShelf(bible) {
+  setMode("run");
+  app.shelf = "bibles";
+  pickBible(bible);
 }
 
 function isUsfm(bytes) {
@@ -5343,7 +5351,7 @@ function renderBackups() {
   $("#backupErr").hidden = !error;
   $("#backupErr").textContent = !error ? "" : error.code === "sync_on"
     ? "This library is shared through Cloud sync, so a restore would reach every Mac sharing it. Leave Cloud sync first." : faultText(error);
-  $("#backupList").hidden = !list?.length;
+  $("#backupList").hidden = $("#backupListHead").hidden = !list?.length;
   $("#backupList").replaceChildren(...(list ?? []).map((backup) => {
     const row = el("div", {}, el("span", { className: "k grow" }, backupTime(backup)), el("span", { className: "v" }, BACKUP_REASONS[backup.reason] ?? backup.reason));
     row.dataset.backup = backup.id;
