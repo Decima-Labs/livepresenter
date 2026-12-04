@@ -86,6 +86,7 @@ pub(super) fn slide(
         translation: None,
         copyright: None,
         items: None,
+        transition: None,
     }])
 }
 
