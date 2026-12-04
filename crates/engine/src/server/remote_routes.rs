@@ -638,6 +638,9 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
 fn words(slide: &Slide) -> String {
     match slide {
         Slide::Text { text, .. } => text.as_str().to_owned(),
+        Slide::Page {
+            title: Some(title), ..
+        } => title.as_str().to_owned(),
         Slide::Page { page, .. } => format!("Page {}", page.saturating_add(1)),
         Slide::Video { .. } => "A video".to_owned(),
         Slide::Input { .. } => "A camera or capture input".to_owned(),

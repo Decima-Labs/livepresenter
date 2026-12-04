@@ -347,7 +347,8 @@ function slideFace(s) {
   if (s.kind === "input") return { text: `${cueLabel(s)} · live`, theme: null };
   if (s.kind === "layout") return { text: cueLabel(s), theme: null };
   const name = named("media", s.media)?.name ?? s.media;
-  return { text: s.kind === "page" ? `${name} · page ${s.page + 1}` : `${name} · video`, theme: null };
+  if (s.kind === "page") return { text: s.title ?? `${name} · page ${s.page + 1}`, theme: null };
+  return { text: `${name} · video`, theme: null };
 }
 
 // What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.

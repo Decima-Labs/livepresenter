@@ -33,6 +33,8 @@ pub struct Zip {
 }
 
 struct Entry {
+    /// The name as the zip spells it, where the map's key is lower-cased.
+    name: String,
     deflated: bool,
     crc: u32,
     stored: u64,
@@ -118,6 +120,7 @@ impl Zip {
             entries.insert(
                 name.to_lowercase(),
                 Entry {
+                    name: name.to_owned(),
                     deflated,
                     crc,
                     stored,
@@ -140,9 +143,9 @@ impl Zip {
         })
     }
 
-    /// Every file's name, lower-cased, in order.
+    /// Every file's name as the zip spells it, in lower-cased name order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.entries.keys().map(String::as_str)
+        self.entries.values().map(|entry| entry.name.as_str())
     }
 
     pub fn contains(&self, name: &str) -> bool {

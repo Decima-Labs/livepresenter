@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, ensure};
-use livepresenter_api::library::MEDIA_PAGES_MAX;
+use livepresenter_api::library::{Label, MEDIA_PAGES_MAX};
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 
 use crate::ffmpeg::{IMAGE_CODECS, Tools};
@@ -22,14 +22,14 @@ pub fn is_picture_set(zip: &Zip) -> bool {
 }
 
 /// Draws each picture in the zip at `source` as a canvas-sized page, handing each to `page` in
-/// name order. Pictures pass through `scratch` to be decoded. Gives up once `stop` says so. The
-/// page count and size.
+/// name order with its title. Pictures pass through `scratch` to be decoded. Gives up once `stop`
+/// says so. The page count and size.
 pub fn render(
     source: &Path,
     tools: &Tools,
     scratch: &Path,
     stop: &dyn Fn() -> bool,
-    mut page: impl FnMut(u32, &[u8], u32, u32) -> Result<()>,
+    mut page: impl FnMut(u32, &[u8], u32, u32, Option<Label>) -> Result<()>,
 ) -> Result<(u32, u32, u32)> {
     let deadline = Instant::now() + IMPORT_WITHIN;
     let mut zip = Zip::open(source)?;
@@ -66,9 +66,23 @@ pub fn render(
                 name.rsplit('/').next().unwrap_or(name)
             )
         })?;
-        page(number, &rgba, width, height)?;
+        page(number, &rgba, width, height, title(name))?;
     }
     Ok((u32::try_from(names.len())?, width, height))
+}
+
+/// A picture's title: its file name without folders, extension or the order number the app and
+/// CLI put before it, so "0003 Welcome.png" is titled "Welcome".
+fn title(name: &str) -> Option<Label> {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let stem = match stem.split_once(' ') {
+        Some((order, rest)) if order.len() == 4 && order.bytes().all(|b| b.is_ascii_digit()) => {
+            rest
+        }
+        _ => stem,
+    };
+    Label::try_from(stem.trim().to_owned()).ok()
 }
 
 /// The size inside `most_width` x `most_height` with the picture's shape, grown or shrunk to touch

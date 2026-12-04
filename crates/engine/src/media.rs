@@ -81,6 +81,9 @@ struct Item {
     /// The speaker notes that came with a presentation's pages, by page.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     notes: BTreeMap<u32, NoteText>,
+    /// The file names of a folder of pictures' pages, by page.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    titles: BTreeMap<u32, Label>,
 }
 
 /// A probe of an original, which holds only while the original's inode, size and time are as
@@ -289,6 +292,7 @@ impl Media {
                     media: id.clone(),
                     page,
                     notes: item.notes.get(&page).cloned(),
+                    title: item.titles.get(&page).cloned(),
                 })
                 .collect(),
         })
@@ -547,6 +551,7 @@ impl Media {
                     volume: Volume::FULL,
                     looping: None,
                     notes: BTreeMap::new(),
+                    titles: BTreeMap::new(),
                     name,
                     kind: MediaKind::Audio,
                     pages: 0,
@@ -595,6 +600,7 @@ impl Media {
                 volume: Volume::FULL,
                 looping: None,
                 notes: BTreeMap::new(),
+                titles: BTreeMap::new(),
                 name,
                 kind,
                 pages: 1,
@@ -643,6 +649,7 @@ impl Media {
         let picture = staging.dir.join(".picture");
         let stop = || abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed);
         let mut notes = BTreeMap::new();
+        let mut titles = BTreeMap::new();
         let mut save = |number, rgba: &[u8], width, height, words: Option<String>| {
             if let Some(kept) = words.as_deref().and_then(kept_notes) {
                 notes.insert(number, kept);
@@ -659,7 +666,10 @@ impl Media {
         let drawn = match (&tools, deck) {
             (_, Deck::Pdf) => crate::pdf::render(&source, &stop, save),
             (Some(tools), Deck::Pictures) => {
-                crate::pictures::render(&source, tools, &picture, &stop, |n, rgba, w, h| {
+                crate::pictures::render(&source, tools, &picture, &stop, |n, rgba, w, h, title| {
+                    if let Some(title) = title {
+                        titles.insert(n, title);
+                    }
                     save(n, rgba, w, h, None)
                 })
             }
@@ -693,6 +703,7 @@ impl Media {
                 height,
                 duration_ms: None,
                 notes,
+                titles,
             },
         )
     }
@@ -777,6 +788,7 @@ impl Media {
                 volume: bundled.volume,
                 looping: bundled.looping,
                 notes: BTreeMap::new(),
+                titles: BTreeMap::new(),
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,

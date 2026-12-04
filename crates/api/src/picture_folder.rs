@@ -137,7 +137,7 @@ pub fn pack(pictures: Vec<PathBuf>) -> Packed {
 }
 
 /// Bit 3: the sizes and CRC follow the data, since they're only known once it's read.
-const FLAGS: u16 = 0x0008;
+const FLAGS: u16 = 0x0808;
 /// 1 January 1980, the earliest date a zip holds; the engine doesn't read it.
 const DATE: u16 = 0x0021;
 
@@ -233,7 +233,11 @@ impl Read for Packed {
                 let ext = path
                     .extension()
                     .map_or_default(|ext| ext.to_string_lossy().to_ascii_lowercase());
-                let name = format!("{:04}.{ext}", number + 1).into_bytes();
+                // The number keeps Finder's order; the file's own name after it titles its page.
+                let stem = path
+                    .file_stem()
+                    .map_or_default(|stem| stem.to_string_lossy().into_owned());
+                let name = format!("{:04} {stem}.{ext}", number + 1).into_bytes();
                 let mut header = b"PK\x03\x04".to_vec();
                 for half in [20, FLAGS, 0, 0, DATE] {
                     header.extend_from_slice(&u16::to_le_bytes(half));
