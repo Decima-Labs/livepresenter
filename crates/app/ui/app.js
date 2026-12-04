@@ -795,6 +795,47 @@ function renderAudioBar() {
   $("#audioBar").classList.toggle("is-paused", !!audio?.paused);
 }
 
+// What plays under the slides, video and music, with how far each has got and how long is left,
+// so the operator sees when the walk-in ends without leaving the Live column.
+function nowPlaying() {
+  const rows = [];
+  const live = liveCue();
+  if (live?.slide.kind === "video" && app.video) {
+    const item = named("media", live.cue.media);
+    const length = item?.duration_ms;
+    // A video that has run out stops a frame or so short of its length and holds there.
+    const ended = !app.video.playing && length != null && length - app.video.position_ms < 250;
+    const state = app.video.looping ? "Looping" : ended ? "Ended" : app.video.playing ? "" : "Paused";
+    rows.push({ kind: "video", name: item?.name ?? live.cue.media, state, at: ended ? length : app.video.position_ms, length, held: !app.video.playing });
+  }
+  const playing = app.audio?.playing;
+  if (playing) {
+    const item = named("media", playing.media);
+    const state = app.audio.fading_out ? "Fading out" : app.audio.paused ? "Paused" : "";
+    rows.push({ kind: "audio", name: item?.name ?? playing.media, state, at: playing.position_ms, length: item?.duration_ms, held: !!app.audio.paused });
+  }
+  return rows;
+}
+
+function renderNowPlaying() {
+  const rows = nowPlaying();
+  const box = $("#nowPlaying");
+  box.hidden = rows.length === 0;
+  fill(box, JSON.stringify(rows.map((row) => [row.kind, row.name])), () => rows.map((row) =>
+    el("div", { className: "np", "data-kind": row.kind },
+      el("span", { className: "k" }, row.kind === "video" ? "Video" : "Audio"),
+      el("span", { className: "n" }), el("span", { className: "left" }),
+      el("div", { className: "prog" }, el("i")))));
+  rows.forEach((row, i) => {
+    const line = box.children[i];
+    const left = row.length != null ? Math.max(0, Math.ceil((row.length - row.at) / 1000)) : null;
+    put(line.querySelector(".n"), row.state ? `${row.name} \u00b7 ${row.state}` : row.name);
+    put(line.querySelector(".left"), left === null ? "" : `\u2212${clockText(left)}`);
+    line.querySelector(".prog i").style.width = `${row.length ? Math.min(100, (row.at / row.length) * 100).toFixed(1) : 0}%`;
+    line.classList.toggle("is-held", row.held);
+  });
+}
+
 function renderPick() {
   renderPlayer();
   renderSoundCue();
@@ -1353,6 +1394,7 @@ function renderLive() {
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
+  renderNowPlaying();
   renderButtons();
   renderShelf();
   renderMessage();
@@ -3987,6 +4029,7 @@ async function soundCommand(command, args) {
     $("#cueErr").hidden = false;
   }
   renderSoundCue();
+  renderNowPlaying();
   if (app.shelf === "audio") renderShelf();
 }
 
