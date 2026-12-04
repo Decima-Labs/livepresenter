@@ -252,7 +252,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .tile[aria-current=true] { background: none; box-shadow: none; }
 .tile[aria-current=true] .pic { box-shadow: 0 0 0 2px var(--text); }
 .tile.is-live .pic { box-shadow: 0 0 0 2px var(--live); }
-.tile .dur { position: absolute; right: 5px; bottom: 5px; padding: 1px 5px; border-radius: var(--r-xs); font: var(--w-medium) var(--t-xs)/1.4 var(--mono); color: #fff; background: rgba(0,0,0,.66); font-variant-numeric: tabular-nums; }
+.tile .dur { position: absolute; right: 5px; bottom: 5px; padding: 1px 5px; border-radius: var(--r-xs); font: var(--w-medium) var(--t-xs)/1.4 var(--mono); color: var(--screen-ink); background: var(--scrim); font-variant-numeric: tabular-nums; }
 .tile .t { font-size: var(--t-sm); }
 .tile .m { font-size: var(--t-xs); }
 
