@@ -32,7 +32,7 @@ want = [
     "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Undo the last clear = Z",
     "Slides", "Next slide = → or Space or Page Down", "Previous slide = ← or Page Up",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
-    "Library", "Search the library = ⌘F",
+    "Library", "Search the library = ⌘F", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
     "Backup Mac", "Take over from the main Mac = ⇧⌘T",
     "Help", "Keyboard shortcuts = ? or ⌘/",
     "Search box", "Empty the search box = Esc",

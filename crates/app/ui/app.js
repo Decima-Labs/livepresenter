@@ -756,9 +756,11 @@ function renderPick() {
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
     const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === liveIndex + 1 ? " is-next" : "") + (i === app.pick.at ? " is-found" : "");
+    const chip = groups ? groupChip(groups[i], "grp") : null;
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slide(face.text, themeById(face.theme), undefined, face.beside),
-      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(groups ? [groupChip(groups[i], "grp")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
+      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
+    if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
@@ -4316,15 +4318,33 @@ function chooseAppearance(mode) {
   setAppearance(mode || null);
 }
 
+// Slide size is Small, Medium or Large from Setup, or any width in pixels from the dock's slider or Cmd + and Cmd -.
+const THUMB_PX = { small: 180, "": 280, large: 420 };
+const THUMB_RANGE = [140, 640];
+function thumbPx() {
+  const size = localStorage.getItem("thumbs") ?? "";
+  return THUMB_PX[size] ?? (Number(size) || THUMB_PX[""]);
+}
+function stepThumbs(by) {
+  setThumbs(String(Math.min(THUMB_RANGE[1], Math.max(THUMB_RANGE[0], thumbPx() + by))));
+}
 function setThumbs(size) {
-  if (size) {
-    document.documentElement.dataset.thumbs = size;
-    localStorage.setItem("thumbs", size);
+  const root = document.documentElement;
+  const px = Number(size);
+  const name = Object.keys(THUMB_PX).find((n) => n === (size ?? "") || THUMB_PX[n] === px) ?? (px > 0 ? undefined : "");
+  root.style.removeProperty("--thumb");
+  delete root.dataset.thumbs;
+  if (name === undefined) {
+    root.style.setProperty("--thumb", `${px}px`);
+    localStorage.setItem("thumbs", String(px));
+  } else if (name) {
+    root.dataset.thumbs = name;
+    localStorage.setItem("thumbs", name);
   } else {
-    delete document.documentElement.dataset.thumbs;
     localStorage.removeItem("thumbs");
   }
-  for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.setAttribute("aria-pressed", String(button.dataset.thumbs === (size ?? "")));
+  $("#thumbRange").value = String(thumbPx());
+  for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.setAttribute("aria-pressed", String(button.dataset.thumbs === name));
 }
 
 function setMode(mode) {
@@ -5925,6 +5945,8 @@ const KEYS = [
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
+  { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
+  { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
   { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
   { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
@@ -6224,6 +6246,7 @@ app.propPick = localStorage.getItem("prop");
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
+$("#thumbRange").addEventListener("input", () => setThumbs($("#thumbRange").value));
 setThumbs(localStorage.getItem("thumbs"));
 $("#lockForm").addEventListener("submit", lockNow);
 $("#lockChip").addEventListener("click", openUnlock);
