@@ -232,6 +232,15 @@ window.__fit = () => {
       if (level && Math.abs(a.height - b.height) > 2) say("uneven row " + Math.round(a.height) + "/" + Math.round(b.height), kids[i]);
     }
   }
+  /* Words an operator reads never name a file path, a library or the engine's insides (the Welcome card's library folder is a folder, shown on purpose); an address meant to be
+     copied sits in a code element. */
+  const DEV = /\.dylib\b|\bshim\b|\bengine\b|\bABI\b/i;
+  const plain = document.createTreeWalker(scope || document.body, NodeFilter.SHOW_TEXT);
+  for (let n = plain.nextNode(); n; n = plain.nextNode()) {
+    const host = n.parentElement;
+    if (!DEV.test(n.textContent) || host.closest("code, script, style, .sr, [hidden]") || !shown(host)) continue;
+    say("developer words", host);
+  }
   /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
      across a desk without hunting for its lamp. */
   for (const row of document.querySelectorAll("[data-one]")) {

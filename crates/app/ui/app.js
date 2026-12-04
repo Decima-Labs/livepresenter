@@ -1340,12 +1340,12 @@ async function closeWelcome() {
 
 function renderLink() {
   const states = {
-    looking: ["off", "Looking for the engine", "Engine: not found yet"],
-    up: ["", "Connected", "Engine: connected"],
-    down: ["off", "Engine not running", "Engine: not running. Quit LivePresenter and open it again"],
-    refused: ["fail", "Engine refused this app", "Engine: refused the token"],
-    badToken: ["fail", "Token isn't valid", "Engine: LIVEPRESENTER_TOKEN isn't a valid token"],
-    lost: ["fail", "Can't reach the engine", "Engine: not answering"],
+    looking: ["off", "Starting", "Starting the screens"],
+    up: ["", "Connected", "Screens running"],
+    down: ["off", "Screens stopped", "Screens stopped. Quit LivePresenter and open it again"],
+    refused: ["fail", "Not allowed", "This window isn't allowed to run the screens"],
+    badToken: ["fail", "Key isn't valid", "The access key LivePresenter started with isn't valid"],
+    lost: ["fail", "Not answering", "Screens not answering. Quit LivePresenter and open it again"],
   };
   const [dot, chip, foot] = states[app.link];
   $("#linkDot").className = `dot ${dot}`;
@@ -4872,10 +4872,15 @@ function hideCode() {
 
 // Each output that needs software LivePresenter can't ship, with where to get it; an output whose
 // check fails says nothing here, since the engine's own status already shows it is down.
+// The engine names the DeckLink part it couldn't load by its path, for the log; an operator reads only what to do.
+const dlWords = (why) => why && /shim|ABI version|DeckLink host/.test(why)
+  ? "This copy of LivePresenter is missing its DeckLink part. Reinstall LivePresenter to use a DeckLink card."
+  : why;
+
 const NEEDS = [
   {
     what: "SDI output through a DeckLink card",
-    read: async () => (await invoke("decklink")).report.unavailable,
+    read: async () => dlWords((await invoke("decklink")).report.unavailable),
     missing: "Desktop Video isn't installed",
     install: "Blackmagic Desktop Video",
     from: "https://www.blackmagicdesign.com/support/family/capture-and-playback",
@@ -5009,7 +5014,7 @@ function displayPicker(screen, up) {
   select.addEventListener("change", () => place(select.value, true));
   full.addEventListener("click", () => place(select.value, !(chosen.to === "display" && chosen.full_screen)));
   const why = chosen.to === "display" && !chosen.connected ? "Not connected. Nothing shows until it's plugged back in or you choose another display."
-    : displays.windows || chosen.to === "off" ? "" : "This engine opens no windows, so this is where it would go.";
+    : displays.windows || chosen.to === "off" ? "" : "Screens don't open windows on this Mac, so this is where it would go.";
   return el("div", { className: "shows-on" },
     el("div", { className: "pattern" }, el("span", { className: "k small" }, "Shows on"), select, full),
     ...(why ? [el("p", { className: "small", role: "status" }, why)] : []),
@@ -5187,7 +5192,7 @@ function renderDecklink(fill) {
   const changed = outputs !== app.decklinkOutputs;
   app.decklinkOutputs = outputs;
   const cards = dl.report?.cards ?? [];
-  $("#dlCard").textContent = dl.fault ? faultText(dl.fault) : dl.report.unavailable ?? (cards.length ? cards.map((c) => c.model).join(", ") : "No DeckLink card found");
+  $("#dlCard").textContent = dl.fault ? faultText(dl.fault) : dlWords(dl.report.unavailable) ?? (cards.length ? cards.map((c) => c.model).join(", ") : "No DeckLink card found");
   for (const feed of DL_FEEDS) {
     if (fill || changed) dlRow(feed, fill ? dl.status?.[feed] ?? { output: "" } : {});
     $(`#dlForm [data-feed=${feed}] [data-state]`).textContent = dlState(dl.status?.[feed]);
