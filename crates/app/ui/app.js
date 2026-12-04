@@ -57,6 +57,7 @@ const app = {
   shelf: "playlists",
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
+  plShut: new Set(),
   // The playlist being dragged to a folder, or null.
   dragging: null,
   // What the middle column shows: typed words, a cue's slides, a Bible to pick a passage from, or a
@@ -514,7 +515,7 @@ function foundLine(text, words) {
 function foundRow(hit) {
   const cue = { kind: "song", song: hit.song };
   const key = cueKey(cue);
-  const meta = hit.slide == null ? (hit.ccli ? `Song · CCLI ${hit.ccli}` : "Song") : `Slide ${hit.slide + 1} · ${foundLine(hit.words, app.found.words)}`;
+  const meta = hit.slide == null ? (hit.ccli ? `CCLI ${hit.ccli}` : "") : `Slide ${hit.slide + 1} · ${foundLine(hit.words, app.found.words)}`;
   return row(key, hit.title, meta, {
     current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key && !app.pick.from,
     live: cueKey(liveCue()?.cue) === key && !app.liveFrom,
@@ -558,7 +559,9 @@ function playlistRows(playlist, find, folderFound) {
   const items = folderFound || matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
   if (!items.length && find) return [];
   const warned = playlistWarnings(playlist);
-  const head = el("div", { className: "seg", draggable: true, title: `${playlist.name} · drag onto a folder to file it there` }, playlist.name, ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
+  const open = !!find || !app.plShut.has(playlist.id);
+  const head = el("button", { className: "seg", type: "button", "aria-expanded": String(open), draggable: true, title: `${playlist.name} · drag onto a folder to file it there` },
+    el("span", { className: "chev", "aria-hidden": "true" }), el("span", { className: "grow" }, playlist.name), ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
   head.dataset.playlist = playlist.id;
   head.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
@@ -567,16 +570,21 @@ function playlistRows(playlist, find, folderFound) {
     $("#shelf").classList.add("dragging");
   });
   head.addEventListener("dragend", endPlaylistDrag);
-  return [
-    head,
-    ...(items.length
-      ? items.map(({ cue, at }) => itemRow(playlist, cue, at))
-      : [el("div", { className: "small seg" }, "Nothing in it yet")]),
-  ];
+  head.addEventListener("click", () => shutPlaylist(playlist.id));
+  const body = items.length ? items.map(({ cue, at }) => itemRow(playlist, cue, at)) : [el("div", { className: "small seg" }, "Nothing in it yet")];
+  return [head, el("div", { className: "pl-body" }, ...(open ? body : []))];
+}
+
+function shutPlaylist(id) {
+  if (app.plShut.has(id)) app.plShut.delete(id);
+  else app.plShut.add(id);
+  localStorage.setItem("plShut", JSON.stringify([...app.plShut]));
+  app.drawn.shelf = null;
+  renderShelf();
 }
 
 function itemRow(playlist, cue, at) {
-  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : "Media", { playlist: playlist.id, at });
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : "Media", { playlist: playlist.id, at });
   Object.assign(item, { draggable: true, title: `${cueLabel(cue)} · drag to move it in the playlist` });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);
@@ -723,7 +731,7 @@ function renderShelf() {
   else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
     rows = found ? found.map(foundRow) : list.filter((song) => matches(song.title, song.ccli, song.author))
-      .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `Song · CCLI ${song.ccli}` : "Song"));
+      .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `CCLI ${song.ccli}` : ""));
   } else if (app.shelf === "media") {
     rows = mediaBin([...inputRows(), ...list.filter((item) => matches(item.name)).map(mediaTile)]);
   } else if (app.shelf === "audio") {
@@ -6766,6 +6774,7 @@ $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
+app.plShut = new Set(storedNames(localStorage.getItem("plShut")));
 $("#advSel").addEventListener("change", setAdvance);
 app.props = storedNames(localStorage.getItem("props") ?? JSON.stringify([localStorage.getItem("prop")]));
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";

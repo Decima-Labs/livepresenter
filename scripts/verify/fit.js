@@ -4,7 +4,7 @@
 window.__fit = () => {
   const CONTROL = "button, .btn, .chip, select, [role=tab], .seg-ctl > *, .modes > *, h1, h2, h3, .lab, label, th, .k, .t";
   const LEAF = "button, .btn, .chip, select, input, textarea, kbd, h1, h2, h3, .lab, label, .k, .v, .t, .m, .small";
-  const PROSE = ".card, .card *, .slide, .slide *, .frame, .frame *, .sr, .sr *, .toast, .toast *, .pop, .pop *";
+  const PROSE = "#shelf .item:not(.tile), #shelf .item:not(.tile) *, #shelf button.seg, #shelf button.seg *, .card, .card *, .slide, .slide *, .frame, .frame *, .sr, .sr *, .toast, .toast *, .pop, .pop *";
   /* A headless window may never tick a colour's transition, so each one is run to its end before reading colours. */
   for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
   const dialog = [...document.querySelectorAll("dialog[open]")].pop();
@@ -146,6 +146,22 @@ window.__fit = () => {
     if (group) mains.set(group, [...(mains.get(group) || []), e]);
   }
   for (const [group, buttons] of mains) if (buttons.length > 1) problems.add("primary buttons " + buttons.length + " in " + name(group));
+  /* A Library row shows its whole title, says nothing every song would say, and is no taller than its lines; a
+     playlist's header folds it away and its items sit indented under it. */
+  for (const row of document.querySelectorAll("#shelf .item:not(.tile):not(.track)")) {
+    if (!shown(row)) continue;
+    const t = row.querySelector(".t");
+    const m = row.querySelector(".m");
+    if (t && t.scrollWidth > t.clientWidth + 1) say("title cut short", t);
+    if (m && /^Song( · |$)/.test(m.textContent.trim())) say("says Song", m);
+    if (!(m && shown(m) && (m.textContent.trim() || row.matches(".is-live"))) && t && row.getBoundingClientRect().height - t.getBoundingClientRect().height > 20) say("row taller than its title", row);
+  }
+  for (const head of document.querySelectorAll("#shelf .seg[data-playlist]")) {
+    if (!shown(head)) continue;
+    if (!head.matches("button[aria-expanded]")) say("playlist doesn't fold", head);
+    const first = document.querySelector("#shelf .item[data-playlist='" + head.dataset.playlist + "']");
+    if (first && shown(first) && first.getBoundingClientRect().left < head.getBoundingClientRect().left + 8) say("items not indented", first);
+  }
   /* A Setup pane keeps a row's help under its label on the left, names each field with a label rather than its
      placeholder, spaces its cards evenly and numbers its steps without a gap. */
   for (const pane of document.querySelectorAll(".spane")) {
