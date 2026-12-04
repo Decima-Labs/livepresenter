@@ -5,9 +5,10 @@
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
 # a panel that scrolls sideways, a panel marked data-whole (the Clear panel) not wholly in sight, a sheet,
-# the welcome card or a boxed Setup card with more than one primary button, a top toolbar button whose words are
-# under 13px or icon under 22px, a button whose words are under 4.5:1 on its fill (3:1 while it can't be pressed),
-# and, at 1280 where the app runs light, a field filled darker than its panel. A name cut short
+# the welcome card or a boxed Setup card with more than one primary button, a Setup pane whose help sits right of its
+# label, a field named only by its placeholder, uneven gaps between cards or steps numbered with a gap, a top toolbar
+# button whose words are under 13px or icon under 22px, a button whose words are under 4.5:1 on its fill (3:1 while it
+# can't be pressed), and, at 1280 where the app runs light, a field filled darker than its panel. A name cut short
 # with an ellipsis passes only off a button and when hovering shows it whole. Each one found must be listed in
 # app-fit.known, and each one listed must still happen, so the list only shrinks. Each page's markup at each size is
 # kept in the evidence to render as a picture.
