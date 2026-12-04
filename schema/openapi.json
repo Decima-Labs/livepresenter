@@ -725,6 +725,12 @@
               }
             ]
           },
+          "bold": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "color": {
             "anyOf": [
               {
@@ -735,10 +741,37 @@
               }
             ]
           },
+          "effects": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextEffects"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The box's own shadow, outline and glow, in place of the theme's."
+          },
           "font": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/FontFamily"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "italic": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "line_spacing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineSpacing"
               },
               {
                 "type": "null"
@@ -3292,6 +3325,12 @@
         "minimum": 1,
         "type": "integer"
       },
+      "LineSpacing": {
+        "description": "Each line's height as a percent of the font size",
+        "maximum": 300,
+        "minimum": 80,
+        "type": "integer"
+      },
       "Live": {
         "oneOf": [
           {
@@ -5482,8 +5521,26 @@
             ],
             "description": "The same words with each chord in square brackets before the syllable it falls on, as in\n`[G]Amazing [C]grace`, for the stage screen. Left out when the song has no chords."
           },
+          "color": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rgb"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The colour of the group's label in the editor and on the operator's slides."
+          },
           "id": {
             "$ref": "#/components/schemas/SectionId"
+          },
+          "looks": {
+            "description": "Slides with boxes of their own, drawn in place of their theme's.",
+            "items": {
+              "$ref": "#/components/schemas/SlideLook"
+            },
+            "type": "array"
           },
           "text": {
             "$ref": "#/components/schemas/SlideText"
@@ -6006,6 +6063,17 @@
                 ],
                 "description": "The song's copyright line, along the bottom of the slide, when its theme shows one here."
               },
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LayoutItems"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The slide's own boxes, drawn in place of its theme's."
+              },
               "kind": {
                 "const": "text",
                 "type": "string"
@@ -6136,6 +6204,27 @@
         },
         "required": [
           "slides"
+        ],
+        "type": "object"
+      },
+      "SlideLook": {
+        "additionalProperties": false,
+        "description": "One slide's own boxes of words, text, shapes and pictures.",
+        "properties": {
+          "items": {
+            "$ref": "#/components/schemas/LayoutItems"
+          },
+          "slide": {
+            "description": "Which of its section's slides, counted from 0.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slide",
+          "items"
         ],
         "type": "object"
       },
@@ -7094,6 +7183,10 @@
           "align": {
             "$ref": "#/components/schemas/Align"
           },
+          "bold": {
+            "default": false,
+            "type": "boolean"
+          },
           "color": {
             "$ref": "#/components/schemas/Rgb"
           },
@@ -7108,6 +7201,21 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/FontName"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "italic": {
+            "default": false,
+            "type": "boolean"
+          },
+          "line_spacing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineSpacing"
               },
               {
                 "type": "null"
@@ -7155,6 +7263,17 @@
           },
           "id": {
             "$ref": "#/components/schemas/ThemeId"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutItems"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme's own boxes of words, text, shapes and pictures, drawn on every slide shown in it\nthat has no boxes of its own. Left out, the words fill the theme's margin."
           },
           "name": {
             "$ref": "#/components/schemas/ThemeName"

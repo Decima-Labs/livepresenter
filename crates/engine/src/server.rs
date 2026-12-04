@@ -15,7 +15,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
-use livepresenter_api::layouts::Layout;
+use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
     Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Slide, SlideList,
 };
@@ -1935,7 +1935,7 @@ async fn play_backdrop(shared: &Shared, media: MediaId) {
     }
 }
 
-type Shown = Result<(Live, Option<Theme>, Option<Layout>), Box<Response>>;
+type Shown = Result<(Live, Option<Theme>, Option<Items>), Box<Response>>;
 
 /// A stored message over whatever is live, with its blanks filled in.
 async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
@@ -2129,7 +2129,10 @@ fn show_text(shared: &Shared, show: ShowText) -> Shown {
         theme: theme.id.clone(),
         layout: layout.as_ref().map(|layout| layout.id.clone()),
     };
-    Ok((live, Some(theme), layout))
+    let items = layout
+        .map(|layout| layout.items)
+        .or_else(|| theme.items.clone());
+    Ok((live, Some(theme), items))
 }
 
 /// A cue's slide on the screens, with the theme its words are shown in.
@@ -2145,10 +2148,14 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         )));
     };
     let (look, layout) = match slide {
-        Slide::Text { theme, .. } => (Some(find_theme(shared, theme)?), None),
+        Slide::Text { theme, items, .. } => {
+            let theme = find_theme(shared, theme)?;
+            let items = items.clone().or_else(|| theme.items.clone());
+            (Some(theme), items)
+        }
         Slide::Layout { layout } => (
             Some(find_theme(shared, &ThemeId::plain())?),
-            Some(layout_routes::find(shared, layout)?),
+            Some(layout_routes::find(shared, layout)?.items),
         ),
         Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => (None, None),
     };
@@ -2376,9 +2383,9 @@ async fn background(shared: &Shared, media: &MediaId) -> Option<Picture> {
 }
 
 /// The layout with its stills read and its shapes drawn, off the async workers.
-async fn place(shared: &Shared, layout: Layout) -> Result<Placed, Box<Response>> {
+async fn place(shared: &Shared, items: Items) -> Result<Placed, Box<Response>> {
     let library = Arc::clone(&shared.media);
-    tokio::task::spawn_blocking(move || Placed::new(layout, |media| library.page(media, 0)))
+    tokio::task::spawn_blocking(move || Placed::new(items, |media| library.page(media, 0)))
         .await
         .map_err(|error| {
             tracing::error!(%error, "placing a layout's pictures stopped");

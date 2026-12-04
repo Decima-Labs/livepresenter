@@ -2116,7 +2116,9 @@ function editedSong() {
     .map((s) => {
       // Chords stay only on words left as they were; changed words would no longer match them.
       const was = e.song.sections.find((o) => o.id === s.id);
-      const own = was?.theme ? { ...s, theme: was.theme } : s;
+      const count = s.text.split("\n\n").length;
+      const looks = (was?.looks ?? []).filter((l) => l.slide < count);
+      const own = { ...s, theme: was?.theme, color: was?.color, looks: looks.length ? looks : undefined };
       return was?.chords && was.text === s.text ? { ...own, chords: was.chords } : own;
     });
   const kept = new Set(sections.map((s) => s.id));

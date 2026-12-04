@@ -1,13 +1,15 @@
-//! A layout made ready to draw: its shapes and pictures as pictures placed on the canvas, and boxes
-//! of words in the theme's style unless a box says otherwise.
+//! A layout's boxes made ready to draw: its shapes and pictures as pictures placed on the canvas,
+//! and boxes of words in the theme's style unless a box says otherwise.
 
 use anyhow::Result;
 use glyphon::cosmic_text::Wrap;
-use glyphon::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, TextArea, TextBounds};
-use livepresenter_api::layouts::{BoxStyle, Content, Fit, Frame, Layout, ShapeKind};
+use glyphon::{
+    Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, TextArea, TextBounds, Weight,
+};
+use livepresenter_api::layouts::{BoxStyle, Content, Fit, Frame, Items, ShapeKind};
 use livepresenter_api::library::MediaId;
 use livepresenter_api::theme::{
-    Align, FontFamily, LINE_SPACING, Position, Rgb, TextEffects, TextStyle, TranslationStyle,
+    Align, FontFamily, LineSpacing, Position, Rgb, TextEffects, TextStyle, TranslationStyle,
 };
 
 use super::{MONOSPACE, Picture, SANS, SERIF, canvas_height, canvas_width, f32_from, text_height};
@@ -18,19 +20,18 @@ const MASK_MOST: u32 = 512;
 /// sharp while 32 boxes of 4K stills don't each hold a full-size copy.
 const PICTURE_SCALE_MOST: f32 = 2.0;
 
-/// A layout with each shape and picture it places ready to draw, in item order.
+/// Boxes of a layout, a theme or one slide, with each shape and picture ready to draw, in order.
 #[derive(Debug)]
 pub struct Placed {
-    pub layout: Layout,
+    pub items: Items,
     pub(super) drawn: Vec<(Picture, [f32; 4])>,
 }
 
 impl Placed {
     /// Reads each picture the layout places with `read`. One that can't be read leaves its box
     /// empty, as when its media was deleted after the layout was saved.
-    pub fn new(layout: Layout, mut read: impl FnMut(&MediaId) -> Result<Picture>) -> Self {
-        let drawn = layout
-            .items
+    pub fn new(items: Items, mut read: impl FnMut(&MediaId) -> Result<Picture>) -> Self {
+        let drawn = items
             .items()
             .iter()
             .filter_map(|item| match &item.content {
@@ -53,7 +54,7 @@ impl Placed {
                 },
             })
             .collect();
-        Self { layout, drawn }
+        Self { items, drawn }
     }
 }
 
@@ -134,14 +135,16 @@ impl TextBox {
     ) {
         let [_, _, width, height] = rect;
         let size = f32::from(over.size.unwrap_or(theme.size).get());
+        let spacing = over
+            .line_spacing
+            .map_or_else(|| theme.spacing(), LineSpacing::factor);
         self.rect = rect;
         self.color = over.color.unwrap_or(theme.color);
         self.position = over.position.unwrap_or(theme.position);
-        self.effects = theme.effects;
+        self.effects = over.effects.unwrap_or(theme.effects);
+        self.buffer.set_metrics(Metrics::new(size, size * spacing));
         self.buffer
-            .set_metrics(Metrics::new(size, size * LINE_SPACING));
-        self.buffer
-            .set_size(Some(width.max(size)), Some(height.max(size * LINE_SPACING)));
+            .set_size(Some(width.max(size)), Some(height.max(size * spacing)));
         let installed = theme
             .font_name
             .as_ref()
@@ -157,9 +160,19 @@ impl TextBox {
             Align::Center => glyphon::cosmic_text::Align::Center,
             Align::Right => glyphon::cosmic_text::Align::Right,
         };
+        let weight = if over.bold.unwrap_or(theme.bold) {
+            Weight::BOLD
+        } else {
+            Weight::NORMAL
+        };
+        let style = if over.italic.unwrap_or(theme.italic) {
+            Style::Italic
+        } else {
+            Style::Normal
+        };
         self.buffer.set_text(
             text,
-            &Attrs::new().family(family),
+            &Attrs::new().family(family).weight(weight).style(style),
             Shaping::Advanced,
             Some(align),
         );
@@ -175,7 +188,7 @@ impl TextBox {
         if widest > width {
             let fitted = (size * width / widest * FIT_MARGIN).max(size / 3.0);
             self.buffer
-                .set_metrics(Metrics::new(fitted, fitted * LINE_SPACING));
+                .set_metrics(Metrics::new(fitted, fitted * spacing));
         }
         self.buffer.set_wrap(Wrap::WordOrGlyph);
         self.buffer.shape_until_scroll(fs, false);

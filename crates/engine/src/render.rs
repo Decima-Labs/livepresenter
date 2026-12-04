@@ -512,7 +512,7 @@ impl Renderer {
             || text.to_owned(),
             |beside| format!("{text}\n\n{}", beside.as_str()),
         );
-        for item in placed.layout.items.items() {
+        for item in placed.items.items() {
             let rect = placed::rect(item.frame);
             match &item.content {
                 Content::Words { style: over } => match translated {

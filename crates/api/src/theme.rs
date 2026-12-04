@@ -9,6 +9,8 @@ pub const THEME_NAME_MAX_CHARS: usize = 80;
 pub const THEME_NAME_MAX_MARKS: usize = 2;
 pub const FONT_SIZE_MIN: u16 = 16;
 pub const FONT_SIZE_MAX: u16 = 240;
+pub const LINE_SPACING_MIN: u16 = 80;
+pub const LINE_SPACING_MAX: u16 = 300;
 pub const MARGIN_MAX: u16 = 480;
 pub const EFFECT_SIZE_MAX: u16 = 40;
 pub const EFFECT_OFFSET_MAX: i16 = 40;
@@ -32,6 +34,10 @@ pub struct Theme {
     /// words show alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<TranslationStyle>,
+    /// The theme's own boxes of words, text, shapes and pictures, drawn on every slide shown in it
+    /// that has no boxes of its own. Left out, the words fill the theme's margin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<crate::layouts::Items>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -65,6 +71,26 @@ pub struct TextStyle {
     pub margin: Margin,
     #[serde(skip_serializing_if = "TextEffects::is_none")]
     pub effects: TextEffects,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
+    /// Left out, each line is 125% of the font size high.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_spacing: Option<LineSpacing>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(on: &bool) -> bool {
+    !*on
+}
+
+impl TextStyle {
+    /// Each line's height as a multiple of the font size.
+    #[must_use]
+    pub fn spacing(&self) -> f32 {
+        self.line_spacing.map_or(LINE_SPACING, LineSpacing::factor)
+    }
 }
 
 /// What sets the words apart from a busy background, such as a moving video: a drop shadow, an
@@ -131,6 +157,12 @@ struct TextStyleFields {
     margin: Margin,
     #[serde(default)]
     effects: TextEffects,
+    #[serde(default)]
+    bold: bool,
+    #[serde(default)]
+    italic: bool,
+    #[serde(default)]
+    line_spacing: Option<LineSpacing>,
 }
 
 impl TryFrom<TextStyleFields> for TextStyle {
@@ -139,7 +171,10 @@ impl TryFrom<TextStyleFields> for TextStyle {
     fn try_from(fields: TextStyleFields) -> Result<Self, ThemeError> {
         let size = fields.size.get();
         let margin = fields.margin.get();
-        let needed = 2.0 * f64::from(margin) + f64::from(size) * f64::from(LINE_SPACING);
+        let spacing = fields
+            .line_spacing
+            .map_or(LINE_SPACING, LineSpacing::factor);
+        let needed = 2.0 * f64::from(margin) + f64::from(size) * f64::from(spacing);
         if needed > f64::from(CANVAS_HEIGHT) {
             return Err(ThemeError::NoRoom { size, margin });
         }
@@ -152,6 +187,9 @@ impl TryFrom<TextStyleFields> for TextStyle {
             position: fields.position,
             margin: fields.margin,
             effects: fields.effects,
+            bold: fields.bold,
+            italic: fields.italic,
+            line_spacing: fields.line_spacing,
         })
     }
 }
@@ -232,6 +270,8 @@ pub enum ThemeError {
     EffectSize,
     #[error("a shadow moves the words at most {EFFECT_OFFSET_MAX} pixels each way")]
     EffectOffset,
+    #[error("a line spacing is {LINE_SPACING_MIN} to {LINE_SPACING_MAX} percent of the font size")]
+    LineSpacing,
     #[error(
         "a margin of {margin} leaves no room for one line of size {size}: twice the margin plus {LINE_SPACING} times the size must fit in {CANVAS_HEIGHT} pixels"
     )]
@@ -250,6 +290,7 @@ impl ThemeError {
             Self::Margin,
             Self::EffectSize,
             Self::EffectOffset,
+            Self::LineSpacing,
         ]
         .iter()
         .map(ToString::to_string)
@@ -652,6 +693,56 @@ impl JsonSchema for EffectOffset {
     }
 }
 
+/// Each line's height as a percent of the font size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct LineSpacing(u16);
+
+impl LineSpacing {
+    #[must_use]
+    pub fn get(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub fn factor(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+}
+
+impl TryFrom<u16> for LineSpacing {
+    type Error = ThemeError;
+
+    fn try_from(percent: u16) -> Result<Self, Self::Error> {
+        if (LINE_SPACING_MIN..=LINE_SPACING_MAX).contains(&percent) {
+            Ok(Self(percent))
+        } else {
+            Err(ThemeError::LineSpacing)
+        }
+    }
+}
+
+impl From<LineSpacing> for u16 {
+    fn from(spacing: LineSpacing) -> Self {
+        spacing.0
+    }
+}
+
+impl JsonSchema for LineSpacing {
+    fn schema_name() -> Cow<'static, str> {
+        "LineSpacing".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": LINE_SPACING_MIN,
+            "maximum": LINE_SPACING_MAX,
+            "description": "Each line's height as a percent of the font size",
+        })
+    }
+}
+
 /// Says what's wrong with a theme, themes or token file without quoting it: serde's messages repeat
 /// the file's text, which may be a secret or a terminal escape when the path was a mistake.
 #[must_use]
@@ -694,9 +785,13 @@ pub fn starter_pack() -> Vec<Theme> {
                     position,
                     margin: Margin(margin),
                     effects: TextEffects::default(),
+                    bold: false,
+                    italic: false,
+                    line_spacing: None,
                 },
                 copyright: None,
                 translation: None,
+                items: None,
             },
         )
         .collect()

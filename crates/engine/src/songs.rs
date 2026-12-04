@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::Path;
 
 use anyhow::Result;
+use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
     Cue, Label, MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
 };
@@ -22,13 +23,14 @@ use crate::words::Wanted;
 
 const LYRICS_THEME: &str = "lyrics";
 
-/// Each slide's words, chords and translation in the order the song is sung, leaving out any a
-/// slide can't hold, so a found slide's number is the one the song opens at.
+/// Each slide's words, chords, translation, theme and own boxes in the order the song is sung,
+/// leaving out any a slide can't hold, so a found slide's number is the one the song opens at.
 type Shown<'a> = (
     SlideText,
     Option<&'a str>,
     Option<&'a str>,
     Option<&'a ThemeId>,
+    Option<&'a Items>,
 );
 
 fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item = Shown<'a>> {
@@ -38,14 +40,16 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                 .chorded_slides()
                 .into_iter()
                 .zip(section.translated_slides())
-                .map(|slide| (slide, section.theme.as_ref()))
+                .enumerate()
+                .map(|(at, slide)| (slide, section.theme.as_ref(), section.look(at)))
         })
-        .filter_map(|(((words, chords), translation), theme)| {
+        .filter_map(|(((words, chords), translation), theme, items)| {
             Some((
                 SlideText::try_from(words.to_owned()).ok()?,
                 chords,
                 translation,
                 theme,
+                items,
             ))
         })
 }
@@ -195,7 +199,7 @@ impl Songs {
         Some(
             shown(&song, arrangement)
                 .enumerate()
-                .map(|(at, (text, chords, translation, own))| {
+                .map(|(at, (text, chords, translation, own, items))| {
                     let theme = own.cloned().unwrap_or_else(|| theme.clone());
                     let on = copyright(&theme);
                     Slide::Text {
@@ -206,6 +210,7 @@ impl Songs {
                             SlideText::try_from(transposed(chords, song.transpose)).ok()
                         }),
                         beside: None,
+                        items: items.cloned(),
                         translation: translation.and_then(|translation| {
                             SlideText::try_from(translation.to_owned()).ok()
                         }),

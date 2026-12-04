@@ -8,8 +8,9 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::SlideText;
+use crate::layouts::Items;
 use crate::library::{Label, MediaId, SongId, SongSummary};
-use crate::theme::ThemeId;
+use crate::theme::{Rgb, ThemeId};
 
 pub const SONGS_MAX: usize = 10_000;
 pub const SECTIONS_MAX: usize = 40;
@@ -48,6 +49,8 @@ pub enum SongError {
     Chords,
     #[error("a song's chords move by -{TRANSPOSE_MAX} to {TRANSPOSE_MAX} semitones")]
     Transpose,
+    #[error("a slide's own boxes name one of its section's slides, counted from 0, once")]
+    Looks,
 }
 
 impl SongError {
@@ -64,6 +67,7 @@ impl SongError {
             Self::Ccli,
             Self::Chords,
             Self::Transpose,
+            Self::Looks,
         ]
         .iter()
         .map(ToString::to_string)
@@ -137,9 +141,33 @@ pub struct Section {
     /// song's; theirs when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeId>,
+    /// The colour of the group's label in the editor and on the operator's slides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgb>,
+    /// Slides with boxes of their own, drawn in place of their theme's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<SlideLook>,
+}
+
+/// One slide's own boxes of words, text, shapes and pictures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlideLook {
+    /// Which of its section's slides, counted from 0.
+    pub slide: u16,
+    pub items: Items,
 }
 
 impl Section {
+    /// The boxes of the section's `slide`th slide, when it has its own.
+    #[must_use]
+    pub fn look(&self, slide: usize) -> Option<&Items> {
+        self.looks
+            .iter()
+            .find(|look| usize::from(look.slide) == slide)
+            .map(|look| &look.items)
+    }
+
     /// The section's slides: its words split at each blank line.
     pub fn slides(&self) -> impl Iterator<Item = &str> {
         self.text
@@ -406,6 +434,15 @@ impl TryFrom<SongFields> for Song {
             }
             if !section.chords_fit() {
                 return Err(SongError::Chords);
+            }
+            let count = section.slides().count();
+            let mut looked = BTreeSet::new();
+            if section
+                .looks
+                .iter()
+                .any(|look| usize::from(look.slide) >= count || !looked.insert(look.slide))
+            {
+                return Err(SongError::Looks);
             }
         }
         if !(-TRANSPOSE_MAX..=TRANSPOSE_MAX).contains(&fields.transpose) {

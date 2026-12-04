@@ -535,6 +535,9 @@ pub enum Slide {
         /// The song's copyright line, along the bottom of the slide, when its theme shows one here.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copyright: Option<SlideText>,
+        /// The slide's own boxes, drawn in place of its theme's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items: Option<crate::layouts::Items>,
     },
     /// A still page of media, such as one slide of an imported presentation.
     Page {
