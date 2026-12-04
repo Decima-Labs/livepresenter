@@ -1036,7 +1036,8 @@ function drawPick() {
     card.addEventListener("click", () => showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      targetMenu(menuAt(event, card), slideTargets(cue, groups?.[i]));
+      const edit = cue.kind === "song" && app.slides?.song?.id === cue.song ? [{ label: "Edit slide…", run: () => openEditor(i) }] : [];
+      targetMenu(menuAt(event, card), slideTargets(cue, groups?.[i]), edit);
     });
     return card;
   }));
@@ -2543,7 +2544,8 @@ function editLook(e) {
 const GROUPS = ["verse-1", "verse-2", "verse-3", "verse-4", "chorus", "bridge", "tag"];
 
 // The editor works on each section's slides as a list, so an emptied slide keeps its place while typing.
-function openEditor() {
+// It opens on the slide `shown` (its place among the picked song's slides in Run), else the live one.
+function openEditor(shown) {
   if (locked()) return;
   const song = app.slides.song;
   app.edit = {
@@ -2575,7 +2577,8 @@ function openEditor() {
   }
   app.edit.sung = editSung();
   const live = editLiveAt();
-  if (live) app.edit.at = live.split(",").map(Number);
+  const picked = Number.isInteger(shown) ? (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] : null;
+  if (picked ?? live) app.edit.at = (picked ?? live).split(",").map(Number);
   editAsText(false);
   setMode("edit");
   renderEditor();
@@ -3585,15 +3588,15 @@ function themeShelf() {
   }));
 }
 
-function targetMenu(at, targets) {
-  if (!targets.length || !app.themes.length) return;
-  openMenu(at, [
+function targetMenu(at, targets, lead = []) {
+  const themes = targets.length && app.themes.length ? [
     { head: "Apply theme to" },
     ...targets.map((target) => ({ label: `${target.label}…`, run: () => openMenu(at, [
       { head: `Apply to ${target.label}` },
       ...app.themes.map((theme) => ({ theme, label: theme.name, run: () => applyTheme(theme, target) })),
     ]) })),
-  ]);
+  ] : [];
+  if (lead.length || themes.length) openMenu(at, [...lead, ...themes]);
 }
 
 // Where a menu opens: at the pointer, or under the element when the keyboard asked for it.
@@ -6798,7 +6801,7 @@ document.addEventListener("keydown", (event) => {
   k.run(event);
 });
 $("#toastUndo").addEventListener("click", undoClear);
-$("#editBtn").addEventListener("click", openEditor);
+$("#editBtn").addEventListener("click", () => openEditor());
 $("#edImport").addEventListener("click", () => $("#edFile").click());
 $("#edFile").addEventListener("change", () => {
   const [file] = $("#edFile").files;
