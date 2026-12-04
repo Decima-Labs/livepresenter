@@ -24,6 +24,7 @@
   /* Colours that don't change with the theme: an output screen is black with white words whatever the app's theme. */
   --screen: #000; --screen-ink: #fff; --screen-dim: rgba(255,255,255,.35); --screen-hint: rgba(255,255,255,.62); --screen-line: rgba(255,255,255,.22); --checker: rgba(255,255,255,.1);
   --group-ink: #0b0d12; --fit-pic: #2a3550; --tint: rgba(127,127,127,.22); --scrim: rgba(8,6,6,.55);
+  --fit-bars: linear-gradient(90deg, #c0c0c0 0 14.28%, #c0c000 0 28.57%, #00c0c0 0 42.85%, #00c000 0 57.14%, #c000c0 0 71.42%, #c00000 0 85.71%, #0000c0 0);
   --shadow-sm: 0 1px 3px rgba(0,0,0,.25); --shadow-pop: 0 12px 32px rgba(0,0,0,.35); --shadow-sheet: 0 24px 60px rgba(0,0,0,.45);
   --g-verse: #4f8fe8; --g-chorus: #d9a43a; --g-bridge: #9b7be0; --g-tag: #45b48f; --g-other: #8a8f98;
 }
@@ -497,7 +498,15 @@ svg[hidden] { display: none; }
 .scard .shows-on p { margin: 0; color: var(--text-2); }
 .fit-head { margin: var(--s-16) 0 var(--s-2); font-size: var(--t-xl); font-weight: var(--w-semi); }
 .fits { display: grid; grid-template-columns: minmax(280px, 1.2fr) minmax(260px, 1fr); gap: var(--s-12); align-items: start; border: 1px solid var(--line); background: var(--panel); border-radius: var(--r-xl); padding: var(--s-8); }
-.fits > .seg-ctl { grid-column: 1 / -1; justify-self: start; flex: none; width: 380px; }
+.fit-outputs { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-6); }
+.fit-out { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-2); min-width: 0; padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); text-align: left; cursor: pointer; }
+.fit-out:hover { background: var(--hover); }
+.fit-out[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fit-mini { position: relative; aspect-ratio: 16 / 9; margin-bottom: var(--s-3); border-radius: var(--r-xs); overflow: hidden; background: var(--screen); }
+.fit-mini-pic { position: absolute; background: var(--fit-pic); background-image: var(--fit-bars); background-size: 100% 30%; background-repeat: no-repeat; background-position: bottom; }
+.fit-name { font-size: var(--t-md); font-weight: var(--w-semi); }
+.fit-about { color: var(--text-2); font-size: var(--t-sm); }
+.fit-bars { position: absolute; left: 0; right: 0; bottom: 0; height: 30%; background: var(--fit-bars); }
 .fit-preview { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r); overflow: hidden; background: var(--screen) center / cover no-repeat; box-shadow: 0 0 0 1px var(--line); }
 .fit-pic { position: absolute; display: grid; place-items: center; color: var(--screen-ink); font-size: var(--t-md); font-weight: var(--w-semi); background: var(--fit-pic); background-image: linear-gradient(var(--screen-line) 1px, transparent 1px), linear-gradient(90deg, var(--screen-line) 1px, transparent 1px); background-size: 6.25% 11.11%; outline: 1px solid var(--screen-hint); outline-offset: -1px; }
 .fit-controls { display: flex; flex-direction: column; gap: var(--s-5); }
