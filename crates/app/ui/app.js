@@ -356,7 +356,7 @@ function cueWarning(cue) {
     return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again.", relink: true };
   }
   if (cue?.kind === "placeholder") {
-    return { label: "Not in library", head: "Not in the library", why: "Planning Center lists this item, but the song library hasn't got it. Add the song, then pull the plan again.", relink: false };
+    return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Add its song or slides, then bring the plan or playlist in again.", relink: false };
   }
   return null;
 }
@@ -574,7 +574,7 @@ function playlistRows(playlist, find, folderFound) {
 }
 
 function itemRow(playlist, cue, at) {
-  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Planning Center" : cue.kind === "layout" ? "Layout" : "Media", { playlist: playlist.id, at });
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" ? "Song" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : "Media", { playlist: playlist.id, at });
   Object.assign(item, { draggable: true, title: `${cueLabel(cue)} · drag to move it in the playlist` });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);
