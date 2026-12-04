@@ -26,6 +26,7 @@ use livepresenter_api::screens::{
 /// How long a soft loop dissolves into the video's first frame.
 const SOFT_LOOP_MS: u16 = 400;
 use livepresenter_api::stage::StageView;
+use livepresenter_api::stage_layouts::{StageBoxes, StagePart as Part};
 use livepresenter_api::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontSize, LINE_SPACING, Position, Rgb, TextStyle, Theme,
     canvas_width_for,
@@ -76,6 +77,8 @@ const STAGE_DIM: [u8; 3] = [140, 146, 160];
 const STAGE_CHORD: [u8; 3] = [120, 200, 255];
 /// A chord is drawn at this share of the words' size, small enough to sit in the gap above them.
 const CHORD_SCALE: f32 = 0.6;
+/// The smallest a stage layout's box shrinks its text, so a crowded box still reads from the stage.
+const STAGE_SMALLEST: f32 = 24.0;
 pub(crate) const SANS: &str = "Mona Sans";
 const SERIF: &str = "Source Serif 4";
 const MONOSPACE: &str = "DM Mono";
@@ -1349,36 +1352,10 @@ impl Renderer {
         let (stage_width, stage_height) = STAGE_SIZE;
         let width = f32_from(stage_width) - 2.0 * STAGE_MARGIN;
         let fs = &mut self.font_system;
-        let mut laid: Vec<Laid> = stage_parts(stage)
-            .into_iter()
-            .zip([
-                STAGE_WORDS_TOP,
-                STAGE_WORDS_TOP,
-                STAGE_NEXT_TOP - STAGE_GAP,
-                f32_from(stage_height) - STAGE_MARGIN,
-            ])
-            .map(|((text, size, font, align, top, color), bottom)| {
-                let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_SPACING));
-                buffer.set_size(Some(width), Some(bottom - top));
-                buffer.set_text(
-                    text,
-                    &Attrs::new().family(Family::Name(font)),
-                    Shaping::Advanced,
-                    Some(align),
-                );
-                buffer.shape_until_scroll(fs, false);
-                (buffer, STAGE_MARGIN, top, bottom, color)
-            })
-            .collect();
-        if let Some(chords) = stage_chords(stage) {
-            laid.extend(chord_sheet(
-                fs,
-                chords,
-                width,
-                STAGE_WORDS_TOP,
-                STAGE_NEXT_TOP - STAGE_GAP,
-            ));
-        }
+        let laid = match &stage.boxes {
+            Some(boxes) => stage_boxed(fs, stage, boxes),
+            None => stage_arranged(fs, stage, width, stage_height),
+        };
         self.viewport.update(
             &self.queue,
             Resolution {
@@ -1431,7 +1408,7 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            if stage_notes(stage).is_some() {
+            if stage.boxes.is_none() && stage_notes(stage).is_some() {
                 self.draw_stage_page(&mut pass);
             }
             self.glyphs
@@ -1466,6 +1443,124 @@ impl Renderer {
 /// A piece of the stage screen's text laid out: its left, top, bottom and colour.
 type Laid = (Buffer, f32, f32, f32, [u8; 3]);
 
+/// The stage screen's own arrangement: the clock and timer along the top, the words under them
+/// and the next slide's along the foot.
+fn stage_arranged(fs: &mut FontSystem, stage: &StageView, width: f32, height: u32) -> Vec<Laid> {
+    let mut laid: Vec<Laid> = stage_parts(stage)
+        .into_iter()
+        .zip([
+            STAGE_WORDS_TOP,
+            STAGE_WORDS_TOP,
+            STAGE_NEXT_TOP - STAGE_GAP,
+            f32_from(height) - STAGE_MARGIN,
+        ])
+        .map(|((text, size, font, align, top, color), bottom)| {
+            let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_SPACING));
+            buffer.set_size(Some(width), Some(bottom - top));
+            buffer.set_text(
+                text,
+                &Attrs::new().family(Family::Name(font)),
+                Shaping::Advanced,
+                Some(align),
+            );
+            buffer.shape_until_scroll(fs, false);
+            (buffer, STAGE_MARGIN, top, bottom, color)
+        })
+        .collect();
+    if let Some(chords) = stage_chords(stage) {
+        let room = [
+            STAGE_MARGIN,
+            STAGE_WORDS_TOP,
+            width,
+            STAGE_NEXT_TOP - STAGE_GAP,
+        ];
+        laid.extend(chord_sheet(fs, chords, room));
+    }
+    laid
+}
+
+/// The stage screen's text in a stage layout's boxes, each part shrunk until it fits its box.
+fn stage_boxed(fs: &mut FontSystem, stage: &StageView, boxes: &StageBoxes) -> Vec<Laid> {
+    let mut laid = Vec::new();
+    for placed in boxes.boxes() {
+        let frame = placed.frame;
+        let [left, top, width, height] =
+            [frame.x, frame.y, frame.width, frame.height].map(f32::from);
+        let (text, most, font, color) = match placed.part {
+            Part::Current => {
+                if let Some(chords) = stage_chords(stage) {
+                    laid.extend(chord_sheet(fs, chords, [left, top, width, top + height]));
+                    continue;
+                }
+                (
+                    stage.current.as_ref().map_or("", SlideText::as_str),
+                    STAGE_WORDS,
+                    SANS,
+                    STAGE_LIGHT,
+                )
+            }
+            Part::Next => (
+                stage.next.as_ref().map_or("", SlideText::as_str),
+                STAGE_NEXT,
+                SANS,
+                STAGE_DIM,
+            ),
+            Part::Clock => (stage.clock.as_str(), height, MONOSPACE, STAGE_LIGHT),
+            Part::Timer => match &stage.timer {
+                Some(timer) if timer.seconds < 0 => {
+                    (timer.text.as_str(), height, MONOSPACE, STAGE_OVER)
+                }
+                Some(timer) => (timer.text.as_str(), height, MONOSPACE, STAGE_TIMER),
+                None => ("", height, MONOSPACE, STAGE_TIMER),
+            },
+            Part::Notes => (
+                stage.notes.as_ref().map_or("", NoteText::as_str),
+                STAGE_NEXT,
+                SANS,
+                STAGE_LIGHT,
+            ),
+            Part::Message => (
+                stage.note.as_ref().map_or("", NoteText::as_str),
+                STAGE_WORDS,
+                SANS,
+                STAGE_TIMER,
+            ),
+        };
+        let buffer = fit_box(fs, text, font, most, width, height);
+        laid.push((buffer, left, top, top + height, color));
+    }
+    laid
+}
+
+/// `text` wrapped to `width` at the largest size up to `most` whose lines fit in `height`.
+fn fit_box(
+    fs: &mut FontSystem,
+    text: &str,
+    font: &str,
+    most: f32,
+    width: f32,
+    height: f32,
+) -> Buffer {
+    let mut size = most;
+    loop {
+        let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_SPACING));
+        buffer.set_size(Some(width), None);
+        buffer.set_text(
+            text,
+            &Attrs::new().family(Family::Name(font)),
+            Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(fs, false);
+        let lines = buffer.layout_runs().count();
+        let tall = f32::from(u16::try_from(lines).unwrap_or(u16::MAX)) * size * LINE_SPACING;
+        if tall <= height || size <= STAGE_SMALLEST {
+            return buffer;
+        }
+        size *= 0.9;
+    }
+}
+
 /// The live page's speaker notes, when the stage shows the slides.
 fn stage_notes(stage: &StageView) -> Option<&str> {
     matches!(stage.shows, StageShows::Slides | StageShows::Chords)
@@ -1485,7 +1580,8 @@ fn stage_chords(stage: &StageView) -> Option<&str> {
 /// The words with each chord above the syllable it falls on. A line never wraps, which would part
 /// a chord from its syllable; the whole sheet shrinks instead until its widest line and every
 /// line fit, as a printed chord chart does.
-fn chord_sheet(fs: &mut FontSystem, chorded: &str, width: f32, top: f32, bottom: f32) -> Vec<Laid> {
+fn chord_sheet(fs: &mut FontSystem, chorded: &str, room: [f32; 4]) -> Vec<Laid> {
+    let [left_edge, top, width, bottom] = room;
     let lines = chord_lines(chorded);
     let widest = lines
         .iter()
@@ -1512,10 +1608,10 @@ fn chord_sheet(fs: &mut FontSystem, chorded: &str, width: f32, top: f32, bottom:
             let left = x.max(free);
             let chord = one_line(fs, &chord, chord_size);
             free = left + line_width(&chord) + chord_size / 2.0;
-            laid.push((chord, STAGE_MARGIN + left, y, bottom, STAGE_CHORD));
+            laid.push((chord, left_edge + left, y, bottom, STAGE_CHORD));
         }
         let words_top = y + chord_size * LINE_SPACING;
-        laid.push((buffer, STAGE_MARGIN, words_top, bottom, STAGE_LIGHT));
+        laid.push((buffer, left_edge, words_top, bottom, STAGE_LIGHT));
         y = words_top + size * LINE_SPACING;
     }
     laid

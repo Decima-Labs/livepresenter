@@ -42,6 +42,7 @@ pub mod song_find;
 pub mod songs;
 pub mod songselect;
 pub mod stage;
+pub mod stage_layouts;
 pub mod sync;
 pub mod theme;
 pub mod timers;
@@ -143,6 +144,8 @@ pub mod routes {
     pub const LAYOUTS: &str = "/v1/library/layouts";
     pub const LAYOUT: &str = "/v1/library/layouts/{id}";
     pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
+    pub const STAGE_LAYOUTS: &str = "/v1/library/stage-layouts";
+    pub const STAGE_LAYOUT: &str = "/v1/library/stage-layouts/{id}";
     pub const SETTINGS: &str = "/v1/settings";
     pub const REMOTE: &str = "/v1/remote";
     pub const REMOTE_PAIR: &str = "/v1/remote/pair";
@@ -181,6 +184,7 @@ pub mod home {
     pub const TIMERS_FILE: &str = "timers.json";
     pub const MACROS_FILE: &str = "macros.json";
     pub const LAYOUTS_FILE: &str = "layouts.json";
+    pub const STAGE_LAYOUTS_FILE: &str = "stage-layouts.json";
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const NDI_FILE: &str = "ndi.json";
     pub const SETTINGS_FILE: &str = "settings.json";

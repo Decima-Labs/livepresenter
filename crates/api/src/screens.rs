@@ -292,6 +292,9 @@ pub struct Screens {
     /// The note for the stage; absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<NoteText>,
+    /// The stage layout the stage screen uses; absent when it keeps its own arrangement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_layout: Option<crate::library::StageLayoutId>,
     /// The test pattern each screen shows in place of what it draws; absent when none does.
     #[serde(default, skip_serializing_if = "Patterns::is_none")]
     pub patterns: Patterns,

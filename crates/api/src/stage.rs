@@ -9,6 +9,7 @@ use crate::SlideText;
 use crate::library::TimerId;
 use crate::routes;
 use crate::screens::{NoteText, StageShows};
+use crate::stage_layouts::StageBoxes;
 use crate::timers::TimerReading;
 
 /// What the stage screen shows now.
@@ -39,6 +40,10 @@ pub struct StageView {
     /// The live page's speaker notes, drawn under a small copy of the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<NoteText>,
+    /// Where each part sits, from the stage layout in use; absent, the stage screen's own
+    /// arrangement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boxes: Option<StageBoxes>,
 }
 
 /// Which timer the stage screen shows.

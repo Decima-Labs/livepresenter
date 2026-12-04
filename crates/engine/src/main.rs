@@ -32,6 +32,7 @@ mod settings;
 mod shelf;
 mod songs;
 mod sound_outputs;
+mod stage_layouts;
 mod sync;
 mod themes;
 mod timers;
@@ -47,7 +48,9 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use livepresenter_api::home::{DISPLAYS_FILE, PLANNING_CENTER_FILE, SETTINGS_FILE};
+use livepresenter_api::home::{
+    DISPLAYS_FILE, PLANNING_CENTER_FILE, SETTINGS_FILE, STAGE_LAYOUTS_FILE,
+};
 use winit::event_loop::EventLoop;
 
 #[derive(Debug, Parser)]
@@ -148,6 +151,7 @@ fn run() -> Result<()> {
             timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
             macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
             layouts: shelf::Shelf::open(home.dir().join(livepresenter_api::home::LAYOUTS_FILE))?,
+            stage_layouts: shelf::Shelf::open(home.dir().join(STAGE_LAYOUTS_FILE))?,
             sync: sync::Sharing::open(
                 home.dir().join(livepresenter_api::home::SYNC_FILE),
                 home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),

@@ -9,6 +9,7 @@ use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::props::{self, ClearProp, ShowProp};
 use crate::screens::{self, ClearStageNote, Freeze, SetLook, SetTransition, StageNote, Unfreeze};
+use crate::stage_layouts::{self, SetStageLayout};
 use crate::theme::ThemeId;
 use crate::timers::TimerRef;
 
@@ -83,6 +84,7 @@ pub enum LiveCmd {
     SetTransition(SetTransition),
     StageNote(StageNote),
     ClearStageNote(ClearStageNote),
+    SetStageLayout(SetStageLayout),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -250,6 +252,13 @@ const SEEK: Operation = Operation {
     cli: "live seek",
     summary: "Move the video on the audience screens to a point in it",
 };
+const SHOW_TEXT: Operation = Operation {
+    id: "live_show_text",
+    path: "/v1/live/show-text",
+    scope: Scope::LiveControl,
+    cli: "live show",
+    summary: "Put words on every audience screen",
+};
 const SET_LOOP: Operation = Operation {
     id: "live_set_loop",
     path: "/v1/live/set-loop",
@@ -281,13 +290,8 @@ impl Kind {
             Self::Live(LiveKind::SetTransition) => screens::SET_TRANSITION,
             Self::Live(LiveKind::StageNote) => screens::STAGE_NOTE,
             Self::Live(LiveKind::ClearStageNote) => screens::CLEAR_STAGE_NOTE,
-            Self::Live(LiveKind::ShowText) => Operation {
-                id: "live_show_text",
-                path: "/v1/live/show-text",
-                scope: Scope::LiveControl,
-                cli: "live show",
-                summary: "Put words on every audience screen",
-            },
+            Self::Live(LiveKind::SetStageLayout) => stage_layouts::SET_STAGE_LAYOUT,
+            Self::Live(LiveKind::ShowText) => SHOW_TEXT,
             Self::Live(LiveKind::ShowCue) => Operation {
                 id: "live_show_cue",
                 path: "/v1/live/show-cue",
@@ -406,6 +410,7 @@ impl Kind {
                 LiveKind::SetTransition => LiveCmd::SetTransition(serde_json::from_str(body)?),
                 LiveKind::StageNote => LiveCmd::StageNote(serde_json::from_str(body)?),
                 LiveKind::ClearStageNote => LiveCmd::ClearStageNote(serde_json::from_str(body)?),
+                LiveKind::SetStageLayout => LiveCmd::SetStageLayout(serde_json::from_str(body)?),
             }),
         })
     }
@@ -439,6 +444,7 @@ impl Kind {
             Self::Live(LiveKind::SetTransition) => generator.subschema_for::<SetTransition>(),
             Self::Live(LiveKind::StageNote) => generator.subschema_for::<StageNote>(),
             Self::Live(LiveKind::ClearStageNote) => generator.subschema_for::<ClearStageNote>(),
+            Self::Live(LiveKind::SetStageLayout) => generator.subschema_for::<SetStageLayout>(),
         }
     }
 }

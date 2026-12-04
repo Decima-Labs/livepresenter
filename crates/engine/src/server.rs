@@ -43,6 +43,7 @@ use crate::messages::Messages;
 use crate::ndi::Ndi;
 use crate::render::{Picture, Placed, Scene};
 use crate::songs::Songs;
+use crate::stage_layouts::StageLayouts;
 use crate::sync::Sharing;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::timers::Timers;
@@ -74,6 +75,7 @@ mod remote_routes;
 mod run_on;
 mod settings_routes;
 mod song_routes;
+mod stage_layout_routes;
 mod stage_routes;
 mod sync_routes;
 mod timer_routes;
@@ -95,6 +97,7 @@ pub struct Config {
     pub timers: Timers,
     pub macros: Macros,
     pub layouts: Layouts,
+    pub stage_layouts: StageLayouts,
     pub sync: Sharing,
     pub settings: crate::settings::Store,
     pub sound: crate::settings::Store<crate::sound_outputs::Kept>,
@@ -153,6 +156,7 @@ struct Shared {
     timers: Arc<Timers>,
     macros: Arc<Macros>,
     layouts: Arc<Layouts>,
+    stage_layouts: Arc<StageLayouts>,
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
     sound: Arc<crate::settings::Store<crate::sound_outputs::Kept>>,
@@ -227,6 +231,7 @@ pub fn spawn(
         timers: Arc::new(config.timers),
         macros: Arc::new(config.macros),
         layouts: Arc::new(config.layouts),
+        stage_layouts: Arc::new(config.stage_layouts),
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
         sound: Arc::new(config.sound),
@@ -462,7 +467,9 @@ fn router(shared: Shared, door: Door) -> Router {
     router = router.merge(media_routes::routes());
     router = router.merge(pattern_routes::routes());
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
-    router = macro_routes::routes(router).merge(layout_routes::routes());
+    router = macro_routes::routes(router)
+        .merge(layout_routes::routes())
+        .merge(stage_layout_routes::routes());
     router = router
         .merge(settings_routes::routes())
         .merge(remote_routes::routes())
@@ -1784,6 +1791,22 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
         LiveCmd::SetTransition(change) => screens(shared, ScreenOp::Transition(change)).await,
         LiveCmd::StageNote(note) => screens(shared, ScreenOp::Note(Some(note.text))).await,
         LiveCmd::ClearStageNote(_) => screens(shared, ScreenOp::Note(None)).await,
+        LiveCmd::SetStageLayout(set) => {
+            match set
+                .layout
+                .map(|id| stage_layout_routes::find(shared, &id))
+                .transpose()
+            {
+                Ok(layout) => {
+                    screens(
+                        shared,
+                        ScreenOp::StageLayout(layout.map(|layout| layout.id)),
+                    )
+                    .await
+                }
+                Err(response) => *response,
+            }
+        }
         LiveCmd::StartTimer(on) => timer_routes::start(shared, &on.timer).await,
         LiveCmd::StopTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Stop).await,
         LiveCmd::ResetTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Reset).await,
