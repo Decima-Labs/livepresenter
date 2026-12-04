@@ -366,7 +366,7 @@ svg[hidden] { display: none; }
 .identify { align-items: center; margin-bottom: 14px; }
 .identify .small { color: var(--text-2); }
 .screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-.scard { border: 1px solid var(--line); background: var(--panel); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; }
+.scard { border: 1px solid var(--line); background: var(--panel); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .scard .slide { border-bottom: 1px solid var(--line); border-radius: 0; }
 .scard .sb { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .scard h3 { margin: 0; font-size: 16px; font-weight: 660; }
@@ -375,7 +375,8 @@ svg[hidden] { display: none; }
 .scard .pattern .k { color: var(--text-3); }
 .scard .input { height: 34px; font-size: 13px; }
 .scard .places, .scard .shows-on { display: flex; flex-direction: column; gap: 8px; }
-.scard .shows-on .input { flex: 1; min-width: 0; }
+.scard .shows-on .pattern { flex-wrap: wrap; }
+.scard .shows-on .input { flex: 1 1 160px; min-width: 0; }
 .scard .shows-on p { margin: 0; color: var(--text-2); }
 .fit-head { margin: 28px 0 4px; font-size: 18px; font-weight: 660; }
 .fits { display: grid; grid-template-columns: minmax(280px, 1.2fr) minmax(260px, 1fr); gap: 20px; align-items: start; border: 1px solid var(--line); background: var(--panel); border-radius: 16px; padding: 16px; }
@@ -430,3 +431,10 @@ svg[hidden] { display: none; }
 .placebar { flex-wrap: wrap; }
 #cloudStatus .k { font-weight: 600; }
 #cloudStatus > div:not(:has(~ div:not([hidden]))) { border-bottom: 0; }
+/* WebKit draws a select left to its own look as the Mac's small pop-up, ignoring padding and height, so every
+   select is drawn as a field with its own chevron. A number field types its number, so it has no spinner. */
+select.input { -webkit-appearance: none; appearance: none; font: inherit; color: var(--text); padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%); background-position: calc(100% - 19px) 52%, calc(100% - 14px) 52%; background-size: 5px 5px; background-repeat: no-repeat; text-overflow: ellipsis; }
+.actions select.input, .fit-row select.input { padding-right: 28px; }
+.scard select.input { padding-top: 0; padding-bottom: 0; }
+.input::-webkit-inner-spin-button, .input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#phonePort, #midiNumber, #midiChannel, #lowerHide { width: 9em; flex: none; }

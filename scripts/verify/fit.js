@@ -56,6 +56,7 @@ window.__fit = () => {
      a button's own label never is. */
   const titled = (e, cs) => cs.textOverflow === "ellipsis" && !e.matches("button, .btn, .chip, select")
     && (e.closest("[title]")?.title ?? "").replace(/\s+/g, " ").includes(words(e));
+  const ruler = document.createElement("canvas").getContext("2d");
   const problems = new Set();
   const say = (kind, e) => problems.add(kind + " " + name(e) + ' "' + words(e) + '"');
   const all = [...(scope || document.body).querySelectorAll("*")].filter(shown);
@@ -87,7 +88,16 @@ window.__fit = () => {
     if (e.matches("select, input:not([type=range], [type=checkbox], [type=radio], [type=color], [type=file])") && words(e)) {
       const room = e.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
       if (room < parseFloat(cs.fontSize) * 1.15) say("cut", e);
+      /* The words it draws: a select's choice, a number, or the hint while it's empty. Typed text scrolls, so it's left out. */
+      const drawn = e.tagName === "SELECT" ? e.selectedOptions[0]?.text : e.type === "number" ? e.value || e.placeholder : e.value ? "" : e.placeholder;
+      if (drawn) {
+        ruler.font = [cs.fontStyle, cs.fontWeight, cs.fontSize, cs.fontFamily].join(" ");
+        const width = e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        if (ruler.measureText(drawn).width > width + 1) say("cut", e);
+      }
     }
+    /* WebKit draws a select left to its own look as the Mac's small pop-up, ignoring the app's padding and height. */
+    if (e.tagName === "SELECT" && (cs.webkitAppearance || cs.appearance) !== "none") say("drawn by the Mac", e);
     const hides = cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis";
     if (hides && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && words(e) && !e.matches(PROSE) && !titled(e, cs)) say("cut", e);
     if (/auto|scroll/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 1 && !e.matches("textarea, input, " + PROSE)) say("scrolls sideways", e);

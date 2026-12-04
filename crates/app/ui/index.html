@@ -239,7 +239,7 @@
         <h1>Themes</h1>
         <p class="lead">How words look on the screens. Pick a theme to change it, or bring in a theme file from another Mac.</p>
         <div class="kvlist boxed">
-          <div><span class="k grow">Songs</span><span class="v">Every song shows in this theme unless the song editor gives it its own<select id="songTheme" aria-label="The theme every song shows in"></select></span></div>
+          <div><span class="k grow">Songs</span><span class="v">Every song shows in this theme unless the song editor gives it its own<select class="input" id="songTheme" aria-label="The theme every song shows in"></select></span></div>
           <div><span class="k grow">Import</span><span class="v">A theme file exported from LivePresenter<button type="button" class="btn sm" id="themeImportBtn">Import a theme file</button></span></div>
         </div>
         <input type="file" id="themeFile" accept=".json,application/json" hidden>
@@ -386,7 +386,7 @@
         </div>
         <form class="kvlist boxed" id="followForm" hidden>
           <div><span class="k grow">Follow a main Mac</span></div>
-          <div><input class="input grow" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Its address, such as http://booth-mac.local:1026" aria-label="The main Mac's address">
+          <div><input class="input grow" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Such as http://booth-mac.local:1026" aria-label="The main Mac's address">
             <input class="input grow" type="password" id="followKey" autocomplete="off" spellcheck="false" maxlength="200" required placeholder="Its key that only watches" aria-label="The main Mac's key">
             <button class="btn sm primary" type="submit" id="followGo">Follow</button></div>
         </form>
