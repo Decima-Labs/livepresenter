@@ -360,6 +360,10 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .card .cap .n { font: var(--w-semi) var(--t-sm) var(--font); font-variant-numeric: tabular-nums; color: inherit; }
 .card .cap .grp { font-size: var(--t-md); font-weight: var(--w-bold); color: var(--text); flex: none; }
 .card[style*="--gc"] .cap .grp { color: var(--group-ink); }
+.card .cap .lbl, .erow .lbl { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-xs); font-weight: var(--w-semi); padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--raised); color: var(--text); }
+.card[style*="--gc"] .cap .lbl { background: color-mix(in srgb, var(--group-ink) 18%, transparent); color: var(--group-ink); }
+.erow .lbl { display: block; width: fit-content; max-width: 100%; margin: var(--s-1) 0; }
+.erow[aria-current=true] .lbl { background: var(--hover); }
 .arr :is(span, button)::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-xs); background: var(--gc, var(--g-other)); }
 .arr button:not(:disabled) { cursor: pointer; }
 .arr button:not(:disabled):hover { color: var(--text); }
@@ -531,6 +535,7 @@ svg[hidden] { display: none; }
 .fmt .sep { width: 1px; height: 20px; background: var(--line-2); }
 .edtext { flex: 1; min-height: 360px; resize: none; padding: var(--s-8); border-radius: var(--r-lg); border: 1px solid var(--line-2); background: var(--raised); color: var(--text); font: var(--w-regular) var(--t-body)/1.6 var(--font); }
 .edtr { display: flex; flex-direction: column; gap: var(--s-3); }
+.edlabel { display: flex; flex-direction: column; gap: var(--s-3); }
 .edtr textarea { resize: vertical; font: inherit; }
 .edtext:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
 .canvas .txt:focus { box-shadow: inset 0 0 0 2px var(--focus); }

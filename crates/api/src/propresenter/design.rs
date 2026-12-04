@@ -1,7 +1,7 @@
 //! A `ProPresenter` 7 slide's look: its background colour, its shapes and its text box's frame,
 //! font, size, colour, alignment, shadow and outline, placed on the 1920 by 1080 canvas as the
-//! slide's own boxes. What a song can't hold, the pictures and media a slide uses, slide labels,
-//! fonts we draw in our nearest family and sizes past ours, is counted for the left-out report.
+//! slide's own boxes. What a song can't hold, the pictures and media a slide uses, slide labels
+//! ours can't hold, fonts we draw in our nearest family and sizes past ours, is counted for the left-out report.
 //!
 //! The design is read leniently: a field of an unexpected wire type is passed over, since a look
 //! drawn without it beats refusing a song whose words read fine.
@@ -10,6 +10,7 @@ use std::iter::Peekable;
 
 use super::{Control, Field, HIDDEN, ProError, RTF_DEPTH_MAX, control, each, plain, text};
 use crate::layouts::{BoxStyle, Content, Frame, Item, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
+use crate::library::Label;
 use crate::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, EffectOffset, EffectSize, FONT_SIZE_MAX, FONT_SIZE_MIN,
     FontFamily, FontSize, Outline, Position, Rgb, Shadow, TextEffects,
@@ -62,6 +63,8 @@ pub(super) struct Look {
     /// Its shapes and its words box, in the file's order, without the background.
     pub items: Vec<Item>,
     pub has_words: bool,
+    /// The slide's label, such as "Bridge ×2", when it fits a song slide's label.
+    pub label: Option<Label>,
     pub left: Left,
 }
 
@@ -104,8 +107,12 @@ pub(super) fn action(bytes: &[u8], look: &mut Look) -> Result<(), ProError> {
             (3, Field::Bytes(label)) => each(label, |field, value| {
                 if let (2, Field::Bytes(words)) = (field, value) {
                     let words = text(words)?;
-                    if !words.trim().is_empty() {
-                        look.left.labels.push(words.trim().to_owned());
+                    let words = words.trim();
+                    if !words.is_empty() {
+                        match Label::try_from(words.to_owned()) {
+                            Ok(label) if look.label.is_none() => look.label = Some(label),
+                            _ => look.left.labels.push(words.to_owned()),
+                        }
                     }
                 }
                 Ok(())

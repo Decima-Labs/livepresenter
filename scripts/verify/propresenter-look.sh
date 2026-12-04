@@ -2,13 +2,13 @@
 # Proves: A made-up ProPresenter 7 `.pro` whose slides carry their own design imports looking as it did. Written
 # field by field in python, it holds fonts, sizes, colours, bold and italic, a text shadow and outline, text boxes
 # placed on 1920 and 1280 wide slides, a slide's own background colour, a presentation background behind the slides
-# with none, a coloured shape, group label colours, a slide label, a picture on a slide and a media cue, and bold
+# with none, a coloured shape, group label colours, two slide labels, a picture on a slide and a media cue, and bold
 # serif and bold monospace words, which must keep their family: serif feet and evenly wide letters, and italic serif
 # and monospace words drawn in their true italic faces, whose a has one storey, not a slanted upright's two. The imported
 # song must carry each slide's boxes, frames scaled to the 1920 canvas, style and effects exactly as written, and each
-# group's colour; each slide is cued and its audience frame rendered headless, and the background, shape, words,
+# group's colour, and the short slide label on its slide; each slide is cued and its audience frame rendered headless, and the background, shape, words,
 # shadow and outline colours must be drawn where the file put them. What can't come in, the pictures and media by
-# file name, the slide label, fonts drawn in our nearest family and a size past our largest, is named in the
+# file name, the slide label too long to keep, fonts drawn in our nearest family and a size past our largest, is named in the
 # left-out report, and the old blanket "design left out" line is gone. Each slide's transition comes in as its own:
 # a dissolve, a wipe, a fade through black and a push cut to our 5 s, with the presentation's dissolve on a slide
 # with none; a cube and a fade through white, which we can't draw, and the shortened push are named in the report.
@@ -174,7 +174,7 @@ two = slide_action("C-2", [
 ], 1280, 720)
 three = slide_action("C-3", [
     text_box("Words", (0, 0, 1920, 1080), rtf("Rise", "Avenir Next", 600, white, "qr"), vertical=1),
-], 1920, 1080, moves=("Wipe", 0.75))
+], 1920, 1080, label=("Long " + "made up " * 30, (200, 10, 10)), moves=("Wipe", 0.75))
 four = slide_action("C-4", [
     text_box("Words", (0, 0, 1920, 1080), rtf("lll", "Georgia", 400, white, "qc", bold=True), vertical=1),
 ], 1920, 1080, moves=("Cube", 1.0))
@@ -260,7 +260,8 @@ expect = {
         {"slide": 6, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]], "align": "center", "size": 200,
          "italic": True, "shortest": 0.4},
     ],
-    "left_out": ["made-up-sunrise.jpg", "made-up-texture.png", "Intro", "Georgia", "Menlo", "Avenir Next", "240",
+    "labels": {"verse-1": [{"slide": 0, "label": "Intro"}], "chorus": []},
+    "left_out": ["made-up-sunrise.jpg", "made-up-texture.png", "1 slide label too long to keep: Long made up", "Georgia", "Menlo", "Avenir Next", "240",
                  "2 transitions we can't draw, its slides moving as the screens do: Cube, Fade Through Color",
                  "1 transition longer than our 5 s, shown at 5 s"],
     "transitions": {
@@ -297,6 +298,10 @@ for id, looks in expect["looks"].items():
         same = have == want
         print(("ok   " if same else "FAIL ") + f"{id} slide {want['slide']} keeps its boxes, frames, style and effects"
               + ("" if same else f": want {json.dumps(want['items'])} got {json.dumps(have and have['items'])}"))
+for id, want in expect["labels"].items():
+    got = sections.get(id, {}).get("labels", [])
+    print(("ok   " if got == want else "FAIL ") + f"{id} keeps the slide labels that fit, each on its cue's first slide"
+          + ("" if got == want else f": want {json.dumps(want)} got {json.dumps(got)}"))
 for id, want in expect["transitions"].items():
     got = sections.get(id, {}).get("transitions", [])
     print(("ok   " if got == want else "FAIL ") + f"{id} keeps each slide's transition it can draw, the presentation's on slides with none"
@@ -314,6 +319,7 @@ printf '%s\n' "$left" > "$evidence/left-out.txt"
 for name in $(python3 -I -c 'import json,sys; print("\n".join(n.replace(" ", "_") for n in json.load(open(sys.argv[1]))["left_out"]))' "$evidence/expect.json"); do
   grep -qF -- "${name//_/ }" <<< "$left" && ok "the left-out report names ${name//_/ }" || fail "the left-out report doesn't name ${name//_/ }: $left"
 done
+grep -qF "Intro" <<< "$left" && fail "the left-out report names the label Intro, which the song keeps: $left" || ok "the kept label isn't in the left-out report"
 grep -qF "the slides' design" <<< "$left" && fail "the left-out report still says the whole design was left out: $left" || ok "the design isn't left out wholesale"
 
 # Reads frame $1: the colour at a point, the box of each colour asked for, and whether each pixel matched.

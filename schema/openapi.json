@@ -5735,6 +5735,13 @@
           "id": {
             "$ref": "#/components/schemas/SectionId"
           },
+          "labels": {
+            "description": "Slides with a label of their own, such as \"Bridge ×2\" or \"Key change\", shown on the\noperator's slide and never on a screen.",
+            "items": {
+              "$ref": "#/components/schemas/SlideLabel"
+            },
+            "type": "array"
+          },
           "looks": {
             "description": "Slides with boxes of their own, drawn in place of their theme's.",
             "items": {
@@ -6438,6 +6445,27 @@
             "type": "object"
           }
         ]
+      },
+      "SlideLabel": {
+        "additionalProperties": false,
+        "description": "One slide's own label, for the operator.",
+        "properties": {
+          "label": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "slide": {
+            "description": "Which of its section's slides, counted from 0.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slide",
+          "label"
+        ],
+        "type": "object"
       },
       "SlideList": {
         "additionalProperties": false,

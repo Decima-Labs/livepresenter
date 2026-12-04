@@ -18,7 +18,7 @@ use crate::layouts::{Content, Frame, Item, Items, LAYOUT_ITEMS_MAX, Opacity, Sha
 use crate::library::{Label, SongId};
 use crate::screens::TRANSITION_MAX_MS;
 use crate::songs::{
-    ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLook, SlideTransition, Song,
+    ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLabel, SlideLook, SlideTransition, Song,
 };
 use crate::songselect::{Draft, ImportError, windows_1252};
 use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, FONT_SIZE_MAX, FONT_SIZE_MIN, Rgb};
@@ -462,7 +462,7 @@ fn designs_left(file: &Presentation) -> Vec<String> {
             "picture or video",
             " the slides show or cue",
         ),
-        (once(&left.labels), "slide label", ""),
+        (once(&left.labels), "slide label", " too long to keep"),
         (once(&left.fonts), "font", " shown in the nearest of ours"),
     ] {
         if !names.is_empty() {
@@ -514,7 +514,8 @@ fn designs_left(file: &Presentation) -> Vec<String> {
 
 /// Gives each section its group's label colour and each of its slides the look its cue had,
 /// over the slide's own background or else the presentation's, matching sections to groups as
-/// `arrange` does. A slide whose words box couldn't be placed keeps its theme's look.
+/// `arrange` does. A slide whose words box couldn't be placed keeps its theme's look. A cue's
+/// label goes on its first slide.
 fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]) {
     let mut ids = if song.arrangement.is_empty() {
         song.sections.iter().map(|s| s.id.clone()).collect()
@@ -542,6 +543,7 @@ fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]
         }
         let dressing = section.looks.is_empty();
         let moving = section.transitions.is_empty();
+        let labelling = section.labels.is_empty();
         let mut slide = 0_usize;
         for cue in &group.cues {
             let Some(cue_words) = cues.get(cue.as_str()).filter(|w| !w.is_empty()) else {
@@ -562,6 +564,14 @@ fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]
                 None => file.transition.as_ref().and_then(moves::Move::drawn),
             }
             .filter(|_| moving);
+            let label = file
+                .looks
+                .get(cue)
+                .and_then(|look| look.label.clone())
+                .filter(|_| labelling);
+            if let (Some(label), Ok(at)) = (label, u16::try_from(slide)) {
+                section.labels.push(SlideLabel { slide: at, label });
+            }
             for at in slide..slide + parts {
                 let Ok(at) = u16::try_from(at) else {
                     continue;

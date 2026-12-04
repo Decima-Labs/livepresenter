@@ -54,6 +54,8 @@ pub enum SongError {
     Looks,
     #[error("a slide's own transition names one of its section's slides, counted from 0, once")]
     Transitions,
+    #[error("a slide's own label names one of its section's slides, counted from 0, once")]
+    Labels,
 }
 
 impl SongError {
@@ -72,6 +74,7 @@ impl SongError {
             Self::Transpose,
             Self::Looks,
             Self::Transitions,
+            Self::Labels,
         ]
         .iter()
         .map(ToString::to_string)
@@ -155,6 +158,19 @@ pub struct Section {
     /// the screens'.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transitions: Vec<SlideTransition>,
+    /// Slides with a label of their own, such as "Bridge ×2" or "Key change", shown on the
+    /// operator's slide and never on a screen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<SlideLabel>,
+}
+
+/// One slide's own label, for the operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlideLabel {
+    /// Which of its section's slides, counted from 0.
+    pub slide: u16,
+    pub label: Label,
 }
 
 /// One slide's own boxes of words, text, shapes and pictures.
@@ -477,6 +493,14 @@ impl TryFrom<SongFields> for Song {
                 .any(|own| usize::from(own.slide) >= count || !moved.insert(own.slide))
             {
                 return Err(SongError::Transitions);
+            }
+            let mut labelled = BTreeSet::new();
+            if section
+                .labels
+                .iter()
+                .any(|own| usize::from(own.slide) >= count || !labelled.insert(own.slide))
+            {
+                return Err(SongError::Labels);
             }
         }
         if !(-TRANSPOSE_MAX..=TRANSPOSE_MAX).contains(&fields.transpose) {
