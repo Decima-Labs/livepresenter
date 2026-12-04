@@ -6,15 +6,15 @@
 //! left of the file, and refuses with one of `ProError`'s fixed messages, so nothing from a
 //! hostile file is echoed back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::library::SongId;
-use crate::songs::{ARRANGEMENT_MAX, Song};
+use crate::library::{Label, SongId};
+use crate::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, Song};
 use crate::songselect::{Draft, ImportError, windows_1252};
 use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 
@@ -83,13 +83,17 @@ impl From<ImportError> for ProError {
 pub struct ProRead {
     pub song: Song,
     pub left_out: Vec<String>,
+    /// The file's id for each arrangement the song keeps by name, so a `ProPresenter` playlist
+    /// item naming one by id sings it.
+    pub arrangements: Vec<(String, Label)>,
 }
 
 const NAMES_SHOWN: usize = 5;
 const NAME_SHOWN_CHARS: usize = 40;
 
 /// Reads a `ProPresenter` 7 `.pro` file into a song: each group becomes a section, in the
-/// order of the presentation's chosen arrangement, or of its groups when it has none.
+/// order of the presentation's chosen arrangement, or of its groups when it has none, and each
+/// named arrangement becomes one of the song's named arrangements.
 ///
 /// # Errors
 /// The file isn't one, is too big or too deeply nested, or what it holds breaks a rule every
@@ -154,6 +158,8 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
         .year
         .filter(|&year| year != 0)
         .map(|year| year.to_string());
+    let (kept, brought) = named(&file, &order);
+    let mut words: Vec<String> = Vec::new();
     let sections = if order.is_empty() {
         file.cues
             .iter()
@@ -165,24 +171,15 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
             .iter()
             .map(|(id, words)| (id.as_str(), words.as_str()))
             .collect();
-        let mut words: HashMap<&str, String> = HashMap::new();
         let mut sections = Vec::new();
-        for group in &order {
-            if !words.contains_key(group.id.as_str()) {
-                words.insert(&group.id, group_words(group, &cues)?);
-            }
-            let text = words.get(group.id.as_str()).cloned().unwrap_or_default();
+        for group in &kept {
+            let text = group_words(group, &cues)?;
+            words.push(text.clone());
             sections.push((group.name.clone(), vec![text]));
         }
         sections
     };
     let (notes, notes_cut) = notes(&file);
-    let left_out = left_out(
-        &file,
-        chosen.map(|arrangement| arrangement.id.as_str()),
-        &order,
-        notes_cut,
-    );
     let draft = Draft {
         title,
         ccli: file
@@ -190,50 +187,166 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
             .number
             .filter(|&number| number != 0)
             .map(|number| number.to_string()),
-        author: file.ccli.author,
+        author: file.ccli.author.clone(),
         copyright: Some(format!(
             "{} {}",
             year.unwrap_or_default(),
-            file.ccli.publisher.unwrap_or_default()
+            file.ccli.publisher.clone().unwrap_or_default()
         )),
         sections,
         chorded: false,
     };
     let mut song = draft.into_song(about.id.clone())?;
     song.notes = notes;
-    Ok(ProRead { song, left_out })
+    let arrangements = if order.is_empty() {
+        Vec::new()
+    } else {
+        arrange(&mut song, &kept, &words, &order, brought)
+    };
+    let left_out = left_out(
+        &file,
+        chosen.map(|arrangement| arrangement.id.as_str()),
+        &arrangements,
+        &kept,
+        notes_cut,
+    );
+    Ok(ProRead {
+        song,
+        left_out,
+        arrangements,
+    })
 }
 
+/// Lays `song` out in the sung orders: its own from `order` and a named one for each of
+/// `brought`, returning the file's id and name for each named one it keeps. The song made one
+/// section per group with words, in `kept`'s order, merging only groups of the same name and
+/// words, so the nth group with words is the nth id.
+fn arrange(
+    song: &mut Song,
+    kept: &[&Group],
+    words: &[String],
+    order: &[&Group],
+    brought: Brought<'_>,
+) -> Vec<(String, Label)> {
+    let mut ids = if song.arrangement.is_empty() {
+        song.sections.iter().map(|s| s.id.clone()).collect()
+    } else {
+        std::mem::take(&mut song.arrangement)
+    }
+    .into_iter();
+    let section_of: HashMap<&str, SectionId> = kept
+        .iter()
+        .zip(words)
+        .filter(|(_, text)| !text.trim().is_empty())
+        .filter_map(|(group, _)| Some((group.id.as_str(), ids.next()?)))
+        .collect();
+    let ids_of = |groups: &[&Group]| -> Vec<SectionId> {
+        groups
+            .iter()
+            .filter_map(|group| section_of.get(group.id.as_str()).cloned())
+            .collect()
+    };
+    let own = ids_of(order);
+    let all: Vec<SectionId> = song.sections.iter().map(|s| s.id.clone()).collect();
+    song.arrangement = if own == all { Vec::new() } else { own };
+    let mut kept_names = Vec::new();
+    for (arrangement, name, groups) in brought {
+        let order = ids_of(&groups);
+        if !order.is_empty() {
+            kept_names.push((arrangement.id.clone(), name.clone()));
+            song.arrangements.push(NamedArrangement { name, order });
+        }
+    }
+    kept_names
+}
+
+/// Each group the song keeps, once, `order`'s first, and the arrangements it keeps by name, in
+/// the file's order, each with its groups. One whose name is blank, unfit for a name or used
+/// already, or that names a group the file lacks, stays behind, as does any past what a song
+/// keeps. Groups only these sing are kept while a song has room for them.
+fn named<'a>(file: &'a Presentation, order: &[&'a Group]) -> (Vec<&'a Group>, Brought<'a>) {
+    let mut kept: Vec<&Group> = Vec::new();
+    for group in order {
+        if !kept.iter().any(|seen| seen.id == group.id) {
+            kept.push(group);
+        }
+    }
+    let mut brought = Vec::new();
+    let mut names = HashSet::new();
+    for arrangement in file.arrangements.iter().filter(|_| !order.is_empty()) {
+        if brought.len() >= crate::songs::ARRANGEMENTS_MAX {
+            break;
+        }
+        let Ok(name) = Label::try_from(arrangement.name.trim().to_owned()) else {
+            continue;
+        };
+        let Some(groups) = arrangement
+            .groups
+            .iter()
+            .map(|id| file.groups.iter().find(|group| &group.id == id))
+            .collect::<Option<Vec<&Group>>>()
+        else {
+            continue;
+        };
+        let mut new: Vec<&Group> = Vec::new();
+        for group in &groups {
+            if !kept.iter().chain(&new).any(|seen| seen.id == group.id) {
+                new.push(group);
+            }
+        }
+        if groups.is_empty()
+            || kept.len() + new.len() > ARRANGEMENT_MAX
+            || !names.insert(name.as_str().to_lowercase())
+        {
+            continue;
+        }
+        kept.extend(new);
+        brought.push((arrangement, name, groups));
+    }
+    (kept, brought)
+}
+
+type Brought<'a> = Vec<(&'a Arrangement, Label, Vec<&'a Group>)>;
+
 /// What the song doesn't carry over: the look always, then whatever the file holds that the
-/// chosen order passes by.
+/// song's arrangements pass by.
 fn left_out(
     file: &Presentation,
     chosen: Option<&str>,
-    order: &[&Group],
+    brought: &[(String, Label)],
+    kept: &[&Group],
     notes_cut: bool,
 ) -> Vec<String> {
     let mut lines = vec!["the slides' design: fonts, colours, backgrounds and layout".to_owned()];
     let others: Vec<&str> = file
         .arrangements
         .iter()
-        .filter(|arrangement| Some(arrangement.id.as_str()) != chosen)
+        .filter(|arrangement| {
+            Some(arrangement.id.as_str()) != chosen
+                && !brought.iter().any(|(id, _)| id == &arrangement.id)
+        })
         .map(|arrangement| arrangement.name.as_str())
         .collect();
     if !others.is_empty() {
-        lines.push(counted(others.len(), "other arrangement", "", &others));
+        lines.push(counted(
+            others.len(),
+            "arrangement",
+            " it couldn't bring in",
+            &others,
+        ));
     }
     if chosen.is_some() {
         let unused: Vec<&str> = file
             .groups
             .iter()
-            .filter(|group| !order.iter().any(|used| used.id == group.id))
+            .filter(|group| !kept.iter().any(|used| used.id == group.id))
             .map(|group| group.name.as_str())
             .collect();
         if !unused.is_empty() {
             lines.push(counted(
                 unused.len(),
                 "group",
-                " the arrangement doesn't use",
+                " no arrangement uses",
                 &unused,
             ));
         }
@@ -271,7 +384,7 @@ fn left_out(
     lines
 }
 
-/// "2 other arrangements: Sunday, Christmas", naming a few, each cut short.
+/// "2 groups no arrangement uses: Tag, Ending", naming a few, each cut short.
 fn counted(count: usize, noun: &str, rest: &str, names: &[&str]) -> String {
     let plural = if count == 1 { "" } else { "s" };
     let mut line = format!("{count} {noun}{plural}{rest}");

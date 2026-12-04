@@ -1,9 +1,10 @@
 #!/bin/bash
 # Proves: Imports made-up ProPresenter 7 `.pro` files, written field by field in python, through the CLI. It checks
 # the title, CCLI number, author and copyright, that the presentation's and each slide's notes become the song's notes
-# and stay off its slides, that each group becomes a section in the chosen arrangement's order, that slides and text
-# boxes keep their breaks and RTF quotes and Unicode escapes are read, and that fonts and unused groups are left out
-# and named on stderr with the other arrangements and the stray and wordless slides.
+# and stay off its slides, that each group becomes a section in the chosen arrangement's order, that each named
+# arrangement becomes one of the song's, bringing the groups only it sings, that slides and text boxes keep their breaks
+# and RTF quotes and Unicode escapes are read, and that fonts and unused groups are left out and named on stderr with
+# the arrangements whose name is used already or that name a missing group, and the stray and wordless slides.
 # A file with no arrangement keeps its groups' order and one with no groups imports each slide as a part. It refuses
 # truncated files, lengths past the end, wrong or deprecated wire types, long varints, RTF nested 100 deep, bidi and
 # zero-width characters, a name that isn't UTF-8, ProPresenter 6 XML, an arrangement naming a missing group, 1001
@@ -15,7 +16,7 @@
 # format characters, U+FFFC and runs of variation selectors are refused in slides, titles and songs added as JSON
 # while one selector still imports, and a query field holding escape codes isn't quoted back. Last, a `library:read`
 # token can't import. A ProPresenter 6 `.pro6`, written as XML, imports with its CCLI fields, groups, chosen
-# arrangement, plain-text and RTF slides and notes and the same left-out report, and one with an external entity,
+# and named arrangements, plain-text and RTF slides and notes and the same left-out report, and one with an external entity,
 # text that isn't base64, 1001 slides or no title is refused without quoting it
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -140,8 +141,8 @@ def cue(cid, *boxes, notes=None):
 def group(gid, name, *cues):
     return ld(12, ld(1, uuid(1, gid) + ld(2, name) + ld(3, varint(1 << 3 | 5) + bytes(4))) + b"".join(uuid(2, c) for c in cues))
 
-def arrangement(aid, *groups):
-    return ld(11, uuid(1, aid) + ld(2, "Sunday") + b"".join(uuid(3, g) for g in groups))
+def arrangement(aid, name, *groups):
+    return ld(11, uuid(1, aid) + ld(2, name) + b"".join(uuid(3, g) for g in groups))
 
 def ccli(author="", title="", publisher="", year=0, number=0):
     return ld(14, ld(1, author) + ld(3, title) + ld(4, publisher) + vi(5, year) + vi(6, number) + vi(7, 1))
@@ -155,10 +156,11 @@ cues = (cue("C-1", "Lanterns low along the quay", notes="Speaker NOTE")
         + cue("C-2", "The boats come \\'91round\\'92 the bay")
         + cue("C-3", "Shine on, shine on", "Over the water \\uc0\\u8220 home\\u8221 ", notes="Band drops out")
         + cue("C-4", "Gulls on the wire\\line and the tide\\par running \\u-1279?late")
-        + cue("C-5", "An unused tag") + cue("C-6") + cue("C-7", "A stray line"))
+        + cue("C-5", "A made-up tag line") + cue("C-6") + cue("C-7", "A stray line") + cue("C-8", "An unused ending"))
 groups = (group("G-1", "Verse 1", "C-1", "C-6", "C-2") + group("G-2", "Chorus", "C-3")
-          + group("G-3", "Verse 2", "C-4") + group("G-4", "Tag", "C-5"))
-lamplit = (head + uuid(10, "A-2") + arrangement("A-1", "G-1") + arrangement("A-2", "G-1", "G-2", "G-3", "G-2", "G-2")
+          + group("G-3", "Verse 2", "C-4") + group("G-4", "Tag", "C-5") + group("G-5", "Ending", "C-8"))
+lamplit = (head + uuid(10, "A-2") + arrangement("A-1", "Short", "G-1", "G-4") + arrangement("A-2", "Sunday", "G-1", "G-2", "G-3", "G-2", "G-2")
+           + arrangement("A-3", "sunday", "G-2") + arrangement("A-4", "Broken", "G-9")
            + groups + cues + ccli("Ada Example", "Lamplit Shore", "Loop Test Music", 2026, 7000021))
 put("lamplit.pro", lamplit)
 put("plain.pro", ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + group("G-2", "Chorus", "C-2")
@@ -175,7 +177,7 @@ put("bidi.pro", ld(3, "Bidi") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A l
 put("zero-width.pro", ld(3, "Zero") + ccli(title="Bad ​ Title MARKER") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line"))
 put("not-utf8.pro", ld(3, b"MARKER \xff\xfe") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line"))
 put("pro6.pro", b'<?xml version="1.0"?>\n<RVPresentationDocument CCLISongTitle="MARKER">')
-put("missing-group.pro", ld(3, "Missing") + uuid(10, "A-1") + arrangement("A-1", "G-9") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line MARKER"))
+put("missing-group.pro", ld(3, "Missing") + uuid(10, "A-1") + arrangement("A-1", "Sunday", "G-9") + group("G-1", "Verse 1", "C-1") + cue("C-1", "A line MARKER"))
 put("many-cues.pro", ld(3, "Many") + b"".join(cue(f"C-{n}", "x") for n in range(1001)))
 put("no-words.pro", ld(3, "Silent MARKER") + group("G-1", "Verse 1", "C-1") + cue("C-1"))
 put("no-title.pro", group("G-1", "Verse 1", "C-1") + cue("C-1", "A line MARKER"))
@@ -186,7 +188,7 @@ put("long-slide.pro", ld(3, "Long") + group("G-1", "Verse 1", "C-1") + cue("C-1"
 put("random.pro", bytes((n * 97 + 13) % 256 for n in range(4096)))
 put("oversized.pro", ld(3, "Huge") + ld(1, b"MARKER" * 700000))
 big = cue("C-1", "Lorvan MARKER " * 3000)
-put("amplified.pro", ld(3, "Amplified") + uuid(10, "A-1") + arrangement("A-1", *["G-1"] * 3)
+put("amplified.pro", ld(3, "Amplified") + uuid(10, "A-1") + arrangement("A-1", "Sunday", *["G-1"] * 3)
     + ld(12, ld(1, uuid(1, "G-1") + ld(2, "Verse")) + uuid(2, "C-1") * 1000) + big)
 put("scan.pro", ld(3, "Scan") + b"".join(cue(f"C-{n}", "") for n in range(999)) + cue("C-word", "a")
     + b"".join(ld(12, ld(1, uuid(1, f"G-{g}") + ld(2, "V")) + b"".join(uuid(2, f"X-{n}") for n in range(1000))) for g in range(200)))
@@ -260,26 +262,29 @@ checks = {
     "ccli": s.get("ccli") == 7000021,
     "author": s.get("author") == "Ada Example",
     "copyright": s.get("copyright") == "2026 Loop Test Music",
-    "sections": [x["id"] for x in s["sections"]] == ["verse-1", "chorus", "verse-2"],
+    "sections": [x["id"] for x in s["sections"]] == ["verse-1", "chorus", "verse-2", "tag"],
     "arrangement": s.get("arrangement") == ["verse-1", "chorus", "verse-2", "chorus", "chorus"],
+    "arrangements": s.get("arrangements") == [{"name": "Short", "order": ["verse-1", "tag"]},
+                                              {"name": "Sunday", "order": ["verse-1", "chorus", "verse-2", "chorus", "chorus"]}],
+    "tag": text.get("tag") == "A made-up tag line",
     "slides": text.get("verse-1") == "Lanterns low along the quay\n\nThe boats come ‘round’ the bay",
     "boxes": text.get("chorus") == "Shine on, shine on\nOver the water “home”",
     "breaks": text.get("verse-2") == "Gulls on the wire\nand the tide\nrunning \ufb01late",
     "notes": s.get("notes") == "Capo 2, start soft\n\nVerse 1: Speaker NOTE\n\nChorus: Band drops out",
     "hidden": not any(word in json.dumps(s["sections"]) for word in ("NOTE", "Band drops"))
-              and not any(word in everything for word in ("Helvetica", "Shape", "unused tag", "stray line", "Box")),
+              and not any(word in everything for word in ("Helvetica", "Shape", "unused ending", "stray line", "Box")),
 }
 bad = [k for k, v in checks.items() if not v]
 print("ok" if not bad else "wrong: " + " ".join(bad) + " " + everything)
 PY
-[ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, curly quotes, line breaks and notes are read, notes stay off the slides, and fonts and unused groups are left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
+[ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, named arrangements with the groups only they sing, curly quotes, line breaks and notes are read, notes stay off the slides, and fonts and unused groups are left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
 left="$(grep '^left out: ' "$evidence/import.err")"
 [ "$left" = "left out: the slides' design: fonts, colours, backgrounds and layout
-left out: 1 other arrangement: Sunday
-left out: 1 group the arrangement doesn't use: Tag
+left out: 2 arrangements it couldn't bring in: sunday, Broken
+left out: 1 group no arrangement uses: Ending
 left out: 1 slide in no group
 left out: 1 slide with no words, such as a picture or video" ] \
-  && ok "the import says what it left out: the design, the other arrangement and unused group by name, and the stray and wordless slides" \
+  && ok "the import says what it left out: the design, the arrangements with a name used already or a group the file lacks and the unused group by name, and the stray and wordless slides" \
   || fail "the left-out report: $left"
 expect import-again 4 "(song_exists)" "importing the same .pro again exits 4" song import-pro "$files/lamplit.pro"
 expect import-id 0 '"id":"lamplit-2"' "--id keeps it under another id" song import-pro "$files/lamplit.pro" --id lamplit-2
@@ -387,6 +392,8 @@ checks = {
     "ccli": (s["title"], s.get("ccli"), s.get("author"), s.get("copyright")) == ("Tidewater Hymn", 7000031, "Ada Example", "2026 Loop Test Music"),
     "sections": [x["id"] for x in s["sections"]] == ["verse-1", "chorus"],
     "arrangement": s.get("arrangement") == ["verse-1", "chorus", "verse-1", "chorus"],
+    "arrangements": s.get("arrangements") == [{"name": "Short", "order": ["chorus"]},
+                                              {"name": "Sunday", "order": ["verse-1", "chorus", "verse-1", "chorus"]}],
     "words": text.get("verse-1") == "Low tide\nand the lamps are lit\nSecond box line\n\nThe made-up shore",
     "chorus": text.get("chorus") == "Carry the tide home",
     "notes": s.get("notes") == "Key of D\n\nVerse 1: Soft start",
@@ -396,14 +403,13 @@ bad = [k for k, v in checks.items() if not v]
 print("ok" if not bad else "wrong: " + " ".join(bad) + " " + json.dumps(s))
 PY
 [ "$(head -c 2 "$evidence/pro6-check.txt")" = ok ] \
-  && ok "its CCLI fields, groups, chosen arrangement, plain text and RTF slides, text boxes and notes are read, and hidden RTF and fonts stay out" \
+  && ok "its CCLI fields, groups, chosen and named arrangements, plain text and RTF slides, text boxes and notes are read, and hidden RTF and fonts stay out" \
   || fail "the .pro6 import: $(cat "$evidence/pro6-check.txt")"
 left="$(grep '^left out: ' "$evidence/import-pro6.err")"
 [ "$left" = "left out: the slides' design: fonts, colours, backgrounds and layout
-left out: 1 other arrangement: Short
-left out: 1 group the arrangement doesn't use: Tag
+left out: 1 group no arrangement uses: Tag
 left out: 1 slide with no words, such as a picture or video" ] \
-  && ok "the .pro6 import says what it left out: the design, the other arrangement, the unused group and the wordless slide" \
+  && ok "the .pro6 import says what it left out: the design, the unused group and the wordless slide" \
   || fail "the .pro6 left-out report: $left"
 for case in "entity:ProPresenter 6 file:a .pro6 with a DOCTYPE naming an external entity" \
   "bad-base64:ProPresenter 6 file:a .pro6 slide whose text isn't base64" \

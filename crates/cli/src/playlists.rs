@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use livepresenter_api::ThemeId;
 use livepresenter_api::client::Client;
@@ -49,6 +49,13 @@ pub enum PlaylistAction {
     /// Set every song and passage in a playlist in one theme, such as `playlist theme sunday-0900
     /// lyrics`, or give each its own back when no theme is given
     Theme { id: String, theme: Option<String> },
+    /// Sing the song at a place, counting from 0, in one of its named arrangements, such as
+    /// `playlist arrangement sunday-0900 2 Sunday`, or in its own order when no name is given
+    Arrangement {
+        id: String,
+        at: u32,
+        name: Option<String>,
+    },
     /// Delete a playlist; the songs and media it names stay in the library
     Delete { id: String },
     /// Save a playlist with its songs, imported themes and media as one .lpbundle file, to
@@ -121,6 +128,11 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
                 theme: theme.map(ThemeId::try_from).transpose()?,
             },
         )?,
+        PlaylistAction::Arrangement {
+            id: name,
+            at,
+            name: arrangement,
+        } => sing_in(client, &id(name)?, at, arrangement)?,
         PlaylistAction::Delete { id: name } => client.playlist_delete(&id(name)?)?,
         PlaylistAction::Import { file } => {
             let opened = std::fs::File::open(&file)
@@ -129,6 +141,50 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
         }
         PlaylistAction::Export { .. } => unreachable!("exported above"),
     })?)
+}
+
+/// Has the song at `at` sung in its named arrangement `name`, or its own order when none is given.
+fn sing_in(
+    client: &Client,
+    playlist: &PlaylistId,
+    at: u32,
+    name: Option<String>,
+) -> Result<Playlist> {
+    let mut cue = client
+        .playlist(playlist)?
+        .items
+        .get(usize::try_from(at)?)
+        .cloned()
+        .with_context(|| format!("{playlist} has no item at {at}"))?;
+    let Cue::Song {
+        song,
+        arrangement: picked,
+        ..
+    } = &mut cue
+    else {
+        bail!("the item at {at} in {playlist} isn't a song");
+    };
+    *picked = match name {
+        None => None,
+        Some(wanted) => {
+            let kept = client.song(song)?.arrangements;
+            let found = kept
+                .iter()
+                .find(|named| named.name.as_str().to_lowercase() == wanted.trim().to_lowercase());
+            let Some(found) = found else {
+                let names: Vec<&str> = kept.iter().map(|n| n.name.as_str()).collect();
+                let has = if names.is_empty() {
+                    "it has none".to_owned()
+                } else {
+                    format!("it has {}", names.join(", "))
+                };
+                bail!("{song} has no arrangement named {wanted}; {has}");
+            };
+            Some(found.name.clone())
+        }
+    };
+    client.playlist_add(playlist, &PlaylistAdd { cue, at: Some(at) })?;
+    Ok(client.playlist_remove(playlist, at + 1)?)
 }
 
 /// Writes the bundle beside `out` first, so a bundle cut short never takes the name of a whole one.

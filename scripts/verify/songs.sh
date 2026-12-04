@@ -2,9 +2,12 @@
 # Proves: Adds a made-up song through `song add`, lists and shows it, checks `library slides` opens it as one slide
 # per blank-line-split chunk of each section in its arrangement and the lyrics theme, that a cue naming its Short
 # arrangement opens in that order and one naming an arrangement it lacks in its own, that a playlist item keeps the
-# arrangement it picks and goes live in it, cues it live and reads the frame, gives it a background picture and sees
-# it behind the words, deletes the picture and sees the song still go live on the theme's colour, gives it a
-# background video and sees it play and loop behind the words, carry on to the next slide and stop when other words go
+# arrangement it picks and goes live in it, that `song arrangement` adds, replaces in any case and removes a named
+# arrangement and refuses a group the song lacks, that `playlist arrangement` gives an item one, which then goes live
+# in it, refuses one the song lacks and puts the item back in the song's own order, cues it live and reads the frame,
+# gives it a background picture and sees it behind the words, deletes the picture and sees the song still go live on
+# the theme's colour, gives it a background video and sees it play and loop behind the words, carry on to the next
+# slide and stop when other words go
 # live, updates its theme and arrangement, then checks that an unknown arrangement section, two named arrangements
 # with one name, an empty one or one naming a missing section, repeated or badly formed section ids, an empty section,
 # CCLI 0, too many sections, bidi characters in a title or words, unknown or repeated keys, an id differing from the
@@ -133,6 +136,22 @@ expect arr-item 0 '"arrangement":"Short"' "a playlist item keeps the arrangement
 "$cli" live status > "$evidence/arr-next.json" 2>> "$log"
 [ "$(field "$evidence/arr-next.json" live slide text 2>/dev/null | head -1)" = "Morning breaks on quiet sails" ] \
   && ok "that playlist item goes live in its arrangement: its second slide is Verse 2" || fail "the playlist item's arrangement: $(head -c 300 "$evidence/arr-next.json")"
+expect arr-new 0 '{"name":"Sunday","order":["verse-2","chorus","verse-2","chorus","chorus"]}' "song arrangement gives the song a named arrangement, groups repeating as sung" song arrangement harbour-lights Sunday verse-2 chorus verse-2 chorus chorus
+expect arr-replace 0 '{"name":"sunday","order":["verse-2","chorus","verse-2"]}' "song arrangement of a name it has, in any case, replaces that one" song arrangement harbour-lights sunday verse-2 chorus verse-2
+grep -qF '"Sunday"' "$evidence/arr-replace.out" && fail "the replaced arrangement is still there: $(head -c 300 "$evidence/arr-replace.out")" || ok "the arrangement it replaced is gone"
+expect arr-bad-group 1 "has no group bridge; its groups are verse-1, chorus, verse-2" "song arrangement naming a group the song lacks is refused, listing its groups" song arrangement harbour-lights Sunday verse-1 bridge
+expect arr-no-groups 1 "name the groups it sings" "song arrangement with no groups and no --remove is refused" song arrangement harbour-lights Sunday
+expect arr-pick 0 '"arrangement":"sunday"' "playlist arrangement makes the item sing a named arrangement" playlist arrangement arr-set 0 SUNDAY
+"$cli" playlist go arr-set 0 > /dev/null 2>> "$log"
+"$cli" live status > "$evidence/arr-pick-live.json" 2>> "$log"
+[ "$(field "$evidence/arr-pick-live.json" live slide text 2>/dev/null | head -1)" = "Morning breaks on quiet sails" ] \
+  && ok "that item goes live in the arrangement it was given: its first slide is Verse 2" || fail "the item's new arrangement: $(head -c 300 "$evidence/arr-pick-live.json")"
+expect arr-pick-gone 1 "has no arrangement named Gone; it has Short, sunday" "playlist arrangement naming one the song lacks is refused, listing those it has" playlist arrangement arr-set 0 Gone
+expect arr-unpick 0 '"song":"harbour-lights"' "playlist arrangement with no name puts the item back in the song's own order" playlist arrangement arr-set 0
+grep -qF '"arrangement":"' "$evidence/arr-unpick.out" && fail "the item still picks an arrangement: $(head -c 300 "$evidence/arr-unpick.out")" || ok "the item no longer picks an arrangement"
+expect arr-remove 0 '{"name":"Short"' "song arrangement --remove takes a named arrangement away" song arrangement harbour-lights Sunday --remove
+grep -qiF '"sunday"' "$evidence/arr-remove.out" && fail "the removed arrangement is still there: $(head -c 300 "$evidence/arr-remove.out")" || ok "the removed arrangement is gone, the others kept"
+expect arr-remove-gone 1 "has no arrangement named Sunday" "removing an arrangement the song lacks is refused" song arrangement harbour-lights Sunday --remove
 
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2 > "$evidence/cue.json" 2> "$evidence/cue.err"
 [ "$(field "$evidence/cue.json" live slide text 2>/dev/null)" = "$(printf 'Bring us in, bring us in\nTo the light upon the shore')" ] && ok "live cue puts the song's third slide live" || fail "live cue: $(head -c 300 "$evidence/cue.json") $(head -c 300 "$evidence/cue.err")"

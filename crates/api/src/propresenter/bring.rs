@@ -79,14 +79,14 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
         .into_iter()
         .map(|song| song.id)
         .collect();
-    let mut by_file: HashMap<String, SongId> = HashMap::new();
+    let mut by_file: HashMap<String, FromFile> = HashMap::new();
     let mut said = Vec::new();
     for path in &found.songs {
         let file = relative(folder, path);
         let row = match song(client, path, &mut stored) {
-            Ok((id, text)) => {
+            Ok((from_file, text)) => {
                 if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-                    by_file.insert(stem.to_lowercase(), id);
+                    by_file.insert(stem.to_lowercase(), from_file);
                 }
                 Brought {
                     file,
@@ -230,7 +230,7 @@ fn song(
     client: &Client,
     path: &Path,
     stored: &mut HashSet<SongId>,
-) -> Result<(SongId, String), String> {
+) -> Result<(FromFile, String), String> {
     let bytes = file_bytes(path)?;
     let about = ProImport {
         id: None,
@@ -241,9 +241,13 @@ fn song(
     };
     let read = read_with(&bytes, &about).map_err(|error| error.to_string())?;
     let title = read.song.title.as_str().to_owned();
-    if stored.contains(&read.song.id) {
+    let from_file = FromFile {
+        song: read.song.id.clone(),
+        arrangements: read.arrangements,
+    };
+    if stored.contains(&from_file.song) {
         return Ok((
-            read.song.id,
+            from_file,
             format!("{title} is already in Songs, so it was left as it is"),
         ));
     }
@@ -257,7 +261,19 @@ fn song(
     } else {
         format!("{added}. Left out {}.", read.left_out.join("; "))
     };
-    Ok((song.id, text))
+    Ok((
+        FromFile {
+            song: song.id,
+            ..from_file
+        },
+        text,
+    ))
+}
+
+/// The song brought from a `.pro` file, and the file's id for each arrangement it keeps by name.
+struct FromFile {
+    song: SongId,
+    arrangements: Vec<(String, Label)>,
 }
 
 /// Stores one playlist under an id made from its name, each presentation pointing at the song
@@ -265,7 +281,7 @@ fn song(
 fn playlist(
     client: &Client,
     list: super::playlists::ProPlaylist,
-    by_file: &HashMap<String, SongId>,
+    by_file: &HashMap<String, FromFile>,
     taken: &mut HashSet<PlaylistId>,
 ) -> (bool, String) {
     let Ok(name) = Label::try_from(list.name.trim().to_owned()) else {
@@ -292,12 +308,22 @@ fn playlist(
     let mut items = Vec::new();
     for item in list.items {
         match item {
-            ProItem::Presentation { name, file } => match by_file.get(&file.to_lowercase()) {
-                Some(song) => items.push(Cue::Song {
-                    song: song.clone(),
+            ProItem::Presentation {
+                name,
+                file,
+                arrangement,
+            } => match by_file.get(&file.to_lowercase()) {
+                Some(from_file) => items.push(Cue::Song {
+                    song: from_file.song.clone(),
                     theme: None,
                     background: None,
-                    arrangement: None,
+                    arrangement: arrangement.and_then(|chosen| {
+                        from_file
+                            .arrangements
+                            .iter()
+                            .find(|(id, _)| id == &chosen)
+                            .map(|(_, name)| name.clone())
+                    }),
                     transition: None,
                     advance_s: None,
                     track: None,

@@ -2,7 +2,7 @@
 //! library folder, for each playlist's name, its folder and its items. Item colours, hot keys,
 //! timing and everything else is left behind.
 
-use super::{Field, ProError, each, text};
+use super::{Field, ProError, each, id, text};
 use crate::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX};
 
 /// Playlist groups nest; this is deeper than anyone files a playlist.
@@ -20,10 +20,12 @@ pub struct ProPlaylist {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProItem {
-    /// A presentation, named by its `.pro` file's name without the extension.
+    /// A presentation, named by its `.pro` file's name without the extension, and the file's id
+    /// for the arrangement it is sung in, if it picks one.
     Presentation {
         name: String,
         file: String,
+        arrangement: Option<String>,
     },
     Header {
         name: String,
@@ -153,7 +155,10 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
             (2, Field::Bytes(value)) => name = text(value)?,
             (3, Field::Bytes(_)) => kind = Some(Kind::Header),
             (4, Field::Bytes(presentation)) => {
-                kind = Some(Kind::Presentation(file_of(presentation)?));
+                kind = Some(Kind::Presentation(
+                    file_of(presentation)?,
+                    arrangement_of(presentation)?,
+                ));
             }
             (8, Field::Bytes(_)) => kind = Some(Kind::Placeholder),
             (5 | 6, Field::Bytes(_)) => kind = Some(Kind::Other),
@@ -163,7 +168,11 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
         Ok(())
     })?;
     Ok(match kind {
-        Some(Kind::Presentation(file)) => ProItem::Presentation { name, file },
+        Some(Kind::Presentation(file, arrangement)) => ProItem::Presentation {
+            name,
+            file,
+            arrangement,
+        },
         Some(Kind::Header) => ProItem::Header { name },
         Some(Kind::Placeholder) => ProItem::Placeholder { name },
         Some(Kind::Other) | None => ProItem::Other { name },
@@ -171,10 +180,23 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
 }
 
 enum Kind {
-    Presentation(String),
+    Presentation(String, Option<String>),
     Header,
     Placeholder,
     Other,
+}
+
+fn arrangement_of(bytes: &[u8]) -> Result<Option<String>, ProError> {
+    let mut chosen = None;
+    each(bytes, |field, value| {
+        match (field, value) {
+            (2, Field::Bytes(uuid)) => chosen = Some(id(uuid)?).filter(|id| !id.is_empty()),
+            (2, _) => return Err(ProError::Malformed),
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(chosen)
 }
 
 /// The presentation's file name without `.pro`, from its URL's absolute string, or failing

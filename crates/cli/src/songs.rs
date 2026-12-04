@@ -8,7 +8,7 @@ use livepresenter_api::duplicates::{MergeUndo, SongMerge};
 use livepresenter_api::library::{Label, MergeId, SongId};
 use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SongFind};
-use livepresenter_api::songs::{Song, file_fault};
+use livepresenter_api::songs::{NamedArrangement, SectionId, Song, file_fault};
 use livepresenter_api::songselect::{self, SONGSELECT_MAX_BYTES, SongImport};
 
 const SONG_FILE_MAX_BYTES: u64 = 64 * 1024;
@@ -31,6 +31,16 @@ pub enum SongAction {
         id: String,
         #[arg(allow_negative_numbers = true)]
         steps: i8,
+    },
+    /// Give a song a named arrangement, its groups by section id in the order they're sung and
+    /// repeating as often as they're sung, such as `song arrangement harbour Sunday verse-1
+    /// chorus verse-2 chorus`; it replaces one of that name. With --remove it takes it away
+    Arrangement {
+        id: String,
+        name: String,
+        groups: Vec<String>,
+        #[arg(long, conflicts_with = "groups")]
+        remove: bool,
     },
     /// Print, as JSON, the songs whose words, title, author or CCLI number have every one of some
     /// words, each with the first slide that has them
@@ -90,6 +100,12 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
             song.transpose = steps;
             serde_json::to_string(&client.song_update(&song)?)?
         }
+        SongAction::Arrangement {
+            id,
+            name,
+            groups,
+            remove,
+        } => serde_json::to_string(&arrange(client, id, name, groups, remove)?)?,
         SongAction::Find { words, limit } => {
             serde_json::to_string(&client.song_find(&SongFind {
                 words: Label::try_from(words.join(" "))?,
@@ -141,6 +157,53 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
             serde_json::to_string(&song)?
         }
     })
+}
+
+/// Gives the song a named arrangement in place of one of that name in any case, or takes it away.
+fn arrange(
+    client: &Client,
+    id: String,
+    name: String,
+    groups: Vec<String>,
+    remove: bool,
+) -> Result<Song> {
+    let mut song = client.song(&SongId::try_from(id)?)?;
+    let name = Label::try_from(name)?;
+    let wanted = name.as_str().to_lowercase();
+    let at = song
+        .arrangements
+        .iter()
+        .position(|named| named.name.as_str().to_lowercase() == wanted);
+    if remove {
+        let at =
+            at.with_context(|| format!("{} has no arrangement named {}", song.id, name.as_str()))?;
+        song.arrangements.remove(at);
+        return Ok(client.song_update(&song)?);
+    }
+    if groups.is_empty() {
+        bail!("name the groups it sings, in order, or pass --remove to take it away");
+    }
+    let order = groups
+        .into_iter()
+        .map(|group| {
+            let id = SectionId::try_from(group.clone())?;
+            if !song.sections.iter().any(|s| s.id == id) {
+                let have: Vec<&str> = song.sections.iter().map(|s| s.id.as_str()).collect();
+                bail!(
+                    "{} has no group {group}; its groups are {}",
+                    song.id,
+                    have.join(", ")
+                );
+            }
+            Ok(id)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let named = NamedArrangement { name, order };
+    match at.and_then(|at| song.arrangements.get_mut(at)) {
+        Some(old) => *old = named,
+        None => song.arrangements.push(named),
+    }
+    Ok(client.song_update(&song)?)
 }
 
 /// A path as an error shows it, with control and bidi characters escaped so a file's name
