@@ -221,6 +221,26 @@ window.__fit = () => {
       if (!e.matches("input.input, select.input, textarea.input") || !e.parentElement) continue;
       if (lum(behind(e)) + .02 < lum(behind(e.parentElement))) say("filled darker than its panel", e);
     }
+  /* Words read at 4.5:1 on what's behind them, or 3:1 when large, except on a control that can't be pressed. In a light
+     window a boxed card is filled 1.15:1 apart from the page, so it stands out without a border to find it by. */
+  const faint = new Set();
+  for (const e of all) {
+    if (e.closest("button:disabled, input:disabled, select:disabled, [aria-disabled=true], svg, .slide") || !shown(e)) continue;
+    if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+    let fade = 1;
+    for (let a = e; a; a = a.parentElement) fade *= Number(getComputedStyle(a).opacity);
+    const room = behind(e);
+    const ink = rgba(getComputedStyle(e).color);
+    const seen = over(over(ink, room, ink[3]), room, fade);
+    const style = getComputedStyle(e);
+    const big = parseFloat(style.fontSize) >= 24 || (parseFloat(style.fontSize) >= 18.6 && Number(style.fontWeight) >= 700);
+    if (ratio(seen, room) < (big ? 3 : 4.5) && !faint.has(style.color)) { faint.add(style.color); say("words too faint " + ratio(seen, room).toFixed(2), e); }
+  }
+  if (getComputedStyle(document.documentElement).colorScheme === "light")
+    for (const e of document.querySelectorAll(".boxed")) {
+      if (!shown(e) || !e.parentElement) continue;
+      if (ratio(behind(e), behind(e.parentElement)) < 1.15) { say("card blends into the page", e); break; }
+    }
   /* Controls side by side in one row stand the same height, as a Mac toolbar's do: a field next to its button, a
      picker next to its toggle. */
   const SIZED = ".btn, input.input, select.input, .tog, .chip, .seg-ctl, .check";
