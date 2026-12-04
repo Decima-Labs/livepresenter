@@ -369,6 +369,13 @@ impl Media {
     }
 
     /// The item's first page, or a video's poster as large as the canvas holds it, for a back wall.
+    pub fn is_video(&self, id: &MediaId) -> bool {
+        self.lock()
+            .items
+            .get(id)
+            .is_some_and(|item| item.kind == MediaKind::Video)
+    }
+
     pub fn backdrop(&self, id: &MediaId) -> Result<Picture> {
         match self.lock().items.get(id).map(|item| item.kind) {
             Some(MediaKind::Video) => self.poster(id, CANVAS_WIDTH, CANVAS_HEIGHT),

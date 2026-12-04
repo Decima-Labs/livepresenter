@@ -62,6 +62,8 @@ pub enum UserEvent {
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64),
     VideoEnded(u64),
+    /// A frame of the video playing on an output's back wall, from its session.
+    WallFrame(OutputName, u64, Picture),
     /// A soft-looping video session went back to its first frame.
     VideoLooped(u64),
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
@@ -235,6 +237,7 @@ pub struct App {
     looping: Arc<Looping>,
     /// What the meter reads.
     levels: Arc<crate::audio::Levels>,
+    walls: Option<Arc<crate::video::Walls>>,
     /// Present while frozen: what went live since, drawn once the screens are let go.
     held: Option<Held>,
     /// What the screens last laid out, without its picture, to lay out again in other languages.
@@ -303,6 +306,7 @@ impl App {
             ndi,
             looping,
             levels: Arc::default(),
+            walls: None,
             displays: None,
             listed: Vec::new(),
             placed: None,
@@ -317,6 +321,12 @@ impl App {
     #[must_use]
     pub fn metering(mut self, levels: Arc<crate::audio::Levels>) -> Self {
         self.levels = levels;
+        self
+    }
+
+    #[must_use]
+    pub fn walling(mut self, walls: Arc<crate::video::Walls>) -> Self {
+        self.walls = Some(walls);
         self
     }
 
@@ -708,6 +718,28 @@ impl App {
             );
         }
         let _ = reply.send(self.snapshot());
+    }
+
+    fn set_outputs(&mut self, fits: &[(OutputName, OutputFit, Option<Picture>); 4]) {
+        if let Some(screen) = &mut self.screen {
+            for (output, fit, wall) in fits {
+                screen.renderer.set_output(*output, fit, wall.as_ref());
+            }
+        }
+        self.redraw();
+    }
+
+    /// Shows a video wall's frame if its session is still the one playing there.
+    fn wall_frame(&mut self, output: OutputName, session: u64, picture: &Picture) {
+        if self
+            .walls
+            .as_ref()
+            .is_some_and(|walls| walls.on_screen(output, session))
+            && let Some(screen) = &mut self.screen
+        {
+            screen.renderer.wall_frame(output, picture);
+            self.redraw();
+        }
     }
 
     fn show_picture(&mut self, picture: Picture) {
@@ -1137,14 +1169,10 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.redraw();
             }
-            UserEvent::Outputs(fits) => {
-                if let Some(screen) = &mut self.screen {
-                    for (output, fit, wall) in &*fits {
-                        screen.renderer.set_output(*output, fit, wall.as_ref());
-                    }
-                }
-                self.redraw();
+            UserEvent::WallFrame(output, session, picture) => {
+                self.wall_frame(output, session, &picture);
             }
+            UserEvent::Outputs(fits) => self.set_outputs(&fits),
             UserEvent::Shutdown => event_loop.exit(),
             UserEvent::Fail(error) => {
                 self.failure = Some(error);

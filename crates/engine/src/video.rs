@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use livepresenter_api::library::MediaId;
+use livepresenter_api::screens::OutputName;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
@@ -99,9 +100,52 @@ impl Soundtrack {
     }
 }
 
+/// Where a player's frames go: the live video's screens, or one output's back wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shows {
+    Live,
+    Wall(OutputName),
+}
+
+/// A player for each output's back wall, so a video wall plays behind its picture whatever is live.
+#[derive(Debug)]
+pub struct Walls {
+    audience: Player,
+    stage: Player,
+    ndi: Player,
+    decklink: Player,
+}
+
+impl Walls {
+    pub fn new(proxy: &EventLoopProxy<UserEvent>) -> Self {
+        let wall = |output| Player::showing(proxy.clone(), Shows::Wall(output));
+        Self {
+            audience: wall(OutputName::Audience),
+            stage: wall(OutputName::Stage),
+            ndi: wall(OutputName::Ndi),
+            decklink: wall(OutputName::Decklink),
+        }
+    }
+
+    pub fn player(&self, output: OutputName) -> &Player {
+        match output {
+            OutputName::Audience => &self.audience,
+            OutputName::Stage => &self.stage,
+            OutputName::Ndi => &self.ndi,
+            OutputName::Decklink => &self.decklink,
+        }
+    }
+
+    /// Whether `session` is the one playing on `output`'s wall now.
+    pub fn on_screen(&self, output: OutputName, session: u64) -> bool {
+        self.player(output).on_screen.load(Ordering::Acquire) == session
+    }
+}
+
 #[derive(Debug)]
 pub struct Player {
     proxy: EventLoopProxy<UserEvent>,
+    shows: Shows,
     now: Mutex<Option<Playing>>,
     sessions: Arc<AtomicU64>,
     on_screen: Arc<AtomicU64>,
@@ -134,8 +178,13 @@ enum Control {
 
 impl Player {
     pub fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
+        Self::showing(proxy, Shows::Live)
+    }
+
+    fn showing(proxy: EventLoopProxy<UserEvent>, shows: Shows) -> Self {
         Self {
             proxy,
+            shows,
             now: Mutex::default(),
             sessions: Arc::default(),
             on_screen: Arc::default(),
@@ -271,6 +320,7 @@ impl Player {
             sound: stream.sound.take(),
             live: stream.live,
             looped: false,
+            shows: self.shows,
         };
         let behind = Arc::ptr_eq(&looping, &self.backdrop);
         let restart = Restart { start, looping };
@@ -378,7 +428,9 @@ impl Player {
                 if end == Ended::AtItsEnd {
                     ended.store(shown.session, Ordering::Release);
                 }
-                let _ = proxy.send_event(UserEvent::VideoEnded(shown.session));
+                if shown.shows == Shows::Live {
+                    let _ = proxy.send_event(UserEvent::VideoEnded(shown.session));
+                }
             })
             .context("starting the video")?;
         Ok((control, thread))
@@ -452,6 +504,7 @@ struct Shown {
     /// Dissolves into its first frame as a soft loop goes round. The dissolve waits for that frame
     /// because a busy Mac can take longer to start the decoder again than the dissolve lasts.
     looped: bool,
+    shows: Shows,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -513,16 +566,20 @@ impl Shown {
                         let at = u64::try_from(position.as_millis()).unwrap_or(u64::MAX);
                         if shown == 0
                             && self.looped
+                            && self.shows == Shows::Live
                             && proxy
                                 .send_event(UserEvent::VideoLooped(self.session))
                                 .is_err()
                         {
                             return Ended::Otherwise;
                         }
-                        if proxy
-                            .send_event(UserEvent::VideoFrame(self.session, picture, at))
-                            .is_err()
-                        {
+                        let frame = match self.shows {
+                            Shows::Live => UserEvent::VideoFrame(self.session, picture, at),
+                            Shows::Wall(output) => {
+                                UserEvent::WallFrame(output, self.session, picture)
+                            }
+                        };
+                        if proxy.send_event(frame).is_err() {
                             return Ended::Otherwise;
                         }
                         shown = shown.saturating_add(1);

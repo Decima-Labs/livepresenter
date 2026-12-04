@@ -110,7 +110,9 @@ async fn set(
 pub(super) async fn send_outputs(shared: &Shared) {
     let outputs = shared.settings.get().outputs;
     let media = std::sync::Arc::clone(&shared.media);
+    let kept = outputs.clone();
     let fits = tokio::task::spawn_blocking(move || {
+        let outputs = kept;
         OutputName::ALL.map(|output| {
             let fit = outputs.of(output).clone();
             let wall = match &fit.wall {
@@ -131,6 +133,30 @@ pub(super) async fn send_outputs(shared: &Shared) {
             let _ = shared.proxy.send_event(UserEvent::Outputs(Box::new(fits)));
         }
         Err(error) => tracing::warn!(%error, "couldn't read the back walls"),
+    }
+    for output in OutputName::ALL {
+        let player = shared.walls.player(output);
+        match &outputs.of(output).wall {
+            Some(Wall::Media { media }) if shared.media.is_video(media) => {
+                if player.behind(media) {
+                    continue;
+                }
+                let start = super::starter(shared, media, false);
+                let walls = std::sync::Arc::clone(&shared.walls);
+                let media = media.clone();
+                let started = tokio::task::spawn_blocking(move || {
+                    walls.player(output).play_backdrop(&media, start)
+                })
+                .await;
+                if !matches!(started, Ok(Ok(_))) {
+                    tracing::warn!(
+                        ?output,
+                        "the back wall's video didn't start; it shows its still"
+                    );
+                }
+            }
+            _ => player.stop(),
+        }
     }
 }
 
