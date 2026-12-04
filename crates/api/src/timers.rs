@@ -57,6 +57,10 @@ pub struct AtZero {
     /// How long the walk-in music takes to fade out; left out, it plays on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade_music_ms: Option<FadeMs>,
+    /// The playlist's next item goes up when this timer's own playlist item is the one live, in
+    /// place of `go`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub next: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

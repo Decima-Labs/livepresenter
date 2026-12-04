@@ -766,6 +766,10 @@ fn titled(shared: &Shared, cue: &Cue) -> String {
         Cue::Input { input, .. } => format!("Camera {input}"),
         Cue::Layout { layout, .. } => format!("Layout {layout}"),
         Cue::Placeholder { title } => title.as_str().to_owned(),
+        Cue::Timer { timer, .. } => shared
+            .timers
+            .find(timer)
+            .map_or_else(|| timer.to_string(), |found| found.name.as_str().to_owned()),
     }
 }
 

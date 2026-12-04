@@ -96,6 +96,10 @@
               }
             ],
             "description": "The playlist item that goes up, such as the service's first."
+          },
+          "next": {
+            "description": "The playlist's next item goes up when this timer's own playlist item is the one live, in\nplace of `go`.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -2188,6 +2192,46 @@
             "required": [
               "kind",
               "title"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A stored timer as one slide that counts, such as a countdown before the service: it starts\nas the item goes up, unless it runs already, and its words follow it as it counts.",
+            "properties": {
+              "background": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A picture or video from the media library behind the countdown."
+              },
+              "kind": {
+                "const": "timer",
+                "type": "string"
+              },
+              "timer": {
+                "$ref": "#/components/schemas/TimerId"
+              },
+              "transition": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Transition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How the screens go to this item's slide, in place of each screen's own transition;\nleft out, each screen's own."
+              }
+            },
+            "required": [
+              "kind",
+              "timer"
             ],
             "type": "object"
           },

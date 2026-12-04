@@ -94,6 +94,8 @@ pub enum UserEvent {
     Outputs(Box<[(OutputName, OutputFit, Option<Picture>); 4]>),
     /// A message's words filled in again, taken only while the message still shows the first.
     Retext(SlideText, ShownMessage),
+    /// A live timer item's words as its timer reads now, over what was live when they were read.
+    Recount(Box<(Live, Live)>),
     Shutdown,
     Fail(anyhow::Error),
 }
@@ -718,6 +720,24 @@ impl App {
         }
     }
 
+    /// Changes a live timer item's words as it counts, with no transition, unless something else
+    /// went live meanwhile. Frozen screens keep what they show.
+    fn recount(&mut self, was: &Live, now: Live) {
+        if self.state.live != *was {
+            return;
+        }
+        self.state.live = now;
+        if self.held.is_some() {
+            return;
+        }
+        if let Some(screen) = &mut self.screen
+            && let Some(scene) = &self.shown
+        {
+            screen.renderer.lay_out_words(&self.state.live, scene);
+        }
+        self.redraw();
+    }
+
     /// Puts up, changes or takes down the message; `put` says the operator did it, so it
     /// dissolves, where a timer's words filled in again each second must not.
     fn set_message(&mut self, shown: Option<ShownMessage>, put: bool) {
@@ -1211,6 +1231,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::DeckLinkStarted | UserEvent::NdiChosen => self.redraw(),
             UserEvent::StageView(view) => self.show_stage_view(*view),
             UserEvent::Retext(was, shown) => self.retext(&was, shown),
+            UserEvent::Recount(change) => {
+                let (was, now) = *change;
+                self.recount(&was, now);
+            }
             UserEvent::StreamTheme(theme) => {
                 if let Some(screen) = &mut self.screen {
                     screen.renderer.set_stream(theme.map(|theme| *theme));

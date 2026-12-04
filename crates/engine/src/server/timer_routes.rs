@@ -6,9 +6,10 @@ use axum::extract::{Extension, Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use livepresenter_api::library::TimerId;
-use livepresenter_api::timers::{Timer, TimerList};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::library::{Cue, MediaId, Slide, TimerId};
+use livepresenter_api::theme::ThemeId;
+use livepresenter_api::timers::{Timer, TimerKind, TimerList, TimerReading, clock_text};
+use livepresenter_api::{Live, ProblemCode, Scope, SlideText, routes};
 
 use super::song_routes::refused;
 use super::{Access, Shared, ask, guarded, object_body, problem};
@@ -55,6 +56,62 @@ pub(super) async fn run(
         Ok((_, state)) => Json(state).into_response(),
         Err(response) => response,
     }
+}
+
+/// A timer item's one slide: the timer as it reads before it starts, in the songs' theme, over
+/// the item's background. Once it is live its words follow the timer as it counts.
+pub(super) fn slide(
+    shared: &Shared,
+    timer: &Timer,
+    background: Option<MediaId>,
+) -> Result<Vec<Slide>, Box<Response>> {
+    let seconds = match timer.kind {
+        TimerKind::Countdown { seconds } => i64::from(u32::from(seconds)),
+        TimerKind::CountUp {} | TimerKind::TimeOfDay { .. } => 0,
+    };
+    let text = SlideText::try_from(clock_text(seconds))
+        .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))?;
+    let theme = shared
+        .settings
+        .get()
+        .song_theme
+        .filter(|theme| shared.themes.find(theme).is_some())
+        .unwrap_or_else(ThemeId::plain);
+    Ok(vec![Slide::Text {
+        text,
+        theme,
+        background,
+        chords: None,
+        beside: None,
+        translation: None,
+        copyright: None,
+        items: None,
+    }])
+}
+
+/// What is live with a live timer item's words as its timer reads now, when they have moved on.
+pub(super) fn counted(live: &Live, timers: &[TimerReading]) -> Option<Live> {
+    let Live::Cue {
+        cue: Cue::Timer { timer, .. },
+        slide: Slide::Text { text, .. },
+        ..
+    } = live
+    else {
+        return None;
+    };
+    let reading = timers.iter().find(|reading| reading.timer == *timer)?;
+    if reading.text == text.as_str() {
+        return None;
+    }
+    let mut now = live.clone();
+    if let Live::Cue {
+        slide: Slide::Text { text, .. },
+        ..
+    } = &mut now
+    {
+        *text = SlideText::try_from(reading.text.clone()).ok()?;
+    }
+    Some(now)
 }
 
 fn not_found(id: &TimerId) -> Response {

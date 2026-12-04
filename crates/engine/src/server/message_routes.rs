@@ -174,10 +174,18 @@ pub(super) async fn every_tick(shared: Shared) {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let Some(ticking) = ticking else {
+        let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
             continue;
         };
-        let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+        if let Some(now) = super::timer_routes::counted(&state.live, &state.timers)
+            && shared
+                .proxy
+                .send_event(UserEvent::Recount(Box::new((state.live.clone(), now))))
+                .is_err()
+        {
+            return;
+        }
+        let Some(ticking) = ticking else {
             continue;
         };
         let Some(shown) = state
