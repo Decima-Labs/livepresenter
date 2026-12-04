@@ -340,6 +340,16 @@ button.seg:hover { background: var(--hover); }
 .arr button:not(:disabled):hover { color: var(--text); }
 .arr { display: flex; gap: var(--s-2); flex-wrap: wrap; padding: 0 var(--edge-wide) var(--s-6); }
 .arr :is(span, button) { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--w-semi) var(--t-xs) var(--font); padding: var(--s-2) var(--s-3); border-radius: var(--r-xs); background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
+.arr .ach { align-items: stretch; gap: 0; padding: 0; border: 0; background: none; }
+.arr :is(.ach, .x)::before { content: none; }
+.arr .ach > :first-child { border-radius: var(--r-xs) 0 0 var(--r-xs); }
+.arr .x { justify-content: center; min-width: 24px; margin-left: -1px; padding: 0 var(--s-2); border-radius: 0 var(--r-xs) var(--r-xs) 0; font-size: var(--t-sm); color: var(--text-3); }
+.arr .x:disabled { opacity: .4; }
+.arrbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: 0 var(--edge-wide) var(--s-6); }
+.arrbar:not(:has(> :not([hidden]))) { display: none; }
+.arrbar .arr { padding: 0; }
+.arrpick { display: inline-flex; align-items: center; gap: var(--s-3); font: var(--w-semi) var(--t-xs) var(--font); color: var(--text-2); }
+.arrpick select.input { height: 26px; padding: 0 var(--s-16) 0 var(--s-4); font-size: var(--t-sm); }
 .card.is-live { box-shadow: 0 0 0 3px var(--live); }
 .card.is-next { box-shadow: 0 0 0 2px var(--next); }
 .card.is-found:not(.is-live):not(.is-next) { box-shadow: 0 0 0 2px var(--accent); }

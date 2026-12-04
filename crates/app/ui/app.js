@@ -897,7 +897,7 @@ function drawPick() {
   $("#plTransition").disabled = !up || !from;
   let next = 0;
   const arrs = item?.kind === "song" ? app.slides?.song?.arrangements ?? [] : [];
-  $("#plArr").hidden = !arrs.length;
+  $("#arrPick").hidden = !arrs.length;
   $("#plArr").replaceChildren(el("option", { value: "" }, "Song's order"), ...arrs.map((named) => el("option", { value: named.name }, named.name)));
   $("#plArr").value = arrs.some((named) => named.name === item.arrangement) ? item.arrangement : "";
   $("#plArr").disabled = !up || !from;
@@ -1074,7 +1074,7 @@ function renderSheet() {
     app.sheet = null;
     loadSheet(items);
   }
-  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn", "#fillBtn", "#fillPick"]) $(id).hidden = true;
+  for (const id of ["#refField", "#perField", "#cueArr", "#arrPick", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn", "#fillBtn", "#fillPick"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = $("#cueTitle").title = playlist?.name ?? "Playlist";
@@ -2596,14 +2596,17 @@ function arrChip(e, id, at, order) {
       event.preventDefault();
       event.stopPropagation();
       setEditOrder(e, reordered(order, at, at + step));
-      $$("#edArr button")[at + step]?.focus();
+      $$("#edArr button:not(.x)")[at + step]?.focus();
     } else if ((event.key === "Delete" || event.key === "Backspace") && order.length > 1) {
       event.preventDefault();
       event.stopPropagation();
       setEditOrder(e, order.filter((_, i) => i !== at));
     }
   });
-  return chip;
+  const remove = el("button", { className: "x", type: "button", title: "Take it out of the arrangement", disabled: order.length < 2 }, "✕");
+  remove.setAttribute("aria-label", `Remove ${sectionLabel(id)}, ${at + 1} of ${order.length}`);
+  remove.addEventListener("click", () => setEditOrder(e, order.filter((_, i) => i !== at)));
+  return el("span", { className: "ach" }, chip, remove);
 }
 
 function reordered(list, from, to) {
