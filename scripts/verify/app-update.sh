@@ -6,8 +6,10 @@
 # isn't signed with Decima's Developer ID, is refused and the app stays as it was; an update pressed while words are
 # live waits, changing nothing, until the screens are cleared; then it swaps the app in place and reopens it headless
 # as the new version, with a new engine from the new app, the same songs and settings, and no window or dialog.
-# A signed archive that won't unpack is refused before anything moves, and an app killed with the update downloaded
-# reopens as the version it was.
+# A signed archive that won't unpack, or that holds anything beside one LivePresenter.app, is refused before anything
+# moves; an app killed with the update downloaded reopens as the version it was; a check that answers after the update
+# started doesn't offer it again; a moment's gap between songs doesn't start the install, and neither does a second
+# copy of the app; and `update-sign.sh channels` never moves a feed back to an older version.
 # Owns: ^crates/app/src/updates\.rs$
 # Owns: ^scripts/update-sign\.sh$
 # Paths: ^crates/app/
@@ -34,6 +36,7 @@ cleanup() {
   # shellcheck disable=SC2046
   stop_pid $(ours)
   stop "$server_pid"
+  chmod 755 "$real/old" 2>/dev/null
   rm -rf "${scratch:?}"
 }
 
@@ -73,7 +76,22 @@ setup_into pubkey "$root/scripts/update-sign.sh" pubkey "$key"
 feed="$scratch/feed"
 setup mkdir -p "$feed/packs"
 server_log="$evidence/server.log"
-python3 -I -u -m http.server --bind 127.0.0.1 --directory "$feed" 0 > "$server_log" 2>&1 &
+# A feed that answers the next check late when $feed/delay holds the seconds, as a slow network does
+setup_to "$scratch/serve.py" printf '%s\n' \
+  'import functools, http.server, os, sys, time' \
+  'root = sys.argv[1]' \
+  'class Feed(http.server.SimpleHTTPRequestHandler):' \
+  '    def do_GET(self):' \
+  '        delay = os.path.join(root, "delay")' \
+  '        if self.path.endswith(".json") and os.path.exists(delay):' \
+  '            seconds = float(open(delay).read())' \
+  '            os.remove(delay)' \
+  '            time.sleep(seconds)' \
+  '        super().do_GET()' \
+  'server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Feed, directory=root))' \
+  'print(f"serving on port {server.server_address[1]} ", flush=True)' \
+  'server.serve_forever()'
+python3 -I -u "$scratch/serve.py" "$feed" > "$server_log" 2>&1 &
 server_pid=$!
 wait_for "the update feed to serve" 'grep -q "port [0-9]" "$server_log"' 'cat "$server_log"' || exit 2
 url="http://127.0.0.1:$(sed -nE 's/.* port ([0-9]+) .*/\1/p' "$server_log" | head -1)"
@@ -81,11 +99,21 @@ url="http://127.0.0.1:$(sed -nE 's/.* port ([0-9]+) .*/\1/p' "$server_log" | hea
 offer() {
   setup_to "$feed/$1" "$root/scripts/update-sign.sh" pack "$key" "$real/$2/LivePresenter.app" "$3" "$url/packs" "$feed/packs"
 }
-update_env=("LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey")
+update_env=("LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5")
 plist() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null; }
 unchanged() { [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && kill -0 "$app_pid" 2>/dev/null; }
 engine_now() { field "$home/engine.json" pid 2>/dev/null; }
 check='window.__TAURI_INTERNALS__.invoke("update_check");'
+
+# A release moves each feed only forward
+sign_tool="$root/scripts/update-sign.sh"
+[ "$("$sign_tool" channels 0.9.0 0.9.0-beta.3 "")" = "beta stable" ] \
+  && [ "$("$sign_tool" channels 0.9.1 0.10.0-beta.2 0.9.0)" = stable ] \
+  && [ "$("$sign_tool" channels 0.10.0-beta.3 0.10.0-beta.2 0.9.1)" = beta ] \
+  && ! "$sign_tool" channels 0.9.0-beta.4 0.9.0 0.9.0 > /dev/null 2>> "$log" \
+  && ! "$sign_tool" channels 0.9.0 0.9.0 0.9.0 > /dev/null 2>> "$log" \
+  && ok "a release moves each feed forward only: a stable release moves beta.json only when it is later, and a beta after its stable release is refused" \
+  || fail "update-sign.sh channels moved a feed back: 0.9.1 over beta 0.10.0-beta.2 gives '$("$sign_tool" channels 0.9.1 0.10.0-beta.2 0.9.0 2>&1)', 0.9.0-beta.4 over 0.9.0 gives '$("$sign_tool" channels 0.9.0-beta.4 0.9.0 0.9.0 2>&1)'"
 
 # A stable app reads stable.json and takes only stable releases, even when a beta is put there
 offer stable.json new 0.9.0-beta.2
@@ -157,6 +185,25 @@ ask cut "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").clic
   && ok "a signed update that won't unpack is refused, and the app is whole and as it was: $(ui cut text)" \
   || fail "a signed archive cut short: $(cat "$evidence/cut.json"), installed version $(plist "$installed" LivePresenterVersion)"
 
+# A signed archive whose second folder the updater would unpack over the app, where the check sees only the first
+setup mkdir -p "$real/extra/Extra.app/Contents/Resources"
+setup_to "$real/extra/Extra.app/Contents/Resources/extra.txt" printf 'not checked\n'
+COPYFILE_DISABLE=1 setup /usr/bin/tar -czf "$feed/packs/two.tar.gz" -C "$real/new" LivePresenter.app -C "$real/extra" Extra.app
+setup_into two_signature "$root/scripts/update-sign.sh" sign "$key" "$feed/packs/two.tar.gz" 0.9.0-beta.2
+python3 -I - "$feed/good.json" "$feed/beta.json" "$two_signature" <<'PY' || { note "couldn't offer the two-folder archive"; exit 2; }
+import json, sys
+good, out, signature = sys.argv[1:]
+manifest = json.load(open(good))
+entry = manifest["platforms"]["darwin-aarch64"]
+entry["url"] = entry["url"].replace("LivePresenter-0.9.0-beta.2.app.tar.gz", "two.tar.gz")
+entry["signature"] = signature
+json.dump(manifest, open(out, "w"))
+PY
+ask two "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="failed")'
+[[ "$(ui two text)" == *"isn't a LivePresenter app"* ]] && unchanged && [ ! -e "$installed/Contents/Resources/extra.txt" ] && codesign --verify --deep --strict "$installed" 2>>"$log" \
+  && ok "a signed update holding a second folder beside LivePresenter.app is refused, and the app is whole and as it was: $(ui two text)" \
+  || fail "a signed archive with a second folder: $(cat "$evidence/two.json"), installed version $(plist "$installed" LivePresenterVersion), extra $(ls "$installed/Contents/Resources/extra.txt" 2>&1)"
+
 setup mv "$feed/good.json" "$feed/beta.json"
 setup_to "$scratch/song.cho" printf '{title: Update Song}\n{start_of_verse}\nWords that stay\n{end_of_verse}\n'
 setup_to "$evidence/song.json" "$cli" song import "$scratch/song.cho"
@@ -172,13 +219,44 @@ start_app reopened "${update_env[@]}" && [ "$(plist "$installed" LivePresenterVe
   || fail "after the app was killed mid-update: $(cat "$evidence/killed.json"), installed version $(plist "$installed" LivePresenterVersion), $(tail -3 "$evidence/app.log")"
 
 engine_before="$(engine_now)"
-ask live "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="waiting");await d.hold(4000)'
-[ "$(ui live state)" = waiting ] && unchanged && [ "$(engine_now)" = "$engine_before" ] \
-  && ok "pressed while words are live, the update waits and changes nothing: $(ui live text)" \
-  || fail "an update pressed while live: $(cat "$evidence/live.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
+ask offered "$check"'await d.until(s=>s.state==="available")'
+# A check still waiting on the feed when the update starts must not offer it again once it answers
+setup_to "$feed/delay" printf 3
+ask live 'const I=window.__TAURI_INTERNALS__;I.invoke("update_check");await d.hold(300);I.invoke("update_install");const seen=[];for(let i=0;i<80;i++){const now=(await I.invoke("update_status")).state;if(seen[seen.length-1]!==now)seen.push(now);await d.hold(100)}if(seen.includes("available"))throw new Error("offered again mid-update: "+seen.join(" > "));await d.until(s=>s.state==="waiting")'
+[ "$(ui live state)" = waiting ] && unchanged && [ "$(engine_now)" = "$engine_before" ] && [ ! -e "$feed/delay" ] \
+  && ok "pressed while words are live, the update waits and changes nothing, and a late check doesn't offer it again: $(ui live text)" \
+  || fail "an update pressed while live: $(cat "$evidence/live.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now), delay $(cat "$feed/delay" 2>&1)"
+
+# Cleared for a moment between songs, then live again before the screens were quiet for long
+setup_append "$log" "$cli" live clear
+hold 1
+setup_append "$log" "$cli" live show "Next words"
+ask gap 'await d.hold(7000)'
+[ "$(ui gap state)" = waiting ] && unchanged && [ "$(engine_now)" = "$engine_before" ] \
+  && ok "a moment's gap between songs doesn't start the install: $(ui gap text)" \
+  || fail "the update installed in a gap between songs: $(cat "$evidence/gap.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
+
+# A second copy of the app on the same library would start the old engine again, so the update waits for it to quit
+env -u LIVEPRESENTER_APP_DRIVE -u LIVEPRESENTER_APP_DRIVE_OUT "${update_env[@]}" "$installed_bin/livepresenter-app" > "$evidence/second.log" 2>&1 &
+second_pid=$!
+wait_for --within 30 "the second copy to start" 'kill -0 "$second_pid" 2>/dev/null && [ "$(pgrep -f "^$installed_bin/livepresenter-app" | wc -l)" -ge 2 ]' || exit 1
+setup_append "$log" "$cli" live clear
+ask second 'await d.until(s=>s.state==="failed")'
+[[ "$(ui second text)" == *"Another LivePresenter"* ]] && unchanged && [ "$(engine_now)" = "$engine_before" ] \
+  && ok "with a second copy of the app open, the update stops before the engine and says why: $(ui second text)" \
+  || fail "an update with a second copy open: $(cat "$evidence/second.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
+stop "$second_pid"
+
+# In a folder this Mac account can't change, the updater would ask for an admin's password on screen; it stops first
+setup chmod 555 "$real/old"
+ask locked 'window.__TAURI_INTERNALS__.invoke("update_install");await d.until(s=>s.text.includes("can\u0027t change apps"))'
+setup chmod 755 "$real/old"
+[[ "$(ui locked text)" == *"can't change apps"* ]] && unchanged && [ "$(engine_now)" = "$engine_before" ] && [ -z "$(pgrep -x SecurityAgent)" ] \
+  && ok "in a folder this account can't change, the update stops before the engine, with no password dialog: $(ui locked text)" \
+  || fail "an update into a locked folder: $(cat "$evidence/locked.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
 
 old_pid="$app_pid"
-setup_append "$log" "$cli" live clear
+printf '%s window.__TAURI_INTERNALS__.invoke("update_install");\n' "$prelude" >&3
 new_app() { pgrep -f "^$installed_bin/livepresenter-app" | grep -vx "$old_pid" | head -1; }
 wait_for --within 120 "the new app to open" '[ -n "$(new_app)" ] && ! kill -0 "$old_pid" 2>/dev/null' 'ps -o pid,command -p "$(pgrep -d, -f "^$installed_bin/" || echo 0)"' \
   && ok "once the screens were cleared, the app installed the update and reopened (pid $(new_app))" \

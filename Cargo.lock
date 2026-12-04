@@ -2897,15 +2897,18 @@ dependencies = [
 name = "livepresenter-app"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "getrandom 0.4.3",
  "hmac",
  "livepresenter-api",
  "plist",
  "rfd",
+ "rustix 1.1.6",
  "semver",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",
