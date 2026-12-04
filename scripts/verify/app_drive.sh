@@ -59,6 +59,10 @@ report="$evidence/report.jsonl"
 : > "$report"
 
 prelude='window.__drive={report:(o)=>window.__TAURI_INTERNALS__.invoke("drive_report",{line:JSON.stringify(o)}),$:(s)=>document.querySelector(s),$$:(s)=>[...document.querySelectorAll(s)],snap(tag){const $=this.$,$$=this.$$;'"$snap"'},async until(pred){const end=Date.now()+30000;let seen;for(;;){try{seen=this.snap("");if(pred(seen))return true}catch(e){seen=String(e)}if(Date.now()>=end)break;await this.hold(100)}throw new Error("waited 30s for "+pred+"; last saw "+JSON.stringify(seen))},hold(ms){return new Promise(r=>setTimeout(r,ms))},type(s,text){const e=this.$(s);e.value=text;e.dispatchEvent(new Event("input",{bubbles:true}))}};'
+# A file input's click opens the Mac's own file panel on the real desktop. The prelude stops it and
+# the step fails, so a step stubs click on the input it means to use. Any window that still appears
+# stops the loop at once.
+prelude+='for(const k of ["click","showPicker"]){const own=HTMLInputElement.prototype[k];HTMLInputElement.prototype[k]=function(...a){if(this.type!=="file")return own.apply(this,a);window.__drive.picker="#"+(this.id||this.name||"a file input")}};'
 
 # ask <tag> <js body>: runs the body in the app, then reports a snapshot of the UI tagged <tag>.
 # It waits as long as the app is up and the body may still be waiting, since a busy Mac stretches
@@ -68,9 +72,22 @@ prelude='window.__drive={report:(o)=>window.__TAURI_INTERNALS__.invoke("drive_re
 # purpose, to see that something does not happen.
 ask() {
   local tag="$1" body="$2"
-  printf '(async()=>{const d=window.__drive;try{%s}catch(e){d.report({tag:"%s",error:String(e)});return}d.report(d.snap("%s"))})();\n' "$body" "$tag" "$tag" >&3
+  printf '(async()=>{const d=window.__drive;d.picker=null;try{%s}catch(e){d.report({tag:"%s",error:String(e),picker:d.picker||undefined});return}if(d.picker){d.report({tag:"%s",picker:d.picker});return}d.report(d.snap("%s"))})();\n' "$body" "$tag" "$tag" "$tag" >&3
   wait_for --within 120 "the app to answer $tag" 'grep -m1 "\"tag\":\"$tag\"" "$report" > "$evidence/$tag.json" 2>/dev/null || ! kill -0 "$app_pid" 2>/dev/null'
   [ -s "$evidence/$tag.json" ] || echo '{}' > "$evidence/$tag.json"
+  local picker
+  picker="$(field "$evidence/$tag.json" picker 2>/dev/null)" && fail "$tag: the step asked for the Mac's file panel from $picker; stub that input's click in the step"
+  no_windows "$tag"
+}
+
+# no_windows <tag>: a window on the real desktop stops the app and the loop there and then.
+no_windows() {
+  [ -n "$app_pid" ] || return 0
+  swift "$root/scripts/verify/windows.swift" "$app_pid" > "$evidence/windows.json" 2>> "$log"
+  python3 -I -c 'import json,sys; sys.exit(0 if not json.load(open(sys.argv[1]))["windows"] else 1)' "$evidence/windows.json" && return 0
+  fail "$1: the app put a window on screen: $(cat "$evidence/windows.json")"
+  stop "$app_pid"
+  exit 1
 }
 ui() { field "$evidence/$1.json" "${@:2}" 2>/dev/null; }
 
