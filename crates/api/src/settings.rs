@@ -42,6 +42,9 @@ pub struct Settings {
     /// offer it on its own again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub welcomed: bool,
+    /// Where each output's picture sits on what shows it, and the back wall around it.
+    #[serde(default, skip_serializing_if = "crate::screens::Outputs::is_plain")]
+    pub outputs: crate::screens::Outputs,
 }
 
 pub const LICENCE_NUMBER_MAX: u32 = 99_999_999;

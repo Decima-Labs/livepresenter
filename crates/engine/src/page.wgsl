@@ -2,6 +2,8 @@ struct Place {
     rect: vec4<f32>,
     // x is how opaque the page is drawn.
     shade: vec4<f32>,
+    // The part of the page's texture drawn: left, top, right and bottom.
+    shown: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> place: Place;
@@ -23,7 +25,7 @@ fn vs_main(@builtin(vertex_index) index: u32) -> Corner {
         0.0,
         1.0,
     );
-    corner.uv = uv;
+    corner.uv = mix(place.shown.xy, place.shown.zw, uv);
     return corner;
 }
 
