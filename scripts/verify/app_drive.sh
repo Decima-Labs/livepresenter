@@ -28,6 +28,35 @@ home="$scratch/home"
 setup mkdir -p "$home"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 export LIVEPRESENTER_HOME="$home"
+# The engine and the app get a made-up Mac user, so nothing they look in, such as Documents for a
+# ProPresenter library or Library/CloudStorage for a synced folder, is the real user's.
+mac_user="$scratch/user"
+for folder in Documents Music Movies Pictures Desktop Downloads Library; do setup mkdir -p "$mac_user/$folder"; done
+as_mac_user=("HOME=$mac_user" "CFFIXED_USER_HOME=$mac_user")
+real_user="$(python3 -I -c 'import os; print(os.path.realpath(os.path.expanduser("~")))')"
+
+# no_real_user <what> [VAR=value...]: stops the loop before the engine or app starts with a path in
+# the real user's home, other than the checkout, the build or the tools cache: the folders it is given
+# or inherits, its HOME, and the account's home that a Mac's own frameworks use unless
+# CFFIXED_USER_HOME says otherwise.
+no_real_user() {
+  local what="$1" found
+  shift
+  found="$(python3 -I -c '
+import os, sys
+real, *allowed = (os.path.realpath(p) for p in sys.argv[1:5])
+given = {"HOME": os.environ["HOME"], "CFFIXED_USER_HOME": real}
+given.update((k, v) for k, v in os.environ.items() if k.startswith(("CFFIXED_", "TMPDIR", "XDG_", "LIVEPRESENTER_", "LP_")))
+given.update(pair.split("=", 1) for pair in sys.argv[5:] if "=" in pair)
+for name, value in given.items():
+    path = os.path.realpath(value) if value.startswith("/") else ""
+    if (path + "/").startswith(real + "/") and not any((path + "/").startswith(a + "/") for a in allowed):
+        print(f"{name}={path}")
+' "$real_user" "$root" "$bin" "$real_user/Library/Caches/livepresenter" "$@")"
+  [ -z "$found" ] && return 0
+  note "$loop: $what would start with a path in the real user's home: ${found//$'\n'/, }; give it one under \$scratch"
+  exit 2
+}
 log="$evidence/steps.log"
 failures=0
 engine_pid="" app_pid="" proxy_pid=""
@@ -50,7 +79,8 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 
 # start_engine [VAR=value...]: starts the engine on the scratch home with that environment.
 start_engine() {
-  env "$@" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+  no_real_user "the engine" "${as_mac_user[@]}" "$@"
+  env "${as_mac_user[@]}" "$@" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started: $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 }
@@ -106,7 +136,8 @@ start_app() {
   apps=$((apps + 1))
   fifo="$scratch/drive-$apps"
   mkfifo "$fifo"
-  env ${vars[@]+"${vars[@]}"} LIVEPRESENTER_APP_DRIVE="$fifo" LIVEPRESENTER_APP_DRIVE_OUT="$report" RUST_BACKTRACE=1 "$app" ${args[@]+"${args[@]}"} >> "$evidence/app.log" 2>&1 &
+  no_real_user "the app" "${as_mac_user[@]}" ${vars[@]+"${vars[@]}"}
+  env "${as_mac_user[@]}" ${vars[@]+"${vars[@]}"} LIVEPRESENTER_APP_DRIVE="$fifo" LIVEPRESENTER_APP_DRIVE_OUT="$report" RUST_BACKTRACE=1 "$app" ${args[@]+"${args[@]}"} >> "$evidence/app.log" 2>&1 &
   app_pid=$!
   exec 3<>"$fifo"
   printf '%s window.__drive.report({tag:"ready-%s"});\n' "$prelude" "$name" >&3
