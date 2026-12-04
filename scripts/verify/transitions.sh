@@ -4,7 +4,9 @@
 # going off to the left as red comes in, that the stream frame cut at once, and that each transition settles on the
 # new picture. A fade through black reads red going dark and then blue coming up, never the two mixed, and a wipe
 # reads red uncovered on the left while blue still covers the right. Clear set to a 3 s dissolve reads red dimming
-# though the audience screen cuts, and Clear set to cut goes black at once though it dissolves. It loops a clip
+# though the audience screen cuts, and Clear set to cut goes black at once though it dissolves.
+# A song slide with its own cut cuts in though its item and the screen dissolve, the slide beside it
+# dissolving by its item's, and a slide's own transition naming a slide its section lacks is refused. It loops a clip
 # that is red then blue: with `live loop on --soft` some frames read near the loop point
 # are blue and red mixed, even with FFmpeg slowed by 600 ms as on a busy Mac, and with a plain `live loop on` none
 # are. It checks a transition over 5000 ms, or one for
@@ -204,6 +206,31 @@ quiet live transition audience dissolve --ms 3000
 quiet live clear
 hold 0.6
 [ "$(rgb clear-cut audience)" = "0 0 0" ] && ok "with Clear set to cut, Clear goes to black at once though the audience screen dissolves" || fail "a cutting Clear: $(rgb clear-cut audience)"
+
+# A slide's own transition takes the place of its item's and the screen's.
+quiet live transition clear dissolve
+python3 -I -c '
+import json, sys
+own = [{"slide": 1, "transition": {"kind": "cut", "ms": 500}}]
+song = {"id": "harbour", "title": "Harbour", "background": "blue", "sections": [{"id": "verse-1", "text": "A\n\nB", "transitions": own}]}
+json.dump(song, open(sys.argv[1], "w"))
+song["id"] = "astray"; song["sections"][0]["transitions"] = [{"slide": 2, "transition": {"kind": "cut", "ms": 500}}]
+json.dump(song, open(sys.argv[2], "w"))' "$files/song.json" "$files/astray.json"
+expect slide-kept 0 '"transitions":[{"slide":1,"transition":{"kind":"cut","ms":500}}]' "a song keeps a slide's own transition" song add "$files/song.json"
+expect slide-astray 1 "a slide's own transition names one of its section's slides" "a slide's own transition naming a slide its section lacks is refused" song add "$files/astray.json"
+fading='{"kind":"song","song":"harbour","transition":{"kind":"dissolve","ms":3000}}'
+quiet live cue "$red"
+wait_for "red to settle" '[ "$(shot slide-red audience)" = "red red red" ]'
+quiet live cue "$fading"
+hold 0.6
+mid="$(shot slide-fade audience)"
+[ "$(cut -d' ' -f1 <<< "$mid")" = mixed ] && ok "a slide without its own transition dissolves in by its item's ($mid)" || fail "the song's first slide going up: $mid"
+quiet live cue "$red"
+wait_for "red to settle" '[ "$(shot slide-red-2 audience)" = "red red red" ]'
+quiet live cue "$fading" --slide 1
+hold 0.6
+mid="$(shot slide-cut audience)"
+[ "$(cut -d' ' -f1 <<< "$mid")" = blue ] && ok "a slide set to cut cuts in though its item and the audience screen dissolve ($mid)" || fail "the slide set to cut going up: $mid"
 
 # A playlist item's own transition takes the place of each screen's: a video item that cuts in while the slides fade.
 quiet live transition audience dissolve --ms 3000

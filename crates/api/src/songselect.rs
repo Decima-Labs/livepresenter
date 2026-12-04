@@ -241,6 +241,7 @@ impl Draft {
                 theme: None,
                 color: None,
                 looks: Vec::new(),
+                transitions: Vec::new(),
             };
             let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
             if let Some(same) = sections
@@ -265,6 +266,7 @@ impl Draft {
                 theme: None,
                 color: None,
                 looks: Vec::new(),
+                transitions: Vec::new(),
             });
         }
         if sections.is_empty() {

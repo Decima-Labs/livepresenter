@@ -205,11 +205,10 @@ pub fn parallel(
             let parts: Vec<[Vec<String>; 2]> = (0..count)
                 .map(|at| whole.clone().map(|list| even(&list, at, count)))
                 .collect();
-            let pages: Option<Vec<[Page; 2]>> = parts
+            parts
                 .iter()
                 .map(|part| add(&[Page::default(), Page::default()], part, n))
-                .collect();
-            pages
+                .collect::<Option<Vec<[Page; 2]>>>()
         })?;
         let (last, rest) = cut.split_last()?;
         pages.extend(rest.iter().cloned());
@@ -252,6 +251,7 @@ pub fn parallel(
             beside,
             translation: None,
             copyright: None,
+            transition: None,
         })
     };
     pages.iter().map(both).collect()
@@ -326,6 +326,7 @@ pub fn slides(
                 beside: None,
                 translation: None,
                 copyright: None,
+                transition: None,
             })
         })
         .collect()

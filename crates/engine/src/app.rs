@@ -1328,6 +1328,14 @@ fn background(live: &Live) -> Option<&MediaId> {
 fn moved_by(screens: &Screens, live: &Live) -> Screens {
     let mut moved = screens.clone();
     let both = match live {
+        Live::Cue {
+            slide:
+                Slide::Text {
+                    transition: Some(own),
+                    ..
+                },
+            ..
+        } => Some(*own),
         Live::Cue { cue, .. } => cue.transition(),
         Live::Nothing => Some(screens.transitions.clear),
         Live::Text { .. } => None,
