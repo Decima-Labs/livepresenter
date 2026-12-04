@@ -56,6 +56,8 @@ pub enum SongError {
     Transitions,
     #[error("a slide's own label names one of its section's slides, counted from 0, once")]
     Labels,
+    #[error("a switched-off slide names one of its section's slides, counted from 0, once")]
+    Off,
 }
 
 impl SongError {
@@ -75,6 +77,7 @@ impl SongError {
             Self::Looks,
             Self::Transitions,
             Self::Labels,
+            Self::Off,
         ]
         .iter()
         .map(ToString::to_string)
@@ -162,6 +165,10 @@ pub struct Section {
     /// operator's slide and never on a screen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<SlideLabel>,
+    /// Slides switched off, counted from 0: kept in the song, stepped over by Next, Back and an
+    /// advancing item, and not put live from the app.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<u16>,
 }
 
 /// One slide's own label, for the operator.
@@ -199,6 +206,12 @@ impl Section {
             .iter()
             .find(|own| usize::from(own.slide) == slide)
             .map(|own| own.transition)
+    }
+
+    /// Whether the section's `slide`th slide is switched off.
+    #[must_use]
+    pub fn is_off(&self, slide: usize) -> bool {
+        self.off.iter().any(|off| usize::from(*off) == slide)
     }
 
     /// The boxes of the section's `slide`th slide, when it has its own.
@@ -501,6 +514,14 @@ impl TryFrom<SongFields> for Song {
                 .any(|own| usize::from(own.slide) >= count || !labelled.insert(own.slide))
             {
                 return Err(SongError::Labels);
+            }
+            let mut offed = BTreeSet::new();
+            if section
+                .off
+                .iter()
+                .any(|slide| usize::from(*slide) >= count || !offed.insert(*slide))
+            {
+                return Err(SongError::Off);
             }
         }
         if !(-TRANSPOSE_MAX..=TRANSPOSE_MAX).contains(&fields.transpose) {

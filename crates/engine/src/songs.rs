@@ -33,6 +33,7 @@ type Shown<'a> = (
     Option<&'a ThemeId>,
     Option<&'a Items>,
     Option<Transition>,
+    bool,
 );
 
 fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item = Shown<'a>> {
@@ -49,11 +50,12 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                         section.theme.as_ref(),
                         section.look(at),
                         section.transition(at),
+                        section.is_off(at),
                     )
                 })
         })
         .filter_map(
-            |(((words, chords), translation), theme, items, transition)| {
+            |(((words, chords), translation), theme, items, transition, off)| {
                 Some((
                     SlideText::try_from(words.to_owned()).ok()?,
                     chords,
@@ -61,6 +63,7 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                     theme,
                     items,
                     transition,
+                    off,
                 ))
             },
         )
@@ -212,7 +215,7 @@ impl Songs {
             shown(&song, arrangement)
                 .enumerate()
                 .map(
-                    |(at, (text, chords, translation, own, items, transition))| {
+                    |(at, (text, chords, translation, own, items, transition, _))| {
                         let theme = own.cloned().unwrap_or_else(|| theme.clone());
                         let on = copyright(&theme);
                         Slide::Text {
@@ -239,6 +242,17 @@ impl Songs {
                 )
                 .collect(),
         )
+    }
+
+    /// The places of the song's switched-off slides, in the order it is sung; none when the
+    /// library has no such song.
+    pub fn switched_off(&self, id: &SongId, arrangement: Option<&Label>) -> Vec<u32> {
+        self.find(id).map_or_else(Vec::new, |song| {
+            shown(&song, arrangement)
+                .zip(0u32..)
+                .filter_map(|((.., off), at)| off.then_some(at))
+                .collect()
+        })
     }
 
     /// The first `limit` songs whose title, author and CCLI number, or one of whose slides, have

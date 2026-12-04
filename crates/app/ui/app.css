@@ -389,6 +389,9 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .arrpick { display: inline-flex; align-items: center; gap: var(--s-3); font: var(--w-semi) var(--t-xs) var(--font); color: var(--text-2); }
 .arrpick select.input { height: 26px; padding: 0 var(--s-16) 0 var(--s-4); font-size: var(--t-sm); }
 .card.is-live { box-shadow: 0 0 0 3px var(--live); }
+:is(.card, .erow).is-off > :first-child { opacity: .35; }
+.card.is-off { cursor: default; }
+.card.is-off .cap::after { content: "OFF"; flex: none; margin-left: auto; font: var(--w-bold) var(--t-2xs) var(--font); letter-spacing: .07em; color: var(--text-2); background: var(--hover); padding: var(--s-1) var(--s-3); border-radius: var(--r-xs); }
 .card.is-next { box-shadow: 0 0 0 2px var(--next); }
 .card.is-found:not(.is-live):not(.is-next) { box-shadow: 0 0 0 2px var(--accent); }
 .card.is-next .cap::after { content: "NEXT"; flex: none; margin-left: auto; font: var(--w-bold) var(--t-2xs) var(--font); letter-spacing: .07em; color: var(--next-ink); background: var(--next); padding: var(--s-1) var(--s-3); border-radius: var(--r-xs); }

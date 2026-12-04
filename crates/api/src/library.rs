@@ -888,4 +888,8 @@ pub struct MediaRelinked {
 #[serde(deny_unknown_fields)]
 pub struct SlideList {
     pub slides: Vec<Slide>,
+    /// The places of the slides switched off in their song, counted from 0, which Next, Back and
+    /// an advancing item step over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<u32>,
 }

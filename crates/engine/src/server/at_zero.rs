@@ -12,7 +12,7 @@ use livepresenter_api::library::{Cue, TimerId};
 use livepresenter_api::messages::ClearMessage;
 use livepresenter_api::timers::AtZero;
 
-use super::{Shared, UserEvent, ask, perform};
+use super::{Shared, Step, UserEvent, ask, end_on, perform};
 
 /// How often the timers are read, so zero is acted on at most this long after it shows.
 const LOOK: Duration = Duration::from_millis(100);
@@ -108,8 +108,8 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
     };
     let turn = Arc::clone(&shared.live).lock_owned().await;
     let show = ShowCue {
+        slide: end_on(shared, &cue, Step::Next).unwrap_or(0),
         cue,
-        slide: 0,
         from: Some(place),
     };
     let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
