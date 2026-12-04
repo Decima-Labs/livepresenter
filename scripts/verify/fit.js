@@ -303,6 +303,12 @@ window.__fit = () => {
     const canvas = box.parentElement;
     if (ratio(rgba(getComputedStyle(box).borderTopColor), behind(canvas)) < 3) say("chosen box lost on the canvas", box);
   }
+  /* A list in an open sheet with nothing in it yet says what goes there, rather than leaving a gap. */
+  if (dialog) for (const list of dialog.querySelectorAll(".kvlist")) {
+    if (list.hidden || list.children.length || list.textContent.trim()) continue;
+    if ([...list.parentElement.children].some((e) => e !== list && e.matches(".empty-state, [role=status]") && shown(e) && e.textContent.trim())) continue;
+    if (getComputedStyle(list, "::before").content === "none") say("empty list says nothing", list);
+  }
   /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
      across a desk without hunting for its lamp. */
   for (const row of document.querySelectorAll("[data-one]")) {
