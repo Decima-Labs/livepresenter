@@ -43,6 +43,8 @@ pub struct Stream {
     pub child: Child,
     pub width: u32,
     pub height: u32,
+    /// Where in the video its first frame is.
+    pub from: Duration,
     pub period: Duration,
     /// Its soundtrack, for a video that has one and plays with sound.
     pub sound: Option<Soundtrack>,
@@ -58,6 +60,8 @@ pub struct Soundtrack {
     pub tools: Tools,
     pub media: MediaId,
     pub source: PathBuf,
+    /// Where the video stops, when before its end.
+    pub until: Option<Duration>,
     /// The output and its channels, or None for the Mac's default.
     pub device: Option<crate::sound_outputs::Route>,
     pub levels: Arc<Levels>,
@@ -77,6 +81,7 @@ impl Soundtrack {
             source: self.source.clone(),
             length: None,
             from,
+            until: self.until,
             video: true,
             hush: self.looping.clone(),
         };
@@ -315,7 +320,7 @@ impl Player {
             width: stream.width,
             height: stream.height,
             period: stream.period,
-            offset: at,
+            offset: stream.from,
             hold,
             sound: stream.sound.take(),
             live: stream.live,
@@ -454,7 +459,7 @@ impl Restart {
             let _ = child.wait();
             *child = stream.child;
         }
-        shown.offset = Duration::ZERO;
+        shown.offset = stream.from;
         shown.hold = false;
         shown.looped = self.looping.soft.load(Ordering::Acquire);
         shown.sound = stream.sound.take();

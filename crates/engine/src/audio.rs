@@ -48,6 +48,8 @@ pub struct Track {
     pub length: Option<Duration>,
     /// Where in the file it starts.
     pub from: Duration,
+    /// Where in the file it stops, when before its end.
+    pub until: Option<Duration>,
     /// The file is a video, whose soundtrack plays.
     pub video: bool,
     /// The video's loop: while it is on, the soundtrack falls silent under walk-in music, so a
@@ -558,7 +560,7 @@ impl Voice {
         let mut voice = Self {
             index,
             decoder: if track.video {
-                tools.soundtrack(&track.source, track.from)?
+                tools.soundtrack(&track.source, track.from, track.until)?
             } else {
                 tools.sound(&track.source, track.from)?
             },

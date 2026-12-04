@@ -230,6 +230,7 @@ impl Tools {
         height: u32,
         rate: (u32, u32),
         from: Duration,
+        until: Option<Duration>,
     ) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
         command
@@ -245,7 +246,9 @@ impl Tools {
             .arg(format!(
                 "select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',scale={width}:{height}:flags=bilinear,format=rgba",
                 0.9 * f64::from(rate.1) / f64::from(rate.0)
-            ))
+            ));
+        played_until(&mut command, from, until);
+        command
             .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
             .stderr(Stdio::null());
         command.spawn().context("starting FFmpeg")
@@ -397,16 +400,27 @@ impl Tools {
     /// Starts decoding `file`'s first audio stream from a point in it, as stereo `f32` samples
     /// at [`SOUND_RATE`] on the child's standard output.
     pub fn sound(&self, file: &Path, from: Duration) -> Result<Child> {
-        self.decode_sound(file, from, &sound_options())
+        self.decode_sound(file, from, None, &sound_options())
     }
 
     /// Starts decoding a video's soundtrack from a point in it, as [`Self::sound`] does a sound
     /// file's.
-    pub fn soundtrack(&self, file: &Path, from: Duration) -> Result<Child> {
-        self.decode_sound(file, from, &input_options())
+    pub fn soundtrack(
+        &self,
+        file: &Path,
+        from: Duration,
+        until: Option<Duration>,
+    ) -> Result<Child> {
+        self.decode_sound(file, from, until, &input_options())
     }
 
-    fn decode_sound(&self, file: &Path, from: Duration, options: &[&str]) -> Result<Child> {
+    fn decode_sound(
+        &self,
+        file: &Path,
+        from: Duration,
+        until: Option<Duration>,
+        options: &[&str],
+    ) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
         command
             .args(["-nostdin", "-loglevel", "error"])
@@ -416,7 +430,9 @@ impl Tools {
             .arg("-i")
             .arg(file_url(file)?)
             .args(["-map", "0:a:0", "-ac", "2", "-ar"])
-            .arg(SOUND_RATE.to_string())
+            .arg(SOUND_RATE.to_string());
+        played_until(&mut command, from, until);
+        command
             .args(["-f", "f32le", "pipe:1"])
             .stderr(Stdio::null());
         command.spawn().context("starting FFmpeg")
@@ -615,6 +631,15 @@ fn live_output(command: &mut Command, width: u32, height: u32) {
         ))
         .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
         .stderr(Stdio::null());
+}
+
+/// Ends the output at `until` in the file, for a decode that started `from` a point in it.
+fn played_until(command: &mut Command, from: Duration, until: Option<Duration>) {
+    if let Some(until) = until {
+        command
+            .arg("-t")
+            .arg(format!("{:.3}", until.saturating_sub(from).as_secs_f64()));
+    }
 }
 
 /// A `file:` URL, so a name is never read as another protocol or an option.

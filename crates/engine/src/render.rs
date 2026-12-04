@@ -16,7 +16,7 @@ use glyphon::{
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
 use livepresenter_api::layouts::{BoxStyle, Content};
-use livepresenter_api::library::Slide;
+use livepresenter_api::library::{Scaling, Slide};
 use livepresenter_api::props::{Corner, PropPlace};
 use livepresenter_api::screens::{
     Languages, Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Screens,
@@ -152,6 +152,7 @@ pub struct Renderer {
     fades: Vec<Fade>,
     /// Each output whose picture is resized, moved or cut, or has a back wall.
     fits: Vec<fit::Fitting>,
+    scaling: Scaling,
 }
 
 /// The picture on screen, kept so a video's next frame of the same size reuses its texture.
@@ -191,6 +192,10 @@ pub struct Scene {
     pub look: Option<Theme>,
     pub picture: Option<Picture>,
     pub placed: Option<Placed>,
+    /// How the picture fills the screen.
+    pub scaling: Scaling,
+    /// Where a live video starts, in milliseconds, for one set to skip its opening.
+    pub start_ms: u64,
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
@@ -365,6 +370,7 @@ impl Renderer {
             name_band,
             fades: Vec::new(),
             fits: Vec::new(),
+            scaling: Scaling::Fit,
         })
     }
 
@@ -476,12 +482,7 @@ impl Renderer {
     /// by `lay_out_words`, and a message by `set_message`.
     pub fn reshape(&mut self) {
         self.fades.clear();
-        if let Some(page) = &self.page {
-            let size = page.texture.size();
-            let at = fitted(size.width, size.height);
-            self.queue
-                .write_buffer(&page.place, 0, &place_bytes(at, 1.0));
-        }
+        self.set_scaling(self.scaling);
         if let Some((prop, place)) = &self.prop {
             let size = prop.texture.size();
             let at = prop_at(size.width, size.height, *place);
@@ -500,10 +501,11 @@ impl Renderer {
         self.fades = screens.map_or_else(Vec::new, |screens| {
             self.leaving(screens.look, |screen| screens.transitions.of(screen), false)
         });
-        self.page = scene
-            .picture
-            .as_ref()
-            .map(|picture| self.pages.upload(&self.device, &self.queue, picture));
+        self.scaling = scene.scaling;
+        self.page = scene.picture.as_ref().map(|picture| {
+            let at = scaled(self.scaling, picture.width, picture.height);
+            self.pages.upload_at(&self.device, &self.queue, picture, at)
+        });
         self.lay_out_words(live, scene);
     }
 
@@ -726,6 +728,17 @@ impl Renderer {
         })
     }
 
+    /// Sizes the picture on screen again, as the live picture or video's setting changed.
+    pub fn set_scaling(&mut self, scaling: Scaling) {
+        self.scaling = scaling;
+        if let Some(page) = &self.page {
+            let size = page.texture.size();
+            let at = scaled(scaling, size.width, size.height);
+            self.queue
+                .write_buffer(&page.place, 0, &place_bytes(at, 1.0));
+        }
+    }
+
     /// Swaps the picture on screen for `picture`, such as a video's next frame, leaving the rest.
     pub fn show_picture(&mut self, picture: &Picture) {
         match &self.page {
@@ -735,7 +748,10 @@ impl Renderer {
             {
                 write_picture(&self.queue, &page.texture, picture);
             }
-            _ => self.page = Some(self.pages.upload(&self.device, &self.queue, picture)),
+            _ => {
+                let at = scaled(self.scaling, picture.width, picture.height);
+                self.page = Some(self.pages.upload_at(&self.device, &self.queue, picture, at));
+            }
         }
         // A written texture's staging copy is freed only once a submission carries it, and with
         // no window nothing else submits, so each video frame would otherwise pile up.
@@ -2061,6 +2077,21 @@ fn write_picture(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: &Picture
 }
 
 const PLACE_BYTES: u64 = 48;
+
+/// The left, top, right and bottom edges, in clip space, of a picture `width` by `height`
+/// filling the canvas as `scaling` says.
+fn scaled(scaling: Scaling, width: u32, height: u32) -> [f32; 4] {
+    match scaling {
+        Scaling::Fit => fitted(width, height),
+        Scaling::Fill => {
+            let scale = (canvas_width() / f32_from(width)).max(canvas_height() / f32_from(height));
+            let across = f32_from(width) * scale / canvas_width();
+            let down = f32_from(height) * scale / canvas_height();
+            [-across, down, across, -down]
+        }
+        Scaling::Stretch => [-1.0, 1.0, 1.0, -1.0],
+    }
+}
 
 /// The left, top, right and bottom edges, in clip space, of a picture as large as the canvas
 /// holds it with its shape kept.

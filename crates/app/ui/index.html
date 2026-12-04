@@ -106,6 +106,12 @@
           <div class="ploptions"><button class="btn primary" type="button" id="soundPlay">Play</button><button class="btn" type="button" id="soundAll" hidden title="Plays every sound in this playlist from this one, each dissolving into the next, round and round"></button><button class="btn" type="button" id="soundFade">Fade out</button><span class="grow small" id="soundNow"></span></div>
         </div>
         <div class="volrow" id="volRow" hidden><label for="volume">Volume</label><input type="range" id="volume" min="0" max="100" step="1" value="100"><output for="volume" id="volOut">100%</output><span class="err" id="volErr" role="alert" hidden></span></div>
+        <div class="setrow" id="mediaSet" hidden>
+          <span class="setlabel">Scaling</span><div class="seg-ctl" role="group" aria-label="How it fills the screen"><button type="button" data-scale="fit" aria-pressed="true" title="All of it shows, with black at the edges">Fit</button><button type="button" data-scale="fill" aria-pressed="false" title="Covers the screen, its edges cut off">Fill</button><button type="button" data-scale="stretch" aria-pressed="false" title="Covers the screen, pulled out of shape">Stretch</button></div>
+          <label class="setlabel" for="trimStart" data-trim>Start</label><input class="input" id="trimStart" data-trim type="text" inputmode="decimal" placeholder="0:00" spellcheck="false" autocomplete="off">
+          <label class="setlabel" for="trimEnd" data-trim>End</label><input class="input" id="trimEnd" data-trim type="text" inputmode="decimal" spellcheck="false" autocomplete="off">
+          <span class="err" id="setErr" role="alert" hidden></span>
+        </div>
         <div class="hits" id="refHits" hidden></div>
       </div>
       <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="small">Click a slide to put it on every screen</span><span class="spacer"></span><label class="sizer" title="Slide size (⌘- and ⌘+)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="10" rx="1.5"/></svg><input type="range" id="thumbRange" min="140" max="640" step="20" value="280" aria-label="Slide size"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/></svg></label></div>

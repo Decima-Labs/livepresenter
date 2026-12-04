@@ -131,6 +131,7 @@ async fn preview(State(shared): State<Shared>, body: Body) -> Response {
         look: Some(look),
         picture: None,
         placed: Some(placed),
+        ..Scene::default()
     };
     let ticket = Ticket::default();
     match ask(&shared.proxy, Some(&ticket), |reply| {

@@ -947,7 +947,7 @@ function mediaTile(item) {
   if (mediaThumbs.has(item.id)) pic.show();
   else thumbsInView().observe(pic);
   if (item.duration_ms != null && item.kind === "video") {
-    pic.append(el("span", { className: "dur" }, clockText(Math.round(item.duration_ms / 1000))));
+    pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
   }
   return tile;
 }
@@ -1541,7 +1541,7 @@ function nowPlaying() {
   const live = liveCue();
   if (live?.slide.kind === "video" && app.video) {
     const item = named("media", live.cue.media);
-    const length = item?.duration_ms;
+    const length = item?.end_ms ?? item?.duration_ms;
     // A video that has run out stops a frame or so short of its length and holds there.
     const ended = !app.video.playing && length != null && length - app.video.position_ms < 250;
     const state = app.video.looping ? "Looping" : ended ? "Ended" : app.video.playing ? "" : "Paused";
@@ -5152,6 +5152,7 @@ function pickedSound() {
 // the item follows it.
 function renderSoundCue() {
   renderClears();
+  renderMediaSet();
   const sound = pickedSound();
   const video = pickedVideo();
   $("#soundCue").hidden = !sound;
@@ -5255,8 +5256,77 @@ function videoNow() {
 }
 
 function videoLength() {
+  const item = named("media", app.pick.cue?.media);
+  return item?.end_ms ?? item?.duration_ms ?? null;
+}
+
+// How long a video plays between its start and end, which is what a volunteer times a cue by.
+function playedMs(item) {
+  return (item.end_ms ?? item.duration_ms) - (item.start_ms ?? 0);
+}
+
+// "1:05", "1:05.5" or "65" seconds, as milliseconds; "" is no trim, and anything else is NaN.
+function clockMs(text) {
+  const t = text.trim();
+  if (!t) return null;
+  const m = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
+  return m ? Math.round(((Number(m[1] ?? 0) * 60) + Number(m[2])) * 1000) : NaN;
+}
+
+function trimText(ms) {
+  if (ms == null) return "";
+  const tenths = Math.round(ms / 100) % 10;
+  return clockText(Math.floor(ms / 1000)) + (tenths ? `.${tenths}` : "");
+}
+
+// Scaling, start and end belong to the media item, as volume does, so every cue of it follows.
+function renderMediaSet() {
+  const id = app.pick.kind === "cue" && app.pick.cue?.kind === "media" ? app.pick.cue.media : null;
+  const item = id ? named("media", id) : null;
+  const shown = item?.kind === "video" || item?.kind === "image";
+  $("#mediaSet").hidden = !shown;
+  if (!shown) return;
+  const up = app.link === "up" && !app.setting;
+  const scaling = item.scaling ?? "fit";
+  $$("#mediaSet [data-scale]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.scale === scaling));
+    button.disabled = !up;
+  });
+  $$("#mediaSet [data-trim]").forEach((node) => { node.hidden = item.kind !== "video"; });
+  const start = $("#trimStart"), end = $("#trimEnd");
+  if (document.activeElement !== start) start.value = trimText(item.start_ms);
+  if (document.activeElement !== end) end.value = trimText(item.end_ms);
+  end.placeholder = trimText(item.duration_ms ?? 0);
+  start.disabled = end.disabled = !up;
+}
+
+async function sendMediaSet(change) {
   const id = app.pick.cue?.media;
-  return app.library.media?.list?.find((item) => item.id === id)?.duration_ms ?? null;
+  const item = named("media", id);
+  if (!item || app.setting) return;
+  const settings = { scaling: item.scaling ?? "fit", start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, ...change };
+  if (Number.isNaN(settings.start_ms) || Number.isNaN(settings.end_ms)) {
+    $("#setErr").textContent = "Type a time such as 0:05 or 1:30.5";
+    $("#setErr").hidden = false;
+    return;
+  }
+  for (const key of ["start_ms", "end_ms"]) if (settings[key] == null) delete settings[key];
+  app.setting = true;
+  renderMediaSet();
+  try {
+    storeMedia(await invoke("media_settings", { id, settings }));
+    $("#setErr").hidden = true;
+  } catch (fault) {
+    $("#setErr").textContent = faultText(fault);
+    $("#setErr").hidden = false;
+    $("#trimStart").value = trimText(item.start_ms);
+    $("#trimEnd").value = trimText(item.end_ms);
+  }
+  app.setting = false;
+  app.drawn.shelf = null;
+  if (app.shelf === "media") renderShelf();
+  renderMediaSet();
+  renderPlayer();
 }
 
 function seekTo(ms) {
@@ -7881,6 +7951,11 @@ $("#ppBtn").addEventListener("click", playPause);
 $("#soundPlay").addEventListener("click", () => playSound(app.pick.cue.media));
 $("#soundAll").addEventListener("click", () => soundCommand("audio_play", { play: { media: playlistSounds(), repeat: true } }));
 $("#soundFade").addEventListener("click", fadeSound);
+$$("#mediaSet [data-scale]").forEach((button) => button.addEventListener("click", () => {
+  if (!button.disabled) sendMediaSet({ scaling: button.dataset.scale });
+}));
+$("#trimStart").addEventListener("change", () => sendMediaSet({ start_ms: clockMs($("#trimStart").value) }));
+$("#trimEnd").addEventListener("change", () => sendMediaSet({ end_ms: clockMs($("#trimEnd").value) }));
 $("#volume").addEventListener("input", () => {
   $("#volOut").textContent = `${$("#volume").value}%`;
   sendVolume();

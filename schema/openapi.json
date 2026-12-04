@@ -3907,11 +3907,47 @@
         ],
         "type": "object"
       },
+      "MediaSettings": {
+        "additionalProperties": false,
+        "description": "A picture or video's settings, all set at once: how it fills the screen and, for a video, the\npart of it that plays. A start or end left out plays from the start or to the end.",
+        "properties": {
+          "end_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scaling": {
+            "$ref": "#/components/schemas/Scaling",
+            "default": "fit"
+          },
+          "start_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MediaSummary": {
         "additionalProperties": false,
         "properties": {
           "duration_ms": {
             "description": "How long a video or sound item runs, in milliseconds, when its file said.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "end_ms": {
+            "description": "Where a video stops playing, in milliseconds from its start, when it stops early.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -3938,6 +3974,26 @@
           },
           "name": {
             "$ref": "#/components/schemas/Label"
+          },
+          "scaling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scaling"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How a picture or video fills a screen of another shape; absent for sound and presentations."
+          },
+          "start_ms": {
+            "description": "Where a video starts playing, in milliseconds from its start, when it skips some.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "volume": {
             "anyOf": [
@@ -6020,6 +6076,26 @@
         "description": "An sRGB colour written #rrggbb",
         "pattern": "^#[0-9a-fA-F]{6}$",
         "type": "string"
+      },
+      "Scaling": {
+        "description": "How a picture or video fills a screen of another shape.",
+        "oneOf": [
+          {
+            "const": "fit",
+            "description": "All of it shows, with black at the sides or the top and bottom.",
+            "type": "string"
+          },
+          {
+            "const": "fill",
+            "description": "It covers the screen, its edges cut off.",
+            "type": "string"
+          },
+          {
+            "const": "stretch",
+            "description": "It covers the screen, pulled out of shape.",
+            "type": "string"
+          }
+        ]
       },
       "Scope": {
         "enum": [
@@ -11153,6 +11229,57 @@
         },
         "summary": "Give a media item a new name",
         "x-cli": "media rename",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/media/{id}/settings": {
+      "post": {
+        "operationId": "media_settings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item with its settings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Set how a picture or video fills the screen, and where a video starts and ends",
+        "x-cli": "media settings",
         "x-scope": "library:write"
       }
     },
