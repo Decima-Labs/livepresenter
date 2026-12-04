@@ -262,6 +262,9 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .slide .tr { margin-top: .5em; }
 .slide .credit { position: absolute; left: 1.46cqw; right: 1.46cqw; bottom: 1.46cqw; font-size: 1.5625cqw; line-height: 1.25; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slide .empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3cqw; color: rgba(255,255,255,.35); font-weight: 500; }
+/* An empty monitor says what it waits for, over the engine's picture, in words readable from the desk. */
+.livecol .slide .empty { z-index: 1; padding: 0 12px; font-size: 12px; line-height: 1.4; text-align: center; white-space: pre-line; color: rgba(255,255,255,.62); }
+.program .slide .empty { font-size: 14px; }
 
 .toast { position: fixed; left: 50%; bottom: 52px; transform: translate(-50%, 20px); opacity: 0; z-index: 70; background: var(--accent); color: var(--accent-ink); padding: 10px 12px 10px 16px; border-radius: 12px; display: flex; gap: 12px; align-items: center; font-weight: 560; box-shadow: 0 12px 32px rgba(0,0,0,.35); transition: transform .35s var(--spring), opacity .2s; pointer-events: none; }
 .toast.on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }

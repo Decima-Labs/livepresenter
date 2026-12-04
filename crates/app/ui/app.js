@@ -1161,7 +1161,7 @@ function renderLive() {
   $("#program").className = `program${shown ? "" : " clear"}`;
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   if (!unchanged("program", liveKey(), frame)) {
-    const picture = slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen" : "Not connected");
+    const picture = slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
     if (frame) picture.append(frameCanvas(frame));
     $("#program").replaceChildren(picture);
   }
@@ -3901,8 +3901,9 @@ async function loadWords(key, shows) {
 function renderWordsMini() {
   renderSetup();
   const url = app.link === "up" ? app.words : null;
-  if (unchanged("words", url)) return;
-  const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
+  const shown = !!describeLive(app.live);
+  if (unchanged("words", url, shown)) return;
+  const picture = slide(null, null, app.link !== "up" ? "Not connected" : shown ? "" : "No slide over the stream");
   if (url) picture.append(frameCanvas(url));
   $("#miniWords").replaceChildren(picture);
   $("#miniWords").dataset.state = url ? "shown" : "none";
@@ -3919,7 +3920,7 @@ function renderStage() {
     paint(held, url);
     return;
   }
-  const picture = slide(null, null, app.link === "up" ? "" : "Not connected");
+  const picture = slide(null, null, app.link !== "up" ? "Not connected" : url ? "" : "Opening the stage");
   if (url) picture.append(frameCanvas(url));
   $("#miniStage").replaceChildren(picture);
   $("#miniStage").dataset.state = url ? "shown" : "none";
