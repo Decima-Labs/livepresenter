@@ -381,7 +381,9 @@ window.__tour = async (d, keep) => {
   setMode("setup");
   for (const b of d.$$(".snav [data-pane]")) await look("setup " + b.dataset.pane, () => { setMode("setup"); b.click(); });
   setMode("run");
-  const sheets = { messages: openPage, "lower thirds": openLower, "new playlist": () => openPlaylistSheet(null),
+  /* The Lower third sheet is looked at with a name typed, so its preview is checked drawn. */
+  const lower = async () => { d.$("#lowerName").value = "Pastor Dan Smith"; d.$("#lowerSecond").value = "Lead Pastor"; await openLower(); };
+  const sheets = { messages: openPage, "lower thirds": lower, "new playlist": () => openPlaylistSheet(null),
     "new song": openNewSong, "new service": openServiceSheet, import: () => click("#importBtn"), shortcuts: openShortcuts,
     duplicates: openDuplicates, timers: openTimers, layouts: openLayouts, "stage layouts": openStageLayouts, macros: openMacros, theme: () => openTheme(), welcome: openWelcome };
   for (const [name, open] of Object.entries(sheets)) await look(name, open);

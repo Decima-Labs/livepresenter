@@ -3861,9 +3861,33 @@ function renderLower() {
   $("#lowerTheme").replaceChildren(el("option", { value: "" }, "Stream lower third (the starter)"),
     ...app.themes.filter((t) => t.id !== "lower-third").map((t) => el("option", { value: t.id }, t.name)));
   $("#lowerTheme").value = theme;
+  renderLowerPreview();
   const typed = $("#lowerName").value.trim() !== "";
   $("#lowerShow").disabled = !typed || app.link !== "up";
   $("#lowerSave").disabled = !typed;
+}
+
+// The sheet draws the lower third as the stream will, on the black screen, as the name is typed. It mirrors the
+// engine's band (render/lower.rs): 120 px in from the left and up from the bottom of the 1920 x 1080 canvas, padded
+// 28 px, the name bold at no more than 72 px over a second line in the theme's translation style or 0.6 the size.
+function renderLowerPreview() {
+  const theme = themeById($("#lowerTheme").value || "lower-third");
+  const { name, second } = typedPerson();
+  const style = theme?.text;
+  const cqw = (px) => `${px / CANVAS_PX_PER_CQW}cqw`;
+  const size = Math.min(style?.size ?? 72, 72);
+  const shown = !name ? [el("div", { className: "empty" }, "Type a name to see it here")] : [el("div", {
+    className: "lowerband",
+    style: {
+      left: cqw(120), bottom: cqw(120), padding: cqw(28), maxWidth: cqw(1920 - 240),
+      ...(theme ? { background: `color-mix(in srgb, ${theme.background} 88%, transparent)` } : {}),
+      ...(style ? { color: style.color, fontFamily: fontFamily(style) } : {}),
+    },
+  }, el("b", { style: { fontSize: cqw(size) } }, name), ...(second ? [el("span", {
+    style: { fontSize: cqw(theme?.translation ? Math.min(theme.translation.size, size) : size * 0.6), color: theme?.translation?.color ?? "" },
+  }, second)] : []))];
+  $("#lowerPreview").replaceChildren(...shown);
+  $("#lowerPreview").dataset.theme = theme?.id ?? "";
 }
 
 function typedPerson() {
@@ -6608,6 +6632,7 @@ $("#lowerSave").addEventListener("click", savePerson);
 $("#lowerClear").addEventListener("click", clearLower);
 $("#lowerTheme").addEventListener("change", () => keepSettings({ lower_third_theme: $("#lowerTheme").value || undefined }, "The lower thirds' theme"));
 for (const id of ["#lowerName", "#lowerSecond"]) $(id).addEventListener("input", renderLower);
+$("#lowerTheme").addEventListener("change", renderLowerPreview);
 $("#pageShow").addEventListener("click", showPage);
 $("#stageNoteText").addEventListener("input", renderStageNote);
 $("#stageNoteText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); sendStageNote(); } });

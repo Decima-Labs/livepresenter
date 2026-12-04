@@ -134,6 +134,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 :is(input, select).input:has(~ .btn.sm), .btn.sm ~ :is(input, select).input { height: var(--h-sm); padding-block: 0; }
 /* A list with nothing in it yet says what goes there. */
 .kvlist[data-empty]:empty::before { content: attr(data-empty); display: block; padding: var(--s-5) 0; font-size: var(--t-sm); color: var(--text-3); }
+.lowerprev { border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--line-2); }
+.lowerband { position: absolute; display: flex; flex-direction: column; line-height: 1.25; white-space: nowrap; overflow: hidden; }
 .input.big { font-size: var(--t-xl); font-weight: var(--w-semi); letter-spacing: -.015em; resize: vertical; min-height: 96px; }
 
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s-6); }
