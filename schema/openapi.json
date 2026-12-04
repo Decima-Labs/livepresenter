@@ -957,6 +957,27 @@
         ],
         "type": "object"
       },
+      "Canvas": {
+        "additionalProperties": false,
+        "description": "A canvas's size in pixels.",
+        "properties": {
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
       "Chosen": {
         "description": "Where a screen is set to go.",
         "oneOf": [
@@ -2673,6 +2694,10 @@
         "additionalProperties": false,
         "description": "The Mac's displays and where each screen goes.",
         "properties": {
+          "canvas": {
+            "$ref": "#/components/schemas/Canvas",
+            "description": "The size every audience slide is drawn at: 1080 high, and as wide as the shape of the\ndisplay the audience screen fills, or 1920 in a window."
+          },
           "displays": {
             "items": {
               "$ref": "#/components/schemas/Display"
@@ -2693,7 +2718,8 @@
         "required": [
           "displays",
           "screens",
-          "windows"
+          "windows",
+          "canvas"
         ],
         "type": "object"
       },
@@ -2972,7 +2998,7 @@
       },
       "Frame": {
         "additionalProperties": false,
-        "description": "A box on the 1920 by 1080 canvas, in pixels from its top left corner, scaled with the screen.",
+        "description": "A box on the canvas, in pixels from its top left corner, scaled with the screen. Past the edge of\na canvas narrower than the widest it is cut off.",
         "properties": {
           "height": {
             "format": "uint16",

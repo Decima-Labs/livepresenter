@@ -132,9 +132,9 @@ many="$(python3 -I -c 'import sys; print(",".join([sys.argv[1]] * 33))' "$shape"
 refused "$(layout x X "")" "1 to 32" "a layout with no items is refused" 1
 refused "$(layout x X "$many")" "1 to 32" "a layout of 33 items is refused" 2
 refused "$(layout x X "$words,$words")" "at most one words box" "a layout with two words boxes is refused" 3
-refused "$(layout x X "$(item 1800 0 200 100 "$box")")" "inside the 1920 by 1080 canvas" "a box past the canvas's right edge is refused" 4
-refused "$(layout x X "$(item 0 1000 100 81 "$box")")" "inside the 1920 by 1080 canvas" "a box past the canvas's bottom edge is refused" 5
-refused "$(layout x X "$(item 0 0 0 100 "$box")")" "inside the 1920 by 1080 canvas" "a box with no width is refused" 6
+refused "$(layout x X "$(item 4300 0 100 100 "$box")")" "1080 high and at most 4320 wide" "a box past the widest canvas's right edge is refused" 4
+refused "$(layout x X "$(item 0 1000 100 81 "$box")")" "1080 high and at most 4320 wide" "a box past the canvas's bottom edge is refused" 5
+refused "$(layout x X "$(item 0 0 0 100 "$box")")" "1080 high and at most 4320 wide" "a box with no width is refused" 6
 refused "$(layout x X "$(item 0 0 100 100 '{"kind":"shape","shape":"ellipse","fill":"#ffffff","opacity":101}')")" "0 to 100 percent" "an opacity over 100 is refused" 7
 refused "$(layout x X "$(item 0 0 100 100 '{"kind":"'"$marker"'"}')")" "unknown variant" "an item of a kind it doesn't know is refused, unquoted" 8
 refused "$(layout x X "$(item 0 0 100 100 '{"kind":"text","text":"‮'"$marker"'"}')")" "U+202E" "fixed text holding a bidi override is refused, unquoted" 9

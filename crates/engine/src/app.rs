@@ -7,7 +7,9 @@ use anyhow::Result;
 use livepresenter_api::NdiFeed;
 use livepresenter_api::ProblemCode;
 use livepresenter_api::SlideText;
-use livepresenter_api::displays::{Display, DisplayChoice, DisplayScreen, Displays, Placement};
+use livepresenter_api::displays::{
+    Canvas, Display, DisplayChoice, DisplayScreen, Displays, Placement,
+};
 use livepresenter_api::library::{MediaId, Slide, TimerId};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
@@ -17,7 +19,7 @@ use livepresenter_api::screens::{
     Screens, SetLook, SetTransition, StageShows, Transition, Transitions,
 };
 use livepresenter_api::stage::StageView;
-use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, Theme};
+use livepresenter_api::theme::Theme;
 use livepresenter_api::timers::Timer;
 use livepresenter_api::{Live, Playback, State};
 use tokio::sync::oneshot;
@@ -380,6 +382,7 @@ impl App {
         let plan = kept.audience.plan(&displays);
         if self.placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "audience", plan = ?plan, "screen placed");
+            self.shape_canvas(&plan);
             let window = self
                 .screen
                 .as_ref()
@@ -395,6 +398,37 @@ impl App {
             self.put_stage(event_loop, &plan);
             self.stage_placed = Some(plan);
         }
+    }
+
+    /// Gives the audience canvas the shape of the display `plan` fills, or 16:9 in a window, and
+    /// draws what is live again at that shape. With the audience screen nowhere it keeps its
+    /// shape, so a projector unplugged for a moment doesn't move every box.
+    fn shape_canvas(&mut self, plan: &Plan) {
+        let display = match plan {
+            Plan::Hidden => return,
+            Plan::Window => None,
+            Plan::On { display, .. } => self
+                .listed
+                .iter()
+                .find(|(listed, _)| listed.id == *display)
+                .map(|(listed, _)| (listed.width, listed.height)),
+        };
+        if !crate::render::shape_canvas(display) {
+            return;
+        }
+        let (width, height) = crate::render::canvas();
+        tracing::info!(width, height, "canvas shaped");
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.reshape();
+            if self.held.is_none()
+                && let Some(scene) = &self.shown
+            {
+                screen.renderer.lay_out_words(&self.state.live, scene);
+            }
+            let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
+            screen.renderer.set_message(text);
+        }
+        self.redraw();
     }
 
     /// Puts the stage screen's window where `plan` says, making it the first time it's shown.
@@ -484,6 +518,10 @@ impl App {
                 .collect(),
             displays,
             windows: self.audience_window,
+            canvas: {
+                let (width, height) = crate::render::canvas();
+                Canvas { width, height }
+            },
         })
     }
 
@@ -641,7 +679,7 @@ impl App {
             Shot::Stage(_) => ScreenName::Stage,
         };
         if let Some(pattern) = self.state.screens.patterns.on(which) {
-            return Ok(Capture::pattern(pattern));
+            return Ok(Capture::pattern(pattern, matches!(shot, Shot::Stage(_))));
         }
         let (draw, output) = match shot {
             Shot::Audience => (
@@ -949,7 +987,7 @@ impl Screen {
             }
         }
         for feed in ndi.wanted() {
-            let (width, height) = (CANVAS_WIDTH, CANVAS_HEIGHT);
+            let (width, height) = crate::render::canvas();
             let label = naming.and_then(|it| it.ndi(feed));
             let named = label.as_deref();
             let pattern = match feed {

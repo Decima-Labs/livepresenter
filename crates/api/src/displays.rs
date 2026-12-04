@@ -99,6 +99,17 @@ pub struct Displays {
     /// Whether this engine opens windows at all; one started headless or without
     /// `--audience-window` only works out where they would go.
     pub windows: bool,
+    /// The size every audience slide is drawn at: 1080 high, and as wide as the shape of the
+    /// display the audience screen fills, or 1920 in a window.
+    pub canvas: Canvas,
+}
+
+/// A canvas's size in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// The reason `id` can't be a display's id, if it can't.

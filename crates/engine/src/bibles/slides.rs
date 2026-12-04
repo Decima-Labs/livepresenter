@@ -4,7 +4,7 @@ use std::num::NonZeroU8;
 
 use livepresenter_api::SlideText;
 use livepresenter_api::library::{BibleId, ParallelLayout, Passage, Slide};
-use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, LINE_SPACING, Position, Theme};
+use livepresenter_api::theme::{CANVAS_HEIGHT, LINE_SPACING, Position, Theme};
 
 pub const THEME: &str = "bible-verse";
 /// An average English character's width as a share of the font size, set wide enough that a
@@ -29,7 +29,7 @@ impl Fit {
     fn of(theme: &Theme) -> Self {
         let size = f32::from(theme.text.size.get());
         let margin = 2.0 * f32::from(theme.text.margin.get());
-        let width = CANVAS_WIDTH as f32 - margin;
+        let width = crate::render::canvas().0 as f32 - margin;
         // Words set at the bottom keep to the lower third, so a passage splits rather than climbing the screen.
         let height = match theme.text.position {
             Position::Bottom => CANVAS_HEIGHT as f32 / 3.0 - f32::from(theme.text.margin.get()),
@@ -47,7 +47,8 @@ impl Fit {
     /// columns, or half its lines less the blank line between the two.
     fn shared(self, theme: &Theme, layout: ParallelLayout) -> Self {
         let margin = usize::from(theme.text.margin.get());
-        let gap = margin * self.line_chars / (CANVAS_WIDTH as usize - 2 * margin).max(1);
+        let gap =
+            margin * self.line_chars / (crate::render::canvas().0 as usize - 2 * margin).max(1);
         match layout {
             ParallelLayout::SideBySide => Self {
                 line_chars: (self.line_chars.saturating_sub(gap) / 2).max(1),

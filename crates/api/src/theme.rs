@@ -139,8 +139,26 @@ pub struct Glow {
     pub radius: EffectSize,
 }
 
+/// The canvas's width with no display to follow, and the stage screen's always.
 pub const CANVAS_WIDTH: u32 = 1920;
 pub const CANVAS_HEIGHT: u32 = 1080;
+/// The audience canvas is square at its narrowest, for a portrait display.
+pub const CANVAS_WIDTH_MIN: u32 = CANVAS_HEIGHT;
+/// The audience canvas is four times as wide as it is high at its widest, for an LED wall.
+pub const CANVAS_WIDTH_MAX: u32 = 4 * CANVAS_HEIGHT;
+
+/// The audience canvas's width for a `width` by `height` display: 1080 high with the display's
+/// shape, an even number of pixels from square to four times as wide as high.
+#[must_use]
+pub fn canvas_width_for(width: u32, height: u32) -> u32 {
+    if width == 0 || height == 0 {
+        return CANVAS_WIDTH;
+    }
+    let wide =
+        (u64::from(CANVAS_HEIGHT) * u64::from(width) + u64::from(height) / 2) / u64::from(height);
+    let even = u32::try_from(wide / 2 * 2).unwrap_or(CANVAS_WIDTH_MAX);
+    even.clamp(CANVAS_WIDTH_MIN, CANVAS_WIDTH_MAX)
+}
 pub const LINE_SPACING: f32 = 1.25;
 
 #[derive(Deserialize, JsonSchema)]

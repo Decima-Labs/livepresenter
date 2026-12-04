@@ -1,5 +1,5 @@
 //! Layouts: where things sit on a slide. A layout places the slide's words, fixed text, shapes and
-//! pictures on the 1920 by 1080 canvas; the theme a slide is shown in still says how words look
+//! pictures on the canvas, 1080 high and as wide as the audience display's shape; the theme a slide is shown in still says how words look
 //! wherever a box doesn't say otherwise.
 
 use std::borrow::Cow;
@@ -12,7 +12,7 @@ use crate::SlideText;
 use crate::library::{Label, LayoutId, MediaId};
 use crate::routes;
 use crate::theme::{
-    Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontFamily, FontSize, LineSpacing, Position, Rgb,
+    Align, CANVAS_HEIGHT, CANVAS_WIDTH_MAX, FontFamily, FontSize, LineSpacing, Position, Rgb,
     TextEffects, ThemeId,
 };
 
@@ -135,7 +135,7 @@ pub enum LayoutError {
     #[error("a layout has at most one words box")]
     Words,
     #[error(
-        "a frame is at least 1 pixel wide and high and lies inside the {CANVAS_WIDTH} by {CANVAS_HEIGHT} canvas"
+        "a frame is at least 1 pixel wide and high and lies inside a canvas {CANVAS_HEIGHT} high and at most {CANVAS_WIDTH_MAX} wide"
     )]
     Frame,
     #[error("an opacity is 0 to 100 percent")]
@@ -195,7 +195,8 @@ impl JsonSchema for Items {
     }
 }
 
-/// A box on the 1920 by 1080 canvas, in pixels from its top left corner, scaled with the screen.
+/// A box on the canvas, in pixels from its top left corner, scaled with the screen. Past the edge of
+/// a canvas narrower than the widest it is cut off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "FrameFields")]
 pub struct Frame {
@@ -222,7 +223,7 @@ impl TryFrom<FrameFields> for Frame {
         let fits = |at: u16, length: u16, canvas: u32| {
             length > 0 && u32::from(at) + u32::from(length) <= canvas
         };
-        if fits(fields.x, fields.width, CANVAS_WIDTH)
+        if fits(fields.x, fields.width, CANVAS_WIDTH_MAX)
             && fits(fields.y, fields.height, CANVAS_HEIGHT)
         {
             Ok(Self {

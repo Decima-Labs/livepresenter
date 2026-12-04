@@ -5,6 +5,7 @@ mod pattern;
 mod placed;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -27,6 +28,7 @@ const SOFT_LOOP_MS: u16 = 400;
 use livepresenter_api::stage::StageView;
 use livepresenter_api::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontSize, LINE_SPACING, Position, Rgb, TextStyle, Theme,
+    canvas_width_for,
 };
 use winit::window::Window;
 
@@ -55,6 +57,8 @@ const NAME_SIZE: f32 = 80.0;
 const COPYRIGHT_SIZE: u16 = 30;
 const COPYRIGHT_GAP: f32 = 28.0;
 const NAME_BAND: [f32; 4] = [-1.0, 0.2, 1.0, -0.2];
+/// The stage screen keeps a 16:9 canvas whatever the audience display's shape.
+const STAGE_SIZE: (u32, u32) = (CANVAS_WIDTH, CANVAS_HEIGHT);
 const STAGE_MARGIN: f32 = 60.0;
 const STAGE_CORNER: f32 = 72.0;
 const STAGE_WORDS: f32 = 80.0;
@@ -114,8 +118,8 @@ pub struct Renderer {
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
-    /// The prop, fitted to the screen above the slides.
-    prop: Option<Page>,
+    /// The prop above the slides, with its corner and size, or None when it fills the screen.
+    prop: Option<(Page, Option<PropPlace>)>,
     lower: Option<lower::Lower>,
     lowering: TextRenderer,
     lower_text: Buffer,
@@ -438,12 +442,34 @@ impl Renderer {
     /// Puts a picture above the slides, fitted to the screen or set in a corner; None takes it down.
     pub fn set_prop(&mut self, picture: Option<&Picture>, place: Option<PropPlace>) {
         self.prop = picture.map(|picture| {
-            let at = place.map_or_else(
-                || fitted(picture.width, picture.height),
-                |place| cornered(picture.width, picture.height, place),
-            );
-            self.pages.upload_at(&self.device, &self.queue, picture, at)
+            let at = prop_at(picture.width, picture.height, place);
+            (
+                self.pages.upload_at(&self.device, &self.queue, picture, at),
+                place,
+            )
         });
+    }
+
+    /// Places the pictures again on a canvas whose shape changed, and ends any transition part
+    /// way, as the slide it moves from was drawn at the old shape. The words are laid out again
+    /// by `lay_out_words`, and a message by `set_message`.
+    pub fn reshape(&mut self) {
+        self.fades.clear();
+        if let Some(page) = &self.page {
+            let size = page.texture.size();
+            let at = fitted(size.width, size.height);
+            self.queue
+                .write_buffer(&page.place, 0, &place_bytes(at, 1.0));
+        }
+        if let Some((prop, place)) = &self.prop {
+            let size = prop.texture.size();
+            let at = prop_at(size.width, size.height, *place);
+            self.queue
+                .write_buffer(&prop.place, 0, &place_bytes(at, 1.0));
+        }
+        if let Some(lower) = &self.lower {
+            lower.replace(&self.queue);
+        }
     }
 
     /// Lays out what is live in its theme and layout, or the scene's picture fitted to the screen
@@ -541,7 +567,7 @@ impl Renderer {
             .iter()
             .map(|(picture, place)| {
                 self.pages
-                    .upload_at(&self.device, &self.queue, picture, *place)
+                    .upload_at(&self.device, &self.queue, picture, placed::clip(*place))
             })
             .collect();
     }
@@ -633,7 +659,8 @@ impl Renderer {
             if transition.cuts() {
                 continue;
             }
-            let texture = self.layer_texture(CANVAS_WIDTH, CANVAS_HEIGHT, "last slide");
+            let (width, height) = canvas();
+            let texture = self.layer_texture(width, height, "last slide");
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let without_message = Layers {
                 message: layers.message && whole,
@@ -641,14 +668,7 @@ impl Renderer {
                 lower_third: layers.lower_third && whole,
                 ..layers
             };
-            match self.draw(
-                &view,
-                CANVAS_WIDTH,
-                CANVAS_HEIGHT,
-                without_message,
-                Some(screen),
-                None,
-            ) {
+            match self.draw(&view, width, height, without_message, Some(screen), None) {
                 Ok(()) => {
                     let page = self.pages.page(&self.device, &self.queue, texture, FULL);
                     fades.push(Fade::new(screen, page, now, transition, whole));
@@ -834,9 +854,12 @@ impl Renderer {
         output: Option<OutputName>,
         name: Option<&str>,
     ) -> Result<Capture> {
-        let (pixels, bgra) =
-            self.render_offscreen((CANVAS_WIDTH, CANVAS_HEIGHT), what, output, name)?;
-        Ok(Capture { pixels, bgra })
+        let size = match what {
+            Draw::Stage(_) => STAGE_SIZE,
+            Draw::Feed(..) | Draw::Keyed(_) => canvas(),
+        };
+        let (pixels, bgra) = self.render_offscreen(size, what, output, name)?;
+        Ok(Capture { pixels, bgra, size })
     }
 
     /// The audience screen drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
@@ -1092,7 +1115,11 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pages.pipeline);
-            let prop = self.prop.as_ref().filter(|_| layers.props && !whole);
+            let prop = self
+                .prop
+                .as_ref()
+                .map(|(prop, _)| prop)
+                .filter(|_| layers.props && !whole);
             for page in [Some(&next), Some(&fade.from), prop].into_iter().flatten() {
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
@@ -1195,7 +1222,12 @@ impl Renderer {
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the slide text")?;
             }
-            if let Some(prop) = self.prop.as_ref().filter(|_| layers.props && !keyed) {
+            if let Some(prop) = self
+                .prop
+                .as_ref()
+                .map(|(prop, _)| prop)
+                .filter(|_| layers.props && !keyed)
+            {
                 pass.set_pipeline(&self.pages.pipeline);
                 pass.set_bind_group(0, &prop.bind, &[]);
                 pass.draw(0..4, 0..1);
@@ -1314,7 +1346,8 @@ impl Renderer {
         stage: &StageView,
         name: Option<&str>,
     ) -> Result<()> {
-        let width = canvas_width() - 2.0 * STAGE_MARGIN;
+        let (stage_width, stage_height) = STAGE_SIZE;
+        let width = f32_from(stage_width) - 2.0 * STAGE_MARGIN;
         let fs = &mut self.font_system;
         let mut laid: Vec<Laid> = stage_parts(stage)
             .into_iter()
@@ -1322,7 +1355,7 @@ impl Renderer {
                 STAGE_WORDS_TOP,
                 STAGE_WORDS_TOP,
                 STAGE_NEXT_TOP - STAGE_GAP,
-                canvas_height() - STAGE_MARGIN,
+                f32_from(stage_height) - STAGE_MARGIN,
             ])
             .map(|((text, size, font, align, top, color), bottom)| {
                 let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_SPACING));
@@ -1349,8 +1382,8 @@ impl Renderer {
         self.viewport.update(
             &self.queue,
             Resolution {
-                width: CANVAS_WIDTH,
-                height: CANVAS_HEIGHT,
+                width: stage_width,
+                height: stage_height,
             },
         );
         self.glyphs
@@ -1369,7 +1402,7 @@ impl Renderer {
                         bounds: TextBounds {
                             left: 0,
                             top: pixel(*top),
-                            right: i32::try_from(CANVAS_WIDTH).unwrap_or(i32::MAX),
+                            right: i32::try_from(stage_width).unwrap_or(i32::MAX),
                             bottom: pixel(*bottom),
                         },
                         default_color: Color::rgb(*red, *green, *blue),
@@ -1379,7 +1412,7 @@ impl Renderer {
             )
             .context("preparing the stage text")?;
         if let Some(name) = name {
-            self.prepare_name(name, 1.0, CANVAS_WIDTH, CANVAS_HEIGHT)?;
+            self.prepare_name(name, 1.0, stage_width, stage_height)?;
         }
         let mut encoder = self
             .device
@@ -1425,7 +1458,8 @@ impl Renderer {
         pass.set_pipeline(&self.pages.pipeline);
         pass.set_bind_group(0, &page.bind, &[]);
         pass.draw(0..4, 0..1);
-        pass.set_viewport(0.0, 0.0, canvas_width(), canvas_height(), 0.0, 1.0);
+        let (width, height) = STAGE_SIZE;
+        pass.set_viewport(0.0, 0.0, f32_from(width), f32_from(height), 0.0, 1.0);
     }
 }
 
@@ -1837,6 +1871,14 @@ pub(crate) fn installed_fonts() -> livepresenter_api::FontList {
     livepresenter_api::FontList { fonts }
 }
 
+/// Where a prop goes: in its corner at its size, else as large as the canvas holds it.
+fn prop_at(width: u32, height: u32, place: Option<PropPlace>) -> [f32; 4] {
+    place.map_or_else(
+        || fitted(width, height),
+        |place| cornered(width, height, place),
+    )
+}
+
 /// Far enough in from the screen's edges that a corner prop clears a projector's overscan.
 const PROP_INSET: f32 = 48.0;
 
@@ -1892,8 +1934,25 @@ fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
     }
 }
 
+/// The audience canvas's width now. One engine draws every audience slide at one shape.
+static CANVAS_WIDE: AtomicU32 = AtomicU32::new(CANVAS_WIDTH);
+
+/// The audience canvas's width and height in pixels.
+pub fn canvas() -> (u32, u32) {
+    (CANVAS_WIDE.load(Ordering::Relaxed), CANVAS_HEIGHT)
+}
+
+/// Gives the audience canvas the shape of a `width` by `height` display, or 16:9 with None,
+/// saying whether its width changed.
+pub fn shape_canvas(display: Option<(u32, u32)>) -> bool {
+    let wide = display.map_or(CANVAS_WIDTH, |(width, height)| {
+        canvas_width_for(width, height)
+    });
+    CANVAS_WIDE.swap(wide, Ordering::Relaxed) != wide
+}
+
 fn canvas_width() -> f32 {
-    f32_from(CANVAS_WIDTH)
+    f32_from(canvas().0)
 }
 
 fn canvas_height() -> f32 {
@@ -1910,6 +1969,7 @@ fn f32_from(pixels: u32) -> f32 {
 pub struct Capture {
     pixels: Vec<u8>,
     bgra: bool,
+    size: (u32, u32),
 }
 
 impl std::fmt::Debug for Capture {
@@ -1919,10 +1979,13 @@ impl std::fmt::Debug for Capture {
 }
 
 impl Capture {
-    pub fn pattern(pattern: Pattern) -> Self {
+    /// The pattern as large as the stage canvas or, with `stage` false, the audience one.
+    pub fn pattern(pattern: Pattern, stage: bool) -> Self {
+        let size = if stage { STAGE_SIZE } else { canvas() };
         Self {
-            pixels: pattern::rgba(pattern, CANVAS_WIDTH, CANVAS_HEIGHT),
+            pixels: pattern::rgba(pattern, size.0, size.1),
             bgra: false,
+            size,
         }
     }
 
@@ -1932,7 +1995,7 @@ impl Capture {
         } else {
             self.pixels
         };
-        encode_png(&rgba, CANVAS_WIDTH, CANVAS_HEIGHT)
+        encode_png(&rgba, self.size.0, self.size.1)
     }
 }
 
