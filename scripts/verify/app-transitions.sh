@@ -113,5 +113,5 @@ settled slide-red red
 cue '{"kind":"song","song":"scarlet"}' --slide 1
 seen="$(watch slide-through 'dark|dim-red')" && ok "going to that slide the audience frame dims through black part way, though the screen cuts: $seen" || fail "the slide never went through black: $seen"
 
-cp "$report" "$evidence/dom-report.jsonl"
+setup cp "$report" "$evidence/dom-report.jsonl"
 finish
