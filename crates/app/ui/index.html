@@ -232,6 +232,10 @@
         </div>
         <input type="file" id="themeFile" accept=".json,application/json" hidden>
         <div class="empty-state" id="themePaneEmpty" hidden><b id="themePaneEmptyHead"></b><span id="themePaneEmptyWhy"></span></div>
+        <div class="kvlist boxed" id="themeUse" hidden>
+          <div><span class="k grow">Use <b id="themeUseName"></b> for</span><span class="v"><select class="input" id="themeUseSection" aria-label="A section of the open song"></select><button type="button" class="btn sm" id="themeUseSectionBtn">That section</button><button type="button" class="btn sm" id="themeUseSong"></button><button type="button" class="btn sm" id="themeUsePlaylist"></button><button type="button" class="btn sm primary" id="themeEditBtn">Edit theme…</button></span></div>
+          <div class="small" id="themeUseWhy"></div>
+        </div>
         <div class="themes" id="themeGrid"></div>
       </section>
       <section class="spane" id="pane-bibles" hidden>

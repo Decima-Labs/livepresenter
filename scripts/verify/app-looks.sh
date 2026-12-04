@@ -43,7 +43,7 @@ ask pane 'await d.until(s=>s.link==="up");d.$("[data-mode=setup]").click();d.$("
 [[ "$(ui pane grid)" == "$starter="*" · starter"* ]] && [ "$(ui pane grid | tr ';' '\n' | grep -c ' · starter$')" = "$count" ] \
   && ok "Setup's Themes pane shows every theme the engine has, each starter marked" || fail "the Themes pane: $(cat "$evidence/pane.json")"
 
-ask copy 'd.$("#themeGrid [data-theme=\"'"$starter"'\"]").click();await d.until(s=>s.theme);'"$(set_field "#thName" "Loop Evening")$(set_field "#thSize" "120")$(set_field "#thBg" "#102030")"'d.$("#thAlign [data-v=left]").click();d.$("#thPosition [data-v=bottom]").click();d.$("#thOutlineOn").click();'"$(set_field "#thOutline" "6")"'d.$("#thGlowOn").click();await d.until(s=>s.themeSave==="on:Save as a new theme"&&s.themeFx.includes("rgb(0, 0, 0)"));d.report(d.snap("copy-form"));d.$("#themeSave").click();await d.until(s=>!s.theme&&s.grid.includes("Loop Evening"))'
+ask copy 'd.$("#themeGrid [data-theme=\"'"$starter"'\"]").click();d.$("#themeEditBtn").click();await d.until(s=>s.theme);'"$(set_field "#thName" "Loop Evening")$(set_field "#thSize" "120")$(set_field "#thBg" "#102030")"'d.$("#thAlign [data-v=left]").click();d.$("#thPosition [data-v=bottom]").click();d.$("#thOutlineOn").click();'"$(set_field "#thOutline" "6")"'d.$("#thGlowOn").click();await d.until(s=>s.themeSave==="on:Save as a new theme"&&s.themeFx.includes("rgb(0, 0, 0)"));d.report(d.snap("copy-form"));d.$("#themeSave").click();await d.until(s=>!s.theme&&s.grid.includes("Loop Evening"))'
 before="$(themes "t[\"$starter\"]")"
 kept copy-form
 [ "$(ui copy-form themeH)" = "Change a starter theme" ] && [[ "$(ui copy-form themeNote)" == "Starter themes stay as they are"* ]] \
@@ -55,7 +55,7 @@ kept copy-form
   && ok "turning on Outline at 6 and Glow saves both effects with those sizes, and the preview draws them" || fail "the effect switches: engine $(themes '[x["text"].get("effects") for x in t.values()]'), app $(cat "$evidence/copy-form.json") $(cat "$evidence/copy.json")"
 mine="$(themes '[k for k,x in t.items() if x["name"]=="Loop Evening"][0]' | tr -d '"')"
 
-ask edit 'd.$("#themeGrid [data-theme=\"'"$mine"'\"]").click();await d.until(s=>s.theme&&s.themeSave==="on:Save theme"&&s.copyrightOn==="");'"$(set_field "#thSize" "96")"'d.$("#thCopyright [data-v=every]").click();await d.until(s=>s.credit!=="");d.report(d.snap("edit-form"));d.$("#themeSave").click();await d.until(s=>!s.theme)'
+ask edit 'd.$("#themeGrid [data-theme=\"'"$mine"'\"]").click();d.$("#themeEditBtn").click();await d.until(s=>s.theme&&s.themeSave==="on:Save theme"&&s.copyrightOn==="");'"$(set_field "#thSize" "96")"'d.$("#thCopyright [data-v=every]").click();await d.until(s=>s.credit!=="");d.report(d.snap("edit-form"));d.$("#themeSave").click();await d.until(s=>!s.theme)'
 kept edit-form
 [ "$(themes "[t[\"$mine\"][\"text\"][\"size\"], len(t)]")" = "[96, $((count + 1))]" ] && [ "$(themes "t[\"$starter\"]")" = "$before" ] \
   && ok "changing your own theme updates it in place" || fail "editing a stored theme: engine $(themes "t.get(\"$mine\")"), app $(cat "$evidence/edit.json")"

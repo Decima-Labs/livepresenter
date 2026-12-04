@@ -16,7 +16,7 @@ use crate::library::{
 use crate::library::{LayoutId, MacroId, MessageId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
-use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
+use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
 use crate::propresenter::ProImport;
 use crate::songs::Song;
 use crate::songselect::SongImport;
@@ -814,6 +814,17 @@ impl Client {
         self.post_json(
             &routes::PLAYLIST_ITEMS.replace("{id}", &id.to_string()),
             add,
+        )
+    }
+
+    pub fn playlist_theme(
+        &self,
+        id: &PlaylistId,
+        theme: &PlaylistTheme,
+    ) -> Result<Playlist, ClientError> {
+        self.post_json(
+            &routes::PLAYLIST_THEME.replace("{id}", &id.to_string()),
+            theme,
         )
     }
 

@@ -5,10 +5,10 @@ use std::path::Path;
 
 use anyhow::Result;
 use livepresenter_api::library::{
-    Label, MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
+    Cue, Label, MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
 };
 use livepresenter_api::playlists::{
-    PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove,
+    PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme,
 };
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
@@ -24,22 +24,28 @@ const LYRICS_THEME: &str = "lyrics";
 
 /// Each slide's words, chords and translation in the order the song is sung, leaving out any a
 /// slide can't hold, so a found slide's number is the one the song opens at.
-fn shown<'a>(
-    song: &'a Song,
-    arrangement: Option<&Label>,
-) -> impl Iterator<Item = (SlideText, Option<&'a str>, Option<&'a str>)> {
+type Shown<'a> = (
+    SlideText,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a ThemeId>,
+);
+
+fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item = Shown<'a>> {
     song.sung_in(arrangement)
         .flat_map(|section| {
             section
                 .chorded_slides()
                 .into_iter()
                 .zip(section.translated_slides())
+                .map(|slide| (slide, section.theme.as_ref()))
         })
-        .filter_map(|((words, chords), translation)| {
+        .filter_map(|(((words, chords), translation), theme)| {
             Some((
                 SlideText::try_from(words.to_owned()).ok()?,
                 chords,
                 translation,
+                theme,
             ))
         })
 }
@@ -174,7 +180,7 @@ impl Songs {
         id: &SongId,
         (theme, background, arrangement): (Option<&ThemeId>, Option<&MediaId>, Option<&Label>),
         fallback: Option<ThemeId>,
-        copyright: impl FnOnce(&ThemeId) -> Option<CopyrightOn>,
+        copyright: impl Fn(&ThemeId) -> Option<CopyrightOn>,
         licence: Option<LicenceNumber>,
     ) -> Option<Vec<Slide>> {
         let song = self.find(id)?;
@@ -184,28 +190,32 @@ impl Songs {
             .or(fallback)
             .unwrap_or_else(|| self.lyrics.clone());
         let background = background.or(song.background.as_ref()).cloned();
-        let on = copyright(&theme);
-        let line = on.and_then(|_| copyright_line(&song, licence));
+        let line = copyright_line(&song, licence);
         let count = shown(&song, arrangement).count();
         Some(
             shown(&song, arrangement)
                 .enumerate()
-                .map(|(at, (text, chords, translation))| Slide::Text {
-                    text,
-                    theme: theme.clone(),
-                    background: background.clone(),
-                    chords: chords.and_then(|chords| {
-                        SlideText::try_from(transposed(chords, song.transpose)).ok()
-                    }),
-                    beside: None,
-                    translation: translation
-                        .and_then(|translation| SlideText::try_from(translation.to_owned()).ok()),
-                    copyright: match on {
-                        Some(CopyrightOn::Every) => line.clone(),
-                        Some(CopyrightOn::First) if at == 0 => line.clone(),
-                        Some(CopyrightOn::Last) if at + 1 == count => line.clone(),
-                        _ => None,
-                    },
+                .map(|(at, (text, chords, translation, own))| {
+                    let theme = own.cloned().unwrap_or_else(|| theme.clone());
+                    let on = copyright(&theme);
+                    Slide::Text {
+                        text,
+                        theme,
+                        background: background.clone(),
+                        chords: chords.and_then(|chords| {
+                            SlideText::try_from(transposed(chords, song.transpose)).ok()
+                        }),
+                        beside: None,
+                        translation: translation.and_then(|translation| {
+                            SlideText::try_from(translation.to_owned()).ok()
+                        }),
+                        copyright: match on {
+                            Some(CopyrightOn::Every) => line.clone(),
+                            Some(CopyrightOn::First) if at == 0 => line.clone(),
+                            Some(CopyrightOn::Last) if at + 1 == count => line.clone(),
+                            _ => None,
+                        },
+                    }
                 })
                 .collect(),
         )
@@ -344,6 +354,21 @@ impl Songs {
                 return Err(no_item(playlist, at));
             }
             playlist.items.remove(at);
+            Ok(())
+        })
+    }
+
+    pub fn playlist_theme(
+        &self,
+        id: &PlaylistId,
+        to: &PlaylistTheme,
+    ) -> Result<Playlist, StoreError> {
+        self.playlists.change(id, |playlist| {
+            for cue in &mut playlist.items {
+                if let Cue::Song { theme, .. } | Cue::Scripture { theme, .. } = cue {
+                    theme.clone_from(&to.theme);
+                }
+            }
             Ok(())
         })
     }

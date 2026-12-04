@@ -103,6 +103,7 @@ macro_rules! handler {
             engine::timer_add,
             engine::playlist_add,
             engine::playlist_remove,
+            engine::playlist_theme,
             engine::playlist_move,
             engine::playlist_folder,
             engine::bibles,

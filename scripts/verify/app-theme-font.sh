@@ -28,7 +28,7 @@ print(next(f for f in ["Georgia", "Times New Roman", "Courier New", "Didot"] if 
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
-ask saved 'await d.until(s=>s.link==="up");d.$("[data-mode=setup]").click();d.$("[data-pane=themes]").click();await d.until(s=>s.themesPane&&s.lyricsCard);d.$("#themeGrid [data-theme=lyrics]").click();await d.until(s=>s.theme&&s.installed.includes("installed:'"$font"'"));d.type("#thName","Grace Church");const f=d.$("#thFont");f.value="installed:'"$font"'";f.dispatchEvent(new Event("change"));await d.until(s=>s.preview.replace(/"/g,"").startsWith("'"$font"',"));d.report(d.snap("picked"));d.$("#themeSave").click();await d.until(s=>!s.theme)'
+ask saved 'await d.until(s=>s.link==="up");d.$("[data-mode=setup]").click();d.$("[data-pane=themes]").click();await d.until(s=>s.themesPane&&s.lyricsCard);d.$("#themeGrid [data-theme=lyrics]").click();d.$("#themeEditBtn").click();await d.until(s=>s.theme&&s.installed.includes("installed:'"$font"'"));d.type("#thName","Grace Church");const f=d.$("#thFont");f.value="installed:'"$font"'";f.dispatchEvent(new Event("change"));await d.until(s=>s.preview.replace(/"/g,"").startsWith("'"$font"',"));d.report(d.snap("picked"));d.$("#themeSave").click();await d.until(s=>!s.theme)'
 "$cli" theme list > "$evidence/themes.json" 2>> "$log"
 mine="$(python3 -I -c '
 import json, sys

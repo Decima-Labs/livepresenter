@@ -133,6 +133,10 @@ pub struct Section {
     /// part goes with the nth slide. An empty part leaves its slide without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<SlideText>,
+    /// The theme this section's slides are shown in, in place of the playlist item's or the
+    /// song's; theirs when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeId>,
 }
 
 impl Section {

@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use livepresenter_api::library::{Playlist, PlaylistId};
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
@@ -29,6 +29,7 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         .route(routes::PLAYLIST_ITEM, write(delete(take_out)))
         .route(routes::PLAYLIST_MOVE, write(post(reorder)))
         .route(routes::PLAYLIST_FOLDER, write(post(file)))
+        .route(routes::PLAYLIST_THEME, write(post(dress)))
 }
 
 pub(super) fn playlist_id(id: Result<String, PathRejection>) -> Result<PlaylistId, Box<Response>> {
@@ -128,6 +129,22 @@ async fn reorder(
     };
     match object_body::<PlaylistMove>(body) {
         Ok(step) => logged(&caller, "reordered", shared.songs.playlist_move(&id, step)),
+        Err(response) => *response,
+    }
+}
+
+async fn dress(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Id,
+    body: Body,
+) -> Response {
+    let id = match playlist_id(id.map(|Path(id)| id)) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    match object_body::<PlaylistTheme>(body) {
+        Ok(to) => logged(&caller, "themed", shared.songs.playlist_theme(&id, &to)),
         Err(response) => *response,
     }
 }

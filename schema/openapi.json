@@ -4954,6 +4954,23 @@
         ],
         "type": "object"
       },
+      "PlaylistTheme": {
+        "additionalProperties": false,
+        "description": "Sets every song and passage in a playlist in one theme, or gives each back its own when\n`theme` is left out; media and other items are left as they are.",
+        "properties": {
+          "theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Position": {
         "enum": [
           "top",
@@ -5371,6 +5388,17 @@
           },
           "text": {
             "$ref": "#/components/schemas/SlideText"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme this section's slides are shown in, in place of the playlist item's or the\nsong's; theirs when left out."
           },
           "translation": {
             "anyOf": [
@@ -10054,6 +10082,56 @@
         },
         "summary": "Move a cue to another place in a playlist",
         "x-cli": "playlist move",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/playlists/{id}/theme": {
+      "post": {
+        "operationId": "playlist_theme",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistTheme"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "The playlist as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Set a playlist's songs and passages in one theme",
+        "x-cli": "playlist theme",
         "x-scope": "library:write"
       }
     },
