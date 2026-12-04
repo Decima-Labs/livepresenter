@@ -153,6 +153,9 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .btn:disabled { opacity: .42; cursor: not-allowed; transform: none; }
 .err { color: var(--warn); font-size: var(--t-md); }
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--s-3); text-align: center; padding: var(--s-16) var(--s-8); color: var(--text-3); font-size: var(--t-md); }
+#fillPick { display: flex; flex-direction: column; gap: var(--s-3); width: min(420px, 100%); }
+#fillList { display: flex; flex-direction: column; gap: var(--s-2); }
+#fillList .btn { justify-content: flex-start; }
 .empty-state b { color: var(--text); font: var(--w-bold) var(--t-lg)/1.2 var(--display); }
 
 /* The Live column in three groups: the monitor with what's on it and what's next (a line kept for it, so

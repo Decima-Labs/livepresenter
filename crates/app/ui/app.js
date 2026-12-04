@@ -828,7 +828,60 @@ function drawPick() {
   $("#cueEmpty").hidden = !empty;
   $("#relinkBtn").hidden = !cueWarning(cue)?.relink;
   $("#relinkBtn").disabled = !up;
+  const fillable = cue?.kind === "placeholder" && Boolean(app.pick.from);
+  if (!fillable) $("#fillPick").hidden = true;
+  $("#fillBtn").hidden = !fillable || !$("#fillPick").hidden;
+  $("#fillBtn").disabled = !up || locked();
   if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
+}
+
+// The library's songs, presentations, pictures and layouts that could fill a placeholder, those whose names come
+// closest to its title first, so an imported Sermon.pptx leads for a Sermon placeholder.
+function fillChoices(title, find) {
+  const plain = (name) => name.toLowerCase().replace(/\.[a-z0-9]{2,4}$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const want = plain(title);
+  const words = new Set(want.split(" ").filter(Boolean));
+  const near = (name) => {
+    const n = plain(name);
+    if (n === want) return 3;
+    if (n && want && (n.includes(want) || want.includes(n))) return 2;
+    return n.split(" ").some((w) => words.has(w)) ? 1 : 0;
+  };
+  const looking = plain(find);
+  return [
+    ...shelfList("songs").map((s) => ({ name: s.title, kind: "Song", cue: { kind: "song", song: s.id } })),
+    ...shelfList("media").map((m) => ({ name: m.name, kind: "Media", cue: { kind: "media", media: m.id } })),
+    ...(lay.stored?.list ?? []).map((l) => ({ name: l.name, kind: "Layout", cue: { kind: "layout", layout: l.id } })),
+  ]
+    .filter((choice) => !looking || plain(choice.name).includes(looking))
+    .map((choice) => ({ ...choice, near: near(choice.name) }))
+    .sort((a, b) => b.near - a.near || a.name.localeCompare(b.name))
+    .slice(0, 8);
+}
+
+function renderFill() {
+  const cue = app.pick.cue;
+  if (cue?.kind !== "placeholder") return;
+  const choices = fillChoices(cue.title, $("#fillFind").value);
+  $("#fillList").replaceChildren(...(choices.length
+    ? choices.map((choice) => {
+      const button = el("button", { className: "btn sm", type: "button", role: "listitem", disabled: app.link !== "up" }, `${choice.name} · ${choice.kind}`);
+      button.addEventListener("click", () => fillPlaceholder(choice.cue));
+      return button;
+    })
+    : [el("span", { className: "small" }, "Nothing in the library has that name")]));
+}
+
+// The playlist item becomes the chosen song, presentation, picture or layout where the placeholder stood.
+async function fillPlaceholder(cue) {
+  const from = app.pick.from;
+  const title = app.pick.cue?.title;
+  if (!from || locked()) return;
+  await changeItem(() => cue, from);
+  if (cueKey(app.pick.cue) !== cueKey(cue)) return;
+  $("#fillPick").hidden = true;
+  pickCue(cue, from);
+  toast(`Filled ${title} with ${cueLabel(cue)}`);
 }
 
 // Answers for a cue the operator has since moved on from are dropped.
@@ -912,7 +965,7 @@ function renderSheet() {
     app.sheet = null;
     loadSheet(items);
   }
-  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn"]) $(id).hidden = true;
+  for (const id of ["#refField", "#perField", "#cueArr", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn", "#fillBtn", "#fillPick"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = $("#cueTitle").title = playlist?.name ?? "Playlist";
@@ -6409,6 +6462,14 @@ $("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
 $("#batchDupes").addEventListener("click", () => { $("#sheetBatch").close(); openDuplicates(); });
 $("#dupesBtn").addEventListener("click", openDuplicates);
 $("#dupesUndo").addEventListener("click", undoMerge);
+$("#fillBtn").addEventListener("click", () => {
+  $("#fillFind").value = "";
+  $("#fillPick").hidden = false;
+  $("#fillBtn").hidden = true;
+  renderFill();
+  $("#fillFind").focus();
+});
+$("#fillFind").addEventListener("input", renderFill);
 $("#relinkBtn").addEventListener("click", () => {
   $("#relinkFile").value = "";
   $("#relinkFile").click();
