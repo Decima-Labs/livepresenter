@@ -1034,6 +1034,7 @@ async function openWelcome() {
   if ($("#sheetKeys").open) $("#sheetKeys").close();
   const welcome = { step: "start", folders: null, then: null, picks: null, busy: false };
   app.welcome = welcome;
+  tuckWelcome(false);
   $("#welcome").hidden = false;
   renderWelcome();
   welcome.folders = await invoke("propresenter_folders").catch(() => []);
@@ -1147,6 +1148,11 @@ async function welcomeUse() {
   closeWelcome();
 }
 
+function tuckWelcome(tucked) {
+  $("#welcome").classList.toggle("tucked", tucked);
+  $("#welcomeOpen").hidden = !tucked;
+}
+
 // Skipping counts as having seen it, so it doesn't come back on its own.
 async function closeWelcome() {
   const then = app.welcome?.step === "screens" ? app.welcome.then : null;
@@ -1201,6 +1207,9 @@ function renderThemes() {
 function renderLive() {
   const shown = describeLive(app.live);
   const known = app.live !== null;
+  // Once a slide goes live the service has started, so the card tucks into a corner, off the slides.
+  if (shown && !app.wasShown && app.welcome) tuckWelcome(true);
+  app.wasShown = Boolean(shown);
   const frozen = known && app.screens.frozen;
   put($("#onair"), !known ? "UNKNOWN" : frozen ? "FROZEN" : shown ? "LIVE" : "CLEAR");
   $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
@@ -6329,6 +6338,7 @@ for (const button of document.querySelectorAll("#impKinds [data-import]")) {
 $("#impFolder").addEventListener("click", importFolder);
 $("#impProLibrary").addEventListener("click", bringOver);
 $("#welcomeClose").addEventListener("click", closeWelcome);
+$("#welcomeOpen").addEventListener("click", () => tuckWelcome(false));
 $("#welcomeSkip").addEventListener("click", closeWelcome);
 $("#welcomeUse").addEventListener("click", welcomeUse);
 $("#keysWelcome").addEventListener("click", openWelcome);
