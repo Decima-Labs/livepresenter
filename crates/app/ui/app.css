@@ -70,7 +70,7 @@ kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); bo
 .top { display: flex; align-items: center; gap: var(--s-6); padding: 0 var(--s-6) 0 var(--s-8); min-width: 0; border-bottom: 1px solid var(--line); background: var(--panel); }
 .brand { display: flex; align-items: center; gap: var(--s-4); }
 .wordmark { font: var(--w-bold) var(--t-lg)/1 var(--display); font-stretch: 85%; letter-spacing: .01em; text-transform: uppercase; white-space: nowrap; }
-@media (max-width: 1180px) { .brand { display: none; } }
+@media (max-width: 1180px) { .brand, #movesSum { display: none; } }
 .tools { display: flex; gap: var(--s-1); padding-left: var(--s-4); margin-left: var(--s-2); border-left: 1px solid var(--line); }
 .tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-width: 64px; height: 56px; padding: 0 var(--s-5); border-radius: var(--r); color: var(--text-2); font-size: var(--t-md); font-weight: var(--w-medium); white-space: nowrap; transition: background .15s, color .15s; }
 .tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
@@ -256,13 +256,14 @@ dialog.sheet > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 #miniWords .slide { background: repeating-conic-gradient(var(--checker) 0 25%, var(--screen) 0 50%) 0 0 / 12px 12px; }
 .brightness { position: relative; margin: calc(var(--s-3) * -1) 0 calc(var(--s-3) * -1) auto; }
 .brightness > summary { list-style: none; }
+.brightness + .brightness { margin-left: 0; }
 .brightpop { position: absolute; right: 0; top: calc(100% + var(--s-3)); z-index: 20; width: 300px; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-5) var(--s-6); background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); }
 .brightness > summary::-webkit-details-marker { display: none; }
 .brightness[open] > summary { background: var(--hover); border-color: var(--line-2); }
 .brightrows { display: flex; flex-direction: column; gap: var(--s-3); }
 .brightrow { display: grid; grid-template-columns: 5.5em 1fr 3em; align-items: center; gap: var(--s-4); font-size: var(--t-sm); }
 .brightrow .v { text-align: right; font-variant-numeric: tabular-nums; }
-#brightNote:empty { display: none; }
+#brightNote:empty, #moveNote:empty { display: none; }
 .mini .lbl { font-size: var(--t-sm); color: var(--text-2); display: flex; align-items: center; gap: var(--s-3); }
 
 .colhead { padding: var(--edge) var(--s-6) var(--gap); display: flex; flex-direction: column; gap: var(--gap); }
