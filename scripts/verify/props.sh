@@ -108,7 +108,7 @@ frame all-gone
 ! yellow all-gone 1757 105 && ok "the screen shows no bug after live clear --all" || fail "the corner after live clear --all: $(at "$evidence/all-gone.png" 1757 105)"
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; finish; }
-ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Church logo"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Church logo").click();await d.until(s=>s.propSet!=="")'
+ask picked 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Church logo"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Church logo").click();await d.until(s=>s.propSet!=="");await d.until(()=>!d.$("#clearMediaBtn").disabled);d.$("#clearMediaBtn").click();await d.until(()=>d.$("#clearMediaBtn").disabled)'
 [ "$(ui picked propSet)" = "Add to props" ] && [ "$(ui picked tiles)" = "" ] && [ "$(ui picked what)" = "Pick a picture in Media and choose Add to props." ] \
   && ok "a picked picture offers Add to props, and the empty props shelf says how to fill it" || fail "the picked picture: $(cat "$evidence/picked.json")"
 ask shelved 'd.$("#propSet").click();await d.until(s=>s.tiles==="church-logo"&&s.propSet==="Remove from props")'
