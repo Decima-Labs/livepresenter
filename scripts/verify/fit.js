@@ -144,13 +144,16 @@ window.__fit = () => {
     if (group) mains.set(group, [...(mains.get(group) || []), e]);
   }
   for (const [group, buttons] of mains) if (buttons.length > 1) problems.add("primary buttons " + buttons.length + " in " + name(group));
-  /* A panel marked data-whole, such as the Clear panel, must be wholly in sight without scrolling. */
-  for (const e of document.querySelectorAll("[data-whole]")) {
+  /* A panel marked data-whole, such as the Clear panel, and an open sheet's title bar and buttons row must be wholly
+     in sight without scrolling. */
+  for (const e of document.querySelectorAll("[data-whole], dialog[open] > header, dialog[open] > footer")) {
     if (!shown(e)) continue;
     const r = e.getBoundingClientRect();
     const seen = clipped(e, r).box;
     if (!seen || seen.bottom < r.bottom - 1 || seen.top > r.top + 1 || r.bottom > innerHeight + 1) problems.add("out of sight " + name(e));
   }
+  /* A sheet opens with nothing ringed: never on its close button. */
+  if (dialog && document.activeElement?.matches("[data-close]")) say("takes the first focus", document.activeElement);
   return [...problems].sort();
 };
 

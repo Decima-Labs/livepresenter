@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`. In
-# Setup › Screens, Fit and back wall sizes the audience picture to half over a red back wall, so the engine's audience
+# Setup › Screens, Adjust each output sizes the audience picture to half over a red back wall, so the engine's audience
 # frame is red at its corners and not in its middle; moves it right, so the frame's left half is red and its right
 # half isn't; trims its left edge, so the trimmed strip shows the wall; plays a video from Media as the wall, so the
 # wall moves from one frame to the next; puts the stage at half over a blue wall in the stage frame; keeps NDI's and
@@ -32,7 +32,7 @@ shot() { if [ "$1" = stage ]; then "$cli" stage frame --out "$evidence/$2.png"; 
 set_fit() { ask "$1" 'const set=(k,v)=>{const r=d.$(`[data-fit="${k}"]`);r.value=String(v);r.dispatchEvent(new Event("input"))};d.$(`[data-fit-output="'"$2"'"]`).click();await d.until(s=>s.output==="'"$2"'");'"$3"; }
 
 ask pane 'd.$("[data-mode=setup]").click();d.$(".snav [data-pane=screens]").click();await d.until(s=>s.link==="up"&&s.pane==="screens"&&s.output==="audience"&&s.scale==="100")'
-[ -z "$(ui pane error)" ] && ok "Setup › Screens has Fit and back wall, starting on the audience picture at full size" || fail "the fit editor: $(cat "$evidence/pane.json")"
+[ -z "$(ui pane error)" ] && ok "Setup › Screens has Adjust each output, starting on the audience picture at full size" || fail "the fit editor: $(cat "$evidence/pane.json")"
 
 red='const w=d.$("#fitWall");w.value="colour";w.dispatchEvent(new Event("change"));const c=d.$("#fitColour");c.value="#ff0000";c.dispatchEvent(new Event("input"));'
 set_fit half audience "set('scale',50);$red"

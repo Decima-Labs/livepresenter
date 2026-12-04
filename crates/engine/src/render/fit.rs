@@ -1,6 +1,6 @@
 //! An output's picture sized, moved and cut at its edges on the output, over its back wall.
 
-use livepresenter_api::screens::{OutputFit, OutputName, Wall};
+use livepresenter_api::screens::{ColourAdjust, OutputFit, OutputName, Wall};
 use livepresenter_api::theme::Rgb;
 
 use super::{Page, canvas_height, canvas_width, f32_from};
@@ -42,6 +42,12 @@ pub(super) fn placed(fit: &OutputFit) -> ([f32; 4], [f32; 4]) {
         -shift_y - scale + 2.0 * scale * bottom,
     ];
     (place, [left, top, 1.0 - right, 1.0 - bottom])
+}
+
+/// The output's brightness, contrast and saturation as the page shader takes them: each change as
+/// a fraction, 0 for none.
+pub(super) fn adjust(colour: ColourAdjust) -> [f32; 3] {
+    [colour.brightness, colour.contrast, colour.saturation].map(|change| f32::from(change) / 100.0)
 }
 
 /// A wall picture `width` by `height` covering an output `wide` by `high`, its shape kept and

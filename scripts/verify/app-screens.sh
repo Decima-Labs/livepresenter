@@ -18,7 +18,7 @@
 # Paths: ^crates/app/
 loop=app-screens
 usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the live column's screen controls: the Words overlay picture is the engine's stream screen, Clear slide (F2) takes the words off the audience and stream screens and Slide back (F2 again) returns them, Freeze holds the screens, All screens puts the audience picture on the stage, and clicking a screen's picture opens Setup › Screens"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,cardFit:[...document.querySelectorAll(".scard")].filter(a=>a.querySelector(".slide > .frame")).map(a=>{const f=a.querySelector(".slide > .frame").getBoundingClientRect(),b=a.querySelector(".slide").getBoundingClientRect();return a.dataset.screen+(f.width<=b.width+1&&f.height<=b.height+1?" fits":" spills "+Math.round(f.width)+"x"+Math.round(f.height))}).join(", "),link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords canvas")||{dataset:{}}).dataset.frame??"").slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),looks:$$("#lookRow [aria-pressed=true]").map(b=>b.dataset.look).join(","),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,cardFit:[...document.querySelectorAll(".scard")].filter(a=>a.querySelector(".slide > .frame")).map(a=>{const f=a.querySelector(".slide > .frame").getBoundingClientRect(),b=a.querySelector(".slide").getBoundingClientRect();return a.dataset.screen+(f.width<=b.width+1&&f.height<=b.height+1?" fits":" spills "+Math.round(f.width)+"x"+Math.round(f.height))}).join(", "),link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",stage:($("#miniStage")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords canvas")||{dataset:{}}).dataset.frame??"").slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),looks:$$("#lookRow [aria-pressed=true]").map(b=>b.dataset.look).join(","),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
@@ -32,6 +32,9 @@ status() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.
 # words_lit <tag> <test of lit>: waits up to 30 s for the Words overlay picture's count of
 # near-white pixels to pass the test, then reports its size and that count.
 words_lit() { printf 'await d.until(s=>s.words==="shown");const count=()=>{const i=d.$("#miniWords canvas");if(!i||!i.width)return [0,0,0];const c=document.createElement("canvas");c.width=i.width;c.height=i.height;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k]>200&&p[k+1]>200&&p[k+2]>200)lit++;return [i.width,i.height,lit]};const end=Date.now()+30000;let [w,h,lit]=count();while(!(w>0&&%s)&&Date.now()<end){await d.hold(100);[w,h,lit]=count()}d.report({tag:"%s-px",w,h,lit});' "$2" "$1"; }
+# stage_drawn <tag>: waits up to 30 s for the Stage picture in the live column to have over 0.5% of its
+# pixels away from black, then reports its size and that count.
+stage_drawn() { printf 'await d.until(s=>s.stage==="shown");const count=()=>{const i=d.$("#miniStage canvas");if(!i||!i.width)return [0,0,0];const c=document.createElement("canvas");c.width=i.width;c.height=i.height;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k+3]>0&&p[k]+p[k+1]+p[k+2]>90)lit++;return [i.width,i.height,lit]};const end=Date.now()+30000;let [w,h,lit]=count();while(!(w>0&&lit>w*h/200)&&Date.now()<end){await d.hold(100);[w,h,lit]=count()}d.report({tag:"%s-px",w,h,lit});' "$1"; }
 px() { grep -m1 "\"tag\":\"$1-px\"" "$report" | python3 -I -c 'import json,sys; f=json.load(sys.stdin); print(f["w"], f["h"], f["lit"])'; }
 
 ask idle 'await d.until(s=>s.link==="up"&&s.onair==="CLEAR")'
@@ -44,6 +47,11 @@ read -r w h shown_lit < <(px shown)
 [ "$w $h" = "1920 1080" ] && [ "${shown_lit:-0}" -gt 2000 ] \
   && ok "the Words overlay picture is the engine's 1920x1080 stream screen with the live words on it: $shown_lit lit pixels" \
   || fail "the Words overlay picture: ${w}x$h, $shown_lit lit, app $(cat "$evidence/shown.json")"
+ask stage-shown "$(stage_drawn stage-shown)"
+read -r w h stage_lit < <(px stage-shown)
+[ "${w:-0}" -gt 0 ] && [ "${stage_lit:-0}" -gt $(( w * h / 200 )) ] \
+  && ok "the Stage picture in the live column draws the stage screen, not black: ${w}x$h, $stage_lit pixels away from black" \
+  || fail "the Stage picture is black or missing: ${w}x$h, $stage_lit pixels away from black, app $(cat "$evidence/stage-shown.json")"
 
 ask cleared 'd.$("#clearWords").click();await d.until(s=>s.clearWords==="Slide back");'"$(words_lit cleared "lit<${shown_lit:-0}/4")"
 read -r _ _ cleared_lit < <(px cleared)

@@ -5938,12 +5938,48 @@ function renderSetup() {
 }
 
 const FIT_OUTPUTS = { audience: "Audience", stage: "Stage", ndi: "NDI", decklink: "DeckLink" };
-const PLAIN_FIT = { scale: 100, x: 0, y: 0, crop: { left: 0, right: 0, top: 0, bottom: 0 }, wall: null };
+const PLAIN_COLOUR = { brightness: 0, contrast: 0, saturation: 0 };
+const PLAIN_FIT = { scale: 100, x: 0, y: 0, crop: { left: 0, right: 0, top: 0, bottom: 0 }, colour: PLAIN_COLOUR, wall: null };
 
-// The engine leaves out an output that isn't changed, and a crop edge or wall that isn't set.
+// The engine leaves out an output that isn't changed, and a crop edge, colour or wall that isn't set.
 function keptFit(output) {
   const kept = app.settings?.outputs?.[output] ?? {};
-  return { ...PLAIN_FIT, ...kept, crop: { ...PLAIN_FIT.crop, ...kept.crop }, wall: kept.wall ?? null };
+  return { ...PLAIN_FIT, ...kept, crop: { ...PLAIN_FIT.crop, ...kept.crop }, colour: { ...PLAIN_COLOUR, ...kept.colour }, wall: kept.wall ?? null };
+}
+
+// The engine draws every output at 1920 × 1080; a display shows it at its own size.
+function fitSize(output) {
+  if (output === "audience" || output === "stage") {
+    const chosen = app.displays?.screens?.find((s) => s.screen === output)?.chosen;
+    if (!chosen) return "Unknown";
+    if (chosen.to !== "display") return chosen.to === "window" ? "1920 × 1080 in a window" : "Not shown";
+    const display = app.displays.displays?.find((d) => d.id === chosen.display);
+    return display ? `${display.width} × ${display.height} on ${display.name}` : "Display not connected";
+  }
+  const out = app.outputs;
+  if (!out || out.fault) return "Unknown";
+  const sending = output === "ndi" ? out.ndi.senders.length > 0 : DL_FEEDS.some((feed) => out.decklink[feed]);
+  return sending ? "1920 × 1080" : "Not sending";
+}
+
+// What the output's picture shows: the stage screen its own view, the rest the audience's layers.
+function fitLook(output) {
+  const look = app.screens?.look;
+  if (!look) return "Unknown";
+  if (output === "stage") return STAGE_SHOWS[look.stage] ?? look.stage;
+  const layers = Object.entries(LAYER_NAMES).filter(([layer]) => look.audience[layer]).map(([, name]) => name);
+  return layers.length === Object.keys(LAYER_NAMES).length ? "Every layer" : layers.length ? layers.join(", ") : "Nothing";
+}
+
+// The picture as the output draws it: CSS's filters change colour as the engine's shader does.
+function fitStyle(fit) {
+  const { scale, x, y, crop, colour } = fit;
+  return {
+    width: `${scale}%`, height: `${scale}%`,
+    left: `${50 + x / 19.2 - scale / 2}%`, top: `${50 + y / 10.8 - scale / 2}%`,
+    clipPath: `inset(${crop.top / 10.8}% ${crop.right / 19.2}% ${crop.bottom / 10.8}% ${crop.left / 19.2}%)`,
+    filter: `brightness(${1 + colour.brightness / 100}) contrast(${1 + colour.contrast / 100}) saturate(${1 + colour.saturation / 100})`,
+  };
 }
 
 // Each output's picture sized, moved and trimmed over its back wall. The preview follows each
@@ -5957,24 +5993,31 @@ function renderFits(up) {
   app.fitOutput ??= "audience";
   const output = app.fitOutput;
   const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
-  if (unchanged("fits", JSON.stringify([up, output, kept, app.fitReset ?? 0, pictures.map((p) => [p.id, p.name])]))) return;
+  const about = Object.keys(FIT_OUTPUTS).map((o) => [fitSize(o), fitLook(o)]);
+  if (unchanged("fits", JSON.stringify([up, output, kept, about, app.fitReset ?? 0, pictures.map((p) => [p.id, p.name])]))) return;
   const fit = app.fitDraft[output] ??= keptFit(output);
-  const tabs = el("div", { className: "seg-ctl", role: "group", ariaLabel: "The output to fit" },
-    ...Object.entries(FIT_OUTPUTS).map(([value, label]) => {
-      const button = el("button", { type: "button", "aria-pressed": String(value === output) }, label);
+  const minis = {};
+  const boxes = el("div", { className: "fit-outputs", role: "group", ariaLabel: "The output to adjust" },
+    ...Object.entries(FIT_OUTPUTS).map(([value, label], i) => {
+      const mini = el("span", { className: "fit-mini-pic" });
+      minis[value] = mini;
+      Object.assign(mini.style, fitStyle(app.fitDraft[value] ?? keptFit(value)));
+      const [size, look] = about[i];
+      const button = el("button", { type: "button", className: "fit-out", "aria-pressed": String(value === output) },
+        el("span", { className: "fit-mini" }, mini),
+        el("span", { className: "fit-name" }, label),
+        el("span", { className: "fit-about" }, size),
+        el("span", { className: "fit-about" }, look));
       button.dataset.fitOutput = value;
       button.addEventListener("click", () => { app.fitOutput = value; renderFits(app.link === "up"); });
       return button;
     }));
-  const pic = el("div", { className: "fit-pic" }, `${FIT_OUTPUTS[output]} picture`);
+  const pic = el("div", { className: "fit-pic" }, el("span", {}, `${FIT_OUTPUTS[output]} picture`), el("span", { className: "fit-bars" }));
   const preview = el("div", { className: "fit-preview", id: "fitPreview" }, pic);
   const paint = () => {
-    const { scale, x, y, crop, wall } = fit;
-    Object.assign(pic.style, {
-      width: `${scale}%`, height: `${scale}%`,
-      left: `${50 + x / 19.2 - scale / 2}%`, top: `${50 + y / 10.8 - scale / 2}%`,
-      clipPath: `inset(${crop.top / 10.8}% ${crop.right / 19.2}% ${crop.bottom / 10.8}% ${crop.left / 19.2}%)`,
-    });
+    const { wall } = fit;
+    Object.assign(pic.style, fitStyle(fit));
+    Object.assign(minis[output].style, fitStyle(fit));
     preview.style.backgroundColor = wall?.kind === "colour" ? wall.colour : "#000";
     preview.style.backgroundImage = "";
     if (wall?.kind === "media") mediaThumb(wall.media).then((url) => { if (url && fit.wall === wall) preview.style.backgroundImage = `url("${url}")`; });
@@ -5996,6 +6039,7 @@ function renderFits(up) {
     return el("label", { className: "fit-row" }, el("span", { className: "k" }, label), range, number);
   };
   const edge = (label, side) => row(label, `crop-${side}`, 0, 480, () => fit.crop[side], (v) => { fit.crop[side] = v; });
+  const tone = (label, key) => row(label, key, -100, 100, () => fit.colour[key], (v) => { fit.colour = { ...fit.colour, [key]: v }; });
   const wallPick = el("select", { className: "input", id: "fitWall", disabled: !up, ariaLabel: "Back wall" },
     el("option", { value: "", selected: !fit.wall }, "Black"),
     el("option", { value: "colour", selected: fit.wall?.kind === "colour" }, "A colour"),
@@ -6016,11 +6060,12 @@ function renderFits(up) {
     saveFits();
     renderFits(app.link === "up");
   });
-  $("#outputFits").replaceChildren(tabs, preview, el("div", { className: "fit-controls" },
+  $("#outputFits").replaceChildren(boxes, preview, el("div", { className: "fit-controls" },
     row("Size %", "scale", 10, 200, () => fit.scale, (v) => { fit.scale = v; }),
     row("Left / right", "x", -960, 960, () => fit.x, (v) => { fit.x = v; }),
     row("Up / down", "y", -540, 540, () => fit.y, (v) => { fit.y = v; }),
     edge("Trim left", "left"), edge("Trim right", "right"), edge("Trim top", "top"), edge("Trim bottom", "bottom"),
+    tone("Brightness", "brightness"), tone("Contrast", "contrast"), tone("Saturation", "saturation"),
     el("label", { className: "fit-row" }, el("span", { className: "k" }, "Back wall"), wallPick, colour),
     el("div", { className: "row" }, reset, el("span", { className: "small", id: "fitNote", role: "status" }))));
   paint();

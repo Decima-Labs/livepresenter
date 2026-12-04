@@ -122,6 +122,7 @@ struct Walk {
     stop: Sender<u64>,
     thread: JoinHandle<()>,
     status: Arc<Mutex<AudioStatus>>,
+    paused: Arc<AtomicBool>,
 }
 
 impl Walk {
@@ -168,7 +169,9 @@ impl Audio {
             crossfade_ms: u32::try_from(crossfade.as_millis()).unwrap_or(u32::MAX),
             repeat,
             fading_out: false,
+            paused: false,
         }));
+        let paused = Arc::new(AtomicBool::new(false));
         let (stop, stops) = mpsc::channel();
         let mixer = Mixer {
             tools: tools.clone(),
@@ -181,6 +184,7 @@ impl Audio {
             status: Arc::clone(&status),
             levels: Arc::clone(levels),
             bus: to.bus.map(|bus| bus.join()),
+            paused: Arc::clone(&paused),
         };
         let thread = std::thread::Builder::new()
             .name("audio".into())
@@ -191,8 +195,21 @@ impl Audio {
             stop,
             thread,
             status,
+            paused,
         });
         Ok(started)
+    }
+
+    /// Holds the music where it is, or plays on from there; the tracks keep their place.
+    pub fn pause(&self, paused: bool) -> AudioStatus {
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(walk) = now.as_ref().filter(|walk| !walk.thread.is_finished()) else {
+            return AudioStatus::default();
+        };
+        walk.paused.store(paused, Ordering::Release);
+        let mut status = lock(&walk.status);
+        status.paused = paused;
+        status.clone()
     }
 
     /// Fades the music out over `fade`, or ends it at once for none.
@@ -343,6 +360,7 @@ struct Mixer {
     status: Arc<Mutex<AudioStatus>>,
     levels: Arc<Levels>,
     bus: Option<Inlet>,
+    paused: Arc<AtomicBool>,
 }
 
 impl Mixer {
@@ -356,6 +374,7 @@ impl Mixer {
         let mut fade: Option<(u64, u64)> = None;
         let mut mix = [0.0_f32; SAMPLES];
         let mut bytes = Vec::with_capacity(SAMPLES * 4);
+        let mut was_paused = false;
         loop {
             match stops.try_recv() {
                 Ok(0) | Err(TryRecvError::Disconnected) => break,
@@ -364,18 +383,31 @@ impl Mixer {
                 }
                 Err(TryRecvError::Empty) => {}
             }
-            if fade.is_none()
+            let paused = self.paused.load(Ordering::Acquire);
+            if !paused
+                && fade.is_none()
                 && self.next.is_none()
                 && self.queued.is_none()
                 && self.due(frames(LEAD))
             {
                 self.queued = self.start_after(self.current.index);
             }
-            if fade.is_none() && self.next.is_none() && self.due(0) {
+            if !paused && fade.is_none() && self.next.is_none() && self.due(0) {
                 self.next = self.after_current();
             }
             mix.fill(0.0);
-            let ended = self.fill(&mut mix);
+            // Paused, the mix is silence and no track moves on; the chunk either side of a pause
+            // is ramped so the cut doesn't click.
+            let ended = if paused && was_paused {
+                false
+            } else {
+                let ended = self.fill(&mut mix);
+                if paused != was_paused {
+                    ramp(&mut mix, paused);
+                }
+                ended
+            };
+            was_paused = paused;
             if let Some((total, left)) = fade.as_mut() {
                 for frame in mix.as_chunks_mut::<2>().0 {
                     let gain = ratio(*left, *total);
@@ -696,6 +728,16 @@ impl Sink {
             let _ = std::thread::Builder::new()
                 .name("audio-end".into())
                 .spawn(move || child.wait());
+        }
+    }
+}
+
+/// Fades a chunk out, or in, over its length.
+fn ramp(mix: &mut [f32; SAMPLES], out: bool) {
+    for (at, frame) in mix.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let gain = ratio(at as u64, CHUNK as u64);
+        for sample in frame {
+            *sample *= if out { 1.0 - gain } else { gain };
         }
     }
 }

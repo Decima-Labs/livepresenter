@@ -3,7 +3,8 @@
 # while an mp4 with an AAC soundtrack imports as a video, never as sound, and plays them as walk-in music into a file in place of the speakers:
 # the first plays alone, then dissolves into the second over the crossfade asked for with both at equal power half
 # way, with no gap from first sound to last, and `--once` ends after the second; a stop fades the music out over the
-# time asked for and the decoders go; a one-track list starts again after its end with no gap; a stop with no fade ends it at
+# time asked for and the decoders go; a pause holds the track where it is in silence and a resume plays on, with `live status`
+# carrying the track, how far in it is and whether it is held, and nothing once it stops; a one-track list starts again after its end with no gap; a stop with no fade ends it at
 # once; `media volume 50` turns a playing track to a quarter of its level at once, the meter in `live status` reads
 # the level and reads nothing in silence, and the volume shows in `media list` and
 # survives a restart; the sound items survive a restart; a sound item is refused as a cue, a thumbnail, a layout
@@ -17,7 +18,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that stop fades out over its fade, that a one-track list repeats, that a volume turns a playing track down and the meter reads it, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"
+usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that stop fades out over its fade, that a pause holds the track in silence and a resume plays on with live status carrying both, that a one-track list repeats, that a volume turns a playing track down and the meter reads it, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -118,7 +119,7 @@ code=$?
   && ok "a missing picture can't be relinked to a sound item (exit 1) and stays missing" || fail "relinking to a sound item: exit $code $(head -c 300 "$evidence/relink.err") $(head -c 300 "$evidence/missing.json")"
 "$cli" media import "$files/pic.png" --id pic > /dev/null 2>> "$log" || fail "importing pic.png again"
 
-playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False, 'fading_out': False}" \
+playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False, 'fading_out': False, 'paused': False}" \
   && ok "audio status says nothing plays before a play" || fail "status before a play: $(head -c 300 "$evidence/status-idle.json")"
 
 # Two tones in turn, played once.
@@ -179,6 +180,45 @@ print(f"fade {fade} ms, falling {falling}, ending at {peaks[-1] / solo:.2f} of f
 sys.exit(0 if 800 <= fade <= 1150 and falling and peaks[-1] < solo * 0.1 else 1)
 EOF
 [ $? = 0 ] && ok "the music fades out over 1 s ($(cat "$evidence/fade.txt"))" || fail "the fade: $(cat "$evidence/fade.txt")"
+
+# A pause holds the music where it is in silence, a resume plays on from there, and live status carries both.
+"$cli" audio play high --crossfade-ms 0 > /dev/null 2>> "$log"
+wait_for "a second into the music" "playing held \"(r['playing'] or {}).get('position_ms', 0) > 1000\"" 'cat "$evidence/status-held.json"' || fail "the music didn't play"
+"$cli" live status > "$evidence/live-playing.json" 2>> "$log"
+holds "$evidence/live-playing.json" "r['audio']['playing']['media'] == 'high' and r['audio']['playing']['position_ms'] > 1000 and r['audio']['paused'] is False" \
+  && ok "live status carries the track playing and how far in it is" || fail "live status while music plays: $(head -c 400 "$evidence/live-playing.json")"
+"$cli" audio pause > "$evidence/pause.json" 2> "$evidence/pause.err"
+holds "$evidence/pause.json" "r['paused'] is True and r['playing']['media'] == 'high'" && ok "audio pause replies that the music is held" \
+  || fail "audio pause: $(head -c 300 "$evidence/pause.json") $(head -c 300 "$evidence/pause.err")"
+hold 0.3
+status held-a
+from="$(size)"
+hold 1
+status held-b
+to="$(size)"
+held="$(field "$evidence/status-held-a.json" playing position_ms 2>> "$log")"
+holds "$evidence/status-held-b.json" "r['paused'] is True and r['playing']['position_ms'] == ${held:-0} > 1000" && ok "a held track stays at ${held} ms" \
+  || fail "the held position moved: $(head -c 300 "$evidence/status-held-a.json") then $(head -c 300 "$evidence/status-held-b.json")"
+tones held "$from"
+python3 -I - "$evidence/tones-held.json" "$(( (to - from) / 384 ))" > "$evidence/held.txt" 2>> "$log" <<'PY'
+import json, sys
+span = int(sys.argv[2])
+w = [x for x in json.load(open(sys.argv[1]))["windows"] if x["ms"] + 50 <= span]
+loudest = max((x["peak"] for x in w), default=1)
+print(f"{len(w) * 50} ms held, loudest {loudest:.4f}")
+sys.exit(0 if len(w) >= 6 and loudest < 0.001 else 1)
+PY
+[ $? = 0 ] && ok "a held track is silent ($(cat "$evidence/held.txt"))" || fail "the pause: $(cat "$evidence/held.txt")"
+"$cli" live status > "$evidence/live-held.json" 2>> "$log"
+holds "$evidence/live-held.json" "r['audio']['paused'] is True" && ok "live status says the music is held" || fail "live status while held: $(head -c 400 "$evidence/live-held.json")"
+"$cli" audio resume > "$evidence/resume.json" 2>> "$log"
+holds "$evidence/resume.json" "r['paused'] is False" \
+  && wait_for "the music to play on" "playing resumed \"(r['playing'] or {}).get('position_ms', 0) > ${held:-0} + 500\"" 'cat "$evidence/status-resumed.json"' \
+  && ok "audio resume plays on from where it was held" || fail "audio resume: $(head -c 300 "$evidence/resume.json") $(head -c 300 "$evidence/status-resumed.json")"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+"$cli" live status > "$evidence/live-stopped.json" 2>> "$log"
+holds "$evidence/live-stopped.json" "'audio' not in r" && ok "live status carries no music once it stops" || fail "live status after a stop: $(head -c 400 "$evidence/live-stopped.json")"
+wait_for "the decoders to go" '[ -z "$(decoders)" ]' decoders || fail "decoders left after a stop: $(decoders)"
 
 # A one-track list starts again after its end with no gap, until a stop with no fade ends it at once.
 from="$(size)"

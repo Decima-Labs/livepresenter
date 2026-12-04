@@ -36,6 +36,7 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Stage Display layouts | Stage layouts | **Stage layout** in the live column: pick one to put it on the stage screen, or **Edit…** to start one from a preset and drag its boxes |
 | Looks | What each screen shows | **Looks** in the Live column: Everything, Words only, Room only and Stream only, one click each. **Setup › Screens & outputs**: each screen's card picks its own layers |
 | Screens and outputs, Identify | Screens & outputs | **Setup › Screens & outputs**, with **Identify screens** |
+| Screen configuration: colour adjustments, position, scale and edge masks | Adjust each output | **Setup › Screens & outputs**, under **Adjust each output**: pick an output's box, then change its brightness, contrast and saturation, move and size its picture, and trim each edge |
 | Themes | Themes | **Setup › Themes** |
 | Timers and countdowns | Timers | The **Timers** button in the live column. Started timers show on the stage screen |
 | Macros | Macros | The **Macros** button in the live column |

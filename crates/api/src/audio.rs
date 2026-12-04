@@ -87,6 +87,13 @@ pub struct AudioStop {
     pub fade_ms: FadeMs,
 }
 
+/// Whether to hold the walk-in music where it is or play on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioPause {
+    pub paused: bool,
+}
+
 /// The track playing now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +117,9 @@ pub struct AudioStatus {
     pub repeat: bool,
     /// Whether the music is fading out after a stop.
     pub fading_out: bool,
+    /// Whether the music is held where it is.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// A sound output on this Mac that walk-in music can play through.
@@ -208,6 +218,17 @@ pub(crate) fn add_paths(
             "x-cli": "audio stop",
             "requestBody": body(generator.subschema_for::<AudioStop>().to_value()),
             "responses": ok("200", "The music is fading out, or stopped"),
+        }}),
+    );
+    paths.insert(
+        routes::AUDIO_PAUSE.into(),
+        json!({ "post": {
+            "operationId": "audio_pause",
+            "summary": "Hold the walk-in music where it is, or play on from there",
+            "x-scope": "live:control",
+            "x-cli": "audio pause",
+            "requestBody": body(generator.subschema_for::<AudioPause>().to_value()),
+            "responses": ok("200", "The music is held, or playing on"),
         }}),
     );
     let outputs = generator.subschema_for::<AudioOutputs>().to_value();
