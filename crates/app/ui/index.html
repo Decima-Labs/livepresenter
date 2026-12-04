@@ -501,6 +501,11 @@
         <p class="small">Put anything you'll type in each time between braces, like {Child}. A timer's name in braces, like "Service starts in {Countdown}", counts on the screens with that timer.</p>
         <div class="row"><span class="err" id="msgNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="msgSave" disabled>Save message</button></div>
       </div>
+      <div id="stageNote">
+        <div class="lab">To the stage</div>
+        <p class="small" id="stageNoteNow" role="status" hidden></p>
+        <div class="row"><input class="input grow" id="stageNoteText" autocomplete="off" spellcheck="false" maxlength="120" placeholder="Wrap up in 5" aria-label="A message for the people on stage"><button class="btn" type="button" id="stageNoteSend" disabled>Send to stage</button><button class="btn" type="button" id="stageNoteClear" hidden>Take off stage</button></div>
+      </div>
     </div>
     <footer><span class="err" id="pageErr" role="alert" hidden></span><button class="btn" type="button" id="msgNewBtn" hidden>New message</button><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
   </dialog>

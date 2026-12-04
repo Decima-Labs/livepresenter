@@ -34,7 +34,8 @@ pub struct StageView {
     /// What the stage screen's look has it show.
     #[serde(default)]
     pub shows: StageShows,
-    /// The note for the stage, drawn in place of the words while it shows notes.
+    /// The note for the stage, drawn in place of the words while it shows notes and between the
+    /// clock and the timer while it shows the slides or chords.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<NoteText>,
     /// The live page's speaker notes, drawn under a small copy of the page.

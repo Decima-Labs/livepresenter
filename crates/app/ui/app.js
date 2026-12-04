@@ -3542,6 +3542,32 @@ function renderPage() {
   renderPageFill();
 }
 
+// A message for the people on stage, which the stage screen draws over the words, as a stage
+// message does in other presentation apps.
+function renderStageNote() {
+  const idle = app.link !== "up" || app.sending;
+  const note = app.screens.note;
+  put($("#stageNoteNow"), note ? `On the stage now: ${note}` : "");
+  $("#stageNoteNow").hidden = !note;
+  $("#stageNoteClear").hidden = !note;
+  $("#stageNoteClear").disabled = idle;
+  $("#stageNoteSend").disabled = idle || !$("#stageNoteText").value.trim();
+}
+
+async function sendStageNote() {
+  const text = $("#stageNoteText").value.trim();
+  if (!text || $("#stageNoteSend").disabled) return;
+  const fault = await send({ area: "live", type: "stage_note", text });
+  sheetError($("#pageErr"), fault);
+  if (!fault) $("#stageNoteText").value = "";
+  renderStageNote();
+}
+
+async function clearStageNote() {
+  sheetError($("#pageErr"), await send({ area: "live", type: "clear_stage_note" }));
+  renderStageNote();
+}
+
 function renderPageFill() {
   const msg = pickedMessage();
   const missing = !msg || typedBlanks(msg.text).some((name) => !(app.msgValues[name] ?? "").trim());
@@ -3704,6 +3730,7 @@ function renderButtons() {
   $("#logoBtn").title = logo ? `${logoLive() ? "Take" : "Put"} ${logo.name} ${logoLive() ? "off" : "on"} every screen` : "Pick a picture in Media and choose Use as logo; then F12 shows it";
   renderScreenControls();
   renderClears();
+  renderStageNote();
   const cue = liveCue();
   const count = app.liveSlides?.length;
   const last = count !== undefined && cue && cue.index >= count - 1;
@@ -6259,6 +6286,10 @@ $("#lowerClear").addEventListener("click", clearLower);
 $("#lowerTheme").addEventListener("change", () => keepSettings({ lower_third_theme: $("#lowerTheme").value || undefined }, "The lower thirds' theme"));
 for (const id of ["#lowerName", "#lowerSecond"]) $(id).addEventListener("input", renderLower);
 $("#pageShow").addEventListener("click", showPage);
+$("#stageNoteText").addEventListener("input", renderStageNote);
+$("#stageNoteText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); sendStageNote(); } });
+$("#stageNoteSend").addEventListener("click", sendStageNote);
+$("#stageNoteClear").addEventListener("click", clearStageNote);
 $("#timersBtn").addEventListener("click", openTimers);
 $("#timerChip").addEventListener("click", openTimers);
 $("#syncChip").addEventListener("click", (event) => {
