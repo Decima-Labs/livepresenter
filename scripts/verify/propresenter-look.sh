@@ -9,10 +9,14 @@
 # group's colour; each slide is cued and its audience frame rendered headless, and the background, shape, words,
 # shadow and outline colours must be drawn where the file put them. What can't come in, the pictures and media by
 # file name, the slide label, fonts drawn in our nearest family and a size past our largest, is named in the
-# left-out report, and the old blanket "design left out" line is gone
+# left-out report, and the old blanket "design left out" line is gone. Each slide's transition comes in as its own:
+# a dissolve, a wipe, a fade through black and a push cut to our 5 s, with the presentation's dissolve on a slide
+# with none; a cube and a fade through white, which we can't draw, and the shortened push are named in the report.
+# On an engine that moves as the screens say, the pushed slide is read mid-push 1.5 s after its cue, then settled
 # Paths: ^crates/api/src/propresenter
 # Paths: ^crates/engine/src/server/song_routes\.rs$
 # Paths: ^crates/engine/src/render
+# Paths: ^crates/engine/src/songs\.rs$
 # Paths: ^crates/cli/
 # Paths: ^scripts/verify/png_stats\.py$
 set -uo pipefail
@@ -133,11 +137,15 @@ def picture_box(name, bounds, file):
     media = ld(3, uuid(1, name + "-media") + ld(2, ld(1, "file:///Users/made-up/Pictures/" + file) + vi(3, 1)))
     return ld(1, ld(1, uuid(1, name) + ld(2, name) + rect(*bounds) + f64(5, 1) + ld(9, media + vi(4, 1))))
 
-def slide_action(cid, elements, width, height, background=None, label=None):
+def transition(name, seconds, rgb=None):
+    effect = ld(3, name) + (ld(7, ld(1, "Color") + ld(5, color(1, rgb))) if rgb else b"")
+    return f64(1, seconds) + ld(3, effect)
+
+def slide_action(cid, elements, width, height, background=None, label=None, moves=None):
     slide = b"".join(elements) + size(6, width, height)
     if background:
         slide += vi(4, 1) + color(5, background)
-    action = uuid(1, cid + "-slide") + vi(9, 11) + ld(23, ld(2, ld(1, slide)))
+    action = uuid(1, cid + "-slide") + vi(9, 11) + ld(23, ld(2, ld(1, slide) + (ld(5, transition(*moves)) if moves else b"")))
     if label:
         action += ld(3, ld(2, label[0]) + color(3, label[1]))
     return ld(10, action)
@@ -159,32 +167,32 @@ one = slide_action("C-1", [
     shape_box("Corner", (1600, 60, 200, 100), red),
     text_box("Words", (100, 600, 1720, 400), rtf("Made up harbour line", "Georgia", 144, yellow, "qc", bold=True),
              shadow=(315, 10, magenta), outline=(4, cyan)),
-], 1920, 1080, background=green, label=("Intro", (10, 200, 10)))
+], 1920, 1080, background=green, label=("Intro", (10, 200, 10)), moves=("Dissolve", 1.5))
 two = slide_action("C-2", [
     picture_box("Texture", (0, 0, 640, 360), "made-up-texture.png"),
     text_box("Words", (40, 40, 600, 200), rtf("Second made up line", "Menlo", 96, white, "ql", italic=True)),
 ], 1280, 720)
 three = slide_action("C-3", [
     text_box("Words", (0, 0, 1920, 1080), rtf("Rise", "Avenir Next", 600, white, "qr"), vertical=1),
-], 1920, 1080)
+], 1920, 1080, moves=("Wipe", 0.75))
 four = slide_action("C-4", [
     text_box("Words", (0, 0, 1920, 1080), rtf("lll", "Georgia", 400, white, "qc", bold=True), vertical=1),
-], 1920, 1080)
+], 1920, 1080, moves=("Cube", 1.0))
 six = slide_action("C-6", [
     text_box("Words", (0, 0, 1920, 1080), rtf("a", "Georgia", 400, white, "qc", italic=True), vertical=1),
-], 1920, 1080)
+], 1920, 1080, moves=("Fade Through Color", 1.0, (255, 255, 255)))
 seven = slide_action("C-7", [
     text_box("Words", (0, 0, 1920, 1080), rtf("a", "Menlo", 400, white, "qc", italic=True), vertical=1),
-], 1920, 1080)
+], 1920, 1080, moves=("Push", 7.0))
 five = slide_action("C-5", [
     text_box("Words", (0, 0, 1920, 1080), rtf("iiii\\par mmmm", "Menlo", 240, white, "ql", bold=True), vertical=1),
-], 1920, 1080)
+], 1920, 1080, moves=("Fade Through Color", 2.0, (0, 0, 0)))
 
 pro = (ld(1, ld(1, "made-up app info")) + uuid(2, "P-1") + ld(3, "Harbour Made Up")
        + ld(8, color(1, navy) + vi(3, 1))
        + group("G-1", "Verse 1", verse_colour, "C-1", "C-2") + group("G-2", "Chorus", chorus_colour, "C-3", "C-4", "C-5", "C-6", "C-7")
        + cue("C-1", one) + cue("C-2", two, media_action("C-2", "made-up-sunrise.jpg")) + cue("C-3", three) + cue("C-4", four) + cue("C-5", five) + cue("C-6", six) + cue("C-7", seven)
-       + ld(14, ld(3, "Harbour Made Up") + vi(6, 7000042)))
+       + ld(14, ld(3, "Harbour Made Up") + vi(6, 7000042)) + ld(18, transition("Dissolve", 0.25)))
 open(os.path.join(d, "look.pro"), "wb").write(pro)
 
 canvas = {"x": 0, "y": 0, "width": 1920, "height": 1080}
@@ -252,7 +260,16 @@ expect = {
         {"slide": 6, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]], "align": "center", "size": 200,
          "italic": True, "shortest": 0.4},
     ],
-    "left_out": ["made-up-sunrise.jpg", "made-up-texture.png", "Intro", "Georgia", "Menlo", "Avenir Next", "240"],
+    "left_out": ["made-up-sunrise.jpg", "made-up-texture.png", "Intro", "Georgia", "Menlo", "Avenir Next", "240",
+                 "2 transitions we can't draw, its slides moving as the screens do: Cube, Fade Through Color",
+                 "1 transition longer than our 5 s, shown at 5 s"],
+    "transitions": {
+        "verse-1": [{"slide": 0, "transition": {"kind": "dissolve", "ms": 1500}},
+                    {"slide": 1, "transition": {"kind": "dissolve", "ms": 250}}],
+        "chorus": [{"slide": 0, "transition": {"kind": "wipe", "ms": 750}},
+                   {"slide": 2, "transition": {"kind": "fade_through_black", "ms": 2000}},
+                   {"slide": 4, "transition": {"kind": "push", "ms": 5000}}],
+    },
 }
 json.dump(expect, open(os.path.join(d, "expect.json"), "w"), indent=1)
 PY
@@ -280,6 +297,10 @@ for id, looks in expect["looks"].items():
         same = have == want
         print(("ok   " if same else "FAIL ") + f"{id} slide {want['slide']} keeps its boxes, frames, style and effects"
               + ("" if same else f": want {json.dumps(want['items'])} got {json.dumps(have and have['items'])}"))
+for id, want in expect["transitions"].items():
+    got = sections.get(id, {}).get("transitions", [])
+    print(("ok   " if got == want else "FAIL ") + f"{id} keeps each slide's transition it can draw, the presentation's on slides with none"
+          + ("" if got == want else f": want {json.dumps(want)} got {json.dumps(got)}"))
 PY
 while IFS= read -r line; do
   case "$line" in
@@ -407,6 +428,26 @@ for ((n = 0; n < slides; n++)); do
     && ok "slide $n renders with its file's background, shapes, words, size, alignment and effects" \
     || fail "slide $n render drifts from its file: $(frame_check "$n" | head -c 400)"
 done
+
+# The engine above cuts, as every loop's does, so each frame read shows its slide at once; one that moves as the
+# screens say plays the chorus's last slide in by the file's push, cut to 5 s, where the screens' own would be done.
+stop_pid "$engine_pid"
+LIVEPRESENTER_CUT=0 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready without the loops' cut (pid $engine_pid)" || { fail "the engine without the cut never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+pushing=6
+before=$((pushing - 1))
+"$cli" live cue '{"kind":"song","song":"harbour-made-up"}' --slide "$before" > /dev/null 2>> "$log" || fail "cueing slide $before: $(tail -n 2 "$log")"
+wait_for --within 10 "slide $before to settle" "measure $before && [ \"\$(frame_check $before)\" = ok ]" "frame_check $before" > /dev/null
+"$cli" live cue '{"kind":"song","song":"harbour-made-up"}' --slide "$pushing" > /dev/null 2>> "$log" || fail "cueing slide $pushing: $(tail -n 2 "$log")"
+hold 1.5
+measure "$pushing" && cp "$evidence/frame-$pushing.png" "$evidence/frame-$pushing-pushing.png"
+[ "$(frame_check "$pushing")" != ok ] \
+  && ok "slide $pushing is still pushing in 1.5 s after its cue, by its file's 5 s push, not the screens' shorter dissolve" \
+  || fail "slide $pushing was already still 1.5 s after its cue, so its file's push didn't carry over"
+wait_for --within 10 "slide $pushing pushed all the way in" "measure $pushing && [ \"\$(frame_check $pushing)\" = ok ]" "frame_check $pushing" \
+  && ok "slide $pushing settles as its file has it once pushed in" \
+  || fail "slide $pushing after its push: $(frame_check "$pushing" | head -c 400)"
 
 note "evidence: $evidence"
 [ "$failures" = 0 ] && { note "propresenter-look: all checks passed"; exit 0; }

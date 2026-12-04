@@ -16,7 +16,10 @@ use serde_json::{Map, Value, json};
 
 use crate::layouts::{Content, Frame, Item, Items, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
 use crate::library::{Label, SongId};
-use crate::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLook, Song};
+use crate::screens::TRANSITION_MAX_MS;
+use crate::songs::{
+    ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLook, SlideTransition, Song,
+};
 use crate::songselect::{Draft, ImportError, windows_1252};
 use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, FONT_SIZE_MAX, FONT_SIZE_MIN, Rgb};
 use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
@@ -24,6 +27,7 @@ use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 #[cfg(feature = "client")]
 pub mod bring;
 mod design;
+mod moves;
 pub mod playlists;
 mod pro6;
 
@@ -385,9 +389,50 @@ fn left_out(
             &[],
         ));
     }
+    lines.extend(moves_left(file));
     if notes_cut {
         lines.push(format!(
             "notes past the {SLIDE_TEXT_MAX_CHARS} characters a song's notes hold"
+        ));
+    }
+    lines
+}
+
+/// The transitions the file's slides use that we can't draw, each name once, and how many were
+/// longer than ours can be.
+fn moves_left(file: &Presentation) -> Vec<String> {
+    let mut undrawn: Vec<&str> = Vec::new();
+    let mut shortened = 0;
+    let used = file
+        .cues
+        .iter()
+        .filter_map(|(cue, _)| file.moves.get(cue))
+        .chain(&file.transition);
+    for moved in used {
+        match moved {
+            moves::Move::Undrawn(name) if !undrawn.contains(&name.as_str()) => undrawn.push(name),
+            moves::Move::Drawn {
+                shortened: true, ..
+            } => shortened += 1,
+            _ => {}
+        }
+    }
+    let mut lines = Vec::new();
+    if !undrawn.is_empty() {
+        lines.push(counted(
+            undrawn.len(),
+            "transition",
+            " we can't draw, its slides moving as the screens do",
+            &undrawn,
+        ));
+    }
+    if shortened > 0 {
+        let most = TRANSITION_MAX_MS / 1000;
+        lines.push(counted(
+            shortened,
+            "transition",
+            &format!(" longer than our {most} s, shown at {most} s"),
+            &[],
         ));
     }
     lines
@@ -495,9 +540,8 @@ fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]
         if section.color.is_none() {
             section.color = group.color;
         }
-        if !section.looks.is_empty() {
-            continue;
-        }
+        let dressing = section.looks.is_empty();
+        let moving = section.transitions.is_empty();
         let mut slide = 0_usize;
         for cue in &group.cues {
             let Some(cue_words) = cues.get(cue.as_str()).filter(|w| !w.is_empty()) else {
@@ -508,18 +552,31 @@ fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]
                 .filter(|part| !part.trim().is_empty())
                 .count()
                 .max(1);
-            if let Some(items) = file
+            let items = file
                 .looks
                 .get(cue)
                 .and_then(|look| items_of(look, file.background))
-            {
-                for at in slide..slide + parts {
-                    if let Ok(at) = u16::try_from(at) {
-                        section.looks.push(SlideLook {
-                            slide: at,
-                            items: items.clone(),
-                        });
-                    }
+                .filter(|_| dressing);
+            let own = match file.moves.get(cue) {
+                Some(moved) => moved.drawn(),
+                None => file.transition.as_ref().and_then(moves::Move::drawn),
+            }
+            .filter(|_| moving);
+            for at in slide..slide + parts {
+                let Ok(at) = u16::try_from(at) else {
+                    continue;
+                };
+                if let Some(items) = &items {
+                    section.looks.push(SlideLook {
+                        slide: at,
+                        items: items.clone(),
+                    });
+                }
+                if let Some(transition) = own {
+                    section.transitions.push(SlideTransition {
+                        slide: at,
+                        transition,
+                    });
                 }
             }
             slide += parts;
@@ -645,6 +702,10 @@ struct Presentation {
     looks: HashMap<String, design::Look>,
     /// Whether the file's design was read, which a ProPresenter 6 file's isn't.
     designed: bool,
+    /// The transition of every slide that has none of its own.
+    transition: Option<moves::Move>,
+    /// Each cue's own transition, by its id, for the cues that have one.
+    moves: HashMap<String, moves::Move>,
 }
 
 #[derive(Default)]
@@ -699,7 +760,7 @@ impl Presentation {
                     if file.cues.len() >= CUES_MAX {
                         return Err(ProError::TooMany);
                     }
-                    let (uuid, words, notes, look) = cue_of(cue)?;
+                    let (uuid, words, notes, look, moved) = cue_of(cue)?;
                     if file.cues.iter().any(|(id, _)| id == &uuid) {
                         return Err(ProError::Malformed);
                     }
@@ -707,9 +768,15 @@ impl Presentation {
                         file.slide_notes.push((uuid.clone(), notes));
                     }
                     file.looks.insert(uuid.clone(), look);
+                    if let Some(moved) = moved {
+                        file.moves.insert(uuid.clone(), moved);
+                    }
                     file.cues.push((uuid, words));
                 }
                 (14, Field::Bytes(ccli)) => file.ccli = ccli_of(ccli)?,
+                (18, Field::Bytes(transition)) => {
+                    file.transition = Some(moves::transition(transition)?);
+                }
                 (3 | 7 | 10..=14, _) => return Err(ProError::Malformed),
                 _ => {}
             }
@@ -767,10 +834,13 @@ fn group_of(bytes: &[u8]) -> Result<Group, ProError> {
     Ok(group)
 }
 
-/// A cue's id, the words on its slide, each text box on a line of its own, its notes and its
-/// look.
-fn cue_of(bytes: &[u8]) -> Result<(String, String, String, design::Look), ProError> {
+/// A cue's id, the words on its slide, each text box on a line of its own, its notes, its look
+/// and its own transition.
+type CueRead = (String, String, String, design::Look, Option<moves::Move>);
+
+fn cue_of(bytes: &[u8]) -> Result<CueRead, ProError> {
     let mut uuid = String::new();
+    let mut moved = None;
     let mut boxes = Vec::new();
     let mut notes = Vec::new();
     let mut look = design::Look::default();
@@ -790,6 +860,10 @@ fn cue_of(bytes: &[u8]) -> Result<(String, String, String, design::Look), ProErr
                         boxes.push(words);
                     }
                 }
+                // Action.slide, SlideType.presentation, PresentationSlide.transition.
+                if let Some(transition) = path(action, &[23, 2, 5])?.first() {
+                    moved = Some(moves::transition(transition)?);
+                }
                 // Action.slide, SlideType.presentation, PresentationSlide.notes, Notes.rtf_data.
                 for rtf in path(action, &[23, 2, 2, 1])? {
                     let words = plain(rtf)?;
@@ -807,7 +881,7 @@ fn cue_of(bytes: &[u8]) -> Result<(String, String, String, design::Look), ProErr
     if words.chars().count() > SLIDE_TEXT_MAX_CHARS {
         return Err(ProError::Song(ImportError::Words));
     }
-    Ok((uuid, words, notes.join("\n"), look))
+    Ok((uuid, words, notes.join("\n"), look, moved))
 }
 
 fn ccli_of(bytes: &[u8]) -> Result<Ccli, ProError> {
