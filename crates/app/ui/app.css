@@ -168,6 +168,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
    Back and Next never move), Back and Next with the Clear panel and screen switches, then the other screens
    and the sound. */
 .livecol { padding: var(--edge); gap: var(--gap); overflow: auto; }
+/* While more of the column sits below, its bottom edge fades out. */
+.livecol.more { -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 48px), transparent); mask-image: linear-gradient(to bottom, currentColor calc(100% - 48px), transparent); }
 .livecol > .program { margin-top: var(--s-2); }
 .livecol > .minis { margin-top: calc(var(--group) - var(--gap)); }
 .livehead { display: flex; align-items: center; gap: var(--s-4); }

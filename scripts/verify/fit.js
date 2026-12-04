@@ -277,6 +277,11 @@ window.__fit = () => {
     if (!DEV.test(n.textContent) || host.closest("code, script, style, .sr, [hidden]") || !shown(host)) continue;
     say("developer words", host);
   }
+  /* A column with more below than shows fades at its bottom edge, so the operator knows it scrolls. */
+  for (const e of all.filter((e) => e.matches(".livecol"))) {
+    const more = e.scrollHeight - e.clientHeight - e.scrollTop > 1;
+    if (more && getComputedStyle(e).webkitMaskImage === "none" && getComputedStyle(e).maskImage === "none") say("scrolls with no sign", e);
+  }
   /* In a row marked data-one, such as the Looks, the one chosen is filled 1.5:1 apart from the rest, so it reads from
      across a desk without hunting for its lamp. */
   for (const row of document.querySelectorAll("[data-one]")) {
