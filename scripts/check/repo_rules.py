@@ -5,9 +5,12 @@ python3 -I scripts/check/repo_rules.py. Exit 1 on any violation."""
 import importlib.util
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import tomllib
+import zlib
+from collections import Counter
 
 ROOT = pathlib.Path.cwd()
 UNSAFE_CRATE = "decklink-sys"
@@ -476,13 +479,76 @@ def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
                             "`no_keychain_dialogs` before it, which fails the run if a dialog comes up")
 
 
+APP_ICON = "crates/app/icons/icon.png"
+PNG_CHANNELS = {0: 1, 2: 3, 4: 2, 6: 4}
+
+
+def png_pixels(data: bytes) -> tuple[int, int, list[bytes]]:
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    at, idat, width, height, depth, colour, interlace = 8, b"", 0, 0, 0, 0, 0
+    while at < len(data):
+        length = struct.unpack(">I", data[at:at + 4])[0]
+        kind, body = data[at + 4:at + 8], data[at + 8:at + 8 + length]
+        at += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat += body
+    if depth != 8 or colour not in PNG_CHANNELS or interlace:
+        raise ValueError("save it as 8-bit RGB or RGBA, not interlaced")
+    step = PNG_CHANNELS[colour]
+    stride = width * step
+    raw = zlib.decompress(idat)
+    rows: list[bytes] = []
+    above = bytearray(stride)
+    for y in range(height):
+        kind, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            left = line[x - step] if x >= step else 0
+            up, corner = above[x], (above[x - step] if x >= step else 0)
+            if kind == 1:
+                line[x] = (line[x] + left) & 255
+            elif kind == 2:
+                line[x] = (line[x] + up) & 255
+            elif kind == 3:
+                line[x] = (line[x] + (left + up) // 2) & 255
+            elif kind == 4:
+                p = left + up - corner
+                guess = min((abs(p - left), 0, left), (abs(p - up), 1, up), (abs(p - corner), 2, corner))[2]
+                line[x] = (line[x] + guess) & 255
+        rows.append(bytes(line))
+        above = line
+    return width, height, [row[x:x + step] for row in rows for x in range(0, stride, step)]
+
+
+def app_icon_drawn(files: list[pathlib.Path], problems: list[str]) -> None:
+    path = ROOT / APP_ICON
+    if path not in files:
+        problems.append(f"{APP_ICON}: missing; render it at 1024 px from crates/app/icons/icon.svg")
+        return
+    try:
+        width, height, pixels = png_pixels(path.read_bytes())
+    except (ValueError, zlib.error, struct.error) as error:
+        problems.append(f"{APP_ICON}: unreadable ({error}); render it at 1024 px from crates/app/icons/icon.svg")
+        return
+    if (width, height) != (1024, 1024):
+        problems.append(f"{APP_ICON}: {width}x{height}, but the app's 512@2x icon needs 1024x1024; render it at 1024 px "
+                        "from crates/app/icons/icon.svg")
+        return
+    colour, count = Counter(pixels).most_common(1)[0]
+    if count * 10 > len(pixels) * 9:
+        problems.append(f"{APP_ICON}: {count * 100 // len(pixels)}% of it is one colour ({colour.hex()}), so it shows as "
+                        "a blank square in Finder and the Dock; render the mark from crates/app/icons/icon.svg")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
-                  every_path_mapped, from_decima_labs):
+                  every_path_mapped, from_decima_labs, app_icon_drawn):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
