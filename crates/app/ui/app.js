@@ -912,9 +912,15 @@ function mediaTile(item) {
   return tile;
 }
 
+// A name under a picture keeps to one line, and shows whole on hover when cut short.
+function tileName(name) {
+  return el("span", { className: "tn", title: name }, name);
+}
+
 // One click puts a picture, video or camera live, as a media bin does in a service.
 function binTile(button, kind) {
   button.classList.add("tile");
+  button.title = button.querySelector(".t")?.textContent ?? "";
   button.dataset.kind = kind;
   button.prepend(el("span", { className: "pic" }));
   button.addEventListener("click", () => {
@@ -1209,8 +1215,10 @@ function renderAudioBar() {
   $("#audioFade").disabled = !up || !playing || !!audio.fading_out;
   $("#audioAdd").disabled = !up || !pickedTrack() || locked();
   const state = !playing ? "" : audio.fading_out ? " \u00b7 Fading out" : audio.paused ? " \u00b7 Paused" : "";
-  put($("#audioNow"), !playing ? "Not playing"
-    : `${item?.name ?? playing.media}${audio.media.length > 1 ? ` \u00b7 ${playing.index + 1} of ${audio.media.length}` : ""}${state}`);
+  const now = !playing ? "Not playing"
+    : `${item?.name ?? playing.media}${audio.media.length > 1 ? ` \u00b7 ${playing.index + 1} of ${audio.media.length}` : ""}${state}`;
+  put($("#audioNow"), now);
+  $("#audioNow").title = now;
   const left = playing && item?.duration_ms != null ? Math.max(0, Math.ceil((item.duration_ms - playing.position_ms) / 1000)) : null;
   put($("#audioLeft"), left === null ? "" : `\u2212${clockText(left)}`);
   const done = playing && item?.duration_ms ? Math.min(1, playing.position_ms / item.duration_ms) : 0;
@@ -1252,7 +1260,9 @@ function renderNowPlaying() {
   rows.forEach((row, i) => {
     const line = box.children[i];
     const left = row.length != null ? Math.max(0, Math.ceil((row.length - row.at) / 1000)) : null;
-    put(line.querySelector(".n"), row.state ? `${row.name} \u00b7 ${row.state}` : row.name);
+    const name = row.state ? `${row.name} \u00b7 ${row.state}` : row.name;
+    put(line.querySelector(".n"), name);
+    line.querySelector(".n").title = name;
     put(line.querySelector(".left"), left === null ? "" : `\u2212${clockText(left)}`);
     line.querySelector(".prog i").style.width = `${row.length ? Math.min(100, (row.at / row.length) * 100).toFixed(1) : 0}%`;
     line.classList.toggle("is-held", row.held);
@@ -1822,7 +1832,7 @@ function renderThemes() {
   const words = $("#words").value.trim();
   list.replaceChildren(...app.themes.map((theme) => {
     const button = el("button", { className: "theme", type: "button", "aria-pressed": String(theme.id === app.themeId) },
-      slide(words || theme.name, theme), theme.name);
+      slide(words || theme.name, theme), tileName(theme.name));
     button.dataset.theme = theme.id;
     button.addEventListener("click", () => { app.themeId = theme.id; renderThemes(); });
     return button;
@@ -2113,10 +2123,10 @@ function renderMessage() {
 
 // Companion and a Stream Deck name a message, timer or macro by its id, so each sheet shows it where a volunteer can copy it.
 function idTag(id) {
-  const tag = el("button", { type: "button", className: "idtag", title: "Copy this id for a Companion or Stream Deck button", "aria-label": `Copy the id ${id}` }, id);
+  const tag = el("button", { type: "button", className: "idtag", title: "Copy this id for a Companion or Stream Deck button", "aria-label": `Copy the id ${id}` }, el("code", {}, id));
   tag.addEventListener("click", () => navigator.clipboard.writeText(id).then(() => {
     tag.textContent = "Copied";
-    setTimeout(() => { tag.textContent = id; }, 1200);
+    setTimeout(() => { tag.replaceChildren(el("code", {}, id)); }, 1200);
   }, () => {}));
   return tag;
 }
@@ -2426,8 +2436,8 @@ function renderTimers() {
     app.drawn.timers = key;
     $("#timerList").replaceChildren(...timers.map((timer) => {
       const r = reading(timer.id);
-      const act = (label, type, off, primary) => {
-        const button = el("button", { className: `btn sm${primary ? " primary" : ""}`, type: "button", disabled: busy || off }, label);
+      const act = (label, type, off) => {
+        const button = el("button", { className: "btn sm", type: "button", disabled: busy || off }, label);
         button.dataset.act = type;
         button.addEventListener("click", () => timerSend(type, timer.id));
         return button;
@@ -2446,7 +2456,7 @@ function renderTimers() {
         idTag(timer.id),
         el("span", { className: "clock" }),
         el("div", { className: "timacts" },
-          act(r && !r.running ? "Carry on" : "Start", "start_timer", r?.running, true),
+          act(r && !r.running ? "Carry on" : "Start", "start_timer", r?.running),
           act("Stop", "stop_timer", !r?.running),
           act("Reset", "reset_timer", !r),
           ...(counts ? [el("span", { className: "spacer" }), add, show] : [])));
@@ -3323,7 +3333,7 @@ function renderEditor() {
   $("#edUndo").disabled = !e.undo.length;
   $("#edRedo").disabled = !e.redo.length;
   $("#edThemes").replaceChildren(...app.themes.map((t) => {
-    const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === shownTheme(e)) }, slide(here?.text || t.name, t), t.name);
+    const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === shownTheme(e)) }, slide(here?.text || t.name, t), tileName(t.name));
     button.dataset.theme = t.id;
     button.addEventListener("click", () => { e.theme = t.id; renderEditor(); lookPicked(e); });
     return button;
@@ -4044,7 +4054,7 @@ function renderThemePane() {
   $("#songTheme").value = songTheme;
   $("#themeGrid").replaceChildren(...app.themes.map((theme) => {
     const starter = app.starters?.includes(theme.id);
-    const button = el("button", { className: "theme", type: "button", "aria-pressed": String(app.themeUse === theme.id) }, slide(THEME_SAMPLE, theme), starter ? `${theme.name} · starter` : theme.name);
+    const button = el("button", { className: "theme", type: "button", "aria-pressed": String(app.themeUse === theme.id) }, slide(THEME_SAMPLE, theme), tileName(starter ? `${theme.name} · starter` : theme.name));
     button.dataset.theme = theme.id;
     button.addEventListener("click", () => { app.themeUse = theme.id; renderThemePane(); });
     button.addEventListener("dblclick", () => editTheme(theme));
@@ -4131,7 +4141,7 @@ function themeShelf() {
   const shown = app.themes.filter((theme) => matches(theme.name, theme.id));
   if (!shown.length) return emptyState("Nothing matches", `No theme has \u201c${$("#find").value.trim()}\u201d in its name.`);
   return el("div", { className: "themes shelf-themes" }, ...shown.map((theme) => {
-    const button = el("button", { className: "theme", type: "button", "aria-haspopup": "menu" }, slide(THEME_SAMPLE, theme), theme.name);
+    const button = el("button", { className: "theme", type: "button", "aria-haspopup": "menu" }, slide(THEME_SAMPLE, theme), tileName(theme.name));
     button.dataset.theme = theme.id;
     const open = async (event) => {
       event.preventDefault();
@@ -4537,7 +4547,7 @@ function renderPageFill() {
   const missing = !msg || typedBlanks(msg.text).some((name) => !(app.msgValues[name] ?? "").trim());
   $("#pageShow").disabled = missing || app.link !== "up" || app.sending;
   if (!$("#sheetPage").open || !msg) return;
-  const filled = msg.text.replace(BLANK, (_, name) => (blankTimer(name) ? "0:00" : (app.msgValues[name] ?? "").trim()));
+  const filled = msg.text.replace(BLANK, (_, name) => (blankTimer(name) ? "0:00" : (app.msgValues[name] ?? "").trim() || name));
   if (app.drawn.pagePrev !== filled) {
     app.drawn.pagePrev = filled;
     $("#msgPrev").replaceChildren(slide(filled, null));

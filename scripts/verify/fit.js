@@ -4,7 +4,7 @@
 window.__fit = () => {
   const CONTROL = "button, .btn, .chip, select, [role=tab], .seg-ctl > *, .modes > *, h1, h2, h3, .lab, label, th, .k, .t";
   const LEAF = "button, .btn, .chip, select, input, textarea, kbd, h1, h2, h3, .lab, label, .k, .v, .t, .m, .small";
-  const PROSE = "#shelf .item:not(.tile), #shelf .item:not(.tile) *, #shelf button.seg, #shelf button.seg *, .card, .card *, .slide, .slide *, .frame, .frame *, .sr, .sr *, .toast, .toast *, .pop, .pop *";
+  const PROSE = "#shelf .item:not(.tile), #shelf .item:not(.tile) *, #shelf button.seg, #shelf button.seg *, .card, .card *, .slide, .slide *, .frame, .frame *, .sr, .sr *, .toast, .toast *, .pop, .pop *, #elist .erow, #elist .erow *";
   /* A headless window may never tick a colour's transition, so each one is run to its end before reading colours. */
   for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
   const dialog = [...document.querySelectorAll("dialog[open]")].pop();
@@ -48,14 +48,15 @@ window.__fit = () => {
     const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       if (!n.textContent.trim() || n.parentElement.closest(CONTROL) !== e || n.parentElement.closest("kbd, svg, .sr, [hidden], " + PROSE)) continue;
+      if (titled(n.parentElement, getComputedStyle(n.parentElement))) continue;
       const range = document.createRange();
       range.selectNodeContents(n);
       out.push([...range.getClientRects()].filter((q) => q.width > 1));
     }
     return out;
   };
-  /* A name cut short with an ellipsis in a list row or title is fine when hovering shows it whole;
-     a button's own label never is. */
+  /* A name cut short with an ellipsis in a list row, a title or under a tile's picture is fine when hovering shows
+     it whole; a button's own label never is. */
   const titled = (e, cs) => cs.textOverflow === "ellipsis" && !e.matches("button, .btn, .chip, select")
     && (e.closest("[title]")?.title ?? "").replace(/\s+/g, " ").includes(words(e));
   const ruler = document.createElement("canvas").getContext("2d");
@@ -99,8 +100,8 @@ window.__fit = () => {
       }
     }
     /* A control or its label with no gap from the words before it on the same line, such as "CCLIFrom". Nodes that
-       draw nothing, such as an empty status line, are stepped over. A control with no fill or border starts where
-       its words do. */
+       draw nothing, such as an empty status line, are stepped over, and words an element cuts short, such as a
+       clamped row of lyrics, count only inside its box. A control with no fill or border starts where its words do. */
     if (e.matches("button, .btn, select, input, label")) {
       const box = e.getBoundingClientRect();
       const bare = cs.backgroundColor === "rgba(0, 0, 0, 0)" && !parseFloat(cs.borderLeftWidth);
@@ -109,14 +110,18 @@ window.__fit = () => {
         if (!n.textContent.trim() && n.nodeType === Node.TEXT_NODE) continue;
         const range = document.createRange();
         range.selectNodeContents(n);
-        const last = [...range.getClientRects()].filter((q) => q.width > 1).pop();
+        let last = [...range.getClientRects()].filter((q) => q.width > 1).pop();
         if (!last) continue;
+        if (n.nodeType === Node.ELEMENT_NODE) {
+          const own = n.getBoundingClientRect();
+          last = { top: Math.max(last.top, own.top), bottom: Math.min(last.bottom, own.bottom), right: Math.min(last.right, own.right) };
+        }
         if (last.bottom > box.top && last.top < box.bottom && start - last.right < 4) say("touches the words before it", e);
         break;
       }
     }
-    /* WebKit draws a select left to its own look as the Mac's small pop-up, ignoring the app's padding and height. */
-    if (e.tagName === "SELECT" && (cs.webkitAppearance || cs.appearance) !== "none") say("drawn by the Mac", e);
+    /* WebKit draws a select, slider or tick box left to its own look as the Mac's, ignoring the app's tokens. */
+    if (e.matches("select, input[type=range], input[type=checkbox], input[type=radio]") && (cs.webkitAppearance || cs.appearance) !== "none") say("drawn by the Mac", e);
     const hides = cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis";
     if (hides && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && words(e) && !e.matches(PROSE) && !titled(e, cs)) say("cut", e);
     if (/auto|scroll/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 1 && !e.matches("textarea, input, " + PROSE)) say("scrolls sideways", e);
@@ -337,12 +342,33 @@ window.__fit = () => {
     const off = row.querySelector("[aria-pressed=false]");
     if (on && off && ratio(behind(on), behind(off)) < 1.5) say("chosen doesn't stand out", on);
   }
+  /* A label under a control sits a group's gap below it, so it reads with what it names, not with what's above. */
+  for (const l of all.filter((e) => e.matches(".lab"))) {
+    let above = l.previousElementSibling;
+    while (above && !shown(above)) above = above.previousElementSibling;
+    const gap = above ? l.getBoundingClientRect().top - above.getBoundingClientRect().bottom : Infinity;
+    if (gap > -1 && gap < 11) say("crammed under the control above", l);
+  }
+  /* A label beside a control lines up with its first row, not the middle of a stack under it. */
+  for (const l of all.filter((e) => e.matches(".optrow > label"))) {
+    const first = [...l.parentElement.querySelectorAll("select, button, input")].find(shown);
+    if (!first) continue;
+    const a = l.getBoundingClientRect();
+    const b = first.getBoundingClientRect();
+    if (Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) > 2) say("not level with its control", l);
+  }
+  /* A message's preview names each blank not typed in yet, so it never shows a hole such as "Parent of , please". */
+  const prev = document.querySelector("#msgPrev");
+  if (prev && shown(prev)) for (const blank of document.querySelectorAll("#msgFields input[data-blank]")) {
+    if (!blank.value.trim() && !prev.textContent.includes(blank.dataset.blank)) say("preview leaves a hole for", blank);
+  }
   /* A sheet opens with nothing ringed: never on its close button. */
   if (dialog && document.activeElement?.matches("[data-close]")) say("takes the first focus", document.activeElement);
   return [...problems].sort();
 };
 
-/* Every page an operator reaches: the Run view on each shelf with an item open and with Type words,
+/* Every page an operator reaches: the Run view on each shelf with an item open, an item's options, the slide editor
+   and Type words,
    each Setup pane, every sheet that opens without picking a file, and the welcome card. Each one gets
    what __fit finds, and with keep, its markup with input values written in, each canvas's picture as a
    data-png PNG and each picture held in a blob as a data URL, so it renders as seen. */
@@ -352,6 +378,7 @@ window.__tour = async (d, keep) => {
   const shut = () => {
     for (const s of document.querySelectorAll("dialog[open]")) s.close();
     document.querySelector("#welcome").hidden = true;
+    closeItemOpts();
   };
   const click = (s) => {
     const e = d.$(s);
@@ -395,8 +422,13 @@ window.__tour = async (d, keep) => {
   };
   await look("run playlists", async () => { await shelf("playlists"); click("#shelf .item"); });
   await look("run songs", async () => { await shelf("songs"); click("#shelf .item"); });
-  await look("run bible", () => shelf("bibles"));
+  await look("run bible", async () => { await shelf("bibles"); click("#shelf .item"); });
   await look("run media", async () => { await shelf("media"); click("#shelf .item"); });
+  await look("run audio", async () => { await shelf("audio"); click("#shelf .item"); });
+  await look("run themes", () => shelf("themes"));
+  await look("item options", async () => { await shelf("playlists"); click("#shelf .item"); await d.hold(200); click("#itemOptsBtn"); });
+  await look("editor", async () => { await shelf("songs"); click("#shelf .item"); await d.hold(200); click("#editBtn"); });
+  closeEditor();
   await look("type words", async () => { await shelf("playlists"); click("#wordsBtn"); });
   setMode("setup");
   for (const b of d.$$(".snav [data-pane]")) await look("setup " + b.dataset.pane, () => { setMode("setup"); b.click(); });

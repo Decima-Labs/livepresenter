@@ -228,7 +228,7 @@
       <label class="edtr"><span class="small" id="edTrLabel"></span><textarea class="input" id="edTr" rows="4" maxlength="2000" spellcheck="false" placeholder="The same words in a second language. A blank line starts its next slide."></textarea></label>
     </section>
     <aside class="col insp" aria-label="Slide settings">
-      <label class="edlabel"><h3>Label</h3><input class="input" id="edLabel" maxlength="200" spellcheck="true" placeholder="Such as Bridge ×2 or Key change"><span class="small">Shown on this slide in Run, never on a screen.</span></label>
+      <div class="edlabel"><h3><label for="edLabel">Label</label></h3><input class="input" id="edLabel" maxlength="200" spellcheck="true" placeholder="Such as Bridge ×2 or Key change"><span class="small">Shown on this slide in Run, never on a screen.</span></div>
       <div><label class="small"><input type="checkbox" id="edOff"> Disable this slide</label><p class="small">It stays in the song, dimmed in Run. Next and Back skip it.</p></div>
       <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
       <div><h3>Transition</h3><select class="input sm" id="edMove" aria-label="How the screens go to this slide"></select><p class="small">How the screens go to this slide, in place of the playlist item's or the screen's own.</p></div>
@@ -239,8 +239,8 @@
       <div><h3>Arrangement</h3><div class="row"><select class="input sm" id="edArrPick" aria-label="Arrangement to edit"></select><input class="input sm" id="edArrName" aria-label="New arrangement's name" placeholder="New arrangement" maxlength="80"><button class="btn sm" type="button" id="edArrNew">Add</button></div>
         <div class="arr" id="edArr"></div><div class="groups" id="edArrAdd"></div><span class="err" id="edArrErr" role="alert" hidden></span>
         <p class="small">Drag a group to move it, or focus it and press Alt with an arrow; Delete takes it out. Groups repeat without copying slides.</p></div>
-      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">SongSelect, ChordPro, OpenLyrics or ProPresenter file…</button><input type="file" id="edFile" accept=".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml,.pro,.pro6" hidden>
-        <p class="small">Adds the file's slides to this song's groups, and any group it lacks at the end.</p><span class="err" id="edImportErr" role="alert" hidden></span></div>
+      <div><h3>Import into this song</h3><button class="btn sm" type="button" id="edImport">Choose a song file…</button><input type="file" id="edFile" accept=".usr,.txt,.cho,.chordpro,.chopro,.crd,.xml,.pro,.pro6" hidden>
+        <p class="small">Adds a SongSelect, ChordPro, OpenLyrics or ProPresenter file's slides to this song's groups, and any group it lacks at the end.</p><span class="err" id="edImportErr" role="alert" hidden></span></div>
     </aside>
   </main>
 
