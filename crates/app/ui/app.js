@@ -5518,8 +5518,8 @@ function renderSyncChip(sync, at) {
   }[state]);
   const did = pass?.done ? ` Last pass sent ${pass.done.pushed} and took in ${pass.done.applied}.` : "";
   put($("#popBody"), {
-    unknown: faultText(app.sync?.fault) || "The engine didn't say.",
-    soon: "This Mac shares its library through a folder; the engine syncs it on its own.",
+    unknown: faultText(app.sync?.fault) || "LivePresenter didn't say.",
+    soon: "This Mac shares its library through a folder and keeps it in step on its own.",
     stopped: `${pass?.problem ?? ""} Nothing on screen depends on it; the next pass tries again.`,
     synced: `Songs, services and themes match the other Macs.${did}`,
   }[state]);
