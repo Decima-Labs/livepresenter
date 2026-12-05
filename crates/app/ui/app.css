@@ -379,6 +379,7 @@ button.seg:hover { background: var(--hover); }
 .headrow #headName { flex: 1; min-width: 0; }
 .headrow input[type=color] { width: 40px; height: 32px; padding: var(--s-2); border-radius: var(--r); }
 .item .m { font-size: var(--t-sm); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .row-hint { margin-top: var(--s-2); font-size: var(--t-sm); line-height: 1.3; color: var(--warn); }
 .item:has(.warn-badge) .t { padding-right: var(--s-32); }
 .warn-badge { display: inline-block; margin-left: var(--s-4); padding: 1px var(--s-3); border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font: var(--w-semi) var(--t-2xs) var(--font); letter-spacing: .02em; text-transform: none; vertical-align: 1px; }
 .item .warn-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
