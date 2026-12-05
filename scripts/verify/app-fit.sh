@@ -4,7 +4,7 @@
 # real-world names, the first ending in a header and a placeholder, three pictures on the props shelf with one up,
 # long-named walk-in music playing, a message with two blanks and a timer, and the operator app headless against it, through `app_drive.sh`, at 1024x800, 1280x800, 1440x900
 # and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, an item's
-# options, the slide editor, Type words,
+# options, a playlist item's menu, the slide editor, Type words,
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
 # a panel that scrolls sideways, a panel marked data-whole (the Clear panel) not wholly in sight, a sheet,
@@ -17,7 +17,9 @@
 # can't be pressed), words under 4.5:1 on
 # what's behind them, and, at 1280 where the app runs light, a field filled darker than its panel or a card that
 # blends into the page, a select, slider or tick box drawn by the Mac, a label crammed under the control above it or
-# not level with the control beside it, and a message preview with a hole where a blank goes. A name cut short
+# not level with the control beside it, a message preview with a hole where a blank goes; and at every size a menu
+# choice that wraps, a Setup segmented control not as wide as the one above it, a slide-click hint with no slides, and a web address
+# loose in the words. A name cut short
 # with an ellipsis passes only off a button and when hovering shows it whole. Each one found must be listed in
 # app-fit.known, and each one listed must still happen, so the list only shrinks. Each page's markup at each size is
 # kept in the evidence to render as a picture.

@@ -4217,7 +4217,7 @@ function openMenu(at, items) {
   menu.replaceChildren(...items.map((item) => {
     if (item.head) return el("div", { className: "menu-head", role: "presentation" }, item.head);
     const button = el("button", { className: "menu-item", type: "button", role: "menuitem" },
-      ...(item.theme ? [slide(THEME_SAMPLE, item.theme)] : []), el("span", {}, item.label));
+      ...(item.theme ? [slide(THEME_SAMPLE, item.theme)] : []), el("span", { title: item.label }, item.label));
     button.addEventListener("click", () => { closeMenu(false); item.run(); });
     return button;
   }));
@@ -5782,7 +5782,7 @@ async function loadNeeds() {
 
 function renderNeeds() {
   const rows = (app.needs ?? []).filter(({ why }) => why).flatMap(({ need, why }) => {
-    const row = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, need.what), el("span", { className: "v" }, why)));
+    const row = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, need.what), el("span", { className: "v" }, why.includes(need.missing) ? "Not installed" : why)));
     if (!why.includes(need.missing)) return [row];
     const link = el("code", {}, need.from);
     const copy = el("button", { type: "button", className: "btn sm" }, "Copy");
@@ -5824,7 +5824,8 @@ function renderNdi(fill) {
     $("#ndiGet").hidden = true;
     return;
   }
-  $("#ndiRuntime").textContent = ndi.runtime.available ? ndi.runtime.version ?? "Installed" : ndi.runtime.problem ?? "Not installed";
+  const problem = ndi.runtime.problem?.includes("isn't installed") ? null : ndi.runtime.problem;
+  put($("#ndiRuntime"), ndi.runtime.available ? ndi.runtime.version ?? "Installed" : problem ?? "Not installed");
   $("#ndiGet").hidden = ndi.runtime.available;
   $("#ndiNotice").textContent = ndi.notice;
   for (const feed of NDI_FEEDS) {
