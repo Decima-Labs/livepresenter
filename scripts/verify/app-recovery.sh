@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves: A service survives a crash. The operator app runs from a scratch LivePresenter.app, where it starts the
+# Proves: A service survives a crash, even a kill the moment a command answers. The operator app runs from a scratch LivePresenter.app, where it starts the
 # engine beside it, with a playlist song live on its third slide, a message, a lower third, a stage note and an NDI
 # sender up. Killed mid-live and mid-edit, the engine is started again by the app, the same slide of the same playlist
 # item, the message, lower third, stage note and NDI sender come back, the app shows it all connected again, and words
@@ -72,13 +72,28 @@ wait_for "NDI's runtime to load" '! "$cli" output ndi show 2>/dev/null | grep -q
 { "$cli" output ndi set --audience "Recovery Audience" && "$cli" message add page "Page" "Parent of {Child}" \
   && "$cli" message show page --value "Child=Sam B" && "$cli" lower-third show "Pastor Dan Smith" --second "Lead Pastor" \
   && "$cli" stage note "Five minutes left"; } > /dev/null 2>> "$log" || fail "putting the message, lower third, stage note and NDI sender up"
-ask live 'd.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$$("#shelf .seg").length>0);const head=d.$$("#shelf .seg").find(h=>h.textContent.includes("09:00"));if(head.getAttribute("aria-expanded")!=="true")head.click();await d.until(()=>head.nextElementSibling?.querySelectorAll(".item").length>1);head.nextElementSibling.querySelectorAll(".item")[1].click();await d.until(()=>d.$$("#cueSlides .card").length>3);d.$("#cueSlides .card").click();await d.until(s=>s.live===0);await step(1);await d.until(s=>s.live===1);await step(1);await d.until(s=>s.live===2&&s.from==="'"$playlist"'@1")'
+ask live 'd.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$$("#shelf .seg").length>0);const head=d.$$("#shelf .seg").find(h=>h.textContent.includes("09:00"));if(head.getAttribute("aria-expanded")!=="true")head.click();await d.until(()=>head.nextElementSibling?.querySelectorAll(".item").length>1);head.nextElementSibling.querySelectorAll(".item")[1].click();await d.until(()=>d.$$("#cueSlides .card").length>3);d.$("#cueSlides .card").click();await d.until(s=>s.live===0&&!d.$("#nextBtn").disabled);await step(1);await d.until(s=>s.live===1&&!d.$("#nextBtn").disabled);await step(1);await d.until(s=>s.live===2&&s.from==="'"$playlist"'@1")'
 before="$(screens_now)"
 echo "$before" > "$evidence/before.json"
 [ "$(ui live live)" = 2 ] && [[ "$before" == *'"playlist": "'"$playlist"'"'*'"slide": 2'* ]] \
   && ok "a playlist song is live on its third slide, from the playlist's second item, with $before" \
   || { fail "going live: app $(cat "$evidence/live.json"), engine $before"; finish; }
 song="$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["song"])' "$before")"
+
+# Killed the moment a command answers: Back puts the second slide up and the engine is killed within a few ms, so
+# what comes back is Back's slide, never the one before it. Next then puts the third slide back up.
+slide_now() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("live", {}).get("index"))'; }
+"$cli" live back > /dev/null 2>> "$log" && kill -KILL "$engine_pid"
+crashed="$engine_pid"
+wait_gone "$crashed"
+wait_for --within 15 "the app to start the engine again after Back" '[ -n "$(pid_now)" ] && [ "$(pid_now)" != "$crashed" ] && engine_up "$(pid_now)" "$home"' 'cat "$home/engine.json"'
+engine_pid="$(pid_now)"
+wait_for --within 15 "the restarted engine to put Back's slide back" '[ "$(slide_now)" = 1 ]' 'slide_now'
+[ "$(slide_now)" = 1 ] && ok "an engine killed the moment Back answers comes back on Back's slide, not the one before it" \
+  || fail "after a kill the moment Back answered, the live slide is $(slide_now), not 1"
+"$cli" live next > /dev/null 2>> "$log"
+wait_for --within 10 "Next to put the third slide back up" '[ "$(screens_now)" = "$before" ]' 'screens_now'
+ask next-back 'await d.until(s=>s.link==="up"&&s.live===2)'
 
 # Killed mid-live and mid-edit: words typed into the live song's first slide, then the engine is killed at once.
 typed="Typed just before the engine died"

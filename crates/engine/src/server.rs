@@ -1908,7 +1908,7 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
     }
     let response = perform_now(shared, command, turn).await;
     if response.status().is_success() {
-        shared.kept.changed();
+        kept::keep(shared).await;
     }
     response
 }
