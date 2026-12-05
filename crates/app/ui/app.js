@@ -1066,7 +1066,7 @@ function binCard(cue, meta, kind, item = null) {
   pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
   if (mediaThumbs.has(item.id)) pic.show();
   else thumbsInView().observe(pic);
-  if (item.duration_ms != null && kind === "video") pic.append(el("span", { className: "dur" }, clockText(Math.round(item.duration_ms / 1000))));
+  if (item.duration_ms != null && kind === "video") pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
   return tile;
 }
 
@@ -5545,8 +5545,9 @@ async function sendMediaSet(change) {
     $("#trimEnd").value = trimText(item.end_ms);
   }
   app.setting = false;
-  app.drawn.shelf = null;
+  app.drawn.shelf = app.drawn.bin = null;
   if (app.shelf === "media") renderShelf();
+  renderBin();
   renderMediaSet();
   renderPlayer();
 }

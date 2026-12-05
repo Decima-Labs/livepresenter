@@ -11,7 +11,7 @@
 # Paths: ^crates/api/src/(library|client|openapi)\.rs$
 loop=app-media-settings
 usage="usage: scripts/verify/app-media-settings.sh [--bin <dir>]: starts the engine with a 4:3 picture and an 8 s video and the operator app headless against it, then sets the picture's scaling to fit, fill and stretch and checks the live frame each time, and trims the video to 0:02-0:04 and checks it starts and stops there"
-snap='const t=(s)=>($(s)||{}).textContent||"";const tile=(n)=>$$("#shelf .tile").find(b=>b.querySelector(".t").textContent===n);const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",set:v("#mediaSet"),scale:($("#mediaSet [data-scale][aria-pressed=true]")||{dataset:{}}).dataset.scale||"",trim:v("#trimStart"),start:($("#trimStart")||{}).value??"",end:($("#trimEnd")||{}).value??"",busy:$$("#mediaSet [data-scale]").some(b=>b.disabled),err:v("#setErr")?t("#setErr"):"",badge:(tile("ramp")?.querySelector(".dur")||{}).textContent||"",ends:($("#player [data-loop][aria-pressed=true]")||{dataset:{}}).dataset.loop||"",ending:$$("#player [data-loop]:not([data-loop=next])").some(b=>b.disabled),max:$("#scrub").getAttribute("aria-valuemax")}'
+snap='const t=(s)=>($(s)||{}).textContent||"";const tile=(n)=>$$("#shelf .tile").find(b=>b.querySelector(".t").textContent===n);const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",set:v("#mediaSet"),scale:($("#mediaSet [data-scale][aria-pressed=true]")||{dataset:{}}).dataset.scale||"",trim:v("#trimStart"),start:($("#trimStart")||{}).value??"",end:($("#trimEnd")||{}).value??"",busy:$$("#mediaSet [data-scale]").some(b=>b.disabled),err:v("#setErr")?t("#setErr"):"",badge:(tile("ramp")?.querySelector(".dur")||{}).textContent||"",bin:($$("#binTiles .tile").find(b=>b.querySelector(".t")?.textContent==="ramp")?.querySelector(".dur")||{}).textContent||"",ends:($("#player [data-loop][aria-pressed=true]")||{dataset:{}}).dataset.loop||"",ending:$$("#player [data-loop]:not([data-loop=next])").some(b=>b.disabled),max:$("#scrub").getAttribute("aria-valuemax")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -55,9 +55,9 @@ for step in fill:ff0000:ff0000:"its edges cut off" stretch:ff0000:ffffff:"pulled
     && ok "$scale reaches the engine and the live picture redraws, $why" || fail "$scale: engine $(media board scaling), app $(cat "$evidence/$scale.json"), frame $(marks "$scale")"
 done
 
-ask trimmed "$tile"'tile("ramp").click();await d.until(s=>s.set&&s.trim);const set=(id,v)=>{const i=d.$(id);i.focus();i.value=v;i.dispatchEvent(new Event("change",{bubbles:true}))};set("#trimStart","0:02");await d.until(s=>!s.busy&&s.start==="0:02");set("#trimEnd","0:04");d.$("#trimEnd").blur();await d.until(s=>!s.busy&&s.end==="0:04"&&s.badge==="0:02")'
-[ "$(media ramp start_ms end_ms)" = "2000 4000" ] && [ "$(ui trimmed err)" = "" ] \
-  && ok "Start 0:02 and End 0:04 reach the engine and the tile's badge shows the 2 s that plays" || fail "trimming: engine $(media ramp start_ms end_ms), app $(cat "$evidence/trimmed.json")"
+ask trimmed "$tile"'tile("ramp").click();await d.until(s=>s.set&&s.trim);const set=(id,v)=>{const i=d.$(id);i.focus();i.value=v;i.dispatchEvent(new Event("change",{bubbles:true}))};set("#trimStart","0:02");await d.until(s=>!s.busy&&s.start==="0:02");set("#trimEnd","0:04");d.$("#trimEnd").blur();await d.until(s=>!s.busy&&s.end==="0:04"&&s.badge==="0:02"&&s.bin==="0:02")'
+[ "$(media ramp start_ms end_ms)" = "2000 4000" ] && [ "$(ui trimmed err)" = "" ] && [ "$(ui trimmed badge)/$(ui trimmed bin)" = "0:02/0:02" ] \
+  && ok "Start 0:02 and End 0:04 reach the engine and the shelf's and the media bin's badges show the 2 s that plays" || fail "trimming: engine $(media ramp start_ms end_ms), app $(cat "$evidence/trimmed.json")"
 
 "$cli" live cue '{"kind":"media","media":"ramp"}' > /dev/null 2>> "$log" || fail "cueing the trimmed video"
 wait_for "the trimmed video's first frame" 'shot cued && [ "$(red cued)" -ge 50 ] && [ "$(red cued)" -le 75 ]' 'red cued' \
