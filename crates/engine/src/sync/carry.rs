@@ -42,6 +42,7 @@ const FILE_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const CHUNKS_PER_PASS: usize = 64;
 const MEDIA_LABEL: &[u8] = b"livepresenter sync v1 media";
 const BLOB_LABEL: &[u8] = b"livepresenter sync v1 blob";
+const REFUSED_LABEL: &[u8] = b"livepresenter sync v1 refused media";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +67,7 @@ pub(super) fn run(
     home_file: &Path,
     songs: &Songs,
     media: &Media,
+    refused: &mut BTreeSet<String>,
 ) -> Result<Vec<SyncMedia>, Refusal> {
     let blobs = subfolder(library, BLOBS)?;
     let manifests = subfolder(library, MANIFESTS)?;
@@ -96,7 +98,7 @@ pub(super) fn run(
             (&blobs, &manifests),
             media,
             &staging,
-            &id,
+            (&id, refused),
             &mut budget,
         ) {
             Ok(None) => {
@@ -237,7 +239,7 @@ fn pull(
     (blobs, manifests): (&OwnedFd, &OwnedFd),
     media: &Media,
     staging: &Path,
-    id: &MediaId,
+    (id, refused): (&MediaId, &mut BTreeSet<String>),
     budget: &mut usize,
 ) -> Result<Option<SyncMedia>> {
     let folder = hidden(keys, MEDIA_LABEL, &id.to_string());
@@ -248,15 +250,27 @@ fn pull(
         have: 0,
     };
     let manifest = format!("{folder}{MANIFEST_SUFFIX}");
-    let Some(Manifest {
-        media: bundled,
-        files,
-    }) = read_sealed(keys, manifests, &manifest, MANIFEST_MAX_BYTES)
-        .and_then(|plain| serde_json::from_slice(&plain).ok())
-        .filter(|manifest| fits(manifest, id))
+    let Some((
+        Manifest {
+            media: bundled,
+            files,
+        },
+        mark,
+    )) = read_sealed(keys, manifests, &manifest, MANIFEST_MAX_BYTES).and_then(|plain| {
+        let read: Manifest = serde_json::from_slice(&plain).ok()?;
+        let mark = hidden(keys, REFUSED_LABEL, &hex(&Sha256::digest(&plain)));
+        fits(&read, id).then_some((read, mark))
+    })
     else {
         return Ok(Some(waiting));
     };
+    if refused.contains(&mark) {
+        return Ok(Some(SyncMedia {
+            name: Some(bundled.name.as_str().to_owned()),
+            bytes: Some(files.iter().map(|file| file.bytes).sum()),
+            ..waiting
+        }));
+    }
     let staged = staging.join(&folder);
     create_private_dir(&staged)?;
     let (mut have, mut bytes) = (0, 0);
@@ -296,8 +310,13 @@ fn pull(
     let adopted = media.adopt(bundled, |dir| {
         assemble(&staged, &files, dir).inspect_err(|_| damaged = true)
     });
-    if damaged || adopted.is_ok() {
-        // A chunk that doesn't add up is fetched again; one kept is no longer needed.
+    // A chunk that doesn't add up is fetched again; an item the media library won't keep is
+    // never fetched again from the same manifest; one kept is no longer needed.
+    let refusal = matches!(adopted, Err(media::ImportError::Unreadable(_))) && !damaged;
+    if refusal {
+        refused.insert(mark);
+    }
+    if damaged || refusal || adopted.is_ok() {
         let _ = fs::remove_dir_all(&staged);
     }
     adopted.map(|_| None).map_err(Into::into)
@@ -314,9 +333,15 @@ fn fits(manifest: &Manifest, id: &MediaId) -> bool {
         && media::file_names(manifest.media.kind, manifest.media.pages)
             .iter()
             .zip(&manifest.files)
-            .all(|(name, file)| {
+            .enumerate()
+            .all(|(at, (name, file))| {
+                let most = if at < manifest.media.pages as usize {
+                    media::PAGE_FILE_MAX_BYTES
+                } else {
+                    FILE_MAX_BYTES
+                };
                 *name == file.name
-                    && file.bytes <= FILE_MAX_BYTES
+                    && file.bytes <= most
                     && super::unhex::<32>(&file.sha256).is_some()
             })
 }
