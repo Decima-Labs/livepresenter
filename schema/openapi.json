@@ -5467,6 +5467,125 @@
         ],
         "type": "object"
       },
+      "PlanningCenterFill": {
+        "additionalProperties": false,
+        "description": "Fills a playlist's placeholders from the library in one step, matching each as the plan it\nwas pulled from has it: a song by CCLI number, then by title; anything else by name.",
+        "properties": {
+          "apply": {
+            "default": false,
+            "description": "Fill them; left out, only say what would fill each.",
+            "type": "boolean"
+          },
+          "lyrics": {
+            "default": false,
+            "description": "Make a song from the plan's lyrics for each song the library hasn't got.",
+            "type": "boolean"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/PlaylistId"
+          }
+        },
+        "required": [
+          "playlist"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterFillBy": {
+        "description": "How a placeholder found what fills it.",
+        "oneOf": [
+          {
+            "const": "ccli",
+            "description": "The song's CCLI number, as the plan has it.",
+            "type": "string"
+          },
+          {
+            "const": "title",
+            "description": "The song's title, ignoring case and punctuation.",
+            "type": "string"
+          },
+          {
+            "const": "name",
+            "description": "The name of a video, picture, sound, presentation or timer in the library.",
+            "type": "string"
+          },
+          {
+            "const": "passage",
+            "description": "The Bible passage its title names, such as John 3:16-17.",
+            "type": "string"
+          },
+          {
+            "const": "lyrics",
+            "description": "A new song made from the lyrics the plan has for it.",
+            "type": "string"
+          }
+        ]
+      },
+      "PlanningCenterFilled": {
+        "additionalProperties": false,
+        "description": "A playlist's placeholders, and what fills each.",
+        "properties": {
+          "placeholders": {
+            "items": {
+              "$ref": "#/components/schemas/PlanningCenterFilling"
+            },
+            "type": "array"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/Playlist"
+          }
+        },
+        "required": [
+          "playlist",
+          "placeholders"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterFilling": {
+        "additionalProperties": false,
+        "description": "One placeholder, and what fills it or would.",
+        "properties": {
+          "at": {
+            "description": "Where it stands in the playlist, counting from 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanningCenterFillBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it found what fills it; left out, nothing in the library does and the operator chooses."
+          },
+          "filled": {
+            "description": "True once it's filled.",
+            "type": "boolean"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "with": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name of what fills it, such as a video's or a song's."
+          }
+        },
+        "required": [
+          "at",
+          "title"
+        ],
+        "type": "object"
+      },
       "PlanningCenterImport": {
         "additionalProperties": false,
         "description": "Which plan to pull into a playlist.",
@@ -15129,6 +15248,46 @@
         "x-cli": "planning-center connect",
         "x-people-only": true,
         "x-scope": "admin"
+      }
+    },
+    "/v1/planning-center/fill": {
+      "post": {
+        "operationId": "planning_center_fill",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanningCenterFill"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterFilled"
+                }
+              }
+            },
+            "description": "The playlist, and what fills each placeholder"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Fill a pulled playlist's placeholders from the library in one step: a song by the plan's CCLI number, then by title, or from the plan's lyrics when asked; a Bible reading by its passage; anything else by the name of a video, picture, sound, presentation or timer. Without apply it only says what would fill each",
+        "x-cli": "planning-center fill",
+        "x-scope": "library:write"
       }
     },
     "/v1/planning-center/import": {

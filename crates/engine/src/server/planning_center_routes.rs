@@ -49,6 +49,13 @@ pub(super) fn routes() -> Router<Shared> {
             guarded(Access::Scope(Scope::LibraryRead), get(links)),
         )
         .route(
+            routes::PLANNING_CENTER_FILL,
+            guarded(
+                Access::Scope(Scope::LibraryWrite),
+                post(super::planning_center_fill::fill),
+            ),
+        )
+        .route(
             routes::PLANNING_CENTER_SYNC,
             guarded(Access::Scope(Scope::LibraryWrite), post(sync)),
         )
@@ -279,6 +286,7 @@ pub(super) fn match_items(
                 title,
                 ccli,
                 arrangement,
+                ..
             } => {
                 let found = ccli
                     .and_then(|ccli| by_ccli.get(&ccli))
@@ -393,7 +401,7 @@ fn answer<T: serde::Serialize>(outcome: Result<T, Refusal>) -> Response {
     }
 }
 
-fn refused(refusal: Refusal) -> Response {
+pub(super) fn refused(refusal: Refusal) -> Response {
     match refusal {
         Refusal::Off => problem(
             ProblemCode::PlanningCenterOff,

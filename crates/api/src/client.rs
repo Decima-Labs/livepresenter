@@ -666,6 +666,13 @@ impl Client {
         self.post_json(routes::PLANNING_CENTER_IMPORT, import)
     }
 
+    pub fn planning_center_fill(
+        &self,
+        fill: &crate::planning_center::PlanningCenterFill,
+    ) -> Result<crate::planning_center::PlanningCenterFilled, ClientError> {
+        self.post_json(routes::PLANNING_CENTER_FILL, fill)
+    }
+
     pub fn planning_center_links(
         &self,
     ) -> Result<crate::planning_center::PlanningCenterLinks, ClientError> {
