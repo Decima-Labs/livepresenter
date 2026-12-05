@@ -85,6 +85,10 @@ pub(super) struct Memory {
     /// How far through the shared media's chunks the passes have got opening each to check it.
     #[serde(default)]
     pub(super) media_audit: u64,
+    /// The shared media's chunks as stat last found them once they opened, keyed by their place
+    /// in the folder, so only a chunk that changed is opened again.
+    #[serde(default)]
+    pub(super) media_seen: BTreeMap<String, super::carry::Seen>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -281,7 +285,11 @@ pub(super) fn run(
             &library,
             path,
             (songs, media),
-            (&mut memory.refused_media, &mut memory.media_audit),
+            (
+                &mut memory.refused_media,
+                &mut memory.media_audit,
+                &mut memory.media_seen,
+            ),
         )
     });
     if let Ok(arriving) = &carried {

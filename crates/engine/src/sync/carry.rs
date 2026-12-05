@@ -5,7 +5,7 @@
 //! its chunks are; an engine that finds one copies each chunk home as it arrives, and keeps the item
 //! once it has every one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::fd::OwnedFd;
@@ -39,8 +39,8 @@ const MANIFEST_MAX_BYTES: u64 = 256 * 1024;
 const FILE_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 /// Chunks one pass moves each way, so a pass stays short and the rest waits for the next.
 const CHUNKS_PER_PASS: usize = 64;
-/// Chunks one pass opens to check, of those already in the folder.
-const AUDITS_PER_PASS: usize = 16;
+/// Chunks one pass opens to check though stat finds them as they were when they last opened.
+const SPOT_CHECKS_PER_PASS: usize = 1;
 const MEDIA_LABEL: &[u8] = b"livepresenter sync v1 media";
 const BLOB_LABEL: &[u8] = b"livepresenter sync v1 blob";
 const REFUSED_LABEL: &[u8] = b"livepresenter sync v1 refused media";
@@ -67,7 +67,7 @@ pub(super) fn run(
     library: &OwnedFd,
     home_file: &Path,
     (songs, media): (&Songs, &Media),
-    (refused, audited): (&mut BTreeSet<String>, &mut u64),
+    (refused, audited, seen): (&mut BTreeSet<String>, &mut u64, &mut BTreeMap<String, Seen>),
 ) -> Result<Vec<SyncMedia>, Refusal> {
     let blobs = subfolder(library, BLOBS)?;
     let manifests = subfolder(library, MANIFESTS)?;
@@ -75,29 +75,47 @@ pub(super) fn run(
     let mut budget = CHUNKS_PER_PASS;
     let used = used(songs);
     let mut wrote = false;
-    let mut audit = Audit {
-        from: *audited,
-        seen: 0,
-        left: AUDITS_PER_PASS,
-        next: 0,
+    let mut check = Check {
+        seen,
+        visited: BTreeSet::new(),
+        spot: Audit {
+            from: *audited,
+            seen: 0,
+            left: SPOT_CHECKS_PER_PASS,
+            next: 0,
+        },
+        opened: 0,
+        spotted: 0,
     };
+    let mut whole = true;
     for id in used.iter().filter(|id| media.holds(id)) {
         match push(
             keys,
             (&blobs, &manifests),
             media,
             id,
-            (&mut budget, &mut audit),
+            (&mut budget, &mut check),
         ) {
             Ok(any) => wrote |= any,
             // One item the folder won't take leaves the rest to carry on; the next pass tries it again.
             Err(error) => {
                 wrote = true;
+                whole = false;
                 tracing::warn!(media = %id, error = format!("{error:#}"), "couldn't write a shared picture or video to the folder; trying again next pass");
             }
         }
     }
-    *audited = audit.resume();
+    *audited = check.spot.resume();
+    tracing::debug!(
+        opened = check.opened,
+        spot_checked = check.spotted,
+        "checked the shared media's chunks in the folder"
+    );
+    // Forget chunks no longer looked at, once a pass has looked at every one it should.
+    if whole && budget > 0 {
+        let visited = std::mem::take(&mut check.visited);
+        check.seen.retain(|place, _| visited.contains(place));
+    }
     if wrote {
         settle(&blobs)
             .and_then(|()| settle(&manifests))
@@ -198,8 +216,34 @@ enum Found {
     Broken,
 }
 
-/// Opens a few of the folder's chunks each pass, going on from where the last pass stopped, so
-/// one someone without the key overwrote at the right size is found and written again.
+/// A chunk file as stat found it: its inode, size and modification time.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Seen(u64, u64, i64, i64);
+
+impl Seen {
+    fn of(stat: &rustix::fs::Stat) -> Self {
+        Self(
+            stat.st_ino,
+            u64::try_from(stat.st_size).unwrap_or_default(),
+            stat.st_mtime,
+            stat.st_mtime_nsec,
+        )
+    }
+}
+
+/// One pass's check of the folder's chunks. A chunk is opened only when stat finds it changed
+/// since it last opened, or wasn't seen to open, which catches one deleted, swapped, linked or
+/// overwritten; and one unchanged chunk a pass is opened anyway, in turn, for an overwrite that
+/// put its size and time back.
+struct Check<'a> {
+    seen: &'a mut BTreeMap<String, Seen>,
+    visited: BTreeSet<String>,
+    spot: Audit,
+    opened: usize,
+    spotted: usize,
+}
+
+/// Picks the unchanged chunks to open anyway, going on from where the last pass stopped.
 struct Audit {
     from: u64,
     seen: u64,
@@ -240,27 +284,38 @@ fn blob_folder(blobs: &OwnedFd, name: &str) -> Result<OwnedFd> {
     }
 }
 
-fn found(keys: &Keys, blob: &OwnedFd, place: (&str, &str), want: u64, audit: &mut Audit) -> Found {
+fn found(
+    keys: &Keys,
+    blob: &OwnedFd,
+    place: (&str, &str),
+    want: u64,
+    check: &mut Check<'_>,
+) -> Found {
     let (folder, chunk) = place;
+    let at = format!("{folder}/{chunk}");
     match rustix::fs::statat(blob, chunk, AtFlags::SYMLINK_NOFOLLOW) {
         Err(Errno::NOENT) => Found::Missing,
         Ok(stat)
             if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
                 && u64::try_from(stat.st_size).is_ok_and(|size| size == want + SEAL_OVERHEAD) =>
         {
-            let opens = || {
-                read_sealed(
-                    keys,
-                    blob,
-                    chunk,
-                    &format!("{folder}/{chunk}"),
-                    want + SEAL_OVERHEAD,
-                )
+            let now = Seen::of(&stat);
+            check.visited.insert(at.clone());
+            if check.seen.get(&at) == Some(&now) {
+                if !check.spot.take() {
+                    return Found::Sound;
+                }
+                check.spotted += 1;
+            } else {
+                check.opened += 1;
+            }
+            if read_sealed(keys, blob, chunk, &at, want + SEAL_OVERHEAD)
                 .is_some_and(|plain| plain.len() as u64 == want)
-            };
-            if !audit.take() || opens() {
+            {
+                check.seen.insert(at, now);
                 Found::Sound
             } else {
+                check.seen.remove(&at);
                 Found::Broken
             }
         }
@@ -276,7 +331,7 @@ fn push(
     (blobs, manifests): (&OwnedFd, &OwnedFd),
     media: &Media,
     id: &MediaId,
-    (budget, audit): (&mut usize, &mut Audit),
+    (budget, check): (&mut usize, &mut Check<'_>),
 ) -> Result<bool> {
     let manifest = format!(
         "{}{MANIFEST_SUFFIX}",
@@ -308,7 +363,7 @@ fn push(
         for index in 0..chunks(bytes) {
             let chunk = format!("{index}{CHUNK_SUFFIX}");
             let want = chunk_len(bytes, index);
-            let state = found(keys, &blob, (&folder, &chunk), want, audit);
+            let state = found(keys, &blob, (&folder, &chunk), want, check);
             if matches!(state, Found::Sound) {
                 continue;
             }
@@ -335,11 +390,22 @@ fn push(
                 .and_then(|_| file.take(CHUNK_BYTES).read_to_end(&mut plain))
                 .with_context(|| format!("reading {}", path.display()))?;
             let sealed = keys.seal_at(&plain, &format!("{folder}/{chunk}"))?;
-            if matches!(state, Found::Missing) {
-                write_once(&blob, &chunk, &sealed)?;
+            // Another engine writing the same name first is as good, but isn't known to open.
+            let mine = if matches!(state, Found::Missing) {
+                match write_new(&blob, &chunk, &sealed) {
+                    Ok(()) => true,
+                    Err(_) if exists(&blob, &chunk) => false,
+                    Err(error) => return Err(error),
+                }
             } else {
                 tracing::warn!(media = %id, chunk = %index, "a chunk in the shared folder was damaged; writing it again");
                 write_over(&blob, &chunk, &sealed)?;
+                true
+            };
+            if mine && let Ok(stat) = rustix::fs::statat(&blob, &chunk, AtFlags::SYMLINK_NOFOLLOW) {
+                let at = format!("{folder}/{chunk}");
+                check.visited.insert(at.clone());
+                check.seen.insert(at, Seen::of(&stat));
             }
             wrote = true;
         }
