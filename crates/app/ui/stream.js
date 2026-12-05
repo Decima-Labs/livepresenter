@@ -1,6 +1,9 @@
-// Streaming the stream screen with the sound mix live: Setup › Record › Stream, where the server
-// and key are set, Go live starts it, and the health line says how it is going. The key field is
-// only ever sent, never filled back in.
+// Streaming the stream screen with the sound mix live: Setup › Record & stream, where the server
+// and key are set, Go live starts it, and the health line says how it is going. In the show a
+// STREAM pill by On Air says it is going, wherever it was started. The key field is only ever
+// sent, never filled back in.
+
+let streamTick = 0;
 
 async function loadStream() {
   try {
@@ -22,6 +25,10 @@ function streamHealth(going) {
 function renderStream() {
   const str = app.stream;
   if (!str) return;
+  const on = str.fault ? null : str.streaming;
+  $("#strPill").hidden = !on;
+  $("#strPill").dataset.state = on ? on.state : "";
+  if (on) put($("#strPillTime"), on.state === "live" ? `STREAM ${recordClock(on.seconds)}` : `STREAM ${on.state}`);
   if (str.fault) {
     put($("#strHealth"), faultText(str.fault));
     return;
@@ -72,6 +79,7 @@ $("#strBtn").addEventListener("click", async () => {
   await (app.stream?.streaming ? streamDo("stream_stop") : streamDo("stream_start", { start: {} }));
 });
 setInterval(() => {
-  if ((app.mode === "setup" && app.pane === "record") || app.stream?.streaming) loadStream();
+  streamTick += 1;
+  if ((app.mode === "setup" && app.pane === "record") || app.stream?.streaming || streamTick % 5 === 0) loadStream();
 }, 1000);
 loadStream();

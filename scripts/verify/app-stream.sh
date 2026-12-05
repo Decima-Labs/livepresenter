@@ -1,9 +1,10 @@
 #!/bin/bash
-# Proves: In the operator app, run headless with the engine on a scratch keychain, Setup › Record › Stream asks for a
-# server and stream key before Go live works. Saving them keeps the key in the Keychain, empties the key field and
+# Proves: In the operator app, run headless with the engine on a scratch keychain, Setup's Record & stream entry
+# leads to the Stream section, which asks for a server and stream key before Go live works. Saving them keeps the key in the Keychain, empties the key field and
 # offers Forget. Go live streams to a local RTMP stub that takes only that key, and the health line says Live with the
 # time, the bitrate sent against the target, the frames dropped and the reconnects; when the stub goes away and comes
-# back, the line counts a reconnect and says Live again. End stream stops it, and the stub received H.264 and AAC
+# back, the line counts a reconnect and says Live again. Back in the show, a STREAM pill by On Air counts the time
+# beside the REC pill, and the Live header still fits Brightness and the transition button. End stream stops it, and the stub received H.264 and AAC
 # stereo that ffprobe reads. Forget takes the key out of the Keychain. No log or evidence holds the key, and no
 # keychain dialog opens during the run.
 # Owns: ^crates/app/ui/stream\.js$
@@ -15,7 +16,7 @@
 export LIVEPRESENTER_HEADLESS=1
 loop=app-stream
 usage="usage: scripts/verify/app-stream.sh [--bin <dir>]: starts the engine on a scratch home and keychain and the operator app headless against it, saves a server and key in Setup › Record › Stream, goes live to a local RTMP stub and checks the health line, a reconnect, End stream and Forget"
-snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),url:$("#strUrl").value,keyEmpty:$("#strKey").value==="",keyHint:$("#strKey").placeholder,forget:v("#strForget"),btn:x("#strBtn"),ready:!$("#strBtn").disabled,pressed:$("#strBtn").getAttribute("aria-pressed"),health:x("#strHealth"),state:$("#strHealth").dataset.state||"",locked:$("#strUrl").disabled&&$("#strKey").disabled,err:v("#strErr")?x("#strErr"):""}'
+snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),url:$("#strUrl").value,keyEmpty:$("#strKey").value==="",keyHint:$("#strKey").placeholder,forget:v("#strForget"),btn:x("#strBtn"),ready:!$("#strBtn").disabled,pressed:$("#strBtn").getAttribute("aria-pressed"),health:x("#strHealth"),state:$("#strHealth").dataset.state||"",locked:$("#strUrl").disabled&&$("#strKey").disabled,err:v("#strErr")?x("#strErr"):"",nav:x(".snav [data-pane=record]"),run:v("#run"),pill:v("#strPill")?x("#strPillTime"):"",rec:v("#recPill"),fits:(()=>{const h=$(".livehead").getBoundingClientRect(),m=$("#moves > summary").getBoundingClientRect(),p=$("#recPill").getBoundingClientRect();return m.right<=h.right+0.5&&m.width>0&&p.height<=m.height})()}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -41,7 +42,7 @@ start_engine LIVEPRESENTER_KEYCHAIN="$keychain" "LIVEPRESENTER_FFMPEG_DIR=$ffmpe
 start_app main || { fail "the app never started: $(tail -3 "$evidence/app.log")"; exit 1; }
 ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=record]").click();await d.until(s=>s.pane&&s.health!=="")'
 [ "$(ui opened health)" = "Save a server and stream key to go live" ] && [ "$(ui opened ready)" = False ] && [ "$(ui opened forget)" = False ] \
-  && ok "with nothing saved, Go live waits: $(ui opened health)" || fail "the Stream section at first: $(cat "$evidence/opened.json")"
+  && [ "$(ui opened nav)" = "Record & stream" ] && ok "Setup › $(ui opened nav) holds Stream; with nothing saved, Go live waits: $(ui opened health)" || fail "the Stream section at first: $(cat "$evidence/opened.json")"
 
 ask saved "d.type(\"#strUrl\",\"rtmp://127.0.0.1:$port/live\");d.type(\"#strKey\",\"$key\");d.\$(\"#strSave\").click();await d.until(s=>s.forget&&s.health===\"Ready to go live\")"
 [ "$(ui saved keyEmpty)" = True ] && [ "$(ui saved keyHint)" = "Kept in the Keychain" ] && [ "$(ui saved ready)" = True ] && [ "$(ui saved url)" = "rtmp://127.0.0.1:$port/live" ] \
@@ -54,6 +55,13 @@ stub "$scratch/first.flv" || { fail "the RTMP stub never listened"; exit 1; }
 ask live 'd.$("#strBtn").click();await d.until(s=>s.state==="live"&&/ · [1-9][0-9]* of 6000 kbps · /.test(s.health))'
 [[ "$(ui live health)" =~ ^Live\ 0:00:0[0-9]\ ·\ [0-9]+\ of\ 6000\ kbps\ ·\ [0-9]+\ frames?\ dropped\ ·\ 0\ reconnects$ ]] && [ "$(ui live btn)" = "End stream" ] && [ "$(ui live locked)" = True ] \
   && ok "Go live streams, and the health line says: $(ui live health)" || fail "while live: $(cat "$evidence/live.json")"
+
+setup_to /dev/null "$cli" record start
+ask show 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.rec&&s.pill>="STREAM 0:00:0")'
+[[ "$(ui show pill)" == "STREAM 0:"* ]] && [ "$(ui show fits)" = True ] \
+  && ok "back in the show a pill says $(ui show pill) beside REC, and the Live header still fits" || fail "the show while streaming and recording: $(cat "$evidence/show.json")"
+setup_to /dev/null "$cli" record stop
+ask setup 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=record]").click();await d.until(s=>s.pane&&!s.rec)'
 
 stop "$stub_pid"
 ask lost 'await d.until(s=>s.state!=="live")'

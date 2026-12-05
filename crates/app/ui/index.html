@@ -159,6 +159,7 @@
         <h2>Live</h2>
         <span class="onair off" id="onair">UNKNOWN</span>
         <span class="recpill" id="recPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="recPillTime"></span></span>
+        <span class="recpill" id="strPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="strPillTime"></span></span>
         <details class="brightness" id="brightness">
           <summary class="btn sm" title="Each screen's brightness, as Setup › Screens sets it"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>Brightness</summary>
           <div class="brightpop"><div class="brightrows" id="brightRows" role="group" aria-label="Each screen's brightness"></div>
@@ -269,7 +270,7 @@
       <button type="button" data-pane="screens" aria-current="true">Screens &amp; outputs</button>
       <button type="button" data-pane="decklink" aria-current="false">DeckLink</button>
       <button type="button" data-pane="ndi" aria-current="false">NDI</button>
-      <button type="button" data-pane="record" aria-current="false">Record</button>
+      <button type="button" data-pane="record" aria-current="false">Record &amp; stream</button>
       <button type="button" data-pane="sound" aria-current="false">Sound</button>
       <div class="sep"></div>
       <button type="button" data-pane="themes" aria-current="false">Themes</button>
@@ -353,7 +354,7 @@
         <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">Visit ndi.video</button></p>
       </section>
       <section class="spane" id="pane-record" hidden>
-        <h1>Record</h1>
+        <h1>Record &amp; stream</h1>
         <p class="lead">Keep a copy of the service: a screen and everything you play, with the room's sound mix, saved as a movie on this Mac.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">Screen</span><select class="input" id="recFeed" aria-label="The screen to record"><option value="audience">Audience</option><option value="stream">Stream</option></select></div>
