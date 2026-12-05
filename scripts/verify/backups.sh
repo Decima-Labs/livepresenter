@@ -106,7 +106,7 @@ asked_id="$(backups 'v["backups"][0]["id"]')"
 
 folder="$home/backups/$asked_id"
 held="$(cd "$folder" && ls -A | tr '\n' ' ')"
-[ "$held" = "backup.json layouts.json macros.json messages.json playlists.json settings.json songs.json themes.json timers.json usage.json " ] \
+[ "$held" = "backup.json layouts.json looks.json macros.json messages.json playlists.json settings.json songs.json themes.json timers.json usage.json " ] \
   && ok "a backup holds the library and settings files and nothing else: no token, sync key or media" \
   || fail "a backup holds $held"
 [ "$(stat -f %Lp "$folder")" = 700 ] && [ "$(stat -f %Lp "$folder/messages.json")" = 600 ] \
