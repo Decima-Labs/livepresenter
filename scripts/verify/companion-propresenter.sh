@@ -6,7 +6,7 @@
 # `authenticated: 0`, are closed and change nothing; a page in a browser (an Origin) and a plain GET are refused
 # before any WebSocket opens; then Next and Back step the live song, a playlist item's slide goes up by
 # `playlist:item`, one out of range changes nothing, the looks list names the four looks and which is up, a look
-# button sets both screens, clock buttons start, stop and reset the first timer, the stage message is shown and hidden,
+# button sets both screens, a church's own look is listed and its button sets the screens, clock buttons start, stop and reset the first timer, the stage message is shown and hidden,
 # Clear Text, Clear Messages and Clear All take off what they name; an oversized message closes the connection and
 # the engine runs on; a person's key is refused, a key that can't watch isn't told the look, and a key taken back
 # or a network closed while a connection sits open ends it, and a connection opened before the close can't sign in
@@ -170,6 +170,12 @@ pro look-stream "$port" "$(auth "$deck")" '{"action":"looksTrigger","lookID":"st
   && ok "the Stream only button empties the audience screen and keeps the stream, and the list says so" || fail "look: $(audience); $(tail -c 300 "$evidence/look-stream.out")"
 pro look-back "$port" "$(auth "$deck")" '{"action":"looksTrigger","lookID":"everything"}'
 [ "$(audience)" = "True True" ] && ok "and Everything puts both back" || fail "look back: $(audience)"
+setup_to "$scratch/look.json" printf '%s' '{"id":"band-out","name":"Band out","audience":{"slide":false,"media":true,"message":true,"props":true,"lower_third":true},"stream":{"slide":true,"media":true,"message":true,"props":true,"lower_third":true},"stage":"chords"}'
+"$cli" look add > /dev/null 2>> "$log" < "$scratch/look.json"
+pro own-look "$port" "$(auth "$deck")" '{"action":"looksTrigger","lookID":"band-out"}' '{"action":"looksRequest"}'
+[ "$(audience)" = "False True" ] && said own-look '"lookName":"Band out"' && said own-look '"activeLook":{"lookID":"band-out","lookName":"Band out"}' \
+  && ok "a church's own look is listed after the four, its button sets the screens, and the list says it is up" || fail "own look: $(audience); $(tail -c 400 "$evidence/own-look.out")"
+pro look-reset "$port" "$(auth "$deck")" '{"action":"looksTrigger","lookID":"everything"}'
 
 timers() { status | jq_ '",".join("%s:%s" % (t["timer"], t.get("running")) for t in v.get("timers", []))'; }
 pro clock-start "$port" "$(auth "$deck")" '{"action":"clockStart","clockIndex":"0"}'

@@ -1945,6 +1945,7 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
         LiveCmd::Freeze(_) => screens(shared, ScreenOp::Freeze).await,
         LiveCmd::Unfreeze(_) => screens(shared, ScreenOp::Unfreeze).await,
         LiveCmd::SetLook(change) => screens(shared, ScreenOp::Look(change)).await,
+        LiveCmd::UseLook(chosen) => look_routes::use_look(shared, &chosen.look).await,
         LiveCmd::SetTransition(change) => screens(shared, ScreenOp::Transition(change)).await,
         LiveCmd::StageNote(note) => screens(shared, ScreenOp::Note(Some(note.text))).await,
         LiveCmd::ClearStageNote(_) => screens(shared, ScreenOp::Note(None)).await,

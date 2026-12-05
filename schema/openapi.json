@@ -1788,6 +1788,24 @@
                   "type"
                 ],
                 "type": "object"
+              },
+              {
+                "description": "Switches the screens to a look: one of the four built in, or a church's own.",
+                "properties": {
+                  "look": {
+                    "$ref": "#/components/schemas/LookId",
+                    "description": "everything, words, room, stream, or the id of a look from `GET /v1/library/looks`."
+                  },
+                  "type": {
+                    "const": "use_look",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "look"
+                ],
+                "type": "object"
               }
             ],
             "properties": {
@@ -8490,6 +8508,20 @@
         ],
         "type": "object"
       },
+      "UseLook": {
+        "additionalProperties": false,
+        "description": "Switches the screens to a look: one of the four built in, or a church's own.",
+        "properties": {
+          "look": {
+            "$ref": "#/components/schemas/LookId",
+            "description": "everything, words, room, stream, or the id of a look from `GET /v1/library/looks`."
+          }
+        },
+        "required": [
+          "look"
+        ],
+        "type": "object"
+      },
       "Verses": {
         "additionalProperties": false,
         "properties": {
@@ -13784,6 +13816,46 @@
         },
         "summary": "Let the audience and stream screens show what is live again",
         "x-cli": "live unfreeze",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/use-look": {
+      "post": {
+        "operationId": "live_use_look",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Switch the screens to a look: everything, words, room, stream, or one of the library's own",
+        "x-cli": "look use",
         "x-scope": "live:control"
       }
     },

@@ -1,15 +1,16 @@
 //! Named looks: what the audience, stream and stage screens each show, kept under a name a
-//! church picks, such as "Band out" or "Baptism". Four are built in and can't be changed; a
-//! church's own sit after them in the order it gives.
+//! church picks, such as "Band out" or "Baptism", and switched to with one command. Four are
+//! built in and can't be changed; a church's own sit after them in the order it gives.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use schemars::{JsonSchema, SchemaGenerator};
 
+use crate::command::{Operation, Scope};
 use crate::library::{Label, LookId, StageLayoutId};
 use crate::routes;
-use crate::screens::{Layers, StageShows};
+use crate::screens::{Layers, SetLook, StageShows};
 
 pub const SCREEN_LOOKS_MAX: usize = 50;
 
@@ -39,6 +40,14 @@ pub struct ScreenLook {
 pub struct ScreenLookList {
     /// In the order they sit, after the four built in.
     pub looks: Vec<ScreenLook>,
+}
+
+/// Switches the screens to a look: one of the four built in, or a church's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UseLook {
+    /// everything, words, room, stream, or the id of a look from `GET /v1/library/looks`.
+    pub look: LookId,
 }
 
 /// A look that comes with the app: the layers the audience and stream screens draw. It leaves
@@ -105,9 +114,28 @@ impl BuiltInLook {
     pub fn find(id: &str) -> Option<Self> {
         BUILT_IN_LOOKS.into_iter().find(|look| look.id == id)
     }
+
+    #[must_use]
+    pub fn change(self) -> SetLook {
+        SetLook {
+            audience: Some(self.audience),
+            stream: Some(self.stream),
+            ..SetLook::default()
+        }
+    }
 }
 
 impl ScreenLook {
+    #[must_use]
+    pub fn change(&self) -> SetLook {
+        SetLook {
+            audience: Some(self.audience),
+            stream: Some(self.stream),
+            stage: Some(self.stage),
+            ..SetLook::default()
+        }
+    }
+
     /// Why it can't be kept: its id is a built-in look's.
     #[must_use]
     pub fn fault(&self) -> Option<String> {
@@ -119,6 +147,14 @@ impl ScreenLook {
         })
     }
 }
+
+pub(crate) const USE_LOOK: Operation = Operation {
+    id: "live_use_look",
+    path: "/v1/live/use-look",
+    scope: Scope::LiveControl,
+    cli: "look use",
+    summary: "Switch the screens to a look: everything, words, room, stream, or one of the library's own",
+};
 
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,

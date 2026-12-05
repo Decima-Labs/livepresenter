@@ -8,6 +8,7 @@ use crate::lower_thirds::{self, ClearLowerThird, ShowLowerThird};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::props::{self, ClearProp, ShowProp};
+use crate::screen_looks::{self, UseLook};
 use crate::screens::{self, ClearStageNote, Freeze, SetLook, SetTransition, StageNote, Unfreeze};
 use crate::stage_layouts::{self, SetStageLayout};
 use crate::theme::ThemeId;
@@ -85,6 +86,7 @@ pub enum LiveCmd {
     StageNote(StageNote),
     ClearStageNote(ClearStageNote),
     SetStageLayout(SetStageLayout),
+    UseLook(UseLook),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -291,6 +293,7 @@ impl Kind {
             Self::Live(LiveKind::StageNote) => screens::STAGE_NOTE,
             Self::Live(LiveKind::ClearStageNote) => screens::CLEAR_STAGE_NOTE,
             Self::Live(LiveKind::SetStageLayout) => stage_layouts::SET_STAGE_LAYOUT,
+            Self::Live(LiveKind::UseLook) => screen_looks::USE_LOOK,
             Self::Live(LiveKind::ShowText) => SHOW_TEXT,
             Self::Live(LiveKind::ShowCue) => Operation {
                 id: "live_show_cue",
@@ -411,6 +414,7 @@ impl Kind {
                 LiveKind::StageNote => LiveCmd::StageNote(serde_json::from_str(body)?),
                 LiveKind::ClearStageNote => LiveCmd::ClearStageNote(serde_json::from_str(body)?),
                 LiveKind::SetStageLayout => LiveCmd::SetStageLayout(serde_json::from_str(body)?),
+                LiveKind::UseLook => LiveCmd::UseLook(serde_json::from_str(body)?),
             }),
         })
     }
@@ -445,6 +449,7 @@ impl Kind {
             Self::Live(LiveKind::StageNote) => generator.subschema_for::<StageNote>(),
             Self::Live(LiveKind::ClearStageNote) => generator.subschema_for::<ClearStageNote>(),
             Self::Live(LiveKind::SetStageLayout) => generator.subschema_for::<SetStageLayout>(),
+            Self::Live(LiveKind::UseLook) => generator.subschema_for::<UseLook>(),
         }
     }
 }
