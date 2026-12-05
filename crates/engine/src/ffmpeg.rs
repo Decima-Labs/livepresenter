@@ -311,6 +311,70 @@ impl Tools {
         command.spawn().context("starting FFmpeg")
     }
 
+    /// Records `width` x `height` BGRA frames, 30 a second on standard input, with stereo `f32`
+    /// sound at [`SOUND_RATE`] from the Unix socket at `sound`, into the movie `file`, encoded
+    /// by the Mac's video hardware as `format` says, with AAC sound. FFmpeg's errors go to `log`.
+    pub fn recorder(
+        &self,
+        (width, height): (u32, u32),
+        sound: &Path,
+        format: livepresenter_api::record::RecordFormat,
+        file: &Path,
+        log: std::fs::File,
+    ) -> Result<Child> {
+        use livepresenter_api::record::RecordFormat;
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(log)
+            .args(["-loglevel", "error", "-protocol_whitelist", "pipe"])
+            .args(["-f", "rawvideo", "-pix_fmt", "bgra", "-video_size"])
+            .arg(format!("{width}x{height}"))
+            .args(["-framerate", "30", "-i", "pipe:0"])
+            .args([
+                "-protocol_whitelist",
+                "unix",
+                "-f",
+                "f32le",
+                "-ac",
+                "2",
+                "-ar",
+            ])
+            .arg(SOUND_RATE.to_string())
+            .arg("-i")
+            .arg(format!("unix:{}", sound.display()))
+            .args([
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-vf",
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            ]);
+        let realtime = ["-realtime", "1", "-pix_fmt", "nv12"];
+        match format {
+            RecordFormat::H264 => command
+                .args(["-c:v", "h264_videotoolbox", "-b:v", "8M"])
+                .args(realtime),
+            RecordFormat::Hevc => command
+                .args(["-c:v", "hevc_videotoolbox", "-b:v", "4M", "-tag:v", "hvc1"])
+                .args(realtime),
+            RecordFormat::Prores => command.args([
+                "-c:v",
+                "prores_videotoolbox",
+                "-profile:v",
+                "hq",
+                "-pix_fmt",
+                "nv16",
+            ]),
+        };
+        command
+            .args(["-c:a", "aac_at", "-b:a", "192k", "-f", "mov", "-y"])
+            .arg(file);
+        command.spawn().context("starting FFmpeg to record")
+    }
+
     /// Plays `file` over and over at its own speed as [`Self::camera`] sends a camera, standing in
     /// for one where no camera may be opened.
     pub fn feed(&self, file: &Path, width: u32, height: u32) -> Result<Child> {

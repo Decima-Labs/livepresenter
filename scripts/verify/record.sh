@@ -1,0 +1,161 @@
+#!/bin/bash
+# Proves: The engine records the audience screen with the room's sound mix to a movie in the Movies folder. With a
+# navy logo up and 660 Hz walk-in music playing, a POST to /v1/record starts an H.264 recording whose status counts the
+# seconds, the bytes so far and the disk space left; a second start is refused while it goes; a DELETE finishes a
+# .mov file that ffprobe reads as H.264 video at 30 frames a second, navy, with AAC stereo sound at 48 kHz that holds the
+# 660 Hz tone; HEVC and ProRes recordings come out as HEVC and ProRes; a stop with nothing recording, an unknown format
+# and an unknown field are refused as problem JSON, and nothing is left running.
+# Paths: ^crates/engine/
+# Paths: ^crates/api/
+# Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/record.sh [--bin <dir>]: starts the built engine on a scratch home with walk-in music and a logo up, records the audience screen in H.264, HEVC and ProRes, and checks each movie's picture and sound with ffprobe"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "record: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "record: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "record: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+ffmpeg="$ffmpeg_cache/bin/ffmpeg"
+ffprobe="$ffmpeg_cache/bin/ffprobe"
+
+evidence="$root/evidence/record/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/record.XXXXXX"
+home="$scratch/home"
+files="$scratch/files"
+mac="$scratch/mac"
+movies="$mac/Movies/LivePresenter"
+setup mkdir -p "$files" "$mac"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
+export LIVEPRESENTER_HOME="$home"
+export LIVEPRESENTER_AUDIO_SINK="$scratch/sink.f32"
+no_cameras "$scratch/inputs"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$engine_pid"
+  rm -rf "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli" "$ffmpeg"
+} > "$evidence/revision.txt"
+
+# holds <json file> <python expression> [<arg>...]: whether the expression holds of the file's JSON as r, the args in sys.argv[3:]
+holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>>"$log"; }
+make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
+# record_api <method> [<body>]: asks the engine's /v1/record, printing the answer, and fails unless it is a 200
+record_api() {
+  curl -sf --max-time 30 -X "$1" -H "Authorization: Bearer $(cat "$home/api-token")" -H "Content-Type: application/json" \
+    ${2:+--data-binary "$2"} "http://127.0.0.1:$port/v1/record"
+}
+status() { record_api GET > "$evidence/status-$1.json" 2>> "$log"; }
+recorders() { pgrep -f "f32le -ac 2 -ar 48000 -i unix:" 2>/dev/null; }
+# probe <name> <file>: ffprobe's reading of the movie's streams and frame count
+probe() {
+  setup_to "$evidence/probe-$1.json" "$ffprobe" -v error -count_frames -show_entries \
+    stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames,sample_rate,channels -of json "$2"
+}
+# refused <name> <what> <method> <HTTP status> <problem code> [<body>]: the engine refuses that request as problem JSON
+refused() {
+  local code
+  code="$(curl -s -o "$evidence/$1.json" -w '%{http_code}' --max-time 20 -X "$3" -H "Authorization: Bearer $(cat "$home/api-token")" \
+    -H "Content-Type: application/json" ${6:+--data-binary "$6"} "http://127.0.0.1:$port/v1/record")"
+  [ "$code" = "$4" ] && holds "$evidence/$1.json" 'r["code"]==sys.argv[3]' "$5" && ok "$2 is refused as $5: $(head -c 160 "$evidence/$1.json")" \
+    || fail "$2: HTTP $code $(head -c 300 "$evidence/$1.json")"
+}
+
+make -f lavfi -i "color=c=navy:s=640x360" -frames:v 1 "$files/logo.png"
+make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=120,volume=2.5" -ac 2 -c:a flac "$files/walk.flac"
+
+HOME="$mac" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
+setup_to /dev/null "$cli" media import "$files/logo.png" --id logo
+setup_to /dev/null "$cli" media import "$files/walk.flac" --id walk
+setup_to /dev/null "$cli" live cue '{"kind":"media","media":"logo"}'
+setup_to /dev/null "$cli" audio play walk
+
+status idle
+holds "$evidence/status-idle.json" 'r["recording"] is None and r["folder"]==sys.argv[3] and r["disk_free_bytes"]>0' "$movies" \
+  && ok "nothing is recording; recordings go in $movies, on a disk with space left" \
+  || fail "the idle status: $(head -c 400 "$evidence/status-idle.json")"
+refused stop-idle "a stop with nothing recording" DELETE 409 not_recording
+refused format "an unknown format" POST 422 invalid_request '{"format":"avi"}'
+refused field "an unknown field" POST 422 invalid_request '{"feed":"audience","colour":"red"}'
+refused list "a body that isn't an object" POST 422 invalid_request '["audience"]'
+
+# record <format> <seconds>: records the audience screen for that long and leaves its file in $file
+record() {
+  record_api POST "{\"format\":\"$1\"}" > "$evidence/start-$1.json" 2>> "$log" || { fail "starting a $1 recording: $(cat "$evidence/start-$1.json")"; return 1; }
+  wait_for --within 60 "$2 s of the $1 recording" "status going-$1 && holds '$evidence/status-going-$1.json' 'r[\"recording\"][\"seconds\"]>=$2'" "cat '$evidence/status-going-$1.json'" || return 1
+  record_api DELETE > "$evidence/stop-$1.json" 2>> "$log" || { fail "stopping the $1 recording: $(cat "$evidence/stop-$1.json")"; return 1; }
+  file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/stop-$1.json")"
+  [ -s "$file" ] || { fail "no $1 movie after stop: $(cat "$evidence/stop-$1.json")"; return 1; }
+}
+
+if record h264 3; then
+  holds "$evidence/status-going-h264.json" 'r["recording"]["feed"]=="audience" and r["recording"]["format"]=="h264" and r["recording"]["bytes"]>0 and r["recording"]["file"].endswith(".mov") and r["disk_free_bytes"]>0' \
+    && ok "while it records the status counts $(python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["recording"]; print(g["seconds"], "s and", g["bytes"], "bytes")' "$evidence/status-going-h264.json") and the space left" \
+    || fail "the status while recording: $(cat "$evidence/status-going-h264.json")"
+  [[ "$file" == "$movies/LivePresenter "*.mov ]] && ok "the movie is $file" || fail "the movie went to $file, not $movies"
+  probe h264 "$file"
+  holds "$evidence/probe-h264.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video","h264"),("audio","aac")] and r["streams"][0]["avg_frame_rate"]=="30/1" and int(r["streams"][0]["nb_read_frames"])>=75 and r["streams"][1]["sample_rate"]=="48000" and r["streams"][1]["channels"]==2' \
+    && ok "ffprobe reads H.264 at 30 fps, $(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["streams"]; print(s[0]["nb_read_frames"], "frames,", s[0]["width"], "x", s[0]["height"], "and", s[1]["nb_read_frames"], "AAC frames")' "$evidence/probe-h264.json"), stereo 48 kHz" \
+    || fail "the H.264 movie: $(cat "$evidence/probe-h264.json")"
+  setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -ss 2 -i "$file" -frames:v 1 -vf scale=1:1 -f rawvideo -pix_fmt rgb24 "$evidence/pixel.rgb"
+  setup_to "$evidence/pixel.txt" python3 -I -c 'import sys; print(*open(sys.argv[1],"rb").read()[:3])' "$evidence/pixel.rgb"
+  read -r red green blue < "$evidence/pixel.txt"
+  [ "$red" -lt 30 ] && [ "$green" -lt 30 ] && [ "$blue" -gt 90 ] && ok "the picture is the navy logo (rgb $red $green $blue)" || fail "the picture is rgb $red $green $blue, not navy"
+  setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -ss 1 -t 1.5 -i "$file" -vn -ac 1 -ar 48000 -f f32le "$evidence/sound.f32"
+  setup_to "$evidence/sound.json" python3 -I -c 'import array,json,math,sys
+a=array.array("f"); a.frombytes(open(sys.argv[1],"rb").read())
+def power(f): return math.hypot(sum(x*math.cos(2*math.pi*f*i/48000) for i,x in enumerate(a)), sum(x*math.sin(2*math.pi*f*i/48000) for i,x in enumerate(a)))*2/max(len(a),1)
+print(json.dumps({"samples":len(a),"peak":round(max(map(abs,a),default=0),3),"hz660":round(power(660),3),"hz440":round(power(440),3)}))' "$evidence/sound.f32"
+  holds "$evidence/sound.json" 'r["samples"]>=60000 and r["hz660"]>0.1 and r["hz660"]>10*r["hz440"]' \
+    && ok "the sound is the walk-in music's 660 Hz tone: $(cat "$evidence/sound.json")" || fail "the recorded sound: $(cat "$evidence/sound.json")"
+fi
+
+record_api POST '{}' > /dev/null 2>> "$log" && {
+  refused twice "a second start while recording" POST 409 recording '{}'
+  setup_to /dev/null record_api DELETE
+}
+
+for format in hevc prores; do
+  record "$format" 2 || continue
+  probe "$format" "$file"
+  want="$format"
+  holds "$evidence/probe-$format.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video",sys.argv[3]),("audio","aac")] and int(r["streams"][0]["nb_read_frames"])>=45' "$want" \
+    && ok "a $format recording comes out as $want video with AAC sound, $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["streams"][0]["nb_read_frames"])' "$evidence/probe-$format.json") frames" \
+    || fail "the $format movie: $(cat "$evidence/probe-$format.json")"
+done
+
+status after
+holds "$evidence/status-after.json" 'r["recording"] is None and r["problem"] is None' && [ -z "$(recorders)" ] \
+  && ok "nothing is recording and no encoder is left running" || fail "after the recordings: $(cat "$evidence/status-after.json"), encoders $(recorders)"
+
+note "evidence in $evidence"
+[ "$failures" = 0 ] && note "record: all checks passed" || note "record: $failures checks failed"
+[ "$failures" = 0 ]

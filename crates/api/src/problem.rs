@@ -130,6 +130,9 @@ pub enum ProblemCode {
     ProPresenterBusy,
     PropNotUp,
     PropsFull,
+    Recording,
+    NotRecording,
+    RecordFailed,
 }
 
 impl ProblemCode {
@@ -206,6 +209,8 @@ impl ProblemCode {
             | Self::NetworkPortTaken
             | Self::Following
             | Self::FollowOff
+            | Self::Recording
+            | Self::NotRecording
             | Self::StillMoving => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
@@ -253,6 +258,7 @@ impl ProblemCode {
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
             | Self::NdiUnavailable
+            | Self::RecordFailed
             | Self::AudioFailed
             | Self::AudioListFailed
             | Self::InputFailed
@@ -405,6 +411,9 @@ impl ProblemCode {
             Self::LookNotFound => "No look has that id",
             Self::PropNotUp => "That prop isn't up; nothing was changed",
             Self::PropsFull => "As many props are up as can be; take one down first",
+            Self::Recording => "A recording is already going; stop it first",
+            Self::NotRecording => "Nothing is recording",
+            Self::RecordFailed => "The recording couldn't start; nothing is recording",
             Self::LookExists => "A look already has that id; nothing was changed",
             Self::LookLibraryFull => "The looks are as many as can be kept; delete one first",
             Self::LookStoreFailed => "The looks couldn't be saved; nothing was changed",

@@ -27,6 +27,7 @@ mod photo;
 mod pictures;
 mod planning_center;
 mod pptx;
+mod record;
 mod remote;
 mod render;
 mod screen_looks;
@@ -129,7 +130,7 @@ fn run() -> Result<()> {
     let event_loop = builder.build().context("creating the window event loop")?;
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let player = std::sync::Arc::new(video::Player::new(event_loop.create_proxy()));
-    let on_screen = player.on_screen();
+    let (on_screen, looping) = (player.on_screen(), player.looping());
     let walls = std::sync::Arc::new(video::Walls::new(&event_loop.create_proxy()));
     let decklink = decklink::DeckLink::start(
         home.dir().join(livepresenter_api::home::DECKLINK_FILE),
@@ -137,7 +138,7 @@ fn run() -> Result<()> {
     )?;
     let decklink_feed = decklink.feed();
     let ndi = ndi::Ndi::start(home.dir().join(livepresenter_api::home::NDI_FILE))?;
-    let looping = player.looping();
+    let recorder = record::Recorder::in_movies(home.dir());
     let media = media::Media::open(home.dir())?;
     let levels = media.levels();
     let dir = home.dir();
@@ -171,6 +172,7 @@ fn run() -> Result<()> {
             engine_file: home.engine_file(),
             decklink,
             ndi: ndi.clone(),
+            recorder: recorder.clone(),
             player,
             walls: std::sync::Arc::clone(&walls),
         },
@@ -191,9 +193,11 @@ fn run() -> Result<()> {
         server.staging(),
     )
     .metering(levels)
-    .walling(walls);
+    .walling(walls)
+    .recording(recorder.clone());
     let run = event_loop.run_app(&mut app);
     server.stop();
+    let _ = recorder.stop();
     ndi.stop();
     let ran = run.context("running the window event loop");
     home.stopped(ran.and_then(|()| app.into_result()))

@@ -310,6 +310,7 @@ fn add_resources(
     crate::displays::add_paths(paths, generator, problems);
     crate::audio::add_paths(paths, generator, problems);
     crate::devices::add_paths(paths, generator, problems);
+    crate::record::add_paths(paths, generator, problems);
     crate::inputs::add_paths(paths, generator, problems);
     crate::sync::add_paths(paths, generator, problems);
     crate::settings::add_paths(paths, generator, problems);
