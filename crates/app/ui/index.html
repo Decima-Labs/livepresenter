@@ -8,6 +8,7 @@
 <script src="app.js" defer></script>
 <script src="layouts.js" defer></script>
 <script src="stagelayouts.js" defer></script>
+<script src="looks.js" defer></script>
 <script src="slidecanvas.js" defer></script>
 </head>
 <body>
@@ -192,7 +193,7 @@
         <div class="timrows" id="liveTimerRows"></div>
       </section>
       <section aria-labelledby="looksHead">
-        <h3 class="lab" id="looksHead">Looks</h3>
+        <div class="row lookhead"><h3 class="lab" id="looksHead">Looks</h3><span class="spacer"></span><button class="btn sm" type="button" id="looksBtn" title="Make, rename, order and delete your own looks">Edit…</button></div>
         <div class="lookrow" id="lookRow" role="group" data-one aria-labelledby="looksHead"></div>
       </section>
       <section class="propshelf" aria-labelledby="propsHead">
@@ -702,6 +703,27 @@
       </div>
     </div>
     <footer><span class="err" id="stlErr" role="alert" hidden></span><button class="btn danger" type="button" id="stlDelete" hidden>Delete</button><span class="spacer"></span><button class="btn" type="button" data-close>Done</button><button class="btn primary" type="button" id="stlSave" disabled>Save layout</button></footer>
+  </dialog>
+
+  <dialog class="sheet" autofocus id="sheetLooks" aria-labelledby="lookH">
+    <header><h2 id="lookH">Looks</h2><span class="small">What the audience, stream and stage screens each show, under one name</span><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="kvlist" id="lookList"></div>
+      <div class="empty-state" id="lookEmpty" hidden><b id="lookEmptyHead"></b><span id="lookEmptyWhy"></span></div>
+      <div class="lookform">
+        <div class="lab" id="lookFormLab">New look</div>
+        <input class="input" id="lookName" aria-label="Look name" placeholder="Band out" maxlength="100" autocomplete="off" spellcheck="false">
+        <div class="field"><span class="lab" id="lookAudienceHead">Audience screen</span><div class="checks" id="lookAudience" role="group" aria-labelledby="lookAudienceHead"></div></div>
+        <div class="field"><span class="lab" id="lookStreamHead">Stream</span><div class="checks" id="lookStream" role="group" aria-labelledby="lookStreamHead"></div></div>
+        <label class="field"><span class="lab">Stage screen shows</span><select class="input" id="lookStage"></select></label>
+        <div class="lookpicks">
+          <label class="field"><span class="lab">Stage layout</span><select class="input" id="lookStageLayout"></select></label>
+          <label class="field"><span class="lab">Stage 2 layout</span><select class="input" id="lookStageTwo"></select></label>
+        </div>
+        <div class="row"><span class="err" id="lookFormErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="lookCancel" hidden>Cancel</button><button class="btn" type="button" id="lookSave" disabled>Save look</button></div>
+      </div>
+    </div>
+    <footer><span class="err" id="lookErr" role="alert" hidden></span><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetMacros" aria-labelledby="macH">

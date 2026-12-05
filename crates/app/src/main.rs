@@ -9,6 +9,7 @@ mod drive;
 mod engine;
 mod layouts;
 mod lock;
+mod looks;
 mod place;
 mod stage_layouts;
 mod updates;
@@ -154,6 +155,9 @@ macro_rules! handler {
             stage_layouts::stage_layouts,
             stage_layouts::stage_layout_save,
             stage_layouts::stage_layout_delete,
+            looks::looks,
+            looks::look_save,
+            looks::look_delete,
             updates::update_status,
             updates::update_check,
             updates::update_install,

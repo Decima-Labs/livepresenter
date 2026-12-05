@@ -2203,12 +2203,7 @@ function renderScreenControls() {
   $("#allTog").disabled = !ready;
   renderPropShelf(ready);
   if (typeof renderStagePick === "function") renderStagePick(ready);
-  const { audience, stream } = app.screens.look;
-  for (const button of $("#lookRow").children) {
-    const look = LOOKS.find((one) => one.id === button.dataset.look);
-    button.disabled = !ready;
-    button.setAttribute("aria-pressed", String(sameLayers(look.audience, audience) && sameLayers(look.stream, stream)));
-  }
+  if (typeof renderLookRow === "function") renderLookRow(ready);
 }
 
 function sameLayers(one, other) {
@@ -2887,7 +2882,7 @@ async function openTimers() {
 // A macro step in a few words, from its command type, like "start timer".
 function stepWords(command) {
   const words = String(command?.type ?? "step").replaceAll("_", " ");
-  const what = command?.timer ?? command?.message ?? command?.text;
+  const what = command?.timer ?? command?.message ?? command?.look ?? command?.text;
   return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
 }
 
@@ -2908,6 +2903,7 @@ const MACRO_STEP_KINDS = [
   { type: "stop_timer", label: "Stop timer", needs: "timer" },
   { type: "show_message", label: "Show message", needs: "message" },
   { type: "show_text", label: "Show words", needs: "text" },
+  { type: "use_look", label: "Use look", needs: "look" },
 ];
 
 function macroStepKind(type) {
@@ -2921,6 +2917,7 @@ function stepCommand(step) {
   if (step.message !== step.stored?.message) delete command.values;
   if (step.timer) command.timer = step.timer;
   if (step.message) command.message = step.message;
+  if (step.look) command.look = step.look;
   if (step.text != null) command.text = step.text;
   return command;
 }
@@ -2938,6 +2935,7 @@ function macroDraftReady() {
       const needs = macroStepKind(step.type).needs;
       if (needs === "timer") return !!step.timer;
       if (needs === "message") return !!step.message;
+      if (needs === "look") return !!step.look;
       if (needs === "text") return !!(step.text && step.text.trim());
       return true;
     });
@@ -2968,19 +2966,20 @@ function renderMacroDraft() {
       el("div", { className: "grow" }, el("div", { className: "k" }, `${index + 1}. ${kindInfo.label}`)),
       remove);
     row.dataset.step = String(index);
-    if (kindInfo.needs === "timer" || kindInfo.needs === "message" || kindInfo.needs === "text") {
+    if (kindInfo.needs) {
       const field = kindInfo.needs === "text"
         ? el("input", { className: "input", type: "text", value: step.text ?? "", placeholder: "The words to show", autocomplete: "off", spellcheck: "false" })
         : el("select", { className: "input" },
-          el("option", { value: "" }, kindInfo.needs === "timer" ? "Pick a timer" : "Pick a message"),
-          ...(kindInfo.needs === "timer" ? app.macTimers : app.macMessages).map((item) => {
+          el("option", { value: "" }, `Pick a ${kindInfo.needs}`),
+          ...macroPicks(kindInfo.needs).map((item) => {
             const option = el("option", { value: item.id }, item.name);
-            if (item.id === (step.timer ?? step.message)) option.selected = true;
+            if (item.id === (step.timer ?? step.message ?? step.look)) option.selected = true;
             return option;
           }));
       field.addEventListener("input", () => {
         if (kindInfo.needs === "text") step.text = field.value;
         else if (kindInfo.needs === "timer") step.timer = field.value || undefined;
+        else if (kindInfo.needs === "look") step.look = field.value || undefined;
         else step.message = field.value || undefined;
         $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
       });
@@ -2991,6 +2990,13 @@ function renderMacroDraft() {
   }));
 }
 
+// What a step that needs a timer, a message or a look can pick from.
+function macroPicks(needs) {
+  if (needs === "timer") return app.macTimers;
+  if (needs === "look") return typeof everyLook === "function" ? everyLook() : LOOKS;
+  return app.macMessages;
+}
+
 function renderMacros() {
   if (!$("#sheetMacros").open) return;
   const list = app.macroList;
@@ -2998,7 +3004,7 @@ function renderMacros() {
   emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
     : !macros.length ? ["No macros of your own yet", "Make one below, like Clear all then start the sermon timer."] : null);
   const busy = app.link !== "up" || app.sending || app.live === null;
-  const draftKey = JSON.stringify([app.macDraft, app.macTimers.map((t) => t.id), app.macMessages.map((m) => m.id)]);
+  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look"].map((needs) => macroPicks(needs).map((one) => one.id))]);
   const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
   if (app.drawn.macros === key) return;
   app.drawn.macros = key;
@@ -3039,6 +3045,7 @@ function editMacro(stored) {
       const step = { type: command.type, stored: command };
       if (command.timer) step.timer = command.timer;
       if (command.message) step.message = command.message;
+      if (command.look) step.look = command.look;
       if (command.text != null) step.text = command.text;
       return step;
     }),
@@ -3056,6 +3063,7 @@ async function addMacroStep() {
   const step = { type };
   if (kind.needs === "timer") step.timer = app.macTimers[0]?.id;
   if (kind.needs === "message") step.message = app.macMessages[0]?.id;
+  if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
   if (kind.needs === "text") step.text = "";
   app.macDraft.steps = [...app.macDraft.steps, step];
   app.drawn.macros = "";
@@ -7286,7 +7294,8 @@ const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", prop
 const EVERY_LAYER = { slide: true, media: true, message: true, props: true, lower_third: true };
 const NO_LAYER = { slide: false, media: false, message: false, props: false, lower_third: false };
 const WORDS_LAYERS = { ...NO_LAYER, slide: true, message: true, lower_third: true };
-// The Looks row's presets: which layers the audience and stream screens each show. The stage keeps its own view.
+// The four built-in looks: which layers the audience and stream screens each show. The stage keeps its own view.
+// The engine holds the same four; a church's own follow them, from looks.js.
 const LOOKS = [
   { id: "everything", name: "Everything", what: "Every layer on the audience and stream screens", audience: EVERY_LAYER, stream: EVERY_LAYER },
   { id: "words", name: "Words only", what: "Slides, messages and lower thirds on both screens, without pictures, video or props", audience: WORDS_LAYERS, stream: WORDS_LAYERS },
@@ -7734,13 +7743,6 @@ $("#logoBtn").addEventListener("click", toggleLogo);
 $("#logoSet").addEventListener("click", useAsLogo);
 $("#propSet").addEventListener("click", shelveProp);
 $("#propShelf").addEventListener("click", pressProp);
-$("#lookRow").replaceChildren(...LOOKS.map((look) => {
-  const button = el("button", { type: "button", className: "tog", title: look.what, disabled: true }, el("span", { className: "lamp", ariaHidden: "true" }), el("span", { className: "tt" }, look.name));
-  button.dataset.look = look.id;
-  button.setAttribute("aria-pressed", "false");
-  button.addEventListener("click", () => send({ area: "live", type: "set_look", audience: look.audience, stream: look.stream }));
-  return button;
-}));
 $("#propCorner").addEventListener("change", moveProp);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);

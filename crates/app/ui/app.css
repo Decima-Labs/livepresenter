@@ -538,7 +538,12 @@ svg[hidden] { display: none; }
 .lookrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
 .lookrow .tog[aria-pressed=true] { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
 .lookrow .tog[aria-pressed=true] .lamp { background: var(--next); }
-#looksHead, .propshelf .lab, #stageLayHead { margin-bottom: var(--s-3); }
+.lookhead, .propshelf .lab, #stageLayHead { margin-bottom: var(--s-3); }
+.lookhead { flex-wrap: nowrap; align-items: center; gap: var(--s-3); }
+.lookhead .lab { margin: 0; }
+.lookform { display: flex; flex-direction: column; gap: var(--s-5); margin-top: var(--s-6); }
+.lookform .lab { margin: 0; }
+.lookpicks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); }
 .props { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }
 .stagepick .row { flex-wrap: nowrap; gap: var(--s-3); }
 .stlpresets { display: flex; flex-wrap: wrap; gap: var(--s-3); }
