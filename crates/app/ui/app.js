@@ -1905,10 +1905,15 @@ async function addNewSong(event) {
 }
 
 
-// Today when it's Sunday, else the Sunday after.
+// The first Sunday from today, today included, with no playlist named for it yet, so next week's copy of
+// this Sunday's playlist starts named for next week.
 function nextSundayName(now = new Date()) {
-  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((7 - now.getDay()) % 7));
-  return day.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const taken = new Set(shelfList("playlists").map((playlist) => playlist.name));
+  for (let week = 0; ; week += 1) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((7 - now.getDay()) % 7) + 7 * week);
+    const name = day.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+    if (!taken.has(name)) return name;
+  }
 }
 
 function openServiceSheet() {

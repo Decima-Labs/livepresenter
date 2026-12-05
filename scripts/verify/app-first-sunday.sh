@@ -5,11 +5,12 @@
 # beside them, in one action. New song takes
 # a whole pasted song: its "Verse 1", "[Chorus]" and "Bridge:" lines start sections and never reach a slide, and a
 # chorus pasted twice is stored once and sung twice. New playlist starts with the next Sunday's date as its name, written the way the Mac's
-# locale writes dates: "Sunday, December 6, 2026" in the US.
+# locale writes dates: "Sunday, December 6, 2026" in the US. Once that playlist is made, New service… starts named for the
+# Sunday after, so next week's copy never takes this week's name.
 # Paths: ^crates/app/ui/
 loop=app-first-sunday
 usage="usage: scripts/verify/app-first-sunday.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then follows the README's first Sunday. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='const text=(s)=>($(s)||{textContent:""}).textContent.trim();const shown=(q)=>!!$(q)&&!$(q).closest("[hidden]");return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(e=>[e.querySelector(".t").textContent,e.querySelector(".m").textContent]),ref:$("#ref").value,find:$("#find").value,slides:$$("#cueSlides .card").length,sheet:$$("dialog[open] h2").map(h=>h.textContent),wordsLab:text("label[for=newSongWords]"),plName:$("#plName").value,cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),addTo:shown("#addToBtn")?text("#addToBtn"):""}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent.trim();const shown=(q)=>!!$(q)&&!$(q).closest("[hidden]");return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(e=>[e.querySelector(".t").textContent,e.querySelector(".m").textContent]),ref:$("#ref").value,find:$("#find").value,slides:$$("#cueSlides .card").length,sheet:$$("dialog[open] h2").map(h=>h.textContent),wordsLab:text("label[for=newSongWords]"),plName:$("#plName").value,svcName:($("#svcName")||{}).value||"",svcs:$$("#svcList .k").map(k=>k.textContent),cueEmpty:$("#cueEmpty").hidden?"":text("#cueEmptyHead"),addTo:shown("#addToBtn")?text("#addToBtn"):""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 setup mkdir -p "$home/bibles"
@@ -46,5 +47,9 @@ CHECK
 ask playlist 'd.$("[data-shelf=playlists]").click();d.$("#newPlBtn").click();await d.until(s=>s.sheet.includes("New playlist"))'
 sunday="$(python3 -I -c 'import datetime as t; d=t.date.today(); d+=t.timedelta((6-d.weekday())%7); print(f"Sunday, {d:%B} {d.day}, {d.year}")')"
 [ "$(ui playlist plName)" = "$sunday" ] && ok "New playlist starts named $sunday" || fail "New playlist starts named \"$(ui playlist plName)\", not $sunday"
+
+ask next-week 'd.$("#plDone").click();await d.until(s=>!s.sheet.includes("New playlist"));d.$("#newSvcBtn").click();await d.until(s=>s.sheet.includes("New service from…")&&s.svcs.includes('"$(python3 -I -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$sunday")"'))'
+week="$(python3 -I -c 'import datetime as t; d=t.date.today(); d+=t.timedelta((6-d.weekday())%7+7); print(f"Sunday, {d:%B} {d.day}, {d.year}")')"
+[ "$(ui next-week svcName)" = "$week" ] && ok "with $sunday made, New service… starts named $week" || fail "New service… after $sunday: starts named \"$(ui next-week svcName)\", not $week"
 
 finish
