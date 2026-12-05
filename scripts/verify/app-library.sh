@@ -546,7 +546,7 @@ ask relinked 'const b=Uint8Array.from(atob("'"$red64"'"),c=>c.charCodeAt(0)),t=n
 "$cli" playlist create plan "Easter Plan" > /dev/null 2>> "$log"
 "$cli" playlist add plan '{"kind":"placeholder","title":"Unknown Hymn"}' > /dev/null 2>> "$log"
 start_app placeholder -- -AppleLanguages "(en-US)" -AppleLocale en_US
-ask placeholder "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan1 missing\"));$(pick "Unknown Hymn")"'await d.until(s=>s.toast!=="");d.report({tag:"dom-placeholder",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
+ask placeholder "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan1 to fill\"));$(pick "Unknown Hymn")"'await d.until(s=>s.toast!=="");d.report({tag:"dom-placeholder",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
 [ "$(ui placeholder cueEmpty)" = "Not in the library" ] && [ "$(ui placeholder relink)" = False ] \
   && [[ "$(ui placeholder badges)" == *'"Not in library"'* ]] && [[ "$(ui placeholder metas)" == *'"Placeholder"'* ]] \
   && [[ "$(ui placeholder metas)$(ui placeholder cueWhy)" != *"Planning Center"* ]] \
@@ -560,7 +560,7 @@ setup python3 -I "$root/scripts/verify/make_pptx.py" good "$files/Sermon.pptx"
 "$cli" media import "$files/Sermon.pptx" --id sermon --name "Sermon.pptx" > /dev/null 2>> "$log"
 "$cli" playlist add plan '{"kind":"placeholder","title":"Sermon"}' > /dev/null 2>> "$log"
 start_app fill -- -AppleLanguages "(en-US)" -AppleLocale en_US
-ask fill-offer "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan2 missing\"));$(pick "Sermon")"'await d.until(s=>s.fillBtn);d.$("#fillBtn").click();await d.until(s=>s.fills.length>0);d.report({tag:"dom-fill",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
+ask fill-offer "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan2 to fill\"));$(pick "Sermon")"'await d.until(s=>s.fillBtn);d.$("#fillBtn").click();await d.until(s=>s.fills.length>0);d.report({tag:"dom-fill",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
 [[ "$(ui fill-offer fills)" == '["Sermon.pptx · Media", '* ]] \
   && ok "Fill with… on the Sermon placeholder offers the library with Sermon.pptx first" || fail "the fill offer: $(cat "$evidence/fill-offer.json")"
 ask filled 'd.$("#fillList button").click();await d.until(s=>s.cueEmpty===""&&s.toast.startsWith("Filled"));d.report({tag:"dom-filled",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'

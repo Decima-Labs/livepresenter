@@ -445,7 +445,7 @@ function cueWarning(cue) {
     return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again.", relink: true };
   }
   if (cue?.kind === "placeholder") {
-    return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Add its song or slides, then bring the plan or playlist in again.", relink: false };
+    return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Choose Fill with… to put a song, presentation, video or music in its place.", relink: false };
   }
   return null;
 }
@@ -456,6 +456,17 @@ function warnBadge(warning) {
 
 function playlistWarnings(playlist) {
   return playlist.items.filter((cue) => cueWarning(cue)).length;
+}
+
+// A playlist's badges: files gone from the library apart from placeholders still to fill.
+function playlistBadges(playlist) {
+  const warnings = playlist.items.map(cueWarning).filter(Boolean);
+  const missing = warnings.filter((w) => w.relink).length;
+  const unfilled = warnings.length - missing;
+  return [
+    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of its media isn't in the library any more." })] : []),
+    ...(unfilled ? [warnBadge({ label: `${unfilled} to fill`, why: "Some of its items have nothing from the library yet. Open each and choose Fill with…" })] : []),
+  ];
 }
 
 // "John 3:16-18", "Ps 23", "1 John 1:9": a book by its OSIS id, its name or the start of its name.
@@ -951,11 +962,10 @@ function playlistRows(playlist, find, folderFound) {
   const all = playlist.items.map((cue, at) => ({ cue, at }));
   const items = folderFound || matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
   if (!items.length && find) return [];
-  const warned = playlistWarnings(playlist);
   const open = !!find || !app.plShut.has(playlist.id);
   const input = renamer("playlists", playlist.id);
   const head = input ?? el("button", { className: "seg", type: "button", "aria-expanded": String(open), draggable: true, title: `${playlist.name} · drag onto a folder to file it there` },
-    el("span", { className: "chev", "aria-hidden": "true" }), el("span", { className: "grow" }, playlist.name), ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
+    el("span", { className: "chev", "aria-hidden": "true" }), el("span", { className: "grow" }, playlist.name), ...playlistBadges(playlist));
   head.dataset.playlist = playlist.id;
   head.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
@@ -1789,8 +1799,10 @@ async function welcomeUse() {
   if (!welcome?.picks || welcome.busy) return;
   welcome.busy = true;
   renderWelcome();
+  // A display picked is kept by name even when it's where the screen already is, so unplugging
+  // it later says so instead of moving the screen onto whatever display is left.
   for (const [screen, value] of Object.entries(welcome.picks)) {
-    if (!value || value === placeOf(screen)) continue;
+    if (!value || (value === placeOf(screen) && !value.startsWith("display:"))) continue;
     await displayChoose(screen, value.startsWith("display:") ? { to: "display", display: value.slice("display:".length), full_screen: true } : { to: value });
     if (app.displays?.fault) {
       welcome.busy = false;
@@ -2294,7 +2306,7 @@ function renderPlaylistSheet() {
     const add = el("button", { className: "btn sm", type: "button", disabled: !up }, has ? "Add again" : "Add");
     add.addEventListener("click", () => addToPlaylist(playlist, false));
     const held = heldAt(playlist);
-    const swap = held < 0 ? [] : [el("button", { className: "btn sm", type: "button", disabled: !up, "data-replace": "" }, `Replace ${cueLabel(playlist.items[held])}`)];
+    const swap = held < 0 || playlist.items[held].kind === "header" ? [] : [el("button", { className: "btn sm", type: "button", disabled: !up, "data-replace": "" }, `Replace ${cueLabel(playlist.items[held])}`)];
     swap[0]?.addEventListener("click", () => addToPlaylist(playlist, true));
     const n = playlist.items.length;
     const line = el("div", {},
@@ -6297,7 +6309,8 @@ function pcoOpen() {
   app.shelf = "playlists";
   app.plShut.delete(playlist.id);
   app.drawn.shelf = null;
-  if (playlist.items.length) pickCue(playlist.items[0], { playlist: playlist.id, at: 0 });
+  const at = playlist.items.findIndex((cue) => cue.kind !== "header");
+  if (at >= 0) pickCue(playlist.items[at], { playlist: playlist.id, at });
   else renderShelf();
 }
 
