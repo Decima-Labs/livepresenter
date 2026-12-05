@@ -10,6 +10,7 @@ use libloading::Library;
 
 mod host;
 pub mod ndi;
+pub mod photo;
 mod signer;
 
 use host::Op;

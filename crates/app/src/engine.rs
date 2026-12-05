@@ -5,7 +5,7 @@
     reason = "tauri hands commands their arguments by value"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
@@ -61,8 +61,13 @@ use tauri::ipc::{InvokeBody, Request};
 pub struct Engine {
     home: Option<PathBuf>,
     token: Token,
-    upload: Mutex<Option<Upload>>,
+    /// The picked files the web view is sending or has sent, by the x-upload name it gave each.
+    uploads: Mutex<HashMap<String, Upload>>,
 }
+
+/// The most picked files held at once; a new one beyond it drops the oldest, which the web view
+/// gave up on.
+const UPLOADS_HELD: usize = 16;
 
 /// A picked file the web view sends in pieces, kept in a private temporary file so a large deck
 /// never sits whole in the app's memory.
@@ -71,6 +76,7 @@ struct Upload {
     path: PathBuf,
     file: std::fs::File,
     written: u64,
+    started: std::time::Instant,
 }
 
 impl Upload {
@@ -93,6 +99,7 @@ impl Upload {
             path,
             file,
             written: 0,
+            started: std::time::Instant::now(),
         })
     }
 }
@@ -202,7 +209,7 @@ impl Engine {
                 Some(Ok(token)) if !token.chars().any(char::is_control) => Token::Given(token),
                 Some(_) => Token::Unusable,
             },
-            upload: Mutex::default(),
+            uploads: Mutex::default(),
         }
     }
 
@@ -1448,33 +1455,47 @@ pub fn song_replace(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song
     Ok(engine.client()?.song_update(&song)?)
 }
 
-/// Takes the next piece of a picked file; the piece at offset 0 starts a new file.
+/// Takes the next piece of the picked file the x-upload header names; the piece at offset 0
+/// starts a new file, so several files can arrive at once.
 #[tauri::command(async)]
 pub fn media_file_chunk(
     engine: tauri::State<'_, Engine>,
     request: Request<'_>,
 ) -> Result<(), Fault> {
+    let key = upload_key(&request)?;
     let offset: u64 = header(&request, "x-offset")?
         .parse()
         .map_err(|_| unreadable("the app sent no readable x-offset"))?;
     let chunk = body(&request)?;
-    let mut upload = engine.upload.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut uploads = engine
+        .uploads
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if offset == 0 {
-        *upload = None;
-        *upload = Some(Upload::create()?);
+        uploads.remove(&key);
+        if uploads.len() >= UPLOADS_HELD {
+            let oldest = uploads
+                .iter()
+                .min_by_key(|(_, upload)| upload.started)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                uploads.remove(&oldest);
+            }
+        }
+        uploads.insert(key.clone(), Upload::create()?);
     }
     let written = u64::try_from(chunk.len())
         .ok()
         .and_then(|len| offset.checked_add(len))
         .filter(|written| *written <= MEDIA_FILE_MAX_BYTES);
     let Some(written) = written else {
-        *upload = None;
+        uploads.remove(&key);
         return Err(unreadable(format!(
             "a media file is at most {MEDIA_FILE_MAX_BYTES} bytes"
         )));
     };
-    let current = upload
-        .as_mut()
+    let current = uploads
+        .get_mut(&key)
         .filter(|current| current.written == offset)
         .ok_or_else(|| unreadable("the file arrived out of order; pick it again"))?;
     current
@@ -1495,19 +1516,40 @@ pub fn media_file_import(
     let id = MediaId::try_from(header(&request, "x-id")?).map_err(unreadable)?;
     let name = Label::try_from(header(&request, "x-name")?).map_err(unreadable)?;
     let client = engine.client()?;
-    let upload = engine
-        .upload
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-        .ok_or_else(|| unreadable("the app sent no file"))?;
+    let key = upload_key(&request)?;
+    let upload = take_upload(&engine, &key)?;
     let file = std::fs::File::open(&upload.path)
         .map_err(|error| unreadable(format!("couldn't read the file back: {error}")))?;
     let stored = client.media_import(&id, &name, file);
     if stored.is_err() {
-        *engine.upload.lock().unwrap_or_else(PoisonError::into_inner) = Some(upload);
+        engine
+            .uploads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, upload);
     }
     Ok(stored?)
+}
+
+/// The x-upload name the web view gave a picked file it sends in pieces.
+fn upload_key(request: &Request<'_>) -> Result<String, Fault> {
+    let key = header(request, "x-upload")?;
+    if key.is_empty()
+        || key.len() > 64
+        || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err(unreadable("the app sent no readable x-upload"));
+    }
+    Ok(key)
+}
+
+fn take_upload(engine: &Engine, key: &str) -> Result<Upload, Fault> {
+    engine
+        .uploads
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(key)
+        .ok_or_else(|| unreadable("the app sent no file"))
 }
 
 /// The Mac's own folder picker, for a folder of pictures to import. A headless run never opens
@@ -1620,14 +1662,12 @@ pub fn media_folder_import(
 
 /// Imports the playlist bundle the web view sent in pieces, with its songs, themes and media.
 #[tauri::command(async)]
-pub fn bundle_import(engine: tauri::State<'_, Engine>) -> Result<BundleImported, Fault> {
+pub fn bundle_import(
+    engine: tauri::State<'_, Engine>,
+    request: Request<'_>,
+) -> Result<BundleImported, Fault> {
     let client = engine.client()?;
-    let upload = engine
-        .upload
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-        .ok_or_else(|| unreadable("the app sent no file"))?;
+    let upload = take_upload(&engine, &upload_key(&request)?)?;
     let file = std::fs::File::open(&upload.path)
         .map_err(|error| unreadable(format!("couldn't read the file back: {error}")))?;
     Ok(client.playlist_import(file)?)

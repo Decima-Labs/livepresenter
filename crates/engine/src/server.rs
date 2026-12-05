@@ -85,7 +85,14 @@ mod timer_routes;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
 pub(super) const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
-pub(super) const UPLOADS_AT_ONCE: usize = 4;
+pub(super) const UPLOADS_AT_ONCE: usize = 12;
+
+/// How many files are read at once: half the Mac's cores, so the show it is running keeps the
+/// rest, and at most as many as may arrive at once.
+pub(super) fn imports_at_once() -> u32 {
+    let half = std::thread::available_parallelism().map_or(1, |cores| cores.get() / 2);
+    u32::try_from(half.clamp(2, UPLOADS_AT_ONCE)).unwrap_or(2)
+}
 
 #[derive(Debug)]
 pub struct Config {
@@ -186,7 +193,8 @@ struct Shared {
     run_on: Arc<run_on::RunOn>,
     /// Held while a command changes the screens, so each sees the last one's result.
     live: Arc<tokio::sync::Mutex<()>>,
-    importing: Arc<tokio::sync::Mutex<()>>,
+    /// A media file being read holds one of these; a bundle, which brings many, holds them all.
+    importing: Arc<tokio::sync::Semaphore>,
     uploads: Arc<tokio::sync::Semaphore>,
     /// Set while each stage screen is in a window, so its view is sent to be drawn there.
     staging: crate::app::Staging,
@@ -267,7 +275,7 @@ pub fn spawn(
         backing: Arc::new(backing),
         run_on: Arc::new(run_on),
         live: Arc::default(),
-        importing: Arc::default(),
+        importing: Arc::new(tokio::sync::Semaphore::new(imports_at_once() as usize)),
         uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
         staging: Arc::default(),
         ticking: Arc::default(),
@@ -613,13 +621,15 @@ async fn media_import(
     }
     // The turn and the upload's place go into the blocking task with the import, so a caller who
     // hangs up can't free them while it still runs and start another beside it.
-    let one_at_a_time = Arc::clone(&shared.importing).lock_owned().await;
+    let Ok(reading) = Arc::clone(&shared.importing).acquire_owned().await else {
+        return problem(ProblemCode::MediaStoreFailed, "the engine is stopping");
+    };
     let store = Arc::clone(&shared.media);
     let wanted = id.clone();
     let hung_up = HangUp::default();
     let abandoned = Arc::clone(&hung_up.0);
     let imported = tokio::task::spawn_blocking(move || {
-        let _held = (one_at_a_time, arriving);
+        let _held = (reading, arriving);
         store.import(&staging, &wanted, name, &abandoned)
     });
     match imported.await {

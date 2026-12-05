@@ -577,6 +577,9 @@ impl Media {
         if crate::zip::is_zip(&source) || crate::pdf::is_pdf(&source) {
             return self.import_presentation(staging, id, name, abandoned);
         }
+        if let Some(kept) = self.import_photo(staging, id, &name, abandoned) {
+            return kept;
+        }
         let tools = self.tools()?;
         if let Some(sound) = tools.sound_only(&source).map_err(unreadable)? {
             return self.keep(
@@ -653,6 +656,49 @@ impl Media {
                     .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
             },
         )
+    }
+
+    /// Keeps the staged file as a picture if it is a JPEG or HEIF photo, decoded without FFmpeg;
+    /// None when it isn't one, to be read as any other file is.
+    fn import_photo(
+        &self,
+        staging: &Staging,
+        id: &MediaId,
+        name: &Label,
+        abandoned: &AtomicBool,
+    ) -> Option<Result<MediaSummary, ImportError>> {
+        let source = staging.dir.join(SOURCE);
+        if !crate::photo::is_photo(&source) {
+            return None;
+        }
+        let stop = || abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed);
+        let (rgba, width, height) = match crate::photo::picture(&source, &stop) {
+            Ok(picture) => picture?,
+            Err(error) => return Some(Err(ImportError::Unreadable(format!("{error:#}")))),
+        };
+        let saved = crate::render::encode_png(&rgba, width, height)
+            .and_then(|png| crate::home::write_private(&staging.dir.join(page_file(0)), &png))
+            .and_then(|()| fs::remove_file(&source).context("removing an image's original"));
+        if let Err(error) = saved {
+            return Some(Err(ImportError::Save(error)));
+        }
+        Some(self.keep(
+            staging,
+            Item {
+                id: id.clone(),
+                volume: Volume::FULL,
+                looping: None,
+                notes: BTreeMap::new(),
+                titles: BTreeMap::new(),
+                shelf_folder: None,
+                name: name.clone(),
+                kind: MediaKind::Image,
+                pages: 1,
+                width,
+                height,
+                duration_ms: None,
+            },
+        ))
     }
 
     /// Draws each slide of the staged .pptx file, each picture of a zip of pictures, or each
@@ -1082,7 +1128,7 @@ fn page_file(page: u32) -> String {
 
 /// The largest size within `most_width` x `most_height` with the picture's shape, never larger
 /// than the picture.
-fn fit(width: u32, height: u32, most_width: u32, most_height: u32) -> (u32, u32) {
+pub(crate) fn fit(width: u32, height: u32, most_width: u32, most_height: u32) -> (u32, u32) {
     let (w, h) = (u64::from(width), u64::from(height));
     let (most_w, most_h) = (u64::from(most_width), u64::from(most_height));
     if w <= most_w && h <= most_h {

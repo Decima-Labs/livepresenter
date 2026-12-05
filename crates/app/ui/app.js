@@ -570,8 +570,8 @@ async function buildSample() {
   renderShelf();
   try {
     const song = await invoke("song_file_import", new TextEncoder().encode(SAMPLE_SONG), { headers: { "x-format": "songselect" } });
-    await sendPicked(await sampleAnnouncement());
-    const media = await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": mediaIdFor("welcome"), "x-name": "Welcome" } });
+    const upload = await sendPicked(await sampleAnnouncement());
+    const media = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": mediaIdFor("welcome"), "x-name": "Welcome" } });
     const bibles = shelfList("bibles");
     const bible = bibles.find((b) => b.id === "kjv") ?? bibles[0];
     const items = [{ kind: "song", song: song.id },
@@ -3721,25 +3721,31 @@ function labelFor(stem) {
 const UPLOAD_CHUNK = 8 << 20;
 
 // Sends a picked file to the app in pieces, so a large deck is never read whole into memory.
+let uploads = 0;
+
+// Sends a picked file in pieces under a name of its own, so several can go at once, and gives
+// the name for the call that imports it.
 async function sendPicked(file) {
+  const upload = `u${(uploads += 1)}`;
   let offset = 0;
   do {
     const piece = new Uint8Array(await file.slice(offset, offset + UPLOAD_CHUNK).arrayBuffer());
-    await invoke("media_file_chunk", piece, { headers: { "x-offset": String(offset) } });
+    await invoke("media_file_chunk", piece, { headers: { "x-upload": upload, "x-offset": String(offset) } });
     offset += UPLOAD_CHUNK;
   } while (offset < file.size);
+  return upload;
 }
 
 // Adds the picked deck under a free id, reloading the library and trying the next id when
 // something else took it meanwhile.
 async function importDeck(imp) {
-  if (!imp.folder) await sendPicked(imp.file);
+  const upload = imp.folder ? null : await sendPicked(imp.file);
   const stem = imp.folder ? imp.name : imp.name.replace(/\.[^.]*$/, "");
   const name = labelFor(stem);
   for (let tries = 1; ; tries += 1) {
     try {
       if (imp.folder) return await invoke("media_folder_import", { id: mediaIdFor(stem), name, folder: imp.folder });
-      return await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
+      return await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
     } catch (fault) {
       if (fault?.code !== "media_exists" || tries >= 5) throw fault;
       await loadLibrary();
@@ -3763,8 +3769,8 @@ async function relinkPicked(cue, file) {
   $("#relinkBtn").disabled = true;
   let item;
   try {
-    await sendPicked(file);
-    item = await invoke("media_file_import", new Uint8Array(), { headers: { "x-id": cue.media, "x-name": encodeURIComponent(name) } });
+    const upload = await sendPicked(file);
+    item = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": cue.media, "x-name": encodeURIComponent(name) } });
   } catch (fault) {
     showError(faultText(fault));
     $("#relinkBtn").disabled = false;
@@ -3899,8 +3905,13 @@ async function importNow(store, sheet, err, shelf, cueFor) {
   }
 }
 
-// Several files picked at once go in one after another, each saying how it went. A song that's
-// already in the library is left as it is, so importing a whole folder twice changes nothing.
+// Pictures, video and sound picked together go to the engine this many at a time; it reads as
+// many at once as the Mac's cores allow.
+const MEDIA_AT_ONCE = 8;
+
+// Several files picked at once go in, each saying how it went: media several at a time, songs
+// and bundles one after another. A song that's already in the library is left as it is, so
+// importing a whole folder twice changes nothing.
 async function importBatch(files) {
   const rows = files.map((file) => ({ file, name: file.name, kind: importKind(file.name), said: "Waiting", ok: null }));
   app.batch = { rows, running: true };
@@ -3911,38 +3922,46 @@ async function importBatch(files) {
   } catch (fault) {
     for (const row of rows) Object.assign(row, { said: faultText(fault), ok: false });
   }
-  for (const row of rows.filter((r) => r.ok === null)) {
-    row.said = "Importing…";
-    renderBatch();
-    try {
-      if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
-      if (row.kind in MEDIA_SHEET) {
-        await importDeck(row);
-        const shelf = mediaShelfFor(row.kind);
-        Object.assign(row, { said: `Added to ${shelf === "audio" ? "Audio" : "Media"}`, ok: shelf });
-      } else if (row.kind === "bundle") {
-        await sendPicked(row.file);
-        Object.assign(row, { said: bundleSaid(await invoke("bundle_import")), ok: "playlists" });
-      } else {
-        const bytes = new Uint8Array(await row.file.arrayBuffer());
-        const headers = { headers: { "x-format": row.kind } };
-        const { song, exists, left_out } = await invoke("song_file", bytes, headers);
-        if (exists) Object.assign(row, { said: `${song.title} is already in Songs, so it was left as it is`, ok: "songs" });
-        else {
-          const added = `Added ${(await invoke("song_file_import", bytes, headers)).title} to Songs`;
-          Object.assign(row, { said: left_out.length ? `${added}. Left out ${left_out.join("; ")}.` : added, ok: "songs" });
-        }
-      }
-    } catch (fault) {
-      Object.assign(row, { said: faultText(fault), ok: false });
-    }
-    renderBatch();
-  }
+  const waiting = rows.filter((r) => r.ok === null);
+  const media = waiting.filter((r) => r.kind in MEDIA_SHEET);
+  const inTurn = async (queue) => {
+    for (let row = queue.shift(); row; row = queue.shift()) await importRow(row);
+  };
+  await Promise.all([inTurn(waiting.filter((r) => !(r.kind in MEDIA_SHEET))),
+    ...Array.from({ length: MEDIA_AT_ONCE }, () => inTurn(media))]);
   app.batch.running = false;
   const landed = rows.find((r) => r.ok)?.ok;
   if (landed) app.shelf = landed;
   await loadLibrary();
   await findBatchDupes(landed === "songs");
+}
+
+async function importRow(row) {
+  row.said = "Importing…";
+  renderBatch();
+  try {
+    if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
+    if (row.kind in MEDIA_SHEET) {
+      await importDeck(row);
+      const shelf = mediaShelfFor(row.kind);
+      Object.assign(row, { said: `Added to ${shelf === "audio" ? "Audio" : "Media"}`, ok: shelf });
+    } else if (row.kind === "bundle") {
+      const upload = await sendPicked(row.file);
+      Object.assign(row, { said: bundleSaid(await invoke("bundle_import", new Uint8Array(), { headers: { "x-upload": upload } })), ok: "playlists" });
+    } else {
+      const bytes = new Uint8Array(await row.file.arrayBuffer());
+      const headers = { headers: { "x-format": row.kind } };
+      const { song, exists, left_out } = await invoke("song_file", bytes, headers);
+      if (exists) Object.assign(row, { said: `${song.title} is already in Songs, so it was left as it is`, ok: "songs" });
+      else {
+        const added = `Added ${(await invoke("song_file_import", bytes, headers)).title} to Songs`;
+        Object.assign(row, { said: left_out.length ? `${added}. Left out ${left_out.join("; ")}.` : added, ok: "songs" });
+      }
+    }
+  } catch (fault) {
+    Object.assign(row, { said: faultText(fault), ok: false });
+  }
+  renderBatch();
 }
 
 // A whole ProPresenter folder comes over at once: its songs, then its playlists, each row saying
@@ -4082,7 +4101,7 @@ function renderBatch() {
   const good = done.filter((r) => r.ok).length;
   const n = batch.rows.length;
   if (batch.bringing) $("#batchH").textContent = batch.running ? "Bringing over from ProPresenter…" : `Brought over ${good} of ${n}`;
-  else $("#batchH").textContent = batch.running ? `Importing ${done.length + 1} of ${n}` : `Imported ${good} of ${n} file${n === 1 ? "" : "s"}`;
+  else $("#batchH").textContent = batch.running ? `Importing… ${done.length} of ${n} done` : `Imported ${good} of ${n} file${n === 1 ? "" : "s"}`;
   $("#batchList").replaceChildren(...batch.rows.map((row) => {
     const line = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
     line.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
