@@ -8480,6 +8480,34 @@
         ],
         "type": "object"
       },
+      "StreamStart": {
+        "additionalProperties": false,
+        "description": "What to stream; anything left out takes its default.",
+        "properties": {
+          "feed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordFeed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "kbps": {
+            "default": null,
+            "description": "The picture's bitrate in kilobits a second, from 500 to 20000; 6000 if left out.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "StreamState": {
         "oneOf": [
           {
@@ -16042,6 +16070,34 @@
       }
     },
     "/v1/stream": {
+      "delete": {
+        "operationId": "stream_stop",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamStatus"
+                }
+              }
+            },
+            "description": "Nothing streaming"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop streaming",
+        "x-cli": "stream stop",
+        "x-scope": "live:control"
+      },
       "get": {
         "operationId": "stream_status",
         "responses": {
@@ -16069,6 +16125,44 @@
         "summary": "Whether a stream is going on, with its bitrate, dropped frames and reconnects, and where streams go",
         "x-cli": "stream status",
         "x-scope": "live:view"
+      },
+      "post": {
+        "operationId": "stream_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamStatus"
+                }
+              }
+            },
+            "description": "The stream that started"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start streaming the audience or stream screen, with the mixed sound, to the server set",
+        "x-cli": "stream start",
+        "x-scope": "live:control"
       }
     },
     "/v1/stream/destination": {

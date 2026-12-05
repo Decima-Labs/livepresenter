@@ -3022,6 +3022,7 @@ dependencies = [
  "livepresenter-api",
  "livepresenter-decklink-sys",
  "miniz_oxide 0.9.1",
+ "native-tls",
  "png",
  "pollster",
  "quick-xml 0.42.0",

@@ -101,6 +101,21 @@ pub(crate) fn add_paths(
                 "x-cli": "stream status",
                 "responses": ok("Whether it is streaming"),
             },
+            "post": {
+                "operationId": "stream_start",
+                "summary": "Start streaming the audience or stream screen, with the mixed sound, to the server set",
+                "x-scope": "live:control",
+                "x-cli": "stream start",
+                "requestBody": body(generator.subschema_for::<StreamStart>().to_value()),
+                "responses": ok("The stream that started"),
+            },
+            "delete": {
+                "operationId": "stream_stop",
+                "summary": "Stop streaming",
+                "x-scope": "live:control",
+                "x-cli": "stream stop",
+                "responses": ok("Nothing streaming"),
+            },
         }),
     );
     paths.insert(

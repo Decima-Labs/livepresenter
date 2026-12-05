@@ -555,6 +555,17 @@ impl Client {
         self.delete_json(routes::STREAM_DESTINATION)
     }
 
+    pub fn stream_start(
+        &self,
+        start: &crate::stream::StreamStart,
+    ) -> Result<crate::stream::StreamStatus, ClientError> {
+        self.post_json(routes::STREAM, start)
+    }
+
+    pub fn stream_stop(&self) -> Result<crate::stream::StreamStatus, ClientError> {
+        self.delete_json(routes::STREAM)
+    }
+
     pub fn decklink_status(&self) -> Result<crate::DeckLinkStatus, ClientError> {
         self.get_json(routes::DECKLINK_AUDIENCE)
     }

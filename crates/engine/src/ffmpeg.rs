@@ -50,6 +50,16 @@ const CONVERT_WITHIN: Duration = Duration::from_secs(60);
 const PROBE_MAX_BYTES: u64 = 1 << 20;
 const LOG_MAX_BYTES: u64 = 64 * 1024;
 
+/// What [`Tools::recorder`] makes of the frames and sound.
+#[derive(Debug, Clone, Copy)]
+pub enum Encode<'a> {
+    /// A movie file, in this format.
+    File(livepresenter_api::record::RecordFormat, &'a Path),
+    /// H.264 and AAC in FLV on standard output at about `kbps`, with a key frame every 2
+    /// seconds, for [`crate::rtmp`] to publish.
+    Flv { kbps: u32 },
+}
+
 #[derive(Debug, Clone)]
 pub struct Tools {
     ffmpeg: PathBuf,
@@ -311,22 +321,20 @@ impl Tools {
         command.spawn().context("starting FFmpeg")
     }
 
-    /// Records `width` x `height` BGRA frames, 30 a second on standard input, with stereo `f32`
-    /// sound at [`SOUND_RATE`] from the Unix socket at `sound`, into the movie `file`, encoded
-    /// by the Mac's video hardware as `format` says, with AAC sound. FFmpeg's errors go to `log`.
+    /// Encodes `width` x `height` BGRA frames, 30 a second on standard input, with stereo `f32`
+    /// sound at [`SOUND_RATE`] from the Unix socket at `sound`, by the Mac's video hardware with
+    /// AAC sound, as `encode` says. FFmpeg's errors go to `log`.
     pub fn recorder(
         &self,
         (width, height): (u32, u32),
         sound: &Path,
-        format: livepresenter_api::record::RecordFormat,
-        file: &Path,
+        encode: Encode<'_>,
         log: std::fs::File,
     ) -> Result<Child> {
         use livepresenter_api::record::RecordFormat;
         let mut command = quiet(&self.ffmpeg);
         command
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
             .stderr(log)
             .args(["-loglevel", "error", "-protocol_whitelist", "pipe"])
             .args(["-f", "rawvideo", "-pix_fmt", "bgra", "-video_size"])
@@ -353,6 +361,21 @@ impl Tools {
                 "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             ]);
         let realtime = ["-realtime", "1", "-pix_fmt", "nv12"];
+        let (format, file) = match encode {
+            Encode::File(format, file) => (format, file),
+            Encode::Flv { kbps } => {
+                command
+                    .stdout(Stdio::piped())
+                    .args(["-c:v", "h264_videotoolbox", "-profile:v", "high"])
+                    .args(["-g", "60"])
+                    .args(["-b:v", &format!("{kbps}k"), "-maxrate", &format!("{kbps}k")])
+                    .args(realtime)
+                    .args(["-c:a", "aac_at", "-b:a", "160k", "-f", "flv"])
+                    .args(["-flvflags", "no_duration_filesize", "pipe:1"]);
+                return command.spawn().context("starting FFmpeg to stream");
+            }
+        };
+        command.stdout(Stdio::null());
         match format {
             RecordFormat::H264 => command
                 .args(["-c:v", "h264_videotoolbox", "-b:v", "8M"])

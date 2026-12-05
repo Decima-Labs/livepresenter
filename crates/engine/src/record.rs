@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use livepresenter_api::record::{RecordFeed, RecordFormat, RecordStart, RecordStatus, Recording};
 
-use crate::ffmpeg::{SOUND_RATE, Tools};
+use crate::ffmpeg::{Encode, SOUND_RATE, Tools};
 
 const RATE: u64 = 30;
 /// The sound sent lags the picture by this much, so the mix's next batch has usually arrived
@@ -138,6 +138,14 @@ impl Recorder {
             .map(|job| job.feed)
     }
 
+    /// The feed going and how long it has gone, and why the last one stopped on its own.
+    pub(crate) fn going(&self) -> (Option<(RecordFeed, Duration)>, Option<String>) {
+        let state = self.inner.lock();
+        let job = state.job.as_ref().filter(|job| !job.stop);
+        let going = job.map(|job| (job.feed, job.started.elapsed()));
+        (going, state.problem.clone())
+    }
+
     /// Takes a new frame of `feed`, BGRA at `size`; one of another size is left out.
     pub fn send(&self, feed: RecordFeed, bgra: &Arc<Vec<u8>>, size: (u32, u32)) {
         let mut state = self.inner.lock();
@@ -181,7 +189,7 @@ impl Recorder {
         })?;
         let file = new_file(folder);
         self.begin(feed, format, Some(file.clone()), size, |sound, log| {
-            tools.recorder(size, sound, format, &file, log)
+            tools.recorder(size, sound, Encode::File(format, &file), log)
         })?;
         tracing::info!(file = %file.display(), ?feed, ?format, "recording");
         Ok(self.status())
