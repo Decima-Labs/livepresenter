@@ -147,6 +147,8 @@ struct Shared {
     /// The playlist's sound item Next last landed on and played, so the following Next goes on from
     /// it while the slide before it stays up.
     landed: Arc<Mutex<Option<PlaylistPlace>>>,
+    /// The slide a clear took off, so Next with nothing live goes on from it, as in ProPresenter.
+    cleared: Arc<Mutex<Option<ShowCue>>>,
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
@@ -224,6 +226,7 @@ pub fn spawn(
         tokens: Arc::new(config.tokens),
         arm: Arc::default(),
         landed: Arc::default(),
+        cleared: Arc::default(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         bus: crate::audio::Bus::new(config.ndi.clone(), config.decklink.feed()),
@@ -1622,16 +1625,30 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
     let state = ask(&shared.proxy, None, UserEvent::State)
         .await
         .map_err(Stepless::Unanswered)?;
-    let Live::Cue {
-        cue, index, from, ..
-    } = state.live
-    else {
-        return Err(Stepless::NothingLive);
+    let (cue, index, from) = match (state.live, step) {
+        (
+            Live::Cue {
+                cue, index, from, ..
+            },
+            _,
+        ) => (cue, index, from.map(|place| *place)),
+        (_, Step::Next) => {
+            let Some(was) = shared
+                .cleared
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+            else {
+                return Err(Stepless::NothingLive);
+            };
+            (was.cue, was.slide, was.from)
+        }
+        _ => return Err(Stepless::NothingLive),
     };
     let count = cue_slides(shared, &cue)
         .map(|slides| slides.len())
         .map_err(|_| Stepless::Gone)?;
-    let from = from.and_then(|place| placed(shared, *place, &cue));
+    let from = from.and_then(|place| placed(shared, place, &cue));
     if let (Step::Next, Some(place)) = (step, &from)
         && let Some(sound) =
             landed(shared).filter(|sound| sound.playlist == place.playlist && sound.at > place.at)
@@ -1792,6 +1809,11 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
         Command::Live(LiveCmd::Clear(Clear {
             layers: Some(layers),
         })) => return cleared(shared, &layers).await,
+        Command::Live(LiveCmd::Clear(Clear { layers: None })) => {
+            let state = ask(&shared.proxy, None, UserEvent::State).await?;
+            remember_cleared(shared, &state.live);
+            return Ok(command);
+        }
         command @ Command::Live(_) => return Ok(command),
     };
     match stepped(shared, step).await {
@@ -1835,11 +1857,30 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
     let pictured = matches!(state.live, Live::Cue { .. }) && !words;
     Ok(Command::Live(
         if (words && layers.has(ClearLayer::Slide)) || (pictured && layers.has(ClearLayer::Media)) {
+            remember_cleared(shared, &state.live);
             LiveCmd::Clear(Clear::default())
         } else {
             LiveCmd::SetLook(SetLook::default())
         },
     ))
+}
+
+/// Keeps the slide a clear takes off, for Next to go on from.
+fn remember_cleared(shared: &Shared, live: &Live) {
+    let was = match live {
+        Live::Cue {
+            cue, index, from, ..
+        } => Some(ShowCue {
+            cue: cue.clone(),
+            slide: *index,
+            from: from.as_deref().cloned(),
+        }),
+        _ => None,
+    };
+    *shared
+        .cleared
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = was;
 }
 
 /// Carries out one command with the turn held: passed in, or held by the caller for a macro's steps.
@@ -1858,6 +1899,12 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
         LiveCmd::ShowText(_) | LiveCmd::ShowCue(_) | LiveCmd::Clear(_)
     ) {
         land(shared, None);
+    }
+    if matches!(given, LiveCmd::ShowText(_) | LiveCmd::ShowCue(_)) {
+        *shared
+            .cleared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
     let response = perform_now(shared, command, turn).await;
     if response.status().is_success() {

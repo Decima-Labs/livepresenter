@@ -53,6 +53,8 @@ const app = {
   missingMedia: null,
   // The playlist the operator was last told has missing media, so opening it again doesn't repeat it.
   warnedPlaylist: null,
+  // The slide a clear took off, which Next goes on from while nothing is live.
+  resume: null,
   libraryLoading: false,
   shelf: "playlists",
   // The playlist folders the operator has folded shut, kept between launches.
@@ -4771,8 +4773,9 @@ function renderButtons() {
   const last = count !== undefined && cue && cue.index >= count - 1;
   const after = last ? neighbour(1) : null;
   $("#backBtn").disabled = !up || app.sending || !cue || (cue.index === 0 && !neighbour(-1));
-  $("#nextBtn").disabled = !up || app.sending || !cue || (last && !after);
-  put($("#nextUp"), !cue || count === undefined ? ""
+  $("#nextBtn").disabled = !up || app.sending || (!cue && !app.resume) || (last && !after);
+  put($("#nextUp"), !cue && app.resume ? `Next: carries on from ${cueLabel(app.resume.cue)}, after the slide you cleared`
+    : !cue || count === undefined ? ""
     : after ? `Next: ${cueLabel(after.cue)}, the next item in ${named("playlists", after.playlist)?.name ?? "the playlist"}`
     : last ? "Last slide of this item" : `Next: ${(slideFace(app.liveSlides[cue.index + 1]).text ?? "").split("\n")[0]}`);
   renderPick();
@@ -5228,7 +5231,7 @@ function neighbour(delta) {
 // The engine steps from what is live there, as a Stream Deck or the phone may have moved it since
 // the last poll.
 async function step(delta) {
-  const was = liveCue();
+  const was = liveCue() ?? (delta > 0 ? app.resume : null);
   if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
   $("#moves").open = false;
   const at = delta > 0 && app.record ? await trackTime() : null;
@@ -5361,6 +5364,9 @@ function libraryStale(was) {
 }
 
 function took(state) {
+  // After a clear, Next goes on from the slide it took off, as Space does in ProPresenter.
+  if (app.live?.type === "cue" && state?.live?.type === "nothing") app.resume = app.live;
+  else if (state?.live?.type !== "nothing") app.resume = null;
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
