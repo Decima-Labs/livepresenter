@@ -120,6 +120,7 @@ pub enum ProblemCode {
     FollowRefused,
     FollowUnreachable,
     FollowStoreFailed,
+    ProPresenterBusy,
 }
 
 impl ProblemCode {
@@ -230,6 +231,7 @@ impl ProblemCode {
             | Self::MediaBusy
             | Self::BibleBusy
             | Self::PreviewBusy
+            | Self::ProPresenterBusy
             | Self::DecklinkFailed
             | Self::DecklinkUnfinished
             | Self::NdiUnavailable
@@ -283,6 +285,9 @@ impl ProblemCode {
                 "As many files as the engine takes at once are arriving; try again shortly"
             }
             Self::BibleBusy => "Another translation is being imported; try again once it finishes",
+            Self::ProPresenterBusy => {
+                "As many ProPresenter connections are open as the engine keeps; close one in Companion"
+            }
             _ => "Another layout preview is being drawn; try again shortly",
         }
     }
@@ -334,7 +339,9 @@ impl ProblemCode {
                 "There are as many translations as there can be; delete one first"
             }
             Self::BibleStoreFailed => "The translation couldn't be saved; nothing was changed",
-            Self::MediaBusy | Self::BibleBusy | Self::PreviewBusy => self.busy_title(),
+            Self::MediaBusy | Self::BibleBusy | Self::PreviewBusy | Self::ProPresenterBusy => {
+                self.busy_title()
+            }
             Self::RemotePortTaken
             | Self::RemoteStoreFailed
             | Self::RemoteOff

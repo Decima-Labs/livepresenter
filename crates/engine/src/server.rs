@@ -71,6 +71,7 @@ mod osc;
 mod pattern_routes;
 mod planning_center_routes;
 mod playlist_routes;
+mod pro_remote;
 mod remote_routes;
 mod run_on;
 mod settings_routes;
@@ -484,6 +485,7 @@ fn router(shared: Shared, door: Door) -> Router {
     router = router.merge(display_routes::routes());
     router = router.merge(audio_routes::routes());
     router = router.merge(input_routes::routes());
+    router = router.merge(pro_remote::routes());
     for kind in Kind::all() {
         router = router.route(
             kind.operation().path,
@@ -1325,7 +1327,9 @@ async fn guard(
     }
     // On the network every route, health too, needs a token, and never this Mac's own: it sits
     // in a file any app here can read, so it proves nothing about a computer elsewhere.
-    if door != Door::Local || path != routes::HEALTH {
+    // Companion's ProPresenter connection can't send a header, so it signs in with its first
+    // message instead, under the same rules.
+    if (door != Door::Local || path != routes::HEALTH) && path != pro_remote::PATH {
         let presented = headers
             .get(header::AUTHORIZATION)
             .map_or_default(axum::http::HeaderValue::as_bytes);
