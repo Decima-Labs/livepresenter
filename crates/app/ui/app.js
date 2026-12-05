@@ -403,7 +403,7 @@ function cueLabel(cue) {
     case "input": return app.inputs?.find((i) => i.input === cue.input)?.name ?? "Live input";
     case "placeholder": case "header": return cue.title;
     case "layout": return lay.stored?.list?.find((l) => l.id === cue.layout)?.name ?? cue.layout;
-    case "timer": return app.timerNames?.get(cue.timer) ?? cue.timer;
+    case "timer": return app.timerNames?.get(cue.timer) ?? app.timers.find((t) => t.timer === cue.timer)?.name ?? "Timer";
     default: return "Cue";
   }
 }
@@ -995,7 +995,7 @@ function shutPlaylist(id) {
 }
 
 function itemRow(playlist, cue, at) {
-  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" || cue.kind === "header" ? "" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : cue.kind === "timer" ? "Timer" : "Media", { playlist: playlist.id, at });
+  const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" || cue.kind === "header" ? "" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : cue.kind === "timer" ? "Timer" : named("media", cue.media)?.kind === "audio" ? "Audio" : "Media", { playlist: playlist.id, at });
   if (cue.kind === "header") {
     item.classList.add("plhead");
     if (cue.color) item.style.setProperty("--hc", cue.color);
@@ -1328,7 +1328,7 @@ function drawPick() {
   $("#cueTitle").textContent = $("#cueTitle").title = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
   const header = cue?.kind === "header";
-  $("#cueMeta").textContent = header ? "Header" : bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slide${list.length === 1 ? "" : "s"}` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
+  $("#cueMeta").textContent = header ? "Header" : bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slide${list.length === 1 ? "" : "s"}` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Audio" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
   $("#headField").hidden = !header;
   if (header) {
     if (document.activeElement !== $("#headName")) $("#headName").value = cue.title;
@@ -1438,7 +1438,7 @@ function fillChoices(title, find) {
   const looking = plain(find);
   return [
     ...shelfList("songs").map((s) => ({ name: s.title, kind: "Song", cue: { kind: "song", song: s.id } })),
-    ...shelfList("media").map((m) => ({ name: m.name, kind: "Media", cue: { kind: "media", media: m.id } })),
+    ...shelfList("media").map((m) => ({ name: m.name, kind: m.kind === "audio" ? "Audio" : "Media", cue: { kind: "media", media: m.id } })),
     ...(lay.stored?.list ?? []).map((l) => ({ name: l.name, kind: "Layout", cue: { kind: "layout", layout: l.id } })),
   ]
     .filter((choice) => !looking || plain(choice.name).includes(looking))
@@ -2582,6 +2582,7 @@ async function storeTimer(name, kind, atZero = null, overrun = null) {
   }
   sheetError($("#timNewErr"), null);
   app.timerList = { list: [...(app.timerList?.list ?? []), made] };
+  app.timerNames = new Map(app.timerNames ?? []).set(made.id, made.name);
   renderTimers();
   return true;
 }
@@ -2893,7 +2894,7 @@ const MEDIA_SHEET = {
   pdf: ["Import a PDF", "PDF", "Each page comes in as a picture, fitted to the screen, with any comments on it as speaker notes for the stage screen. It goes in Media, ready to add to a playlist."],
   image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
   video: ["Import a video", "Video", "It goes in Media, ready to play or add to a playlist."],
-  audio: ["Import a sound", "Sound", "It goes in Audio, ready to play or add to a playlist."],
+  audio: ["Import audio", "Audio", "It goes in Audio, ready to play or add to a playlist."],
   pictures: ["Import a folder of pictures", "Pictures", "Each picture becomes a slide, in name order, fitted to the screen. It goes in Media, ready to add to a playlist."],
 };
 
@@ -5247,6 +5248,20 @@ async function step(delta) {
   keepTime(was, live, at);
   if (live?.from && cueKey(live.cue) !== cueKey(was.cue) && app.pick.kind === "cue") pickCue(live.cue, live.from);
   if (live?.slide.kind === "video" && !app.video?.playing) send({ area: "live", type: "play" });
+  const skipped = skippedBetween(was.from, live?.from);
+  if (skipped.length) {
+    const names = skipped.length > 1 ? `${skipped.slice(0, -1).join(", ")} and ${skipped.at(-1)}` : skipped[0];
+    toast(`Skipped ${names}, which ${skipped.length > 1 ? "have" : "has"} nothing to show yet`);
+  }
+}
+
+// The items Next passed over between two places in one playlist, as the engine steps over an
+// item with no slides; headers and sound items aren't counted, as Next means to pass those.
+function skippedBetween(was, now) {
+  if (!was || !now || was.playlist !== now.playlist || now.at <= was.at + 1) return [];
+  return (named("playlists", now.playlist)?.items ?? []).slice(was.at + 1, now.at)
+    .filter((cue) => cue.kind !== "header" && !(cue.kind === "media" && named("media", cue.media)?.kind === "audio"))
+    .map(cueLabel);
 }
 
 // The playlist's sound item Next lands on and plays, as ProPresenter plays a playlist's audio cue,

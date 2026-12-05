@@ -4,14 +4,15 @@
 # its colour; that Next from the last slide before it goes to the first slide after it, and Back comes back over it;
 # that cueing a header is refused as header_cue; that an advancing item runs on over a header to the item after;
 # that Add header puts a header above the picked item, which a typed name and a picked colour change in the engine,
-# opens with no slides and no Options, and shows in the Run sheet as a divider; and that Remove header takes it out.
+# opens with no slides and no Options, and shows in the Run sheet as a divider; that Remove header takes it out; and
+# that Next from a one-slide song over an empty Sermon placeholder says it skipped Sermon.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/api/src/(library|problem)\.rs$
 loop=app-playlist-headers
 usage="usage: scripts/verify/app-playlist-headers.sh [--bin <dir>]: starts the engine with a playlist split by a coloured Message header and the operator app headless against it, then checks the header shows as a divider, Next and Back step over it, cueing it is refused, an advancing item runs on over it, and Add header, its name, its colour and Remove header change the playlist in the engine"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),heads:$$("#shelf .item.plhead").map(b=>b.querySelector(".t").textContent+"="+b.style.getPropertyValue("--hc")),title:$("#cueTitle").textContent,meta:$("#cueMeta").textContent,headField:v("#headField"),headName:$("#headName").value,typing:document.activeElement===$("#headName"),slides:$$("#cueSlides .card").length,empty:v("#cueEmpty"),opts:v("#itemOptsBtn"),sheetHeads:$$("#cueSlides .sheethead.plhead").map(b=>b.querySelector(".t").textContent)}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),heads:$$("#shelf .item.plhead").map(b=>b.querySelector(".t").textContent+"="+b.style.getPropertyValue("--hc")),title:$("#cueTitle").textContent,meta:$("#cueMeta").textContent,headField:v("#headField"),headName:$("#headName").value,typing:document.activeElement===$("#headName"),slides:$$("#cueSlides .card").length,empty:v("#cueEmpty"),opts:v("#itemOptsBtn"),sheetHeads:$$("#cueSlides .sheethead.plhead").map(b=>b.querySelector(".t").textContent)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -77,5 +78,15 @@ ask sheet "$(pick_row '"Harbour Song"')"'await d.until(s=>s.slides===1);d.$("#sh
 ask removed "$(pick_row '"Worship"')"'await d.until(s=>s.headField);d.$("#headRemove").click();await d.until(s=>!s.rows.includes("Worship"))'
 [ "$(items)" = "song:gather header:Message:#c0392b song:harbour" ] \
   && ok "Remove header takes the header out of the playlist" || fail "removing the header: engine $(items), app $(cat "$evidence/removed.json")"
+
+setup python3 -I -c 'import json,sys; json.dump({"id":"candle","title":"Candle Hymn","sections":[{"id":"verse-1","text":"One small light"}]},open(sys.argv[1],"w"))' "$scratch/candle.json"
+setup_to /dev/null "$cli" song add "$scratch/candle.json"
+setup_to /dev/null "$cli" playlist create skip "Evening"
+for item in '{"kind":"song","song":"candle"}' '{"kind":"placeholder","title":"Sermon"}' '{"kind":"song","song":"gather"}'; do setup_to /dev/null "$cli" playlist add skip "$item"; done
+ask placed 'for(const g of d.$$("dialog[open]"))g.close();await d.until(s=>s.rows.includes("Sermon"))'
+"$cli" playlist go skip 0 > /dev/null 2>> "$log"
+ask skipped 'await d.until(()=>app.live?.cue?.song==="candle"&&!d.$("#nextBtn").disabled);d.$("#nextBtn").click();await d.until(s=>s.toast.startsWith("Skipped"))'
+[ "$(live_at)" = gather/0 ] && [ "$(ui skipped toast)" = "Skipped Sermon, which has nothing to show yet" ] \
+  && ok "Next from a one-slide song over an empty Sermon placeholder says it skipped Sermon" || fail "skipping the placeholder: live $(live_at), app $(cat "$evidence/skipped.json")"
 
 finish

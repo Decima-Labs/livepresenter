@@ -8,8 +8,8 @@
 # goes on to the screens step, which with only the Mac's own display says to plug in the projector and changes nothing.
 # Connect goes through the screens step to Setup › Planning Center with the application ID box ready to type in. Then,
 # on a second empty home with a made-up ProPresenter library in the app's Documents › ProPresenter and two displays
-# beside the Mac's own, the card finds that folder on its own, one click brings its song over, the screens step
-# suggests the projector for the audience and the second display for the stage, and Use these puts each full screen
+# beside the Mac's own, the card finds that folder on its own, one click brings its song over, its Brought over sheet
+# sits over the screens step's card, which waits hidden until Done, the screens step suggests the projector for the audience and the second display for the stage, and Use these puts each full screen
 # there in the engine, keeping the projector by name, so unplugging it shows the audience screen nowhere rather than on
 # the stage display; `settings set` afterwards keeps the welcome seen.
 # Paths: ^crates/app/
@@ -17,7 +17,7 @@
 # Paths: ^crates/cli/src/main\.rs$
 loop=app-first-launch
 usage="usage: scripts/verify/app-first-launch.sh [--bin <dir>]: starts the engine on an empty scratch home and the operator app headless against it, then drives the first launch's welcome card: its three ways in, Skip for now staying skipped across a restart, Help bringing it back, a song brought in another way moving the card on to the screens step, the card tucking into a corner once a slide goes live, the sample service, Planning Center, then a found ProPresenter library brought over in one click and the screens step's suggested audience and stage displays applied. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",welcome:!$("#welcome").hidden,title:text("#welcomeH"),ways:$$("#welcomeWays > div").map(r=>[r.querySelector(".k").textContent,r.querySelector(".v").textContent,r.querySelector("button").textContent,r.querySelector("button").disabled]),why:text("#welcomeScreensWhy"),picks:$$("[data-welcome-screen]").map(s=>[s.dataset.welcomeScreen,s.value]),use:!$("#welcomeUse").hidden&&!$("#welcomeUse").disabled,skip:text("#welcomeSkip"),err:$("#welcomeErr").hidden?"":text("#welcomeErr"),sheet:!!document.querySelector("dialog[open]"),keys:$("#sheetKeys").open,active:(document.activeElement||{}).id||"",setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",groups:$$("#shelf .seg").map(e=>e.textContent),offer:!!$("#sampleOffer"),batch:$("#sheetBatch").open,batchDone:!$("#batchDone").disabled,tucked:$("#welcome").classList.contains("tucked"),covers:(()=>{const a=$("#welcome").getBoundingClientRect();return !$("#welcome").hidden&&a.left<$("#run .livecol").getBoundingClientRect().left&&a.right>$("#run .libcol").getBoundingClientRect().right})()}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,onTop:window.onTop||[],link:$("#link").dataset.state||"",welcome:!$("#welcome").hidden,title:text("#welcomeH"),ways:$$("#welcomeWays > div").map(r=>[r.querySelector(".k").textContent,r.querySelector(".v").textContent,r.querySelector("button").textContent,r.querySelector("button").disabled]),why:text("#welcomeScreensWhy"),picks:$$("[data-welcome-screen]").map(s=>[s.dataset.welcomeScreen,s.value]),use:!$("#welcomeUse").hidden&&!$("#welcomeUse").disabled,skip:text("#welcomeSkip"),err:$("#welcomeErr").hidden?"":text("#welcomeErr"),sheet:!!document.querySelector("dialog[open]"),keys:$("#sheetKeys").open,active:(document.activeElement||{}).id||"",setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",groups:$$("#shelf .seg").map(e=>e.textContent),offer:!!$("#sampleOffer"),batch:$("#sheetBatch").open,batchDone:!$("#batchDone").disabled,tucked:$("#welcome").classList.contains("tucked"),covers:(()=>{const a=$("#welcome").getBoundingClientRect();return !$("#welcome").hidden&&a.left<$("#run .livecol").getBoundingClientRect().left&&a.right>$("#run .libcol").getBoundingClientRect().right})()}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -118,12 +118,17 @@ shown=$(python3 -I -c 'import re, sys; print(" › ".join(p for p in re.sub(r"^/
   && ok "with a ProPresenter library in Documents › ProPresenter, the card finds it and offers to bring it over in one click" \
   || fail "the found library: $(cat "$evidence/found.json")"
 
-ask bring 'd.$("[data-way=pro]").click();await d.until(s=>s.batch&&s.batchDone&&s.title==="Your screens"&&s.picks.length===2);d.$("#batchDone").click()'
+ask bring 'd.$("[data-way=pro]").click();await d.until(s=>s.batch&&s.batchDone&&s.title==="Your screens"&&s.picks.length===2);{const r=d.$("#welcome").getBoundingClientRect(),b=d.$("#sheetBatch").getBoundingClientRect();window.onTop=[d.$("#sheetBatch").matches(":modal"),getComputedStyle(d.$("#welcome")).visibility,r.bottom>b.top]};d.$("#batchDone").click()'
 "$cli" song list > "$evidence/songs.json" 2>> "$log"
 grep -q '"Harbour Morning"' "$evidence/songs.json" \
   && ok "Bring over brought the library's song into the engine" || fail "after Bring over the engine has $(head -c 400 "$evidence/songs.json")"
 [ "$(ui bring picks)" = '[["audience", "display:2"], ["stage", "display:3"]]' ] && [[ "$(ui bring why)" == "Found EPSON PJ and Stage TV."* ]] \
   && ok "the screens step suggests EPSON PJ for the audience and Stage TV for the stage" || fail "the suggestions: $(cat "$evidence/bring.json")"
+[ "$(ui bring onTop)" = '[true, "hidden", true]' ] && [ "$(ui bring welcome)" = True ] \
+  && ok "the Brought over sheet sits over the Your screens card, which waits hidden until Done rather than peeking out unclickable" \
+  || fail "the sheet over the screens card (modal, card visibility, overlapping): $(ui bring onTop)"
+ask after-done 'await d.until(s=>!s.batch);window.onTop=[getComputedStyle(d.$("#welcome")).visibility]'
+[ "$(ui after-done onTop)" = '["visible"]' ] && ok "Done shows the Your screens card again" || fail "after Done the card is $(ui after-done onTop)"
 
 ask used 'd.$("#welcomeUse").click();await d.until(s=>!s.welcome)'
 "$cli" screens displays > "$evidence/used.json" 2>> "$log"
