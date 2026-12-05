@@ -43,6 +43,14 @@ fn stage_path(route: &str, asked: &StageQuery) -> String {
         format!("{route}?{}", query.join("&"))
     }
 }
+fn frame_path(route: &str, settled: bool) -> String {
+    if settled {
+        format!("{route}?settled=true")
+    } else {
+        route.to_owned()
+    }
+}
+
 /// Long enough to send a large file and for the engine to check and convert it.
 const IMPORT_WITHIN: Duration = Duration::from_secs(600);
 
@@ -192,12 +200,15 @@ impl Client {
         .read_json()?)
     }
 
-    pub fn audience_frame(&self) -> Result<Vec<u8>, ClientError> {
-        self.png(routes::AUDIENCE_FRAME)
+    /// The audience screen as it looks now or, with `settled`, only once it has finished moving
+    /// to the slide that's live; while it still moves the engine answers `still_moving`.
+    pub fn audience_frame(&self, settled: bool) -> Result<Vec<u8>, ClientError> {
+        self.png(&frame_path(routes::AUDIENCE_FRAME, settled))
     }
 
-    pub fn stream_frame(&self) -> Result<Vec<u8>, ClientError> {
-        self.png(routes::STREAM_FRAME)
+    /// The stream screen, as `audience_frame` reads the audience screen.
+    pub fn stream_frame(&self, settled: bool) -> Result<Vec<u8>, ClientError> {
+        self.png(&frame_path(routes::STREAM_FRAME, settled))
     }
 
     /// Puts `pattern` on `screen` in place of what it draws, or takes it off with None.

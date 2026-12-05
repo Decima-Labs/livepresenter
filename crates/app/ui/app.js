@@ -6,6 +6,7 @@ const invoke = (command, args, options) =>
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
+const SETTLE_RETRY_MS = 100;
 const LIBRARY_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
 // The engine refuses a font name holding a quote, so wrapping it in quotes is safe.
@@ -94,7 +95,6 @@ const app = {
   liveSlidesFor: "",
   liveSlides: null,
   frameFor: "",
-  liveSince: { key: "", at: 0 },
   frameLoading: false,
   frame: null,
   stageFor: "",
@@ -342,19 +342,13 @@ function moveOptions(select, blank, move, choices = MOVES) {
   select.value = value;
 }
 
-// The longest a screen takes to move to what's live now, from its own transition or the live item's.
-function settleMs() {
-  const moves = [app.screens.transitions?.audience, app.screens.transitions?.stream, app.live?.transition];
-  return Math.max(0, ...moves.map((t) => (t && t.kind !== "cut" ? t.ms : 0)));
-}
-
-// A playing video changes the frame every poll, so its picture is fetched again each time. A picture
-// read while a screen dissolves or pushes holds both slides' words, so it is read again once settled.
-function frameKey() {
-  const key = liveKey();
-  if (app.liveSince.key !== key) app.liveSince = { key, at: Date.now() };
-  const settled = Date.now() - app.liveSince.at > settleMs();
-  return JSON.stringify([key, app.video?.playing ? app.video.position_ms : null, settled]);
+// A playing video changes the frame every poll, so its picture is fetched again each time. A
+// screen's first picture of what went live is read as it is, so the monitor follows at once; one
+// read while the screen dissolves or pushes holds both slides, so the next is asked of the engine
+// only once the screen has settled, and the engine alone says when that is.
+function frameKey(shows) {
+  const settled = shows === liveKey();
+  return JSON.stringify([liveKey(), app.video?.playing ? app.video.position_ms : null, settled]);
 }
 
 const BLANK = /\{([^{}]*)\}/g;
@@ -5061,14 +5055,16 @@ function mediaThumb(id) {
 }
 
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
-async function loadFrame(key, shows) {
+async function loadFrame(key, shows, settled) {
   let url;
   app.frameLoading = true;
   try {
-    url = await pngFrame("frame");
-  } catch {
-    // A picture a busy engine didn't answer for is asked for again on the next poll.
+    url = await pngFrame("frame", { settled });
+  } catch (fault) {
+    // A picture a busy engine didn't answer for is asked for again on the next poll, and one of a
+    // screen still moving as soon as it may have settled.
     if (app.frameFor === key) app.frameFor = "";
+    if (fault?.code === "still_moving") setTimeout(followLive, SETTLE_RETRY_MS);
     return;
   } finally {
     app.frameLoading = false;
@@ -5083,6 +5079,7 @@ async function loadFrame(key, shows) {
   app.frame = { key: shows, url };
   renderLive();
   dropFrame(old);
+  if (!settled) followLive();
 }
 
 // The stage changes with what's live, the first started timer and the minute on its clock.
@@ -5115,13 +5112,14 @@ async function loadStage(key) {
   if (two && old[1]) dropFrame(old[1]);
 }
 
-async function loadWords(key, shows) {
+async function loadWords(key, shows, settled) {
   let url;
   app.wordsLoading = true;
   try {
-    url = await pngFrame("stream_frame");
-  } catch {
+    url = await pngFrame("stream_frame", { settled });
+  } catch (fault) {
     if (app.wordsFor === key) app.wordsFor = "";
+    if (fault?.code === "still_moving") setTimeout(followLive, SETTLE_RETRY_MS);
     return;
   } finally {
     app.wordsLoading = false;
@@ -5132,8 +5130,10 @@ async function loadWords(key, shows) {
   }
   const old = app.words;
   app.words = url;
+  app.wordsShow = shows;
   renderWordsMini();
   dropFrame(old);
+  if (!settled) followLive();
 }
 
 function renderWordsMini() {
@@ -5192,14 +5192,15 @@ function followLive() {
   }
   // A playing video asks for a new picture every poll, so each waits for the last; on a busy Mac
   // a picture can take longer than a poll, and asking again would only queue more.
-  if (app.wordsFor !== frameKey() && !app.wordsLoading) {
-    app.wordsFor = frameKey();
-    loadWords(app.wordsFor, liveKey());
+  const words = frameKey(app.wordsShow);
+  if (app.wordsFor !== words && !app.wordsLoading) {
+    app.wordsFor = words;
+    loadWords(words, liveKey(), app.wordsShow === liveKey());
   }
-  const key = frameKey();
+  const key = frameKey(app.frame?.key);
   if (describeLive(app.live) && app.frameFor !== key && !app.frameLoading) {
     app.frameFor = key;
-    loadFrame(key, liveKey());
+    loadFrame(key, liveKey(), app.frame?.key === liveKey());
   }
   const cue = liveCue()?.cue;
   if (app.liveSlidesFor !== cueKey(cue)) {

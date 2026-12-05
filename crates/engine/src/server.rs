@@ -22,7 +22,7 @@ use livepresenter_api::library::{
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
 use livepresenter_api::props::{ShowProp, ShownProp};
-use livepresenter_api::screens::SetLook;
+use livepresenter_api::screens::{FrameQuery, SetLook};
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
     Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
@@ -2725,12 +2725,43 @@ async fn token_revoke(
     }
 }
 
-async fn audience_frame(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
-    frame(&shared, Shot::Audience).await
+type FrameAsked = Result<Query<FrameQuery>, QueryRejection>;
+
+async fn audience_frame(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    asked: FrameAsked,
+) -> Response {
+    settled_frame(&shared, Shot::Audience, asked).await
 }
 
-async fn stream_frame(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
-    frame(&shared, Shot::Stream).await
+async fn stream_frame(
+    axum::extract::State(shared): axum::extract::State<Shared>,
+    asked: FrameAsked,
+) -> Response {
+    settled_frame(&shared, Shot::Stream, asked).await
+}
+
+/// A screen's frame or, asked `?settled=true`, `still_moving` while it goes from one slide to the
+/// next, so a monitor that asks again never keeps a picture holding both.
+async fn settled_frame(shared: &Shared, shot: Shot, asked: FrameAsked) -> Response {
+    let Ok(Query(FrameQuery { settled })) = asked else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "ask ?settled=true for a screen that has finished moving, or nothing for it as it is",
+        );
+    };
+    match ask(&shared.proxy, None, |reply| UserEvent::Frame(shot, reply)).await {
+        Ok(Ok(capture)) if settled && capture.moving() => problem(
+            ProblemCode::StillMoving,
+            "the screen is still moving to the next slide; ask again",
+        ),
+        Ok(Ok(capture)) => png_response(capture, "frame capture failed").await,
+        Ok(Err(message)) => {
+            tracing::error!(error = message, "frame capture failed");
+            problem(ProblemCode::FrameFailed, "see the engine log")
+        }
+        Err(response) => response,
+    }
 }
 
 async fn frame(shared: &Shared, shot: Shot) -> Response {

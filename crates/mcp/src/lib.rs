@@ -437,8 +437,8 @@ fn call(
                 Reading::Stage => {
                     as_text(client.stage(&livepresenter_api::stage::StageQuery::default()))
                 }
-                Reading::AudienceFrame => as_image(client.audience_frame()),
-                Reading::StreamFrame => as_image(client.stream_frame()),
+                Reading::AudienceFrame => as_image(client.audience_frame(false)),
+                Reading::StreamFrame => as_image(client.stream_frame(false)),
                 Reading::StageFrame => {
                     as_image(client.stage_frame(&livepresenter_api::stage::StageQuery::default()))
                 }
