@@ -7,8 +7,9 @@
 # card in Setup › Remote & Companion says it is connected and names the last cue and its song section; that Next and
 # Previous Item step over a header, Next and Previous Slide, Clear Slide and Clear All run; that a slide past the end
 # and an action LivePresenter lacks change nothing and say why; that a macro trigger on the same note runs first;
-# that the map moves with its start note and is refused past 99; and that Turn off in the card stops it, putting back
-# no trigger taken out since the app last read them.
+# that the map moves with its start note and is refused past 99; that Turn off in the card stops it, putting back no
+# trigger taken out since the app last read them; and that the engine hears only the session it is told to, so a note
+# from another MIDI device is neither listed nor heard.
 # Owns: ^crates/engine/src/server/pro_midi\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
@@ -18,11 +19,13 @@ usage="usage: scripts/verify/app-band-tracks.sh [--bin <dir>]: starts the engine
 snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),card:v("#bandForm"),state:$("#bandState").textContent,cue:$("#bandCue").textContent,toggle:$("#bandToggle").textContent}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
-# A real device on this Mac stays out of it: every cue the loop checks is one the made-up session sent, and the loop
-# waits for the engine to hear each before it looks at the screens.
-band="Network Session $$"
+# The engine hears only the made-up session, by its own name, so a note from this Mac's shared Network Session or any
+# real device never reaches it; the loop also waits for the engine to hear each cue before it looks at the screens.
+band="LivePresenter loop band $$ $RANDOM"
+other="LivePresenter loop other $$ $RANDOM"
 source_pid=""
-trap 'exec 4>&-; stop "$source_pid"; cleanup' EXIT
+other_pid=""
+trap 'exec 4>&- 5>&-; stop "$source_pid" "$other_pid"; cleanup' EXIT
 files="$scratch/files"
 setup mkdir -p "$files"
 
@@ -40,7 +43,7 @@ json.dump({"id": "open-fields", "title": "Open Fields", "sections": [
 ]}, open(f"{sys.argv[1]}/fields.json", "w"))
 PY
 
-start_engine
+start_engine "LIVEPRESENTER_MIDI_DEVICE=$band"
 setup_to /dev/null "$cli" song add "$files/harbour.json"
 setup_to /dev/null "$cli" song add "$files/fields.json"
 setup_to /dev/null "$cli" playlist create evening "Evening Service"
@@ -94,6 +97,22 @@ exec 4> "$scratch/band"
 wait_for "the made-up session to start" 'grep -q "^ready$" "$scratch/band.out" || ! kill -0 "$source_pid" 2>/dev/null'
 grep -q "^ready$" "$scratch/band.out" || { fail "the made-up MIDI session never started"; exit 1; }
 wait_for "the engine to find the session" '[[ "$(midi "s[\"devices\"]")" == *"$band"* ]]'
+
+# Another device sends Trigger Slide with the map on: the engine neither lists it nor hears it.
+mkfifo "$scratch/other"
+python3 -I "$root/scripts/verify/midi_source.py" "$other" < "$scratch/other" > "$scratch/other.out" 2>> "$log" &
+other_pid=$!
+exec 5> "$scratch/other"
+wait_for "the other device to start" 'grep -q "^ready$" "$scratch/other.out" || ! kill -0 "$other_pid" 2>/dev/null'
+# The engine looks for new devices every half second, so it has had three looks at this one before it sends.
+hold 1.5
+echo "note 1 19 1" >&5
+wait_for "the other device to send" 'grep -q "^sent$" "$scratch/other.out"'
+hold 1
+[ "$(midi 's["devices"]')" = "[\"$band\"]" ] && [ "$(midi 's.get("heard")')" = null ] && [ "$(live)" = nothing ] \
+  && ok "a note from another MIDI device is neither listed nor heard" || fail "another device: devices $(midi 's["devices"]'), heard $(midi 's.get("heard")'), live $(live)"
+exec 5>&-
+stop "$other_pid" || fail "the other device $other_pid didn't stop"
 
 # A song's start in Playback: Select Playlist 2, Select Item 3 (the header counts, as it does in ProPresenter).
 send "note 1 17 2" "note 1 18 3"
