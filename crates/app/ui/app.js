@@ -895,10 +895,15 @@ function trackRow(item) {
     el("span", { className: "t" }, item.name),
     el("span", { className: "m" }, item.duration_ms == null ? "" : clockText(Math.round(item.duration_ms / 1000))));
   button.dataset.media = item.id;
+  // A picked track opens as the cue too, so the header's Add to playlist adds it, not the cue open before.
+  // The shelf isn't redrawn and the music isn't asked for again, so a double-click still plays from the row.
   button.addEventListener("click", () => {
     app.track = item.id;
     for (const row of $$("#shelf .track")) row.setAttribute("aria-current", String(row.dataset.media === item.id));
     renderAudioBar();
+    const cue = { kind: "media", media: item.id };
+    app.pick = { kind: "cue", cue, from: null, at: null };
+    loadSlides(cue);
   });
   button.addEventListener("dblclick", () => { if (app.link === "up" && app.audio !== undefined) playFrom(item.id); });
   return button;
