@@ -37,6 +37,7 @@ use crate::ndi::Ndi;
 use crate::render::{Capture, Draw, OnWindow, Picture, Renderer, Scene, pattern_bgra};
 use crate::timers::{Clocks, Outcome};
 use crate::video::Looping;
+use livepresenter_api::record::RecordFeed;
 
 #[derive(Debug)]
 pub enum UserEvent {
@@ -86,6 +87,8 @@ pub enum UserEvent {
     ),
     /// The screens sent over NDI changed and want a frame now.
     NdiChosen,
+    /// A recording started and wants a frame now.
+    Record,
     /// What a stage screen shows now, to draw in its window.
     StageView(StageScreen, Box<StageView>),
     /// The theme the stream screen's words and the Words Overlay are drawn in; None gives the
@@ -259,6 +262,7 @@ pub struct App {
     video: Arc<AtomicU64>,
     decklink: Arc<Feed>,
     ndi: Ndi,
+    recorder: Option<crate::record::Recorder>,
     looping: Arc<Looping>,
     /// What the meter reads.
     levels: Arc<crate::audio::Levels>,
@@ -303,6 +307,7 @@ struct Screen {
     /// Each stage screen's window, made the first time it's put on a display.
     stages: PerStage<Option<Arc<Window>>>,
     renderer: Renderer,
+    recorder: Option<crate::record::Recorder>,
 }
 
 impl App {
@@ -331,6 +336,7 @@ impl App {
             behind: None,
             decklink,
             ndi,
+            recorder: None,
             looping,
             levels: Arc::default(),
             walls: None,
@@ -349,6 +355,13 @@ impl App {
     #[must_use]
     pub fn metering(mut self, levels: Arc<crate::audio::Levels>) -> Self {
         self.levels = levels;
+        self
+    }
+
+    /// Draws the recorded screen for `recorder` while it records.
+    #[must_use]
+    pub fn recording(mut self, recorder: crate::record::Recorder) -> Self {
+        self.recorder = Some(recorder);
         self
     }
 
@@ -387,6 +400,7 @@ impl App {
             window,
             stages: PerStage::default(),
             renderer,
+            recorder: self.recorder.clone(),
         });
         Ok(())
     }
@@ -1161,6 +1175,34 @@ impl Screen {
                 Err(error) => tracing::warn!(%error, "couldn't draw a frame for NDI"),
             }
         }
+        self.record(look, patterns);
+    }
+
+    /// Draws the recorded screen for the recording, while one is going.
+    fn record(&mut self, look: Look, patterns: Patterns) {
+        let Some(feed) = self
+            .recorder
+            .as_ref()
+            .and_then(crate::record::Recorder::wanted)
+        else {
+            return;
+        };
+        let (width, height) = crate::render::canvas();
+        let (pattern, look, moving) = match feed {
+            RecordFeed::Audience => (patterns.audience, look.audience, MovingScreen::Audience),
+            RecordFeed::Stream => (patterns.stream, look.stream, MovingScreen::Stream),
+        };
+        let drawn = match pattern {
+            Some(pattern) => Ok(pattern_bgra(pattern, width, height)),
+            None => self
+                .renderer
+                .capture_bgra(width, height, look, moving, OutputName::Ndi, None),
+        };
+        match (drawn, &self.recorder) {
+            (Ok(bgra), Some(recorder)) => recorder.send(feed, bgra, (width, height)),
+            (Ok(_), None) => {}
+            (Err(error), _) => tracing::warn!(%error, "couldn't draw a frame to record"),
+        }
     }
 }
 
@@ -1334,7 +1376,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Displays(choice, reply) => {
                 let _ = reply.send(self.choose_display(event_loop, choice));
             }
-            UserEvent::DeckLinkStarted | UserEvent::NdiChosen => self.redraw(),
+            UserEvent::DeckLinkStarted | UserEvent::NdiChosen | UserEvent::Record => self.redraw(),
             UserEvent::StageView(stage, view) => self.show_stage_view(stage, *view),
             UserEvent::Retext(was, shown) => self.retext(&was, shown),
             UserEvent::Recount(change) => {

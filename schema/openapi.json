@@ -6130,7 +6130,10 @@
           "follow_store_failed",
           "pro_presenter_busy",
           "prop_not_up",
-          "props_full"
+          "props_full",
+          "recording",
+          "not_recording",
+          "record_failed"
         ],
         "type": "string"
       },
@@ -6167,6 +6170,161 @@
         "maximum": 50,
         "minimum": 5,
         "type": "integer"
+      },
+      "RecordFeed": {
+        "description": "The screen a recording takes its picture from.",
+        "oneOf": [
+          {
+            "const": "audience",
+            "description": "What the room sees.",
+            "type": "string"
+          },
+          {
+            "const": "stream",
+            "description": "The stream screen, in its own look.",
+            "type": "string"
+          }
+        ]
+      },
+      "RecordFormat": {
+        "description": "How the picture is encoded. Each goes into a `.mov` file with AAC sound.",
+        "oneOf": [
+          {
+            "const": "h264",
+            "description": "H.264: plays anywhere, about 3 GB an hour.",
+            "type": "string"
+          },
+          {
+            "const": "hevc",
+            "description": "HEVC: the same picture in about half the space.",
+            "type": "string"
+          },
+          {
+            "const": "prores",
+            "description": "`ProRes` 422 HQ: for editing afterwards, about 80 GB an hour.",
+            "type": "string"
+          }
+        ]
+      },
+      "RecordStart": {
+        "additionalProperties": false,
+        "description": "What to record; anything left out takes its default.",
+        "properties": {
+          "feed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordFeed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordFormat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "RecordStatus": {
+        "additionalProperties": false,
+        "description": "Whether a recording is going on, where recordings go and the room left there.",
+        "properties": {
+          "disk_free_bytes": {
+            "description": "Free space on the disk that folder is on, in bytes; null when it can't be read.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "The folder recordings go in.",
+            "type": "string"
+          },
+          "last_file": {
+            "description": "The file the last recording made, once it has finished.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last recording stopped on its own, if it did.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recording": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Recording"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while nothing is recording."
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "type": "object"
+      },
+      "Recording": {
+        "additionalProperties": false,
+        "description": "The recording going on now.",
+        "properties": {
+          "bytes": {
+            "description": "How large the file is so far.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "feed": {
+            "$ref": "#/components/schemas/RecordFeed"
+          },
+          "file": {
+            "description": "The movie file's full path.",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/RecordFormat"
+          },
+          "frames_held": {
+            "description": "Frames sent again because the Mac fell behind; each one is a moment the picture held.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seconds": {
+            "description": "How long it has been recording, in whole seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "feed",
+          "format",
+          "file",
+          "seconds",
+          "bytes",
+          "frames_held"
+        ],
+        "type": "object"
       },
       "Reference": {
         "description": "Whether the card's reference input (genlock) has a signal and the output is locked to it.",
@@ -14936,6 +15094,102 @@
         "summary": "Read every linked plan now rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
         "x-cli": "planning-center sync",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/record": {
+      "delete": {
+        "operationId": "record_stop",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordStatus"
+                }
+              }
+            },
+            "description": "The finished file, in last_file"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop recording and finish the movie file",
+        "x-cli": "record stop",
+        "x-scope": "live:control"
+      },
+      "get": {
+        "operationId": "record_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordStatus"
+                }
+              }
+            },
+            "description": "Whether it is recording"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Whether a recording is going on, how long and large it is, and the disk space left for recordings",
+        "x-cli": "record status",
+        "x-scope": "live:view"
+      },
+      "post": {
+        "operationId": "record_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordStatus"
+                }
+              }
+            },
+            "description": "The recording that started"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start recording the audience or stream screen, with the mixed sound, to a movie file in the Movies folder",
+        "x-cli": "record start",
+        "x-scope": "live:control"
       }
     },
     "/v1/remote": {

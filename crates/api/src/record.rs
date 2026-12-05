@@ -1,0 +1,115 @@
+//! Recording a screen with the mixed sound to a movie file on this Mac, encoded by the Mac's own
+//! video hardware.
+
+use schemars::{JsonSchema, SchemaGenerator};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::routes;
+
+/// The screen a recording takes its picture from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordFeed {
+    /// What the room sees.
+    #[default]
+    Audience,
+    /// The stream screen, in its own look.
+    Stream,
+}
+
+/// How the picture is encoded. Each goes into a `.mov` file with AAC sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordFormat {
+    /// H.264: plays anywhere, about 3 GB an hour.
+    #[default]
+    H264,
+    /// HEVC: the same picture in about half the space.
+    Hevc,
+    /// `ProRes` 422 HQ: for editing afterwards, about 80 GB an hour.
+    Prores,
+}
+
+/// What to record; anything left out takes its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordStart {
+    #[serde(default)]
+    pub feed: Option<RecordFeed>,
+    #[serde(default)]
+    pub format: Option<RecordFormat>,
+}
+
+/// The recording going on now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Recording {
+    pub feed: RecordFeed,
+    pub format: RecordFormat,
+    /// The movie file's full path.
+    pub file: String,
+    /// How long it has been recording, in whole seconds.
+    pub seconds: u64,
+    /// How large the file is so far.
+    pub bytes: u64,
+    /// Frames sent again because the Mac fell behind; each one is a moment the picture held.
+    pub frames_held: u64,
+}
+
+/// Whether a recording is going on, where recordings go and the room left there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordStatus {
+    /// Null while nothing is recording.
+    pub recording: Option<Recording>,
+    /// The folder recordings go in.
+    pub folder: String,
+    /// Free space on the disk that folder is on, in bytes; null when it can't be read.
+    pub disk_free_bytes: Option<u64>,
+    /// The file the last recording made, once it has finished.
+    pub last_file: Option<String>,
+    /// Why the last recording stopped on its own, if it did.
+    pub problem: Option<String>,
+}
+
+pub(crate) fn add_paths(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    let status = generator.subschema_for::<RecordStatus>().to_value();
+    let ok = |description: &str| {
+        json!({
+            "200": { "description": description, "content": { "application/json": { "schema": status } } },
+            "default": problems,
+        })
+    };
+    paths.insert(
+        routes::RECORD.into(),
+        json!({
+            "get": {
+                "operationId": "record_status",
+                "summary": "Whether a recording is going on, how long and large it is, and the disk space left for recordings",
+                "x-scope": "live:view",
+                "x-cli": "record status",
+                "responses": ok("Whether it is recording"),
+            },
+            "post": {
+                "operationId": "record_start",
+                "summary": "Start recording the audience or stream screen, with the mixed sound, to a movie file in the Movies folder",
+                "x-scope": "live:control",
+                "x-cli": "record start",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<RecordStart>().to_value() } } },
+                "responses": ok("The recording that started"),
+            },
+            "delete": {
+                "operationId": "record_stop",
+                "summary": "Stop recording and finish the movie file",
+                "x-scope": "live:control",
+                "x-cli": "record stop",
+                "responses": ok("The finished file, in last_file"),
+            },
+        }),
+    );
+}

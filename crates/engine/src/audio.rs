@@ -255,6 +255,7 @@ pub struct Destination {
 pub struct Bus {
     ndi: crate::ndi::Ndi,
     decklink: Arc<crate::decklink::Feed>,
+    recorder: crate::record::Recorder,
     mixing: Mutex<Mixing>,
 }
 
@@ -274,12 +275,22 @@ const BUS_WAITS: usize = SOUND_RATE as usize * 2 / 5;
 
 impl Bus {
     #[must_use]
-    pub fn new(ndi: crate::ndi::Ndi, decklink: Arc<crate::decklink::Feed>) -> Arc<Self> {
+    pub fn new(
+        ndi: crate::ndi::Ndi,
+        decklink: Arc<crate::decklink::Feed>,
+        recorder: crate::record::Recorder,
+    ) -> Arc<Self> {
         Arc::new(Self {
             ndi,
             decklink,
+            recorder,
             mixing: Mutex::default(),
         })
+    }
+
+    /// The recorder the mixed sound also goes to.
+    pub fn recorder(&self) -> &crate::record::Recorder {
+        &self.recorder
     }
 
     fn join(self: &Arc<Self>) -> Inlet {
@@ -309,6 +320,7 @@ impl Bus {
         mixing.start += ready as u64;
         self.ndi.send_sound(&sent);
         self.decklink.send_sound(&sent);
+        self.recorder.send_sound(&sent);
     }
 }
 

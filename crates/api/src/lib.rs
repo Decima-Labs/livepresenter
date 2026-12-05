@@ -35,6 +35,7 @@ pub mod playlists;
 pub mod problem;
 pub mod propresenter;
 pub mod props;
+pub mod record;
 pub mod remote;
 pub mod screen_looks;
 pub mod screens;
@@ -106,6 +107,7 @@ pub mod routes {
     pub const DECKLINK_OVERLAY: &str = "/v1/devices/decklink/overlay";
     pub const DECKLINK_PROFILE: &str = "/v1/devices/decklink/profile";
     pub const NDI: &str = "/v1/devices/ndi";
+    pub const RECORD: &str = "/v1/record";
     pub const THEMES: &str = "/v1/library/themes";
     pub const FONTS: &str = "/v1/library/fonts";
     pub const THEME: &str = "/v1/library/themes/{id}";

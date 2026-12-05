@@ -1,0 +1,481 @@
+//! Recording a screen with the mixed sound ([`livepresenter_api::record`]). The renderer hands
+//! over each new frame of the recorded screen and the mix its sound; a paced thread gives FFmpeg
+//! the newest frame 30 times a second and the sound due by then, so picture and sound stay
+//! together however rarely the screen changes and however quiet the room is.
+
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
+use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use livepresenter_api::record::{RecordFeed, RecordFormat, RecordStart, RecordStatus, Recording};
+
+use crate::ffmpeg::{SOUND_RATE, Tools};
+
+const RATE: u64 = 30;
+/// The sound sent lags the picture by this much, so the mix's next batch has usually arrived
+/// and a late one doesn't leave a gap.
+const SOUND_LAG: Duration = Duration::from_millis(80);
+/// Sound held past what is due, a second of stereo, beyond which the oldest is dropped.
+const SOUND_HELD: usize = SOUND_RATE as usize * 2;
+/// How long FFmpeg has to connect for the sound, and to finish the file once stopped.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+const FINISH_WAIT: Duration = Duration::from_secs(20);
+/// Ticks of sound waiting for FFmpeg to take them: ten seconds.
+const SOUND_QUEUE: usize = 300;
+/// Frames waiting for FFmpeg to take them: half a second. The picture and the sound each have a
+/// thread of their own, as FFmpeg stops reading one until the other catches up; a tick that
+/// waited on either would starve the other and stall both.
+const PICTURE_QUEUE: usize = 15;
+const LOG_TAIL: u64 = 400;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("a recording is already going")]
+    Recording,
+    #[error("nothing is recording")]
+    NotRecording,
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// Records one screen at a time.
+#[derive(Debug, Clone)]
+pub struct Recorder {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    state: Mutex<State>,
+    ended: Condvar,
+    folder: PathBuf,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    job: Option<Job>,
+    last_file: Option<PathBuf>,
+    problem: Option<String>,
+}
+
+#[derive(Debug)]
+struct Job {
+    feed: RecordFeed,
+    format: RecordFormat,
+    file: PathBuf,
+    size: (u32, u32),
+    started: Instant,
+    /// The newest frame of the recorded screen at the recording's size.
+    frame: Option<Arc<Vec<u8>>>,
+    /// Mixed sound not yet sent, interleaved stereo.
+    sound: Vec<f32>,
+    held: u64,
+    stop: bool,
+}
+
+impl Recorder {
+    /// Recordings go in the user's Movies folder, or in the engine's home when there's no `HOME`;
+    /// the folder is made when the first starts.
+    #[must_use]
+    pub fn in_movies(engine_home: &Path) -> Self {
+        let folder = std::env::var_os("HOME")
+            .filter(|home| Path::new(home).is_absolute())
+            .map_or_else(
+                || engine_home.join("Recordings"),
+                |home| {
+                    PathBuf::from(home)
+                        .join("Movies")
+                        .join(livepresenter_api::PRODUCT_NAME)
+                },
+            );
+        let inner = Inner {
+            state: Mutex::default(),
+            ended: Condvar::new(),
+            folder,
+        };
+        Self {
+            inner: Arc::new(inner),
+        }
+    }
+
+    pub fn status(&self) -> RecordStatus {
+        let state = self.inner.lock();
+        RecordStatus {
+            recording: state.job.as_ref().map(|job| Recording {
+                feed: job.feed,
+                format: job.format,
+                file: job.file.display().to_string(),
+                seconds: job.started.elapsed().as_secs(),
+                bytes: std::fs::metadata(&job.file).map_or(0, |meta| meta.len()),
+                frames_held: job.held,
+            }),
+            folder: self.inner.folder.display().to_string(),
+            disk_free_bytes: disk_free(&self.inner.folder),
+            last_file: state
+                .last_file
+                .as_ref()
+                .map(|file| file.display().to_string()),
+            problem: state.problem.clone(),
+        }
+    }
+
+    /// The screen the renderer draws a frame of on each change, while one is recording.
+    pub fn wanted(&self) -> Option<RecordFeed> {
+        self.inner
+            .lock()
+            .job
+            .as_ref()
+            .filter(|job| !job.stop)
+            .map(|job| job.feed)
+    }
+
+    /// Takes a new frame of `feed`, BGRA at `size`; one of another size is left out.
+    pub fn send(&self, feed: RecordFeed, bgra: Vec<u8>, size: (u32, u32)) {
+        let mut state = self.inner.lock();
+        if let Some(job) = state
+            .job
+            .as_mut()
+            .filter(|job| job.feed == feed && job.size == size)
+        {
+            job.frame = Some(Arc::new(bgra));
+        }
+    }
+
+    /// Takes the mixed sound, interleaved stereo at [`SOUND_RATE`].
+    pub fn send_sound(&self, stereo: &[f32]) {
+        let mut state = self.inner.lock();
+        if let Some(job) = state.job.as_mut() {
+            job.sound.extend_from_slice(stereo);
+            let over = job.sound.len().saturating_sub(SOUND_HELD);
+            job.sound.drain(..over);
+        }
+    }
+
+    /// Starts recording a `size` frame, the size the renderer draws the screen at.
+    ///
+    /// # Errors
+    /// One is already going, or the folder, the file or FFmpeg couldn't be made or started.
+    pub fn start(
+        &self,
+        tools: &Tools,
+        start: RecordStart,
+        size: (u32, u32),
+    ) -> Result<RecordStatus, Refusal> {
+        let mut state = self.inner.lock();
+        if state.job.is_some() {
+            return Err(Refusal::Recording);
+        }
+        let format = start.format.unwrap_or_default();
+        let feed = start.feed.unwrap_or_default();
+        let folder = &self.inner.folder;
+        std::fs::create_dir_all(folder).map_err(|error| {
+            Refusal::Failed(format!("{} couldn't be made: {error}", folder.display()))
+        })?;
+        let file = new_file(folder);
+        let socket_dir = private_dir().map_err(|error| {
+            Refusal::Failed(format!(
+                "no private folder for the sound to pass through: {error}"
+            ))
+        })?;
+        let started = launch(tools, size, format, &file, &socket_dir);
+        let (child, listener) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&socket_dir);
+                return Err(Refusal::Failed(error));
+            }
+        };
+        state.job = Some(Job {
+            feed,
+            format,
+            file: file.clone(),
+            size,
+            started: Instant::now(),
+            frame: None,
+            sound: Vec::new(),
+            held: 0,
+            stop: false,
+        });
+        state.problem = None;
+        let inner = Arc::clone(&self.inner);
+        let spawned = std::thread::Builder::new()
+            .name("record".into())
+            .spawn(move || pace(&inner, child, listener, &socket_dir));
+        if let Err(error) = spawned {
+            state.job = None;
+            return Err(Refusal::Failed(format!("no thread to record on: {error}")));
+        }
+        drop(state);
+        tracing::info!(file = %file.display(), ?feed, ?format, "recording");
+        Ok(self.status())
+    }
+
+    /// Stops the recording and waits for its file to be finished.
+    ///
+    /// # Errors
+    /// Nothing is recording.
+    pub fn stop(&self) -> Result<RecordStatus, Refusal> {
+        let mut state = self.inner.lock();
+        let Some(job) = state.job.as_mut() else {
+            return Err(Refusal::NotRecording);
+        };
+        job.stop = true;
+        let deadline = Instant::now() + FINISH_WAIT + CONNECT_WAIT;
+        while state.job.is_some() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self
+                .inner
+                .ended
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        drop(state);
+        Ok(self.status())
+    }
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// `LivePresenter 2026-12-05 10-30-00.mov`, with a number after it if that is taken.
+fn new_file(folder: &Path) -> PathBuf {
+    let stamp = jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%d %H-%M-%S")
+        .to_string();
+    let product = livepresenter_api::PRODUCT_NAME;
+    let mut file = folder.join(format!("{product} {stamp}.mov"));
+    let mut n = 2;
+    while file.exists() {
+        file = folder.join(format!("{product} {stamp} {n}.mov"));
+        n += 1;
+    }
+    file
+}
+
+/// A folder only this user can reach, for the socket the sound passes through.
+fn private_dir() -> std::io::Result<PathBuf> {
+    let mut salt = [0u8; 8];
+    getrandom::fill(&mut salt).map_err(|error| std::io::Error::other(error.to_string()))?;
+    let name = u64::from_le_bytes(salt);
+    let dir = std::env::temp_dir().join(format!("livepresenter-record-{name:016x}"));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    Ok(dir)
+}
+
+fn launch(
+    tools: &Tools,
+    size: (u32, u32),
+    format: RecordFormat,
+    file: &Path,
+    socket_dir: &Path,
+) -> Result<(Child, UnixListener), String> {
+    let socket = socket_dir.join("sound");
+    let listener = UnixListener::bind(&socket)
+        .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+        .map_err(|error| format!("the sound socket couldn't be opened: {error}"))?;
+    let log = std::fs::File::create(socket_dir.join("ffmpeg.log"))
+        .map_err(|error| format!("FFmpeg's log couldn't be made: {error}"))?;
+    let child = tools
+        .recorder(size, &socket, format, file, log)
+        .map_err(|error| format!("{error:#}"))?;
+    Ok((child, listener))
+}
+
+/// Gives FFmpeg a frame and its sound each tick until the recording stops or FFmpeg does, then
+/// finishes the file.
+fn pace(inner: &Inner, mut child: Child, listener: UnixListener, socket_dir: &Path) {
+    let (sound_tx, sound_rx) = sync_channel::<Vec<f32>>(SOUND_QUEUE);
+    let (picture_tx, picture_rx) = sync_channel::<Arc<Vec<u8>>>(PICTURE_QUEUE);
+    let sounder = std::thread::Builder::new()
+        .name("record-sound".into())
+        .spawn(move || send_sound(&listener, &sound_rx));
+    let picturer = child.stdin.take().map(|stdin| {
+        std::thread::Builder::new()
+            .name("record-picture".into())
+            .spawn(move || send_pictures(stdin, &picture_rx))
+    });
+    let problem = match (picturer.as_ref(), sounder.as_ref()) {
+        (Some(Ok(_)), Ok(_)) => feed(inner, &picture_tx, &sound_tx),
+        (None, _) => Some("FFmpeg took no frames".to_owned()),
+        (Some(Err(error)), _) | (_, Err(error)) => {
+            Some(format!("no thread to send the recording on: {error}"))
+        }
+    };
+    drop(sound_tx);
+    drop(picture_tx);
+    if let Ok(sounder) = sounder {
+        let _ = sounder.join();
+    }
+    if let Some(Ok(picturer)) = picturer {
+        let _ = picturer.join();
+    }
+    let finished = finish(&mut child);
+    let problem = problem.or(finished.err()).map(|why| {
+        let tail = log_tail(&socket_dir.join("ffmpeg.log"));
+        tracing::warn!(%why, ffmpeg = %tail, "the recording stopped");
+        why
+    });
+    let _ = std::fs::remove_dir_all(socket_dir);
+    let mut state = inner.lock();
+    if let Some(job) = state.job.take() {
+        tracing::info!(file = %job.file.display(), "recording finished");
+        state.last_file = Some(job.file);
+    }
+    state.problem = problem;
+    inner.ended.notify_all();
+}
+
+/// The ticks themselves; says why it stopped, if not asked to.
+fn feed(
+    inner: &Inner,
+    picture_tx: &SyncSender<Arc<Vec<u8>>>,
+    sound_tx: &SyncSender<Vec<f32>>,
+) -> Option<String> {
+    let started = inner
+        .lock()
+        .job
+        .as_ref()
+        .map_or_else(Instant::now, |job| job.started);
+    let size = inner.lock().job.as_ref().map_or((0, 0), |job| job.size);
+    let black = Arc::new(vec![0; size.0 as usize * size.1 as usize * 4]);
+    let mut frames: u64 = 0;
+    let mut samples: u64 = 0;
+    let mut pending: Vec<f32> = Vec::new();
+    loop {
+        let next = started + tick(frames);
+        if let Some(wait) = next.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        let (stop, frame, sound) = {
+            let mut state = inner.lock();
+            let job = state.job.as_mut()?;
+            (job.stop, job.frame.clone(), std::mem::take(&mut job.sound))
+        };
+        if stop {
+            return None;
+        }
+        pending.extend(sound);
+        let elapsed = started.elapsed();
+        let due_samples = stereo_samples(elapsed.saturating_sub(SOUND_LAG));
+        let need = usize::try_from(due_samples.saturating_sub(samples)).unwrap_or(usize::MAX);
+        let mut chunk: Vec<f32> = pending.drain(..need.min(pending.len())).collect();
+        chunk.resize(need, 0.0);
+        let over = pending.len().saturating_sub(SOUND_HELD);
+        pending.drain(..over);
+        samples += chunk.len() as u64;
+        if !chunk.is_empty() && sound_tx.send(chunk).is_err() {
+            return Some("FFmpeg stopped taking sound".to_owned());
+        }
+        let picture = frame.unwrap_or_else(|| Arc::clone(&black));
+        let due_frames = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX) * RATE / 1000 + 1;
+        let before = frames;
+        while frames < due_frames {
+            match picture_tx.try_send(Arc::clone(&picture)) {
+                Ok(()) => frames += 1,
+                Err(TrySendError::Full(_)) => break,
+                Err(TrySendError::Disconnected(_)) => {
+                    return Some("FFmpeg stopped taking frames".to_owned());
+                }
+            }
+        }
+        if let (Some(job), 2..) = (inner.lock().job.as_mut(), frames - before) {
+            job.held += frames - before - 1;
+        }
+    }
+}
+
+fn tick(frames: u64) -> Duration {
+    Duration::from_micros(frames * 1_000_000 / RATE)
+}
+
+/// Interleaved stereo samples in `time`, always a whole number of pairs.
+fn stereo_samples(time: Duration) -> u64 {
+    let pairs = time.as_micros() * u128::from(SOUND_RATE) / 1_000_000;
+    u64::try_from(pairs).unwrap_or(u64::MAX / 2) * 2
+}
+
+/// Sends FFmpeg each frame as it is queued.
+fn send_pictures(mut stdin: std::process::ChildStdin, pictures: &Receiver<Arc<Vec<u8>>>) {
+    for picture in pictures {
+        if stdin.write_all(&picture).is_err() {
+            return;
+        }
+    }
+}
+
+/// Waits for FFmpeg to connect for the sound, then sends it each batch as it comes.
+fn send_sound(listener: &UnixListener, chunks: &Receiver<Vec<f32>>) {
+    let deadline = Instant::now() + CONNECT_WAIT;
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "FFmpeg never connected for the recording's sound");
+                return;
+            }
+        }
+    };
+    if stream.set_nonblocking(false).is_err() {
+        return;
+    }
+    for chunk in chunks {
+        let bytes: Vec<u8> = chunk
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        if stream.write_all(&bytes).is_err() {
+            return;
+        }
+    }
+}
+
+/// Lets FFmpeg finish the file once its inputs end, stopping it if it takes too long.
+fn finish(child: &mut Child) -> Result<(), String> {
+    let deadline = Instant::now() + FINISH_WAIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("FFmpeg ended with {status}")),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("FFmpeg didn't finish the file in time; it may not play".to_owned());
+            }
+            Err(error) => return Err(format!("FFmpeg couldn't be waited for: {error}")),
+        }
+    }
+}
+
+fn log_tail(log: &Path) -> String {
+    let Ok(mut file) = std::fs::File::open(log) else {
+        return String::new();
+    };
+    let length = file.metadata().map_or(0, |meta| meta.len());
+    let _ = file.seek(SeekFrom::Start(length.saturating_sub(LOG_TAIL)));
+    let mut tail = String::new();
+    let _ = file.take(LOG_TAIL).read_to_string(&mut tail);
+    tail.trim().to_owned()
+}
+
+/// Free space on the disk `folder` is on, or on its nearest folder that exists.
+fn disk_free(folder: &Path) -> Option<u64> {
+    let existing = folder.ancestors().find(|dir| dir.is_dir())?;
+    let stats = rustix::fs::statvfs(existing).ok()?;
+    stats.f_bavail.checked_mul(stats.f_frsize)
+}
