@@ -111,6 +111,32 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .poptitle { display: flex; align-items: center; gap: var(--s-4); font-weight: var(--w-semi); color: var(--text); }
 
 .view { display: grid; min-height: 0; grid-template-columns: clamp(264px, 20vw, 300px) minmax(0,1fr) clamp(320px, 28vw, 460px); }
+/* The item keeps room for its heading and dock, and the bin gives up height before they are covered. */
+#run { grid-template-rows: minmax(auto, 1fr) minmax(0, var(--bin-h, 200px)); }
+#run:has(> .mediabin.shut) { grid-template-rows: minmax(auto, 1fr) auto; }
+#run > .center { min-height: auto; }
+#run > .center > .scroll { contain: size; }
+#run > .libcol { grid-area: 1 / 1 / 3 / 2; }
+#run > .center { grid-area: 1 / 2 / 2 / 3; }
+#run > .livecol { grid-area: 1 / 3 / 3 / 4; }
+/* The media bin under the item, so a picture is dragged onto the playlist or a slide with both in sight. */
+.mediabin { grid-area: 2 / 2 / 3 / 3; position: relative; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; border-top: 1px solid var(--line); border-right: 1px solid var(--line); background: var(--panel); }
+.binsize { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; z-index: 2; }
+.binsize:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.binbar { display: flex; align-items: center; gap: var(--s-5); padding: var(--s-3) var(--edge); }
+.binbar .fold { width: auto; margin: 0; flex: none; }
+.binbar .seg-ctl { flex: none; }
+.binhelp { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 560px) { .binhelp { display: none; } }
+.bintiles { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--edge) var(--s-4); }
+.bintiles .bin { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+.tile.chosen .pic { box-shadow: 0 0 0 2px var(--accent); }
+.tile[data-kind=audio] .pic::before { content: "Sound"; }
+/* Where a drag from the bin or the Finder lands: a line between two playlist items, or a ring round what it goes onto. */
+#shelf .item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+#shelf .item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.drop-on, #shelf .item.drop-on, .mediabin.drop-on { box-shadow: inset 0 0 0 2px var(--accent); }
+#cueSlides .card.drop-on { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
 .col { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
 .col:last-child { border-right: 0; }

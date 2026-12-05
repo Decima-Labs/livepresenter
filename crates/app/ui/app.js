@@ -89,7 +89,7 @@ const app = {
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
-  drawn: { shelf: "", pick: "", program: "" },
+  drawn: { shelf: "", pick: "", program: "", bin: "" },
   // The live cue's slides, for Back and Next, and the engine's own picture of the screen. Each is
   // fetched when what's live changes, and an answer for something no longer live is dropped.
   liveSlidesFor: "",
@@ -428,7 +428,7 @@ function liveCue() {
 // a song's words. A presentation's later pages keep their name, since the engine has a thumbnail of its first only.
 function slideCard(s) {
   const face = slideFace(s);
-  const media = s.kind === "text" ? s.background : s.kind === "video" || (s.kind === "page" && s.page === 0) ? s.media : null;
+  const media = s.kind === "text" ? backdrop(s.items) ?? s.background : s.kind === "video" || (s.kind === "page" && s.page === 0) ? s.media : null;
   const box = slide(media && s.kind !== "text" ? null : face.text, themeById(face.theme), undefined, face.beside);
   if (media) {
     const picture = el("img", { className: "pic", alt: "" });
@@ -498,7 +498,7 @@ function markRow(button) {
 }
 
 function markShelf() {
-  for (const button of $("#shelf").querySelectorAll(".item")) if (button.marks) markRow(button);
+  for (const button of document.querySelectorAll("#shelf .item, #binTiles .item")) if (button.marks) markRow(button);
 }
 
 // A row picked from a playlist remembers its place, so Next runs on into the playlist's next item.
@@ -968,6 +968,228 @@ function binTile(button, kind) {
   return button;
 }
 
+// The media bin: a tile per picture, video and live input, or per sound, each dragged onto the playlist or a
+// slide; Command- or Shift-click chooses several to drag at once.
+const bin = {
+  tab: localStorage.getItem("binTab") === "audio" ? "audio" : "media",
+  shut: localStorage.getItem("binShut") === "1",
+  height: Number(localStorage.getItem("binHeight")) || Math.min(200, Math.round(innerHeight * 0.25)),
+  chosen: new Map(),
+};
+
+function renderBin() {
+  const drawn = JSON.stringify([app.loaded, app.link === "up", bin.tab, bin.shut, [...bin.chosen.keys()], app.inputs?.length]);
+  if (app.drawn.bin === drawn) return;
+  app.drawn.bin = drawn;
+  $("#mediaBin").classList.toggle("shut", bin.shut);
+  $("#binFold").setAttribute("aria-expanded", String(!bin.shut));
+  $("#binTiles").hidden = bin.shut;
+  $("#binSize").hidden = bin.shut;
+  for (const button of document.querySelectorAll("#binTabs [data-bintab]")) button.setAttribute("aria-pressed", String(button.dataset.bintab === bin.tab));
+  const sound = bin.tab === "audio";
+  const inputs = sound ? [] : (app.inputs ?? []).map((input) => binCard({ kind: "input", input: input.input }, "Live input", "input"));
+  const media = shelfList("media").filter((item) => (item.kind === "audio") === sound).map((item) => binCard({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1), item.kind, item));
+  const tiles = [...inputs, ...media];
+  $("#binHelp").textContent = bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide. Command-click chooses several.";
+  $("#binTiles").replaceChildren(tiles.length ? el("div", { className: "bin" }, ...tiles)
+    : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here from the Finder to bring them into the library."));
+  markShelf();
+}
+
+function binCard(cue, meta, kind, item = null) {
+  const row = cueRow(cue, meta);
+  const tile = kind === "audio" ? row : binTile(row, kind);
+  if (kind === "audio") {
+    tile.classList.add("tile");
+    tile.dataset.kind = kind;
+    tile.prepend(el("span", { className: "pic" }));
+  }
+  const key = cueKey(cue);
+  tile.classList.toggle("chosen", bin.chosen.has(key));
+  if (bin.chosen.has(key)) tile.append(el("span", { className: "sr" }, ", chosen"));
+  tile.addEventListener("click", (event) => {
+    if (!event.metaKey && !event.shiftKey) {
+      bin.chosen.clear();
+      return;
+    }
+    event.stopImmediatePropagation();
+    if (bin.chosen.has(key)) bin.chosen.delete(key);
+    else bin.chosen.set(key, cue);
+    renderBin();
+  }, { capture: true });
+  tile.draggable = true;
+  tile.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    if (!bin.chosen.has(key)) bin.chosen.clear();
+    app.binDrag = bin.chosen.size ? [...bin.chosen.values()] : [cue];
+    event.dataTransfer?.setData("text/plain", app.binDrag.map(cueLabel).join("\n"));
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy";
+  });
+  tile.addEventListener("dragend", endBinDrag);
+  if (!item) return tile;
+  const pic = tile.querySelector(".pic");
+  if (kind === "audio") return tile;
+  pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
+  if (mediaThumbs.has(item.id)) pic.show();
+  else thumbsInView().observe(pic);
+  if (item.duration_ms != null && kind === "video") pic.append(el("span", { className: "dur" }, clockText(Math.round(item.duration_ms / 1000))));
+  return tile;
+}
+
+function sizeBin(height) {
+  bin.height = Math.round(Math.min(Math.max(120, height), Math.max(120, innerHeight * 0.45)));
+  $("#run").style.setProperty("--bin-h", `${bin.height}px`);
+  $("#binSize").setAttribute("aria-valuenow", String(bin.height));
+  localStorage.setItem("binHeight", String(bin.height));
+}
+
+function endBinDrag() {
+  app.binDrag = null;
+  markDrop(null);
+}
+
+function markDrop(target) {
+  for (const was of document.querySelectorAll(".drop-before, .drop-after, .drop-on")) {
+    if (was !== target?.over) was.classList.remove("drop-before", "drop-after", "drop-on");
+  }
+  target?.over.classList.remove("drop-before", "drop-after", "drop-on");
+  target?.over.classList.add(target.mark);
+}
+
+const PICTURE = /^(image|video)\//;
+
+// Whether what's dragged has a picture or video in it, which a slide or a song can take as its background.
+function dragsPicture(event, cues) {
+  if (cues) return cues.some((cue) => cue.kind === "media" && ["image", "video"].includes(named("media", cue.media)?.kind));
+  return [...(event.dataTransfer?.items ?? [])].some((item) => PICTURE.test(item.type));
+}
+
+// Where a drag from the bin or the Finder lands: on the line between two playlist items (a row's top or bottom
+// quarter), onto a placeholder it fills or a song it puts behind the words in this playlist only, at the end of a
+// playlist dropped on its heading, or behind one song slide's words.
+function binTarget(event, cues) {
+  const picture = dragsPicture(event, cues);
+  const card = event.target.closest?.("#cueSlides .card[data-index]");
+  if (card) return picture && app.pick.kind === "cue" && app.pick.cue?.kind === "song" && app.slides?.song ? { over: card, mark: "drop-on", into: { slide: Number(card.dataset.index) } } : null;
+  const head = event.target.closest?.("#shelf .seg[data-playlist]");
+  if (head) return { over: head, mark: "drop-on", into: { playlist: head.dataset.playlist, at: null } };
+  const row = event.target.closest?.("#shelf .item[data-at]");
+  const playlist = row && named("playlists", row.dataset.playlist);
+  if (!playlist) return null;
+  const at = Number(row.dataset.at);
+  const kind = playlist.items[at]?.kind;
+  const onto = kind === "placeholder" || (kind === "song" && picture);
+  const box = row.getBoundingClientRect();
+  const y = (event.clientY - box.top) / (box.height || 1);
+  if (onto && y > 0.25 && y < 0.75) return { over: row, mark: "drop-on", into: { playlist: playlist.id, at, onto: kind } };
+  const after = y >= (onto ? 0.75 : 0.5);
+  return { over: row, mark: after ? "drop-after" : "drop-before", into: { playlist: playlist.id, at: at + (after ? 1 : 0) } };
+}
+
+const DROPPED = ["image", "video", "audio", "pdf", "pptx"];
+
+// Files dragged in from the Finder are copied into the library first, then land where they were dropped.
+async function importDropped(files) {
+  const cues = [];
+  const left = [];
+  try {
+    app.importLimits ??= await invoke("import_limits");
+  } catch (fault) {
+    toast(`Nothing was imported: ${faultText(fault)}`);
+    return cues;
+  }
+  for (const file of files) {
+    const kind = importKind(file.name);
+    if (!DROPPED.includes(kind) || file.size > importLimit(kind)) {
+      left.push(file.name);
+      continue;
+    }
+    try {
+      cues.push({ kind: "media", media: (await importDeck({ file, name: file.name })).id });
+    } catch {
+      left.push(file.name);
+    }
+  }
+  await loadLibrary();
+  if (left.length) toast(`Left out ${left.join(", ")}: only pictures, video, sound, PDFs and PowerPoint under the size limit come in this way.`);
+  return cues;
+}
+
+// A choice of several is spent once dropped, as the next drag is most often of one.
+async function binDropped(into, given, files) {
+  if (bin.chosen.size) {
+    bin.chosen.clear();
+    renderBin();
+  }
+  const cues = files ? await importDropped(files) : given;
+  if (!cues.length || locked() || app.link !== "up") return;
+  const picture = cues.find((cue) => cue.kind === "media" && ["image", "video"].includes(named("media", cue.media)?.kind));
+  if ("slide" in into) return picture && slideBackdrop(into.slide, picture.media);
+  const playlist = named("playlists", into.playlist);
+  if (!playlist) return;
+  const from = { playlist: playlist.id, at: into.at };
+  if (into.onto === "song") {
+    if (!picture) return;
+    await changeItem((item) => ({ ...item, background: picture.media }), from);
+    return toast(`${cueLabel(picture)} is behind ${cueLabel(playlist.items[into.at])} in ${playlist.name}`);
+  }
+  let rest = cues;
+  let at = into.at;
+  if (into.onto === "placeholder") {
+    await changeItem(() => cues[0], from);
+    rest = cues.slice(1);
+    at += 1;
+  }
+  const append = at === null || at >= named("playlists", playlist.id).items.length;
+  let stored;
+  try {
+    for (const [n, cue] of rest.entries()) stored = await invoke("playlist_add", { id: playlist.id, cue, at: append ? null : at + n });
+  } catch (fault) {
+    showError(faultText(fault));
+    loadLibrary();
+    return;
+  }
+  showError(null);
+  const was = app.liveFrom;
+  if (rest.length && !append && was?.playlist === playlist.id && was.at >= at) keepLiveFrom({ ...was, at: was.at + rest.length });
+  if (stored) storePlaylist(stored);
+  toast(`Added ${cues.length === 1 ? cueLabel(cues[0]) : `${cues.length} item${cues.length === 1 ? "" : "s"}`} to ${playlist.name}`);
+}
+
+// The frame of a picture filling the screen behind a slide's words, which a drop on the slide puts there.
+function backdrop(items) {
+  const first = items?.[0];
+  const { width, height } = canvasShape();
+  const whole = first?.frame && first.frame.x === 0 && first.frame.y === 0 && first.frame.width === width && first.frame.height === height;
+  return whole && first.content?.kind === "media" ? first.content.media : null;
+}
+
+// A picture or video dropped on a song's slide fills the screen behind that slide's words, as its own look.
+async function slideBackdrop(index, media) {
+  const cue = app.pick.cue;
+  const place = slidePlaces(app.slides.song, cue)[index];
+  if (!place || locked()) return;
+  try {
+    await loadCanvasShape();
+    const { width, height } = canvasShape();
+    const fresh = await invoke("song", { id: cue.song });
+    const shown = slideItems({ sections: [], at: [0, 0] }, themeById(app.slides.list?.[index]?.theme));
+    const back = { frame: { x: 0, y: 0, width, height }, content: { kind: "media", media, fit: "fill" } };
+    const sections = fresh.sections.map((s) => {
+      if (s.id !== place.id) return s;
+      const had = (s.looks ?? []).find((look) => look.slide === place.at)?.items ?? structuredClone(shown);
+      const items = [back, ...(backdrop(had) ? had.slice(1) : had)];
+      return { ...s, looks: [...(s.looks ?? []).filter((look) => look.slide !== place.at), { slide: place.at, items }].sort((a, b) => a.slide - b.slide) };
+    });
+    await invoke("song_replace", { song: { ...fresh, sections } });
+  } catch (fault) {
+    toast(`The slide's background wasn't set: ${faultText(fault)}`);
+    return;
+  }
+  loadSlides(cue);
+  toast(`${named("media", media)?.name ?? media} is behind slide ${index + 1}`);
+}
+
 function playlistRows(playlist, find, folderFound) {
   const all = playlist.items.map((cue, at) => ({ cue, at }));
   const items = folderFound || matches(playlist.name) ? all : all.filter(({ cue }) => matches(cueLabel(cue)));
@@ -1133,6 +1355,7 @@ async function fileDropped(event) {
 function renderShelf() {
   const find = $("#find").value.trim();
   findSongs(find);
+  renderBin();
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
   // What's picked and what's live only re-mark the rows, so a library of thousands isn't drawn
   // again on every click and every slide.
@@ -7875,7 +8098,7 @@ $("#shelf").addEventListener("dragover", (event) => {
   for (const was of document.querySelectorAll("#shelf .is-over")) if (was !== over) was.classList.remove("is-over");
   over?.classList.add("is-over");
 });
-$("#shelf").addEventListener("drop", (event) => (app.draggingMedia ? mediaDropped(event) : app.draggingItem ? itemDropped(event) : fileDropped(event)));
+$("#shelf").addEventListener("drop", (event) => (app.binDrag || draggingFiles(event) ? null : app.draggingMedia ? mediaDropped(event) : app.draggingItem ? itemDropped(event) : fileDropped(event)));
 $("#newBinBtn").addEventListener("click", () => {
   app.namingBin = true;
   app.drawn.shelf = null;
@@ -7945,10 +8168,60 @@ document.addEventListener("dragover", (event) => {
 document.addEventListener("dragleave", (event) => { if (!event.relatedTarget) document.body.classList.remove("filedrag"); });
 document.addEventListener("drop", (event) => {
   document.body.classList.remove("filedrag");
-  if (!draggingFiles(event)) return;
+  const files = draggingFiles(event) ? [...event.dataTransfer.files] : null;
+  const cues = app.binDrag;
+  if (!files && !cues) return;
   event.preventDefault();
-  importFiles([...event.dataTransfer.files]);
+  const target = binTarget(event, cues);
+  endBinDrag();
+  if (target) return binDropped(target.into, cues, files);
+  if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then((got) => got.length && toast(`Brought ${got.length === 1 ? cueLabel(got[0]) : `${got.length} file${got.length === 1 ? "" : "s"}`} into the library`));
+  if (files) importFiles(files);
 });
+document.addEventListener("dragover", (event) => {
+  const files = draggingFiles(event);
+  if (!app.binDrag && !files) return;
+  const target = binTarget(event, app.binDrag);
+  markDrop(target ?? (files && event.target.closest?.("#mediaBin") ? { over: $("#mediaBin"), mark: "drop-on" } : null));
+  if (!target) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !app.binDrag) return;
+  event.stopImmediatePropagation();
+  endBinDrag();
+}, true);
+document.addEventListener("dragleave", (event) => { if (!event.relatedTarget) markDrop(null); });
+$("#binFold").addEventListener("click", () => {
+  bin.shut = !bin.shut;
+  localStorage.setItem("binShut", bin.shut ? "1" : "0");
+  renderBin();
+});
+$("#binTabs").addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-bintab]")?.dataset.bintab;
+  if (!tab) return;
+  bin.tab = tab;
+  bin.chosen.clear();
+  localStorage.setItem("binTab", tab);
+  renderBin();
+});
+$("#binSize").addEventListener("pointerdown", (event) => {
+  const handle = event.currentTarget;
+  const top = event.clientY;
+  const was = bin.height;
+  handle.setPointerCapture(event.pointerId);
+  const move = (moved) => sizeBin(was + top - moved.clientY);
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", () => handle.removeEventListener("pointermove", move), { once: true });
+});
+$("#binSize").addEventListener("keydown", (event) => {
+  const step = { ArrowUp: 1, ArrowDown: -1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  sizeBin(bin.height + step * (event.shiftKey ? 64 : 16));
+});
+sizeBin(bin.height);
 $("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
 $("#batchDupes").addEventListener("click", () => { $("#sheetBatch").close(); openDuplicates(); });
 $("#dupesBtn").addEventListener("click", openDuplicates);
