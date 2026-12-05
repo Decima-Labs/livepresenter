@@ -2,7 +2,7 @@
 # Proves: Launches the engine on a scratch home holding the sample service, two dozen songs (each with a long-named and a
 # short named arrangement, so a playlist song shows its Arrangement picker) and six playlists with long
 # real-world names, the first ending in a header and a placeholder, three pictures on the props shelf with one up,
-# long-named walk-in music playing, a message with two blanks and a timer, and the operator app headless against it, through `app_drive.sh`, at 1024x800, 1280x800, 1440x900
+# long-named walk-in music playing, a message with two blanks and a timer, and the operator app headless against it, through `app_drive.sh`, at 1024x600 (a window filling a 13-inch Mac set to Larger Text), 1280x800, 1440x900
 # and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, an item's
 # options, a playlist item's menu, the slide editor, Type words,
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
@@ -75,13 +75,13 @@ fit="$(tr '\n' ' ' < "$root/scripts/verify/fit.js")"
 found="$evidence/found.txt"
 : > "$found"
 first=1
-for size in 1024x800 1280x800 1440x900 1920x1080; do
+for size in 1024x600 1280x800 1440x900 1920x1080; do
   width="${size%x*}"
   look=dark
   [ "$width" = 1280 ] && look=light
   start_app "$width" "LIVEPRESENTER_APP_SIZE=$size" && ok "the app runs the loop's script at $size" || { fail "the app never ran the loop's script at $size: $(tail -3 "$evidence/app.log")"; exit 1; }
   ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];setAppearance(\"$look\");await d.until(s=>s.link===\"up\")"
-  [ "$(ui "link-$width" width)" = "$width" ] || { fail "the window is $(ui "link-$width" width) wide, not $width"; continue; }
+  [ "$(ui "link-$width" width)" = "$width" ] && [ "$(ui "link-$width" height)" = "$((${size#*x} - 32))" ] || { fail "the window is $(ui "link-$width" width)x$(ui "link-$width" height) inside, not $size less its 32-point title bar"; continue; }
   if [ "$first" = 1 ]; then
     ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'
     [ "$(ui sample error)" = "" ] && ok "made the sample service beside the six long-named playlists" || fail "the sample service: $(cat "$evidence/sample.json")"
