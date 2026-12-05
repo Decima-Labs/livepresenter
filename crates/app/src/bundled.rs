@@ -86,6 +86,38 @@ pub fn absent(home: &Path) -> bool {
     )
 }
 
+/// Stops the engine on `home` that no longer answers, as one stuck would, so the watch starts it
+/// again within a second and it puts back what the screens showed. Only the engine LivePresenter
+/// ships is stopped, never another program that has since taken its pid.
+pub fn restart_engine(home: &Path) -> Result<(), String> {
+    if bundle_dir().is_none() {
+        return Err("Quit LivePresenter and open it again".to_owned());
+    }
+    let Some(pid) = std::fs::read(home.join(livepresenter_api::home::ENGINE_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<livepresenter_api::EngineFile>(&text).ok())
+        .map(|engine| engine.pid.to_string())
+    else {
+        return Ok(());
+    };
+    let named = Command::new("/bin/ps")
+        .args(["-o", "comm=", "-p", &pid])
+        .output()
+        .map_or_else(
+            |_| String::new(),
+            |out| String::from_utf8_lossy(&out.stdout).trim().to_owned(),
+        );
+    if Path::new(&named).file_name() != Some("livepresenterd".as_ref()) {
+        return Ok(());
+    }
+    match Command::new("/bin/kill").args(["-KILL", &pid]).status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => {
+            Err("The screens couldn't be stopped; quit LivePresenter and open it again".to_owned())
+        }
+    }
+}
+
 fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
     let log = std::env::var_os("HOME")
         .map(|user| PathBuf::from(user).join("Library/Logs/LivePresenter"))
