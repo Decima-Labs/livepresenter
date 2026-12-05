@@ -6520,7 +6520,7 @@ function renderSinger() {
   }
   const why = singer.fault ? faultText(singer.fault)
     : chosen && !chosen.connected ? "Not connected. Nothing is heard until it's plugged back in or you choose another input."
-    : singer.problem ?? "";
+    : singer.problem ?? speechText(singer.speech) ?? "";
   put($("#singerState"), why);
   $("#singerMeter").hidden = !chosen || !!singer.fault;
   const db = singer.peak_db ?? null;
@@ -6531,6 +6531,42 @@ function renderSinger() {
   fill.classList.toggle("clip", db !== null && db > -1);
   $("#singerBar").setAttribute("aria-valuenow", String(db ?? -60));
   put($("#singerDb"), db === null ? "Silent" : `${db} dB`);
+}
+
+async function loadHeard() {
+  if (app.hearingWords) return;
+  app.hearingWords = true;
+  try {
+    app.heard = await invoke("singer_heard");
+  } catch {
+    app.heard = null;
+  } finally {
+    app.hearingWords = false;
+  }
+  renderHeard();
+}
+
+// The speech model's state in words, or none once it's ready.
+function speechText(speech) {
+  switch (speech?.state) {
+    case "fetching": return `Getting the speech model, once: ${speech.percent}%`;
+    case "loading": return "Loading the speech model…";
+    case "failed": return `The speech model isn't ready: ${speech.why}`;
+    default: return null;
+  }
+}
+
+// What the lead vocal is singing, as the speech model hears it, and how sure it is.
+function renderHeard() {
+  const heard = app.link === "up" ? app.heard : null;
+  $("#heard").hidden = !heard?.listening;
+  if (!heard?.listening) return;
+  const words = heard.words;
+  const said = words ? (words.text.length > 120 ? `…${words.text.slice(-120)}` : words.text)
+    : heard.problem ?? speechText(heard.speech) ?? "Listening…";
+  put($("#heardWords"), said);
+  $("#heardWords").classList.toggle("quiet", !words);
+  put($("#heardSure"), words ? `${words.sure}%` : "");
 }
 
 // A new input starts on its channel 1; a new channel keeps the input.
@@ -8950,6 +8986,7 @@ $("#videoSoundPair").addEventListener("change", soundChoose);
 $("#singerInput").addEventListener("change", singerChoose);
 $("#singerChannel").addEventListener("change", singerChoose);
 setInterval(() => { if (app.link === "up" && app.mode === "setup" && app.pane === "sound" && !app.singerBusy) loadSinger(); }, 250);
+setInterval(() => { if (app.link === "up" && app.mode === "run") loadHeard(); else renderHeard(); }, 500);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);

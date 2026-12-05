@@ -47,6 +47,7 @@ unicode-normalization = "0.1"
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 unicode-security = "0.1"
 ureq = { version = "3", default-features = false, features = ["json"] }
+whisper-rs = { version = "0.16", features = ["metal"] }
 wgpu = "30"
 winit = "0.30"
 

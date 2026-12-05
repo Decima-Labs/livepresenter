@@ -133,6 +133,9 @@ pub struct Config {
     pub taps: crate::stream::Taps,
     pub player: Arc<Player>,
     pub walls: Arc<crate::video::Walls>,
+    /// Whether the speech model runs on the GPU. Off when headless, so a verify loop never puts
+    /// whisper's work on the GPU that draws this Mac's screen.
+    pub speech_gpu: bool,
 }
 
 #[derive(Debug)]
@@ -140,6 +143,7 @@ pub struct Server {
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
     staging: crate::app::Staging,
+    speech: Arc<crate::speech::Speech>,
 }
 
 impl Server {
@@ -157,6 +161,7 @@ impl Server {
         {
             tracing::error!("the API server thread panicked");
         }
+        self.speech.stop();
     }
 }
 
@@ -234,16 +239,7 @@ pub fn spawn(
         .enable_all()
         .build()
         .context("starting the API runtime")?;
-    let listener = runtime
-        .block_on(tokio::net::TcpListener::bind(SocketAddr::from((
-            Ipv4Addr::LOCALHOST,
-            config.port,
-        ))))
-        .with_context(|| format!("listening on 127.0.0.1:{}", config.port))?;
-    let port = listener
-        .local_addr()
-        .context("reading the API port")?
-        .port();
+    let (listener, port) = bind(&runtime, config.port)?;
     let (backing, follows) = backing::Backing::new();
     let (run_on, watches) = run_on::RunOn::new();
     let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
@@ -302,7 +298,8 @@ pub fn spawn(
             livepresenter_api::home::LIVE_FILE,
         ))),
     };
-    let staging = Arc::clone(&shared.staging);
+    let speech_dir = beside(livepresenter_api::home::SPEECH_DIR);
+    let (speech, staging) = (Arc::clone(&shared.ear.speech), Arc::clone(&shared.staging));
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
         .name("api".into())
@@ -311,7 +308,7 @@ pub fn spawn(
             runtime.spawn(run_on::run(shared.clone(), watches));
             crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
             runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
-            singer_routes::listen(&shared);
+            singer_routes::listen(&shared, speech_dir, config.speech_gpu);
             runtime.block_on(serve(
                 listener,
                 shared,
@@ -327,7 +324,23 @@ pub fn spawn(
         shutdown: Some(shutdown_tx),
         thread: Some(thread),
         staging,
+        speech,
     })
+}
+
+/// Listens on loopback at `port`, or a free port when it is 0, and says which port it got.
+fn bind(runtime: &tokio::runtime::Runtime, port: u16) -> Result<(tokio::net::TcpListener, u16)> {
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind(SocketAddr::from((
+            Ipv4Addr::LOCALHOST,
+            port,
+        ))))
+        .with_context(|| format!("listening on 127.0.0.1:{port}"))?;
+    let port = listener
+        .local_addr()
+        .context("reading the API port")?
+        .port();
+    Ok((listener, port))
 }
 
 async fn serve(

@@ -420,6 +420,10 @@ impl Client {
         self.get_json(routes::SINGER)
     }
 
+    pub fn singer_heard(&self) -> Result<crate::singer::SingerHeard, ClientError> {
+        self.get_json(routes::SINGER_HEARD)
+    }
+
     pub fn singer_choose(
         &self,
         choice: &crate::singer::SingerChoice,

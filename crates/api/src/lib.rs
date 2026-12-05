@@ -166,6 +166,7 @@ pub mod routes {
     pub const NETWORK: &str = "/v1/network";
     pub const MIDI: &str = "/v1/midi";
     pub const SINGER: &str = "/v1/singer";
+    pub const SINGER_HEARD: &str = "/v1/singer/heard";
     pub const FOLLOW: &str = "/v1/follow";
     pub const FOLLOW_TAKE_OVER: &str = "/v1/follow/take-over";
     pub const FOLLOW_RESUME: &str = "/v1/follow/resume";
@@ -213,6 +214,8 @@ pub mod home {
     pub const FOLLOW_FILE: &str = "follow.json";
     pub const SOUND_FILE: &str = "sound.json";
     pub const SINGER_FILE: &str = "singer.json";
+    /// Where the speech model is kept once it has come down.
+    pub const SPEECH_DIR: &str = "speech";
     pub const DISPLAYS_FILE: &str = "displays.json";
     pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";

@@ -14,18 +14,30 @@ use crate::singer::{self, KeptSinger, Listed};
 use crate::tokens::Caller;
 
 pub(super) fn routes() -> Router<Shared> {
-    Router::new().route(
-        routes::SINGER,
-        guarded(Access::Scope(Scope::LiveView), get(status))
-            .merge(guarded(Access::Scope(Scope::OutputsAdmin), put(choose))),
-    )
+    Router::new()
+        .route(
+            routes::SINGER,
+            guarded(Access::Scope(Scope::LiveView), get(status))
+                .merge(guarded(Access::Scope(Scope::OutputsAdmin), put(choose))),
+        )
+        .route(
+            routes::SINGER_HEARD,
+            guarded(Access::Scope(Scope::LiveView), get(heard)),
+        )
 }
 
-/// Starts listening to the input chosen before the engine last stopped, if any.
-pub(super) fn listen(shared: &Shared) {
+/// Starts listening to the input chosen before the engine last stopped, if any, keeping the speech
+/// model in `speech_dir` and running it on the GPU when `gpu` is set.
+pub(super) fn listen(shared: &Shared, speech_dir: std::path::PathBuf, gpu: bool) {
     shared.ear.want(shared.singer.get().chosen);
     let media = std::sync::Arc::clone(&shared.media);
-    shared.ear.start(move || media.tools().ok());
+    shared
+        .ear
+        .start(move || media.tools().ok(), speech_dir, gpu);
+}
+
+async fn heard(State(shared): State<Shared>) -> Response {
+    Json(singer::heard(&shared.singer.get(), &shared.ear)).into_response()
 }
 
 async fn inputs(shared: &Shared, fresh: bool) -> Result<Vec<Listed>, Response> {
