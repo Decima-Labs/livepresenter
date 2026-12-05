@@ -2,8 +2,8 @@
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`, and
 # opens Setup. It checks that, with a fake DeckLink shim reporting no Desktop Video and no NDI runtime, Screens &
 # outputs says below its screens that SDI output and NDI output each need theirs and where to get it free, and that it
-# shows the audience, words overlay and stage screens with what each shows and its picture, that a layer switched off
-# and a new stage choice reach the engine for that screen only, that a look changed elsewhere shows in the cards, that
+# shows the audience, words overlay, stage and second stage screens with what each shows and its picture, that a
+# layer switched off and a new stage choice reach the engine for that screen only, that a look changed elsewhere shows in the cards, that
 # Grid on the stage card puts a test pattern on the stage screen alone and the card shows Off once it goes off
 # elsewhere, that Identify screens has the engine show each output's name and lists them until the names come off, that
 # Appearance switches the operator screen light and back to following the Mac, that Slide thumbnails makes the slides
@@ -54,9 +54,9 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 # look <expr>: evaluates a Python expression over the engine's look, as `l`.
 look() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); l=(s.get("screens") or {}).get("look") or {"audience":{"slide":True,"media":True,"message":True},"stream":{"slide":True,"media":True,"message":True},"stage":"slides"}; print(json.dumps(eval(sys.argv[1])))' "$1"; }
 
-ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup&&s.pictures===3)'
-[ "$(ui opened cards)" = "audience:slide+media+message+props+lower_third+both stream:slide+media+message+props+lower_third+ stage:slides" ] && [ "$(ui opened run)" = False ] && [ "$(ui opened screens)" = True ] \
-  && ok "Setup opens on Screens & outputs: the audience, words overlay and stage screens, each with what it shows and its picture" || fail "the Screens & outputs pane: $(cat "$evidence/opened.json")"
+ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();await d.until(s=>s.setup&&s.pictures===4)'
+[ "$(ui opened cards)" = "audience:slide+media+message+props+lower_third+both stream:slide+media+message+props+lower_third+ stage:slides stage_two:" ] && [ "$(ui opened run)" = False ] && [ "$(ui opened screens)" = True ] \
+  && ok "Setup opens on Screens & outputs: the audience, words overlay, stage and second stage screens, each with what it shows and its picture" || fail "the Screens & outputs pane: $(cat "$evidence/opened.json")"
 ask needs 'await d.until(s=>s.needs.split("|").length===4)'
 [[ "$(ui needs needs)" == "SDI output through a DeckLink cardNot installed|Install Blackmagic Desktop Video, free from https://www.blackmagicdesign.com/support/family/capture-and-playbackCopy|"* ]] \
   && ok "with no Desktop Video, Screens & outputs says SDI output needs it and where to get it free" || fail "what to install: $(cat "$evidence/needs.json")"

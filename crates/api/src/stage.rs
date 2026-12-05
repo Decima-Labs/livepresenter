@@ -55,12 +55,69 @@ pub struct StageView {
     pub boxes: Option<StageBoxes>,
 }
 
-/// Which timer the stage screen shows.
+/// One thing for each stage screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PerStage<T> {
+    pub stage: T,
+    pub stage_two: T,
+}
+
+impl<T> PerStage<T> {
+    /// The one for that stage screen.
+    #[must_use]
+    pub const fn of(&self, screen: StageScreen) -> &T {
+        match screen {
+            StageScreen::Stage => &self.stage,
+            StageScreen::StageTwo => &self.stage_two,
+        }
+    }
+
+    /// The one for that stage screen, to change.
+    pub const fn of_mut(&mut self, screen: StageScreen) -> &mut T {
+        match screen {
+            StageScreen::Stage => &mut self.stage,
+            StageScreen::StageTwo => &mut self.stage_two,
+        }
+    }
+
+    /// Both, the first stage screen's first.
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        [&self.stage, &self.stage_two].into_iter()
+    }
+}
+
+/// One of the two stage screens, each with its own display and stage layout.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StageScreen {
+    #[default]
+    Stage,
+    /// The second stage screen, such as a confidence monitor at the back of the room.
+    StageTwo,
+}
+
+impl StageScreen {
+    pub const ALL: [Self; 2] = [Self::Stage, Self::StageTwo];
+
+    /// As it's written in a query, such as `stage_two`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stage => "stage",
+            Self::StageTwo => "stage_two",
+        }
+    }
+}
+
+/// Which stage screen to show, and which timer it shows.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StageQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<TimerId>,
+    /// The stage screen; left out, the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<StageScreen>,
 }
 
 /// Words to draw on the stage screen as the people on stage would see them, for any slide and

@@ -25,7 +25,7 @@ use livepresenter_api::screens::{
 
 /// How long a soft loop dissolves into the video's first frame.
 const SOFT_LOOP_MS: u16 = 400;
-use livepresenter_api::stage::StageView;
+use livepresenter_api::stage::{PerStage, StageScreen, StageView};
 use livepresenter_api::stage_layouts::{StageBoxes, StagePart as Part};
 use livepresenter_api::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontSize, LINE_SPACING, Position, Rgb, TextStyle, Theme,
@@ -114,8 +114,8 @@ pub struct Renderer {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     window: Option<WindowTarget>,
-    /// The stage screen's window, while it's on one of the Mac's displays.
-    stage: Option<WindowTarget>,
+    /// Each stage screen's window, while it's on one of the Mac's displays.
+    stages: PerStage<Option<WindowTarget>>,
     font_system: FontSystem,
     swash_cache: SwashCache,
     viewport: Viewport,
@@ -211,7 +211,7 @@ struct PageDrawing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnWindow {
     Audience,
-    Stage,
+    Stage(StageScreen),
 }
 
 struct WindowTarget {
@@ -292,7 +292,6 @@ impl Renderer {
             .await
             .context("opening the GPU device")?;
         let (format, window) = target(surface, &adapter, &device)?;
-        let stage = None;
 
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
@@ -337,7 +336,7 @@ impl Renderer {
             instance,
             adapter,
             window,
-            stage,
+            stages: PerStage::default(),
             font_system,
             swash_cache: SwashCache::new(),
             viewport,
@@ -756,17 +755,17 @@ impl Renderer {
     fn target_of(&mut self, on: OnWindow) -> Option<&mut WindowTarget> {
         match on {
             OnWindow::Audience => self.window.as_mut(),
-            OnWindow::Stage => self.stage.as_mut(),
+            OnWindow::Stage(screen) => self.stages.of_mut(screen).as_mut(),
         }
     }
 
-    /// Draws the stage screen into `window` from now on, or into nothing with None.
+    /// Draws stage screen `screen` into `window` from now on, or into nothing with None.
     ///
     /// # Errors
     /// The window's surface couldn't be made, or can't take the audience screen's colours.
-    pub fn attach_stage(&mut self, window: Option<Arc<Window>>) -> Result<()> {
+    pub fn attach_stage(&mut self, screen: StageScreen, window: Option<Arc<Window>>) -> Result<()> {
         let Some(window) = window else {
-            self.stage = None;
+            *self.stages.of_mut(screen) = None;
             return Ok(());
         };
         let size = window.inner_size();
@@ -778,7 +777,7 @@ impl Renderer {
         if format != self.format {
             bail!("the stage window can't show {:?}", self.format);
         }
-        self.stage = stage;
+        *self.stages.of_mut(screen) = stage;
         Ok(())
     }
 
@@ -808,7 +807,7 @@ impl Renderer {
         let (width, height) = (target.config.width, target.config.height);
         let output = match on {
             OnWindow::Audience => OutputName::Audience,
-            OnWindow::Stage => OutputName::Stage,
+            OnWindow::Stage(_) => OutputName::Stage,
         };
         match pattern {
             Some(pattern) => self.draw_pattern(&view, pattern, width, height),

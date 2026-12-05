@@ -18,7 +18,7 @@ use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Patterns, ScreenName,
     Screens, SetLook, SetTransition, StageShows, Transition, Transitions,
 };
-use livepresenter_api::stage::StageView;
+use livepresenter_api::stage::{PerStage, StageScreen, StageView};
 use livepresenter_api::theme::Theme;
 use livepresenter_api::timers::Timer;
 use livepresenter_api::{Live, Playback, State};
@@ -85,8 +85,8 @@ pub enum UserEvent {
     ),
     /// The screens sent over NDI changed and want a frame now.
     NdiChosen,
-    /// What the stage screen shows now, to draw in its window.
-    StageView(Box<StageView>),
+    /// What a stage screen shows now, to draw in its window.
+    StageView(StageScreen, Box<StageView>),
     /// The theme the stream screen's words and the Words Overlay are drawn in; None gives the
     /// stream the room's words.
     StreamTheme(Option<Box<Theme>>),
@@ -107,9 +107,9 @@ pub enum ScreenOp {
     Look(SetLook),
     Transition(SetTransition),
     Note(Option<NoteText>),
-    /// Chooses the stage layout the stage screen uses, or its own arrangement.
-    StageLayout(Option<StageLayoutId>),
-    /// A stage layout was deleted; the stage screen leaves it if it used it.
+    /// Chooses the stage layout a stage screen uses, or its own arrangement.
+    StageLayout(StageScreen, Option<StageLayoutId>),
+    /// A stage layout was deleted; each stage screen leaves it if it used it.
     StageLayoutGone(StageLayoutId),
     Pattern(ScreenName, Option<Pattern>),
     /// Puts a prop above the slides, or takes it down.
@@ -145,6 +145,18 @@ pub struct Names {
 const AUDIENCE: &str = "Audience";
 const STREAM: &str = "Stream";
 const STAGE: &str = "Stage";
+const STAGE_TWO: &str = "Stage 2";
+
+/// A stage screen's name, as on its window and as identify shows it.
+const fn stage_name(stage: StageScreen) -> &'static str {
+    match stage {
+        StageScreen::Stage => STAGE,
+        StageScreen::StageTwo => STAGE_TWO,
+    }
+}
+
+/// One flag per stage screen, set while it's in a window, so its view is sent to be drawn there.
+pub type Staging = Arc<PerStage<AtomicBool>>;
 const OVERLAY: &str = "Words overlay";
 
 impl Names {
@@ -263,12 +275,12 @@ pub struct App {
     listed: Vec<(Display, Option<MonitorHandle>)>,
     /// Where the audience screen was last put.
     placed: Option<Plan>,
-    /// Where the stage screen was last put.
-    stage_placed: Option<Plan>,
-    /// What the stage screen shows, as last sent, for its window.
-    stage_view: Option<StageView>,
-    /// Set while the stage screen is in a window, so its view is sent here.
-    staging: Arc<AtomicBool>,
+    /// Where each stage screen was last put.
+    stage_placed: PerStage<Option<Plan>>,
+    /// What each stage screen shows, as last sent, for its window.
+    stage_view: PerStage<Option<StageView>>,
+    /// Set while a stage screen is in a window, so its view is sent here.
+    staging: Staging,
     next_look: Instant,
     /// Holds the Mac awake while a screen is up.
     awake: crate::awake::Awake,
@@ -283,8 +295,8 @@ struct Held {
 #[derive(Debug)]
 struct Screen {
     window: Option<Arc<Window>>,
-    /// The stage screen's window, made the first time it's put on a display.
-    stage: Option<Arc<Window>>,
+    /// Each stage screen's window, made the first time it's put on a display.
+    stages: PerStage<Option<Arc<Window>>>,
     renderer: Renderer,
 }
 
@@ -320,8 +332,8 @@ impl App {
             displays: None,
             listed: Vec::new(),
             placed: None,
-            stage_placed: None,
-            stage_view: None,
+            stage_placed: PerStage::default(),
+            stage_view: PerStage::default(),
             staging: Arc::default(),
             next_look: Instant::now(),
             awake: crate::awake::Awake::default(),
@@ -343,13 +355,9 @@ impl App {
 
     /// Puts each screen on the display kept in `displays`.
     #[must_use]
-    /// Keeps where each screen goes in `displays`, and sets `staging` while the stage screen is
+    /// Keeps where each screen goes in `displays`, and sets `staging` while a stage screen is
     /// in a window.
-    pub fn placing(
-        mut self,
-        displays: crate::settings::Store<Kept>,
-        staging: Arc<AtomicBool>,
-    ) -> Self {
+    pub fn placing(mut self, displays: crate::settings::Store<Kept>, staging: Staging) -> Self {
         self.displays = Some(displays);
         self.staging = staging;
         self
@@ -372,7 +380,7 @@ impl App {
         let renderer = pollster::block_on(Renderer::new(window.clone()))?;
         self.screen = Some(Screen {
             window,
-            stage: None,
+            stages: PerStage::default(),
             renderer,
         });
         Ok(())
@@ -401,18 +409,23 @@ impl App {
             }
             self.placed = Some(plan);
         }
-        let plan = kept.stage.plan(&displays);
-        if self.stage_placed.as_ref() != Some(&plan) {
-            tracing::info!(screen = "stage", plan = ?plan, "screen placed");
-            self.put_stage(event_loop, &plan);
-            self.stage_placed = Some(plan);
+        for (stage, placement) in StageScreen::ALL
+            .into_iter()
+            .zip([&kept.stage, &kept.stage_two])
+        {
+            let plan = placement.plan(&displays);
+            if self.stage_placed.of(stage).as_ref() != Some(&plan) {
+                tracing::info!(screen = stage.as_str(), plan = ?plan, "screen placed");
+                self.put_stage(event_loop, stage, &plan);
+                *self.stage_placed.of_mut(stage) = Some(plan);
+            }
         }
         let up = |plan: &Option<Plan>| match plan {
             Some(Plan::On { .. }) => true,
             Some(Plan::Window) => self.audience_window,
             Some(Plan::Hidden) | None => false,
         };
-        let on = up(&self.placed) || up(&self.stage_placed);
+        let on = up(&self.placed) || self.stage_placed.iter().any(up);
         self.awake.hold(on);
     }
 
@@ -447,15 +460,19 @@ impl App {
         self.redraw();
     }
 
-    /// Puts the stage screen's window where `plan` says, making it the first time it's shown.
+    /// Puts a stage screen's window where `plan` says, making it the first time it's shown.
     /// An engine that opens no windows only notes the plan.
-    fn put_stage(&mut self, event_loop: &ActiveEventLoop, plan: &Plan) {
+    fn put_stage(&mut self, event_loop: &ActiveEventLoop, stage: StageScreen, plan: &Plan) {
         let Some(screen) = self.screen.as_mut().filter(|_| self.audience_window) else {
             return;
         };
-        if screen.stage.is_none() && *plan != Plan::Hidden {
+        if screen.stages.of(stage).is_none() && *plan != Plan::Hidden {
             let attributes = Window::default_attributes()
-                .with_title(format!("{} · Stage", livepresenter_api::PRODUCT_NAME))
+                .with_title(format!(
+                    "{} · {}",
+                    livepresenter_api::PRODUCT_NAME,
+                    stage_name(stage)
+                ))
                 .with_inner_size(LogicalSize::new(1280.0, 720.0))
                 .with_visible(false);
             let opened = event_loop
@@ -463,20 +480,25 @@ impl App {
                 .map_err(anyhow::Error::from)
                 .map(Arc::new)
                 .and_then(|window| {
-                    screen.renderer.attach_stage(Some(Arc::clone(&window)))?;
+                    screen
+                        .renderer
+                        .attach_stage(stage, Some(Arc::clone(&window)))?;
                     Ok(window)
                 });
             match opened {
-                Ok(window) => screen.stage = Some(window),
-                Err(error) => tracing::error!("couldn't open the stage screen: {error:#}"),
+                Ok(window) => *screen.stages.of_mut(stage) = Some(window),
+                Err(error) => tracing::error!(
+                    screen = stage.as_str(),
+                    "couldn't open a stage screen: {error:#}"
+                ),
             }
         }
-        if let Some(window) = &screen.stage {
+        if let Some(window) = screen.stages.of(stage) {
             put(window, plan, &self.listed);
             window.request_redraw();
         }
-        self.staging.store(
-            screen.stage.is_some() && *plan != Plan::Hidden,
+        self.staging.of(stage).store(
+            screen.stages.of(stage).is_some() && *plan != Plan::Hidden,
             Ordering::Relaxed,
         );
     }
@@ -653,10 +675,15 @@ impl App {
                 screens.transitions = screens.transitions.with(change.screen, transition);
             }
             ScreenOp::Note(note) => screens.note = note,
-            ScreenOp::StageLayout(layout) => screens.stage_layout = layout,
+            ScreenOp::StageLayout(StageScreen::Stage, layout) => screens.stage_layout = layout,
+            ScreenOp::StageLayout(StageScreen::StageTwo, layout) => {
+                screens.stage_two_layout = layout;
+            }
             ScreenOp::StageLayoutGone(gone) => {
-                if screens.stage_layout.as_ref() == Some(&gone) {
-                    screens.stage_layout = None;
+                for layout in [&mut screens.stage_layout, &mut screens.stage_two_layout] {
+                    if layout.as_ref() == Some(&gone) {
+                        *layout = None;
+                    }
                 }
             }
             ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
@@ -922,46 +949,61 @@ impl App {
         }
     }
 
-    fn show_stage_view(&mut self, view: StageView) {
-        if self.stage_view.as_ref() == Some(&view) {
+    fn show_stage_view(&mut self, stage: StageScreen, view: StageView) {
+        if self.stage_view.of(stage).as_ref() == Some(&view) {
             return;
         }
-        self.stage_view = Some(view);
-        if let Some(stage) = self.screen.as_ref().and_then(|it| it.stage.as_ref()) {
-            stage.request_redraw();
+        *self.stage_view.of_mut(stage) = Some(view);
+        if let Some(window) = self
+            .screen
+            .as_ref()
+            .and_then(|it| it.stages.of(stage).as_ref())
+        {
+            window.request_redraw();
         }
     }
 
-    /// The stage screen's window: closing it takes the stage screen off the displays.
-    fn stage_event(&mut self, event_loop: &ActiveEventLoop, event: &WindowEvent) {
+    /// A stage screen's window: closing it takes that stage screen off the displays.
+    fn stage_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        stage: StageScreen,
+        event: &WindowEvent,
+    ) {
         let Some(screen) = &mut self.screen else {
             return;
         };
         match event {
             WindowEvent::CloseRequested => {
                 let off = DisplayChoice {
-                    screen: DisplayScreen::Stage,
+                    screen: match stage {
+                        StageScreen::Stage => DisplayScreen::Stage,
+                        StageScreen::StageTwo => DisplayScreen::StageTwo,
+                    },
                     placement: Placement::Off,
                 };
                 if let Err((_, detail)) = self.choose_display(event_loop, Some(off)) {
-                    tracing::warn!("couldn't take the stage screen off: {detail}");
+                    tracing::warn!(
+                        screen = stage.as_str(),
+                        "couldn't take a stage screen off: {detail}"
+                    );
                 }
             }
             WindowEvent::Resized(size) => {
                 screen
                     .renderer
-                    .resize(OnWindow::Stage, size.width, size.height);
-                if let Some(window) = &screen.stage {
+                    .resize(OnWindow::Stage(stage), size.width, size.height);
+                if let Some(window) = screen.stages.of(stage) {
                     window.request_redraw();
                 }
             }
             WindowEvent::RedrawRequested => {
-                let Some(view) = &self.stage_view else {
+                let Some(view) = self.stage_view.of(stage) else {
                     return;
                 };
-                let named = self.naming.is_some().then_some(STAGE);
+                let named = self.naming.is_some().then_some(stage_name(stage));
                 if let Err(error) = screen.renderer.present(
-                    OnWindow::Stage,
+                    OnWindow::Stage(stage),
                     stage_draw(self.state.screens.look, view),
                     self.state.screens.patterns.on(ScreenName::Stage),
                     named,
@@ -985,7 +1027,7 @@ impl Screen {
         patterns: Patterns,
         naming: Option<&Names>,
     ) {
-        for window in self.window.iter().chain(&self.stage) {
+        for window in self.window.iter().chain(self.stages.iter().flatten()) {
             window.request_redraw();
         }
         for role in Role::ALL {
@@ -1128,8 +1170,15 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(screen) = &mut self.screen else {
             return;
         };
-        if screen.stage.as_ref().is_some_and(|stage| stage.id() == id) {
-            self.stage_event(event_loop, &event);
+        let stage = StageScreen::ALL.into_iter().find(|stage| {
+            screen
+                .stages
+                .of(*stage)
+                .as_ref()
+                .is_some_and(|window| window.id() == id)
+        });
+        if let Some(stage) = stage {
+            self.stage_event(event_loop, stage, &event);
             return;
         }
         match event {
@@ -1239,7 +1288,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.send(self.choose_display(event_loop, choice));
             }
             UserEvent::DeckLinkStarted | UserEvent::NdiChosen => self.redraw(),
-            UserEvent::StageView(view) => self.show_stage_view(*view),
+            UserEvent::StageView(stage, view) => self.show_stage_view(stage, *view),
             UserEvent::Retext(was, shown) => self.retext(&was, shown),
             UserEvent::Recount(change) => {
                 let (was, now) = *change;

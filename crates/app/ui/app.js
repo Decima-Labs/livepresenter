@@ -5001,8 +5001,8 @@ function drop(url) {
 // live is decoded once into a bitmap, drawn onto a canvas, and closed when the next replaces it.
 const frames = new Map();
 let framesMade = 0;
-async function pngFrame(command) {
-  const bitmap = await createImageBitmap(new Blob([await invoke(command)], { type: "image/png" }));
+async function pngFrame(command, args) {
+  const bitmap = await createImageBitmap(new Blob([await invoke(command, args)], { type: "image/png" }));
   const id = `frame-${(framesMade += 1)}`;
   frames.set(id, bitmap);
   return id;
@@ -5073,23 +5073,33 @@ async function loadFrame(key, shows) {
 }
 
 // The stage changes with what's live, the first started timer and the minute on its clock.
+// Setup also shows the second stage screen, so opening it reads that one too.
 function stageKey() {
-  return JSON.stringify([liveKey(), app.timers[0]?.text ?? null, Math.floor(Date.now() / 60000)]);
+  return JSON.stringify([liveKey(), app.timers[0]?.text ?? null, Math.floor(Date.now() / 60000), app.mode === "setup"]);
 }
 
 async function loadStage(key) {
   let url;
+  let two = null;
   try {
     url = await pngFrame("stage_frame");
+    if (app.mode === "setup") two = await pngFrame("stage_frame", { screen: "stage_two" });
   } catch {
+    if (url) dropFrame(url);
     if (app.stageFor === key) app.stageFor = "";
     return;
   }
-  if (app.stageFor !== key) return dropFrame(url);
-  const old = app.stage;
+  if (app.stageFor !== key) {
+    dropFrame(url);
+    if (two) dropFrame(two);
+    return;
+  }
+  const old = [app.stage, app.stageTwo];
   app.stage = url;
+  if (two) app.stageTwo = two;
   renderStage();
-  dropFrame(old);
+  dropFrame(old[0]);
+  if (two && old[1]) dropFrame(old[1]);
 }
 
 async function loadWords(key, shows) {
@@ -5929,12 +5939,15 @@ async function displayChoose(screen, placement) {
 
 // Where a screen goes: a chosen display that is unplugged stays listed, and the screen goes nowhere until it's back,
 // so it never lands on the operator's own display.
+// Each screen as a sentence names it.
+const SCREEN_NAMES = { audience: "audience", stage: "stage", stage_two: "second stage" };
+
 function displayPicker(screen, up) {
   const displays = app.displays;
   const at = displays?.screens?.find((s) => s.screen === screen);
   if (!at) return displays?.fault ? el("p", { className: "fault", role: "status" }, faultText(displays.fault)) : "";
   const chosen = at.chosen;
-  const select = el("select", { className: "input", disabled: !up, "data-shows-on": screen, ariaLabel: `The ${screen} screen shows on` },
+  const select = el("select", { className: "input", disabled: !up, "data-shows-on": screen, ariaLabel: `The ${SCREEN_NAMES[screen]} screen shows on` },
     el("option", { value: "window" }, "A window"),
     ...displays.displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
     ...(chosen.to === "display" && !chosen.connected ? [el("option", { value: `display:${chosen.display}` }, `${chosen.name} (not connected)`)] : []),
@@ -6019,7 +6032,7 @@ function lostOutputs() {
   if (app.link !== "up") return [];
   const screens = (app.displays?.screens ?? [])
     .filter((s) => s.chosen.to === "display" && !s.chosen.connected)
-    .map((s) => ({ name: s.chosen.name, what: `the ${s.screen} screen shows nowhere`, pane: "screens" }));
+    .map((s) => ({ name: s.chosen.name, what: `the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
   const sound = [[app.sound?.chosen, "nothing plays"], [app.sound?.video, "video sound doesn't play"]]
     .filter(([chosen]) => chosen && !chosen.connected)
     .map(([chosen, what]) => ({ name: chosen.name, what, pane: "sound" }));
@@ -7033,10 +7046,12 @@ function renderSetup() {
   $("#identifyBtn").disabled = !up;
   renderFits(up);
   const { look, patterns = {} } = app.screens;
-  const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage };
+  const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage, stage_two: app.stageTwo };
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
   const streamTheme = app.settings?.stream_theme ?? "";
-  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name])]))) return;
+  const stageLayouts = (stl.stored?.list ?? []).map((layout) => [layout.id, layout.name]);
+  const stageTwoLayout = app.screens.stage_two_layout ?? "";
+  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout]))) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -7063,7 +7078,7 @@ function renderSetup() {
     const picture = slide(null, null, up ? "" : "Not connected");
     if (up && pictures[screen]) picture.append(frameCanvas(pictures[screen]));
     const article = el("article", { className: "scard" }, picture,
-      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls, pattern(screen)));
+      el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls, screen === "stage_two" ? "" : pattern(screen)));
     article.dataset.screen = screen;
     return article;
   };
@@ -7091,10 +7106,18 @@ function renderSetup() {
     ...app.themes.map((t) => el("option", { value: t.id, selected: t.id === streamTheme }, `Words in ${t.name}`)));
   streamPick.dataset.streamTheme = "";
   streamPick.addEventListener("change", () => setStreamTheme(streamPick.value));
+  // The second stage screen keeps its own stage layout; the first's is chosen in Run.
+  const stageTwoPick = el("select", { className: "input", disabled: !up, ariaLabel: "The second stage screen's layout" },
+    el("option", { value: "", selected: !stageTwoLayout }, "Built-in layout"),
+    ...stageLayouts.map(([id, name]) => el("option", { value: id, selected: id === stageTwoLayout }, name)));
+  stageTwoPick.dataset.stageTwoLayout = "";
+  stageTwoPick.addEventListener("focus", loadStageLayouts);
+  stageTwoPick.addEventListener("change", () => send({ area: "live", type: "set_stage_layout", screen: "stage_two", ...(stageTwoPick.value ? { layout: stageTwoPick.value } : {}) }));
   $("#screenCards").replaceChildren(
     card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"), languages("audience"))),
     card("stream", "Words overlay", "The stream's words, over a clear background for keying", el("div", { className: "places" }, streamPick, layers("stream"))),
     card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage, languages("stage"))),
+    card("stage_two", "Stage 2", "A second stage screen with its own layout, such as a confidence monitor at the back", el("div", { className: "places" }, displayPicker("stage_two", up), stageTwoPick)),
   );
 }
 

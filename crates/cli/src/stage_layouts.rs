@@ -6,6 +6,8 @@ use livepresenter_api::library::StageLayoutId;
 use livepresenter_api::problem::json_fault;
 use livepresenter_api::stage_layouts::{SetStageLayout, StageLayout};
 
+use crate::stage::StageScreenArg;
+
 #[derive(Debug, Subcommand)]
 pub enum StageLayoutAction {
     /// List the stage layouts as JSON
@@ -18,8 +20,13 @@ pub enum StageLayoutAction {
     Update,
     /// Delete a stage layout
     Delete { id: String },
-    /// Put a stage layout on the stage screen; left out, the stage screen's own arrangement
-    Use { id: Option<String> },
+    /// Put a stage layout on a stage screen; left out, the stage screen's own arrangement
+    Use {
+        id: Option<String>,
+        /// The stage screen to put it on
+        #[arg(long, value_enum, default_value_t = StageScreenArg::Stage)]
+        screen: StageScreenArg,
+    },
 }
 
 pub fn run(action: StageLayoutAction, client: &Client) -> Result<String> {
@@ -33,9 +40,10 @@ pub fn run(action: StageLayoutAction, client: &Client) -> Result<String> {
         StageLayoutAction::Delete { id } => {
             serde_json::to_string(&client.stage_layout_delete(&StageLayoutId::try_from(id)?)?)?
         }
-        StageLayoutAction::Use { id } => {
+        StageLayoutAction::Use { id, screen } => {
             let layout = id.map(StageLayoutId::try_from).transpose()?;
-            let command = Command::Live(LiveCmd::SetStageLayout(SetStageLayout { layout }));
+            let screen = (screen == StageScreenArg::StageTwo).then_some(screen.into());
+            let command = Command::Live(LiveCmd::SetStageLayout(SetStageLayout { layout, screen }));
             serde_json::to_string(&client.send(&command)?)?
         }
     })

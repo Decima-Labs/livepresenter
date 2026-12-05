@@ -20,7 +20,7 @@ const FAKE_MAX_BYTES: u64 = 64 << 10;
 
 /// Where each screen goes. The audience screen not chosen yet fills the first display that isn't
 /// the Mac's own, as a projector plugged in for the first service is where it belongs, and goes in
-/// a window while there is none; the stage screen goes nowhere until it's given a display, as most
+/// a window while there is none; each stage screen goes nowhere until it's given a display, as most
 /// rooms show it on DeckLink or NDI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +29,8 @@ pub struct Kept {
     pub audience: KeptPlacement,
     #[serde(default = "off")]
     pub stage: KeptPlacement,
+    #[serde(default = "off")]
+    pub stage_two: KeptPlacement,
 }
 
 impl Default for Kept {
@@ -36,6 +38,7 @@ impl Default for Kept {
         Self {
             audience: KeptPlacement::Unchosen,
             stage: off(),
+            stage_two: off(),
         }
     }
 }
@@ -87,6 +90,7 @@ impl Kept {
         match screen {
             DisplayScreen::Audience => &self.audience,
             DisplayScreen::Stage => &self.stage,
+            DisplayScreen::StageTwo => &self.stage_two,
         }
     }
 
@@ -108,6 +112,7 @@ impl Kept {
         match choice.screen {
             DisplayScreen::Audience => kept.audience = placement,
             DisplayScreen::Stage => kept.stage = placement,
+            DisplayScreen::StageTwo => kept.stage_two = placement,
         }
         Some(kept)
     }
