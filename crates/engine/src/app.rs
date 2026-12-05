@@ -270,6 +270,8 @@ pub struct App {
     /// Set while the stage screen is in a window, so its view is sent here.
     staging: Arc<AtomicBool>,
     next_look: Instant,
+    /// Holds the Mac awake while a screen is up.
+    awake: crate::awake::Awake,
 }
 
 #[derive(Debug, Default)]
@@ -322,6 +324,7 @@ impl App {
             stage_view: None,
             staging: Arc::default(),
             next_look: Instant::now(),
+            awake: crate::awake::Awake::default(),
         }
     }
 
@@ -404,6 +407,13 @@ impl App {
             self.put_stage(event_loop, &plan);
             self.stage_placed = Some(plan);
         }
+        let up = |plan: &Option<Plan>| match plan {
+            Some(Plan::On { .. }) => true,
+            Some(Plan::Window) => self.audience_window,
+            Some(Plan::Hidden) | None => false,
+        };
+        let on = up(&self.placed) || up(&self.stage_placed);
+        self.awake.hold(on);
     }
 
     /// Gives the audience canvas the shape of the display `plan` fills, or 16:9 in a window, and
