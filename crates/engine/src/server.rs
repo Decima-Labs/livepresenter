@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
+use livepresenter_api::home::SINGER_FILE;
 use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
     Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Slide, SlideList,
@@ -80,6 +81,7 @@ mod pro_remote;
 mod remote_routes;
 mod run_on;
 mod settings_routes;
+mod singer_routes;
 mod song_routes;
 mod stage_layout_routes;
 mod stage_routes;
@@ -188,6 +190,9 @@ struct Shared {
     wide: Arc<tokio::sync::Mutex<Option<network_routes::Wide>>>,
     midi: Arc<crate::settings::Store<livepresenter_api::midi::MidiTriggers>>,
     midi_seen: Arc<crate::midi::Seen>,
+    /// The input and channel the lead vocal arrives on, and the ear that listens to it.
+    singer: Arc<crate::settings::Store<crate::singer::Kept>>,
+    ear: Arc<crate::singer::Ear>,
     /// The main Mac this one follows as its backup, if any.
     follow: Arc<crate::follow::Follow>,
     backups: Arc<crate::backups::Backups>,
@@ -268,6 +273,8 @@ pub fn spawn(
             livepresenter_api::home::MIDI_FILE,
         ))?),
         midi_seen: Arc::default(),
+        singer: Arc::new(crate::settings::Store::open(beside(SINGER_FILE))?),
+        ear: Arc::default(),
         follow: Arc::new(crate::follow::Follow::open(beside(
             livepresenter_api::home::FOLLOW_FILE,
         ))?),
@@ -297,6 +304,7 @@ pub fn spawn(
             runtime.spawn(run_on::run(shared.clone(), watches));
             crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
             runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
+            singer_routes::listen(&shared);
             runtime.block_on(serve(
                 listener,
                 shared,
@@ -500,6 +508,7 @@ fn router(shared: Shared, door: Door) -> Router {
         .merge(remote_routes::routes())
         .merge(network_routes::routes())
         .merge(midi_routes::routes())
+        .merge(singer_routes::routes())
         .merge(follow_routes::routes())
         .merge(backup_routes::routes())
         .merge(bundle_routes::routes())

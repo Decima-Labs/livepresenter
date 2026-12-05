@@ -33,6 +33,7 @@ mod screen_looks;
 mod server;
 mod settings;
 mod shelf;
+mod singer;
 mod songs;
 mod sound_outputs;
 mod stage_layouts;

@@ -159,6 +159,11 @@ camera_reason="$(plutil -extract NSCameraUsageDescription raw "$apps/LivePresent
   && ok "the hardened ffmpeg may open a camera, and the app says why it asks" \
   || fail "camera access: ffmpeg entitlements '$(head -c 300 <<<"$camera_grant")', NSCameraUsageDescription '$camera_reason'"
 
+mic_reason="$(plutil -extract NSMicrophoneUsageDescription raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
+[[ "$camera_grant" == *com.apple.security.device.audio-input* ]] && [ -n "$mic_reason" ] \
+  && ok "the hardened ffmpeg may open the singer's sound input, and the app says why it asks" \
+  || fail "sound input access: ffmpeg entitlements '$(head -c 300 <<<"$camera_grant")', NSMicrophoneUsageDescription '$mic_reason'"
+
 network_reason="$(plutil -extract NSLocalNetworkUsageDescription raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
 network_service="$(plutil -extract NSBonjourServices.0 raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
 [ -n "$network_reason" ] && [ "$network_service" = _ndi._tcp ] \

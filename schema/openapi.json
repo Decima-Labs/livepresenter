@@ -1102,6 +1102,36 @@
         ],
         "type": "object"
       },
+      "ChosenSinger": {
+        "additionalProperties": false,
+        "description": "The input and channel the engine listens to for the lead vocal.",
+        "properties": {
+          "channel": {
+            "description": "The channel the lead vocal is on, counting from 1.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "connected": {
+            "description": "False while it isn't connected; the engine hears nothing until it is, or another is chosen.",
+            "type": "boolean"
+          },
+          "device": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "channel",
+          "connected"
+        ],
+        "type": "object"
+      },
       "Clear": {
         "additionalProperties": false,
         "description": "Takes things off the screens. Left without `layers`, the live slide or media goes and a message,\nprop or lower third stays up.",
@@ -5815,6 +5845,7 @@
           "media_not_missing",
           "audio_failed",
           "audio_no_output",
+          "audio_no_input",
           "display_not_found",
           "audio_list_failed",
           "input_not_connected",
@@ -6750,6 +6781,101 @@
         },
         "required": [
           "media"
+        ],
+        "type": "object"
+      },
+      "SingerChoice": {
+        "additionalProperties": false,
+        "description": "The input and channel to listen to for the lead vocal, kept across restarts.",
+        "properties": {
+          "channel": {
+            "default": null,
+            "description": "The channel the lead vocal is on, counting from 1; none is channel 1.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "device": {
+            "description": "A `device` from the list of inputs; null stops listening.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SingerInput": {
+        "additionalProperties": false,
+        "description": "A sound input on this Mac the lead vocal can arrive on.",
+        "properties": {
+          "channels": {
+            "description": "How many channels it brings in; a Dante Virtual Soundcard brings up to 64.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "device": {
+            "description": "macOS's id for the device, which stays the same when it's unplugged and plugged back in.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name",
+          "channels"
+        ],
+        "type": "object"
+      },
+      "SingerStatus": {
+        "additionalProperties": false,
+        "description": "The Mac's sound inputs, the one the engine listens to for the lead vocal, and how loud it is.",
+        "properties": {
+          "chosen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChosenSinger"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while the engine listens to nothing."
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/SingerInput"
+            },
+            "type": "array"
+          },
+          "peak_db": {
+            "description": "The chosen channel's loudest sample in the last tenth of a second or so, in dBFS: -60 to\n0. Null while nothing is heard, or nothing is chosen.",
+            "format": "int8",
+            "maximum": 127,
+            "minimum": -128,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the chosen input can't be heard, while it can't.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "inputs"
         ],
         "type": "object"
       },
@@ -15079,6 +15205,74 @@
         "summary": "Replace the operator's settings; they are kept across restarts",
         "x-cli": "settings set",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/singer": {
+      "get": {
+        "operationId": "singer_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingerStatus"
+                }
+              }
+            },
+            "description": "The Mac's sound inputs, the one listened to for the lead vocal, and its level"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the Mac's sound inputs, the input and channel listened to for the lead vocal, and how loud it is now",
+        "x-cli": "singer status",
+        "x-scope": "live:view"
+      },
+      "put": {
+        "operationId": "singer_choose",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SingerChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingerStatus"
+                }
+              }
+            },
+            "description": "The Mac's sound inputs, the one listened to for the lead vocal, and its level"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose the sound input and channel the lead vocal arrives on, such as a Dante Virtual Soundcard channel, or null to stop listening; kept across restarts",
+        "x-cli": "singer choose",
+        "x-scope": "outputs:admin"
       }
     },
     "/v1/sync": {

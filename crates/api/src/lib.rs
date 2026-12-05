@@ -39,6 +39,7 @@ pub mod remote;
 pub mod screen_looks;
 pub mod screens;
 pub mod settings;
+pub mod singer;
 pub mod song_find;
 pub mod songs;
 pub mod songselect;
@@ -159,6 +160,7 @@ pub mod routes {
     pub const REMOTE_PHONE: &str = "/v1/remote/phones/{id}";
     pub const NETWORK: &str = "/v1/network";
     pub const MIDI: &str = "/v1/midi";
+    pub const SINGER: &str = "/v1/singer";
     pub const FOLLOW: &str = "/v1/follow";
     pub const FOLLOW_TAKE_OVER: &str = "/v1/follow/take-over";
     pub const FOLLOW_RESUME: &str = "/v1/follow/resume";
@@ -203,6 +205,7 @@ pub mod home {
     pub const MIDI_FILE: &str = "midi.json";
     pub const FOLLOW_FILE: &str = "follow.json";
     pub const SOUND_FILE: &str = "sound.json";
+    pub const SINGER_FILE: &str = "singer.json";
     pub const DISPLAYS_FILE: &str = "displays.json";
     pub const BACKUPS_DIR: &str = "backups";
     pub const SYNC_FILE: &str = "sync.json";

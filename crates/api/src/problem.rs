@@ -99,6 +99,7 @@ pub enum ProblemCode {
     MediaNotMissing,
     AudioFailed,
     AudioNoOutput,
+    AudioNoInput,
     DisplayNotFound,
     AudioListFailed,
     InputNotConnected,
@@ -156,6 +157,7 @@ impl ProblemCode {
             | Self::LookNotFound
             | Self::BackupNotFound
             | Self::AudioNoOutput
+            | Self::AudioNoInput
             | Self::PhoneNotFound
             | Self::DisplayNotFound => 404,
             Self::MethodNotAllowed => 405,
@@ -427,7 +429,10 @@ impl ProblemCode {
             | Self::PlanningCenterRefused
             | Self::PlanningCenterUnreachable
             | Self::PlanningCenterStoreFailed => self.library_title(),
-            Self::AudioFailed | Self::AudioNoOutput | Self::AudioListFailed => self.audio_title(),
+            Self::AudioFailed
+            | Self::AudioNoOutput
+            | Self::AudioNoInput
+            | Self::AudioListFailed => self.audio_title(),
             Self::InputNotConnected | Self::InputFailed | Self::InputListFailed => {
                 self.input_title()
             }
@@ -486,7 +491,10 @@ impl ProblemCode {
             Self::AudioNoOutput => {
                 "This Mac has no sound output with that device id; nothing was changed"
             }
-            Self::AudioListFailed => "The Mac's sound outputs couldn't be read",
+            Self::AudioNoInput => {
+                "This Mac has no sound input with that device id; nothing was changed"
+            }
+            Self::AudioListFailed => "The Mac's sound devices couldn't be read",
             _ => "The music couldn't start; anything already playing plays on",
         }
     }

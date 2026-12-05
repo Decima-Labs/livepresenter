@@ -18,6 +18,7 @@ mod playlists;
 mod props;
 mod remote;
 mod screens;
+mod singer;
 mod songs;
 mod stage;
 mod stage_layouts;
@@ -146,6 +147,9 @@ enum Action {
     /// MIDI in: a note or program change from a pad or keyboard on this Mac runs a stored macro
     #[command(subcommand)]
     Midi(midi::MidiAction),
+    /// Following the singer: the sound input and channel the lead vocal arrives on, such as Dante
+    #[command(subcommand)]
+    Singer(singer::SingerAction),
     /// A backup Mac: follow the main Mac's live screens, and take over when it fails
     #[command(subcommand)]
     Follow(follow::FollowAction),
@@ -923,6 +927,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Remote(action) => remote::run(&action, client)?,
         Action::Network(action) => network::run(&action, client)?,
         Action::Midi(action) => midi::run(&action, client)?,
+        Action::Singer(action) => singer::run(action, client)?,
         Action::Follow(action) => follow::run(action, client)?,
         Action::Media(action) => media(action, client)?,
         Action::Library(LibraryAction::Slides { cue }) => slides(&cue, client)?,

@@ -59,6 +59,8 @@ macro_rules! handler {
             engine::remote_add,
             engine::remote_revoke,
             engine::midi,
+            engine::singer,
+            engine::singer_choose,
             engine::follow,
             engine::follow_set,
             engine::follow_stop,

@@ -6313,6 +6313,70 @@ function renderSound() {
   fill($("#videoSoundOutput"), $("#videoSoundPair"), $("#videoSoundState"), sound.video, "Same as the sound output");
 }
 
+async function loadSinger() {
+  try {
+    app.singer = await invoke("singer");
+  } catch (fault) {
+    app.singer = { fault };
+  }
+  renderSinger();
+}
+
+// The lead vocal's input and channel, and how loud it is now, so the operator sees the singer's mic arrive.
+function renderSinger() {
+  const singer = app.singer;
+  $("#singerForm").hidden = !singer;
+  if (!singer) return;
+  const input = $("#singerInput");
+  const channel = $("#singerChannel");
+  const chosen = singer.chosen;
+  input.disabled = channel.disabled = !!singer.fault || !!app.singerBusy;
+  const channels = singer.inputs?.find((i) => i.device === chosen?.device)?.channels ?? 0;
+  channel.hidden = !chosen || channels < 2;
+  const drawn = JSON.stringify([singer.fault ? faultText(singer.fault) : singer.inputs, chosen, channel.hidden]);
+  if (input.dataset.drawn !== drawn) {
+    input.dataset.drawn = drawn;
+    const options = [el("option", { value: "" }, "None"), ...(singer.inputs ?? []).map((i) => el("option", { value: i.device }, i.name))];
+    if (chosen && !chosen.connected) options.push(el("option", { value: chosen.device }, `${chosen.name} (not connected)`));
+    input.replaceChildren(...options);
+    input.value = chosen?.device ?? "";
+    if (!channel.hidden) {
+      channel.replaceChildren(...Array.from({ length: channels }, (_, i) => el("option", { value: String(i + 1) }, `Channel ${i + 1}`)));
+      channel.value = String(chosen.channel);
+    }
+  }
+  const why = singer.fault ? faultText(singer.fault)
+    : chosen && !chosen.connected ? "Not connected. Nothing is heard until it's plugged back in or you choose another input."
+    : singer.problem ?? "";
+  put($("#singerState"), why);
+  $("#singerMeter").hidden = !chosen || !!singer.fault;
+  const db = singer.peak_db ?? null;
+  const share = db === null ? 0 : Math.max(0, Math.min(1, (db + 60) / 60));
+  const fill = $("#singerFill");
+  fill.style.width = `${share * 100}%`;
+  fill.classList.toggle("hot", db !== null && db > -12);
+  fill.classList.toggle("clip", db !== null && db > -1);
+  $("#singerBar").setAttribute("aria-valuenow", String(db ?? -60));
+  put($("#singerDb"), db === null ? "Silent" : `${db} dB`);
+}
+
+// A new input starts on its channel 1; a new channel keeps the input.
+async function singerChoose(event) {
+  $("#singerErr").hidden = true;
+  const input = $("#singerInput");
+  const channel = event.target === input ? null : Number(event.target.value);
+  app.singerBusy = true;
+  renderSinger();
+  try {
+    app.singer = await invoke("singer_choose", { choice: { device: input.value || null, channel } });
+  } catch (fault) {
+    $("#singerErr").textContent = faultText(fault);
+    $("#singerErr").hidden = false;
+  }
+  app.singerBusy = false;
+  renderSinger();
+}
+
 // A new output starts on its channels 1 and 2; a new pair keeps the output.
 async function soundChoose(event) {
   $("#soundErr").hidden = true;
@@ -6522,7 +6586,7 @@ function showPane(pane) {
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);
-  if (pane === "sound") loadSound();
+  if (pane === "sound") { loadSound(); loadSinger(); }
   if (pane === "decklink") loadDecklink(true);
   hideCode();
   if (pane === "cloud") loadSync();
@@ -8445,6 +8509,9 @@ $("#soundOutput").addEventListener("change", soundChoose);
 $("#videoSoundOutput").addEventListener("change", soundChoose);
 $("#soundPair").addEventListener("change", soundChoose);
 $("#videoSoundPair").addEventListener("change", soundChoose);
+$("#singerInput").addEventListener("change", singerChoose);
+$("#singerChannel").addEventListener("change", singerChoose);
+setInterval(() => { if (app.link === "up" && app.mode === "setup" && app.pane === "sound" && !app.singerBusy) loadSinger(); }, 250);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);

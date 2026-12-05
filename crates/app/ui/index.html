@@ -350,6 +350,12 @@
           <div><span class="k grow">Video sound</span><span class="v small" id="videoSoundState"></span><select class="input" id="videoSoundOutput" aria-label="Video sound's output"></select><select class="input" id="videoSoundPair" aria-label="Video sound's channels" hidden></select></div>
         </div>
         <span class="err" id="soundErr" role="alert" hidden></span>
+        <div class="kvlist boxed" id="singerForm" hidden>
+          <div><span class="k grow">Lead vocal</span><span class="v small" id="singerState"></span><select class="input" id="singerInput" aria-label="The sound input the lead vocal arrives on"></select><select class="input" id="singerChannel" aria-label="The lead vocal's channel" hidden></select></div>
+          <div><span class="v grow">Choose the Dante Virtual Soundcard or Dante Via channel the lead singer's mic arrives on, so LivePresenter can follow the words sung. It listens on this Mac only.</span></div>
+          <div class="meter" id="singerMeter" hidden><span class="k grow">Level</span><div class="rail" role="meter" id="singerBar" aria-label="Lead vocal level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="singerFill"></div></div><span class="small db" id="singerDb">Silent</span></div>
+        </div>
+        <span class="err" id="singerErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-ccli" hidden>
         <h1>SongSelect &amp; CCLI</h1>

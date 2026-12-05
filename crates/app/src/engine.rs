@@ -44,6 +44,7 @@ use livepresenter_api::playlists::{
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::remote::{PairPhone, PairingPin, PhoneRole, RemoteOn, RemoteStatus};
 use livepresenter_api::settings::Settings;
+use livepresenter_api::singer::{SingerChoice, SingerStatus};
 use livepresenter_api::song_find::{SongFind, SongHits};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
@@ -350,6 +351,19 @@ pub fn remote_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<Tok
     left.tokens
         .retain(|info| info.grant.kind() == TokenKind::Device);
     Ok(left)
+}
+
+#[tauri::command(async)]
+pub fn singer(engine: tauri::State<'_, Engine>) -> Result<SingerStatus, Fault> {
+    Ok(engine.client()?.singer()?)
+}
+
+#[tauri::command(async)]
+pub fn singer_choose(
+    engine: tauri::State<'_, Engine>,
+    choice: SingerChoice,
+) -> Result<SingerStatus, Fault> {
+    Ok(engine.client()?.singer_choose(&choice)?)
 }
 
 #[tauri::command(async)]

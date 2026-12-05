@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- FFmpeg reads the cameras and capture cards a cue shows live, and the hardened runtime keeps
-     a program without this from opening one. -->
+<!-- FFmpeg reads the cameras and capture cards a cue shows live, and the lead singer's sound
+     input, and the hardened runtime keeps a program without these from opening one. -->
 <plist version="1.0">
 <dict>
   <key>com.apple.security.device.camera</key><true/>
+  <key>com.apple.security.device.audio-input</key><true/>
 </dict>
 </plist>
