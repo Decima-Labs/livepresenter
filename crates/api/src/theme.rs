@@ -75,6 +75,9 @@ pub struct TextStyle {
     pub bold: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub italic: bool,
+    /// Shows the words in capitals, however they were typed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub all_caps: bool,
     /// Left out, each line is 125% of the font size high.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<LineSpacing>,
@@ -180,6 +183,8 @@ struct TextStyleFields {
     #[serde(default)]
     italic: bool,
     #[serde(default)]
+    all_caps: bool,
+    #[serde(default)]
     line_spacing: Option<LineSpacing>,
 }
 
@@ -207,6 +212,7 @@ impl TryFrom<TextStyleFields> for TextStyle {
             effects: fields.effects,
             bold: fields.bold,
             italic: fields.italic,
+            all_caps: fields.all_caps,
             line_spacing: fields.line_spacing,
         })
     }
@@ -805,6 +811,7 @@ pub fn starter_pack() -> Vec<Theme> {
                     effects: TextEffects::default(),
                     bold: false,
                     italic: false,
+                    all_caps: false,
                     line_spacing: None,
                 },
                 copyright: None,
