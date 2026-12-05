@@ -5012,6 +5012,60 @@
           }
         ]
       },
+      "PlanningCenterChange": {
+        "additionalProperties": false,
+        "description": "What changed in a plan, as the playlist took it.",
+        "properties": {
+          "added": {
+            "description": "Items the plan gained, by their titles in the plan.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
+          "at": {
+            "description": "When the playlist took the change, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "changed": {
+            "description": "Items still in the plan whose song, arrangement or kind changed.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The live item, when the plan dropped it: it stays in the playlist, as it was, until it's off\nthe screens."
+          },
+          "moved": {
+            "description": "True when items still in the plan moved.",
+            "type": "boolean"
+          },
+          "removed": {
+            "description": "Items the plan lost.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "at",
+          "added",
+          "removed",
+          "changed",
+          "moved"
+        ],
+        "type": "object"
+      },
       "PlanningCenterConnect": {
         "additionalProperties": false,
         "description": "A personal access token, made at api.planningcenteronline.com under Personal Access Tokens.",
@@ -5079,6 +5133,66 @@
           "replaced",
           "matched",
           "placeholders"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterLink": {
+        "additionalProperties": false,
+        "description": "A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan\nagain every 30 seconds while Planning Center is connected.",
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanningCenterChange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last change the plan brought to the playlist, if it has changed since it was pulled."
+          },
+          "checked": {
+            "description": "When the engine last read the plan, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/PlaylistId"
+          },
+          "problem": {
+            "description": "Why the last read of the plan failed, when it did; the playlist stays as it was.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "playlist",
+          "service_type",
+          "plan",
+          "checked"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterLinks": {
+        "additionalProperties": false,
+        "properties": {
+          "links": {
+            "description": "The playlists kept in step with their plans, the latest pulled first.",
+            "items": {
+              "$ref": "#/components/schemas/PlanningCenterLink"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "links"
         ],
         "type": "object"
       },
@@ -13771,6 +13885,36 @@
         "x-scope": "library:write"
       }
     },
+    "/v1/planning-center/links": {
+      "get": {
+        "operationId": "planning_center_links",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterLinks"
+                }
+              }
+            },
+            "description": "The linked playlists"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the playlists kept in step with their plans: when each plan was last read, and what last changed",
+        "x-cli": "planning-center links",
+        "x-scope": "library:read"
+      }
+    },
     "/v1/planning-center/plans": {
       "get": {
         "operationId": "planning_center_plans",
@@ -13799,6 +13943,36 @@
         "summary": "List the next plans of each service type in Planning Center",
         "x-cli": "planning-center plans",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/planning-center/sync": {
+      "post": {
+        "operationId": "planning_center_sync",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterLinks"
+                }
+              }
+            },
+            "description": "The linked playlists"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read every linked plan now rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
+        "x-cli": "planning-center sync",
+        "x-scope": "library:write"
       }
     },
     "/v1/remote": {

@@ -11,14 +11,17 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, SongId};
 use livepresenter_api::planning_center::{
-    PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterMatch,
-    PlanningCenterMatched, PlanningCenterPlans,
+    PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterLink,
+    PlanningCenterLinks, PlanningCenterMatch, PlanningCenterMatched, PlanningCenterPlans,
+    PlanningCenterStatus,
 };
 use livepresenter_api::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, Song};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
+use super::planning_center_sync::Taken;
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::planning_center::{Item, PlanArrangement, Refusal, label_or, title_key};
+use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -40,6 +43,33 @@ pub(super) fn routes() -> Router<Shared> {
             routes::PLANNING_CENTER_IMPORT,
             guarded(Access::Scope(Scope::LibraryWrite), post(import)),
         )
+        .route(
+            routes::PLANNING_CENTER_LINKS,
+            guarded(Access::Scope(Scope::LibraryRead), get(links)),
+        )
+        .route(
+            routes::PLANNING_CENTER_SYNC,
+            guarded(Access::Scope(Scope::LibraryWrite), post(sync)),
+        )
+}
+
+async fn links(State(shared): State<Shared>) -> Response {
+    Json(PlanningCenterLinks {
+        links: shared
+            .planning_center
+            .linked()
+            .into_iter()
+            .map(|kept| kept.link)
+            .collect(),
+    })
+    .into_response()
+}
+
+async fn sync(State(shared): State<Shared>) -> Response {
+    if matches!(shared.planning_center.status(), PlanningCenterStatus::Off) {
+        return refused(Refusal::Off);
+    }
+    Json(super::planning_center_sync::check(&shared).await).into_response()
 }
 
 async fn status(State(shared): State<Shared>) -> Response {
@@ -97,6 +127,7 @@ async fn import(
         Ok(import) => import,
         Err(response) => return *response,
     };
+    let service_type_kept = service_type.clone();
     let fetched = off_thread(shared.clone(), move |shared| {
         let (name, items) = shared.planning_center.plan(&service_type, &plan)?;
         Ok((plan, name, items))
@@ -112,24 +143,27 @@ async fn import(
             "that plan id makes no playlist id",
         );
     };
-    let (cues, matched, placeholders) = match_items(&shared, items);
-    let replaced = shared.songs.playlist(&id).is_some();
-    let saved = if replaced {
-        shared.songs.playlist_change(&id, |playlist| {
-            playlist.name = name.clone();
-            playlist.items = cues;
-            Ok(())
-        })
-    } else {
-        shared.songs.playlist_create(Playlist {
-            id,
-            name,
-            items: cues,
-            folder: None,
-        })
+    let seen = items.iter().map(Item::seen).collect();
+    let link = PlanningCenterLink {
+        playlist: id.clone(),
+        service_type: service_type_kept,
+        plan,
+        checked: jiff::Timestamp::now().to_string(),
+        change: None,
+        problem: None,
     };
+    let (cues, matched, placeholders) = match_items(&shared, items);
+    let _turn = super::planning_center_sync::one_at_a_time().await;
+    let replaced = shared.songs.playlist(&id).is_some();
+    let (saved, taken) = pulled(&shared, id, name, cues).await;
     match saved {
         Ok(playlist) => {
+            if let Err(error) = super::planning_center_sync::link(&shared, link, seen, taken) {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "couldn't keep the plan in step with its playlist"
+                );
+            }
             tracing::info!(
                 by = caller.id,
                 playlist = %playlist.id,
@@ -157,10 +191,42 @@ async fn import(
     }
 }
 
+/// Puts a plan's items into its playlist, made new or pulled again. Pulled again, the live item
+/// stays where it is and items the operator added stay after the item they followed.
+async fn pulled(
+    shared: &Shared,
+    id: PlaylistId,
+    name: Label,
+    cues: Vec<Cue>,
+) -> (Result<Playlist, StoreError>, Taken) {
+    use super::planning_center_sync::{bring, live_at, ours_in};
+    if shared.songs.playlist(&id).is_none() {
+        let (items, taken) = bring(shared, &[], cues, &[], None);
+        let made = shared.songs.playlist_create(Playlist {
+            id,
+            name,
+            items,
+            folder: None,
+        });
+        return (made, taken);
+    }
+    let live = live_at(shared, &id).await;
+    let mut taken = Taken::default();
+    let saved = shared.songs.playlist_change(&id, |playlist| {
+        let ours = ours_in(shared, &id, &playlist.items);
+        let (items, made) = bring(shared, &playlist.items, cues, &ours, live);
+        playlist.name = name;
+        playlist.items = items;
+        taken = made;
+        Ok(())
+    });
+    (saved, taken)
+}
+
 /// Turns a plan's items into cues: a song matches the library by CCLI number, then by title, and
 /// sings in the plan's arrangement; a header becomes a playlist header, and one with no name is left
 /// out; everything else becomes a placeholder.
-fn match_items(
+pub(super) fn match_items(
     shared: &Shared,
     items: Vec<Item>,
 ) -> (Vec<Cue>, Vec<PlanningCenterMatched>, Vec<Label>) {
@@ -283,7 +349,7 @@ fn section_named(song: &Song, part: &str) -> Option<SectionId> {
         .map(|s| s.id.clone())
 }
 
-async fn off_thread<T: Send + 'static>(
+pub(super) async fn off_thread<T: Send + 'static>(
     shared: Shared,
     work: impl FnOnce(&Shared) -> Result<T, Refusal> + Send + 'static,
 ) -> Result<T, Refusal> {

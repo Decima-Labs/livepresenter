@@ -7,8 +7,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use livepresenter_api::home::PLANNING_CENTER_LINKS_FILE;
 use livepresenter_api::library::Label;
-use livepresenter_api::planning_center::{PlanningCenterPlan, PlanningCenterStatus};
+use livepresenter_api::planning_center::{
+    PlanningCenterLink, PlanningCenterPlan, PlanningCenterStatus,
+};
 use livepresenter_api::playlists::PLAYLIST_ITEMS_MAX;
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +36,8 @@ const PAGE: usize = 100;
 /// Planning Center never outlives the request that asked for it.
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 const RETRY_AFTER_MAX: u32 = 3600;
+/// The most plans kept in step at once, the latest pulled kept; each costs a read or two a check.
+const LINKS_MAX: usize = 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -56,6 +61,30 @@ struct Saved {
     organization: Label,
 }
 
+/// A plan item as it was last read, so the next read can say what changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Seen {
+    pub kind: String,
+    pub title: String,
+    /// The song's CCLI number and arrangement, which change it without changing its title.
+    pub detail: String,
+}
+
+/// A playlist kept in step with its plan.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkedPlan {
+    pub link: PlanningCenterLink,
+    /// The plan's items as last read.
+    pub seen: Vec<Seen>,
+    /// The playlist items the plan put there, each by its item key; any other is the operator's.
+    pub ours: Vec<String>,
+    /// Whether the playlist still holds an item the plan dropped while it was live.
+    #[serde(default)]
+    pub holding: bool,
+}
+
 /// One item of a plan, in its order.
 #[derive(Debug)]
 pub enum Item {
@@ -73,6 +102,42 @@ pub enum Item {
     },
 }
 
+impl Item {
+    /// The item as the next read compares it.
+    pub fn seen(&self) -> Seen {
+        let tidy = |title: &str| title.split_whitespace().collect::<Vec<_>>().join(" ");
+        match self {
+            Self::Song {
+                title,
+                ccli,
+                arrangement,
+            } => Seen {
+                kind: "song".into(),
+                title: tidy(title),
+                detail: format!(
+                    "{} {}",
+                    ccli.map_or_else(String::new, |n| n.to_string()),
+                    arrangement.as_ref().map_or_else(String::new, |a| format!(
+                        "{}: {}",
+                        a.name,
+                        a.sequence.join(", ")
+                    ))
+                ),
+            },
+            Self::Header { title } => Seen {
+                kind: "header".into(),
+                title: tidy(title),
+                detail: String::new(),
+            },
+            Self::Other { title } => Seen {
+                kind: "item".into(),
+                title: tidy(title),
+                detail: String::new(),
+            },
+        }
+    }
+}
+
 /// The arrangement a plan sings a song in: its name and its sections' names, as "Verse 1".
 #[derive(Debug)]
 pub struct PlanArrangement {
@@ -83,6 +148,9 @@ pub struct PlanArrangement {
 #[derive(Debug)]
 pub struct PlanningCenter {
     file: PathBuf,
+    links_file: PathBuf,
+    /// The playlists kept in step with their plans, the latest pulled first.
+    links: Mutex<Vec<LinkedPlan>>,
     keychain: Option<PathBuf>,
     host: String,
     /// The Keychain account, one per engine home, so one home's token never serves another.
@@ -110,8 +178,20 @@ impl PlanningCenter {
             None => None,
         };
         let account = format!("{ACCOUNT} {}", file.parent().unwrap_or(&file).display());
+        let links_file = file.with_file_name(PLANNING_CENTER_LINKS_FILE);
+        let links = match read_if_present(&links_file)? {
+            Some(bytes) => parse_own_file::<Vec<LinkedPlan>>(&bytes).with_context(|| {
+                format!(
+                    "{} isn't one this engine wrote; move it aside to pull the plans again",
+                    links_file.display()
+                )
+            })?,
+            None => Vec::new(),
+        };
         Ok(Self {
             file,
+            links_file,
+            links: Mutex::new(links),
             keychain: std::env::var_os(KEYCHAIN_ENV).map(PathBuf::from),
             host,
             account,
@@ -284,6 +364,28 @@ impl PlanningCenter {
             })?,
             items.into_iter().map(|(_, item)| item).collect(),
         ))
+    }
+
+    /// The playlists kept in step with their plans, the latest pulled first.
+    pub fn linked(&self) -> Vec<LinkedPlan> {
+        self.links
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Changes the linked playlists and keeps them, the latest pulled first and at most 20.
+    ///
+    /// # Errors
+    /// The file couldn't be written; nothing changes then.
+    pub fn change_links(&self, change: impl FnOnce(&mut Vec<LinkedPlan>)) -> Result<()> {
+        let mut links = self.links.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = links.clone();
+        change(&mut changed);
+        changed.truncate(LINKS_MAX);
+        write_private(&self.links_file, &serde_json::to_vec_pretty(&changed)?)?;
+        *links = changed;
+        Ok(())
     }
 
     fn credential(&self) -> Result<Credential, Refusal> {

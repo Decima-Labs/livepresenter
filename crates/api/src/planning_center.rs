@@ -6,7 +6,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::library::{Label, Playlist, SongId};
+use crate::library::{Label, Playlist, PlaylistId, SongId};
 use crate::routes;
 
 /// Whether this engine can reach a church's Planning Center account.
@@ -102,6 +102,51 @@ pub struct PlanningCenterImported {
     pub placeholders: Vec<Label>,
 }
 
+/// A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan
+/// again every 30 seconds while Planning Center is connected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterLink {
+    pub playlist: PlaylistId,
+    pub service_type: String,
+    pub plan: String,
+    /// When the engine last read the plan, as an RFC 3339 time.
+    pub checked: String,
+    /// The last change the plan brought to the playlist, if it has changed since it was pulled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<PlanningCenterChange>,
+    /// Why the last read of the plan failed, when it did; the playlist stays as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// What changed in a plan, as the playlist took it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterChange {
+    /// When the playlist took the change, as an RFC 3339 time.
+    pub at: String,
+    /// Items the plan gained, by their titles in the plan.
+    pub added: Vec<Label>,
+    /// Items the plan lost.
+    pub removed: Vec<Label>,
+    /// Items still in the plan whose song, arrangement or kind changed.
+    pub changed: Vec<Label>,
+    /// True when items still in the plan moved.
+    pub moved: bool,
+    /// The live item, when the plan dropped it: it stays in the playlist, as it was, until it's off
+    /// the screens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Label>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterLinks {
+    /// The playlists kept in step with their plans, the latest pulled first.
+    pub links: Vec<PlanningCenterLink>,
+}
+
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,
     generator: &mut SchemaGenerator,
@@ -169,6 +214,27 @@ pub(crate) fn add_paths(
             "x-cli": "planning-center import",
             "requestBody": body(generator.subschema_for::<PlanningCenterImport>().to_value()),
             "responses": ok("The playlist, and how each item matched", generator.subschema_for::<PlanningCenterImported>().to_value()),
+        }}),
+    );
+    let links = generator.subschema_for::<PlanningCenterLinks>().to_value();
+    paths.insert(
+        routes::PLANNING_CENTER_LINKS.into(),
+        json!({ "get": {
+            "operationId": "planning_center_links",
+            "summary": "List the playlists kept in step with their plans: when each plan was last read, and what last changed",
+            "x-scope": "library:read",
+            "x-cli": "planning-center links",
+            "responses": ok("The linked playlists", links.clone()),
+        }}),
+    );
+    paths.insert(
+        routes::PLANNING_CENTER_SYNC.into(),
+        json!({ "post": {
+            "operationId": "planning_center_sync",
+            "summary": "Read every linked plan now rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
+            "x-scope": "library:write",
+            "x-cli": "planning-center sync",
+            "responses": ok("The linked playlists", links),
         }}),
     );
 }

@@ -593,6 +593,18 @@ impl Client {
         self.post_json(routes::PLANNING_CENTER_IMPORT, import)
     }
 
+    pub fn planning_center_links(
+        &self,
+    ) -> Result<crate::planning_center::PlanningCenterLinks, ClientError> {
+        self.get_json(routes::PLANNING_CENTER_LINKS)
+    }
+
+    pub fn planning_center_sync(
+        &self,
+    ) -> Result<crate::planning_center::PlanningCenterLinks, ClientError> {
+        self.post_json(routes::PLANNING_CENTER_SYNC, &serde_json::json!({}))
+    }
+
     pub fn fonts(&self) -> Result<crate::FontList, ClientError> {
         self.get_json(routes::FONTS)
     }
