@@ -735,7 +735,7 @@ async fn playlist(
 }
 
 /// What the operator's playlist calls an item.
-fn titled(shared: &Shared, cue: &Cue) -> String {
+pub(super) fn titled(shared: &Shared, cue: &Cue) -> String {
     match cue {
         Cue::Song { song, .. } => shared
             .songs

@@ -48,12 +48,12 @@ ask opened 'await d.until(s=>s.link==="up"&&!s.pickOff);d.$("#stageLayoutsBtn").
 [ "$(ui opened boxes)" = current,next ] && [ "$(ui opened ids)" = "" ] && [ "$(ui opened save)" = off ] \
   && ok "Edit in the Live column opens the Stage layouts sheet on a new layout of the current and next slides" || fail "opening the sheet: $(cat "$evidence/opened.json")"
 
-ask everything 'd.$("#stlPresets [data-preset=Everything]").click();await d.until(s=>s.boxes.split(",").length===6)'
-[ "$(ui everything parts)" = current,next,clock,timer,notes,message ] \
-  && ok "the Everything preset places all six parts, each ticked under Parts" || fail "the Everything preset: $(cat "$evidence/everything.json")"
+ask everything 'd.$("#stlPresets [data-preset=Everything]").click();await d.until(s=>s.boxes.split(",").length===8)'
+[ "$(ui everything parts)" = current,next,clock,timer,notes,message,up_next,video_left ] \
+  && ok "the Everything preset places all eight parts, each ticked under Parts" || fail "the Everything preset: $(cat "$evidence/everything.json")"
 
 ask no-notes 'd.$("#stlParts [data-part=notes]").click();await d.until(s=>!s.parts.includes("notes"))'
-[ "$(ui no-notes boxes)" = current,next,clock,timer,message ] && ok "unticking Notes takes its box off the canvas" || fail "taking the notes away: $(cat "$evidence/no-notes.json")"
+[ "$(ui no-notes boxes)" = current,next,clock,timer,message,up_next,video_left ] && ok "unticking Notes takes its box off the canvas" || fail "taking the notes away: $(cat "$evidence/no-notes.json")"
 
 ask dragged "$(drag clock box -400 -10)$(drag clock grip -60 0)"'await d.hold(100)'
 python3 -I - "$evidence/dragged.json" "$evidence/no-notes.json" <<'PY' > "$evidence/dragged.txt" 2>&1 && ok "dragging the clock moves it left and dragging its corner narrows it: $(cat "$evidence/dragged.txt")" || fail "dragging the clock: $(cat "$evidence/dragged.txt")"
@@ -66,7 +66,7 @@ PY
 clock="$(frame_of "$evidence/dragged.json" clock 2>/dev/null)"
 
 ask saved 'd.type("#stlName","Worship band");await d.until(s=>s.save==="on");d.$("#stlSave").click();await d.until(s=>s.ids==="worship-band")'
-[ "$(stored '[b["part"] for b in l["boxes"]] + [l["name"]]')" = '["current", "next", "clock", "timer", "message", "Worship band"]' ] && [ "$(stored 'l["boxes"][2]["frame"]')" = "$clock" ] \
+[ "$(stored '[b["part"] for b in l["boxes"]] + [l["name"]]')" = '["current", "next", "clock", "timer", "message", "up_next", "video_left", "Worship band"]' ] && [ "$(stored 'l["boxes"][2]["frame"]')" = "$clock" ] \
   && ok "Save stores the layout in the engine with the clock where it was dragged" || fail "saving: app $(cat "$evidence/saved.json"), engine $("$cli" stage-layout list 2>&1 | head -c 400)"
 [ "$(ui saved pick)" = ",worship-band" ] && ok "the Live column's Stage layout list offers it after the built-in arrangement" || fail "the Live column's list: $(ui saved pick)"
 

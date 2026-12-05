@@ -7000,7 +7000,7 @@
         "items": {
           "$ref": "#/components/schemas/StageBox"
         },
-        "maxItems": 6,
+        "maxItems": 8,
         "minItems": 1,
         "type": "array"
       },
@@ -7098,6 +7098,16 @@
           {
             "const": "message",
             "description": "The message to the stage, such as \"wrap up in 5\".",
+            "type": "string"
+          },
+          {
+            "const": "up_next",
+            "description": "The playlist's next item, such as \"Up next: Sermon\".",
+            "type": "string"
+          },
+          {
+            "const": "video_left",
+            "description": "How long the live video has left.",
             "type": "string"
           }
         ]
@@ -7272,6 +7282,20 @@
               }
             ],
             "description": "The timer asked for, or else the first started one; absent when it isn't started."
+          },
+          "up_next": {
+            "description": "The name of the playlist's item after the live one; absent when what is live didn't go up\nfrom a playlist or is its last item.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "video_left": {
+            "description": "How long the live video has left, such as 1:05; absent when no video is live or its\nlength isn't known.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

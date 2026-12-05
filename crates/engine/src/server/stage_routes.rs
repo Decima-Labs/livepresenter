@@ -5,10 +5,10 @@ use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use livepresenter_api::library::{Slide, TimerId};
+use livepresenter_api::library::{Cue, Slide, TimerId};
 use livepresenter_api::screens::Languages;
 use livepresenter_api::stage::{StagePreview, StageQuery, StageView};
-use livepresenter_api::{Live, ProblemCode, Scope, SlideText, routes};
+use livepresenter_api::{Live, Playback, ProblemCode, Scope, SlideText, routes};
 
 use super::{Access, Shared, ask, cue_slides, guarded, object_body, problem};
 
@@ -157,6 +157,8 @@ async fn view(
         .into_iter()
         .find(|reading| timer.as_ref().is_none_or(|id| *id == reading.timer));
     let clock = jiff::ZonedDateTime::now().strftime("%-I:%M %p").to_string();
+    let up_next = up_next(shared, &state.live);
+    let video_left = video_left(shared, &state.live, state.video.as_ref());
     Ok(StageView {
         current,
         next,
@@ -166,7 +168,54 @@ async fn view(
         shows: state.screens.look.stage,
         note: state.screens.note,
         notes,
+        up_next,
+        video_left,
         boxes: layout.map(|layout| layout.boxes),
+    })
+}
+
+/// The name of the playlist's item after the live one, stepping over headers.
+fn up_next(shared: &Shared, live: &Live) -> Option<String> {
+    let Live::Cue {
+        cue,
+        from: Some(from),
+        ..
+    } = live
+    else {
+        return None;
+    };
+    let place = super::placed(shared, (**from).clone(), cue)?;
+    let items = shared.songs.playlist(&place.playlist)?.items;
+    let at = super::shown_after(&items, place.at, super::Step::Next)?;
+    let item = items.get(usize::try_from(at).ok()?)?;
+    Some(super::remote_routes::titled(shared, item))
+}
+
+/// How long the live video has left, as 1:05 or 1:02:05, rounded up to the second.
+fn video_left(shared: &Shared, live: &Live, playback: Option<&Playback>) -> Option<String> {
+    let (
+        Live::Cue {
+            cue: Cue::Media { media, .. },
+            ..
+        },
+        Some(playback),
+    ) = (live, playback)
+    else {
+        return None;
+    };
+    let length = shared
+        .media
+        .list()
+        .media
+        .into_iter()
+        .find(|found| found.id == *media)?
+        .duration_ms?;
+    let seconds = length.saturating_sub(playback.position_ms).div_ceil(1000);
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    Some(if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
     })
 }
 

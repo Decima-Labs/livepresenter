@@ -41,6 +41,14 @@ pub struct StageView {
     /// The live page's speaker notes, drawn under a small copy of the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<NoteText>,
+    /// The name of the playlist's item after the live one; absent when what is live didn't go up
+    /// from a playlist or is its last item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_next: Option<String>,
+    /// How long the live video has left, such as 1:05; absent when no video is live or its
+    /// length isn't known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_left: Option<String>,
     /// Where each part sits, from the stage layout in use; absent, the stage screen's own
     /// arrangement.
     #[serde(default, skip_serializing_if = "Option::is_none")]

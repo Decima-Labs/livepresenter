@@ -1,6 +1,7 @@
-//! Stage layouts: where the current and next slides, the clock, a timer, the notes and the message
-//! to the stage sit on the stage screen, as ProPresenter's stage layouts place them. One is in use
-//! at a time; with none, the stage screen keeps its own arrangement.
+//! Stage layouts: where the current and next slides, the clock, a timer, the notes, the message,
+//! the playlist's next item and the video's time left sit on the stage screen, as ProPresenter's
+//! stage layouts place them. One is in use at a time; with none, the stage screen keeps its own
+//! arrangement.
 
 use std::borrow::Cow;
 
@@ -56,17 +57,21 @@ pub enum StagePart {
     Notes,
     /// The message to the stage, such as "wrap up in 5".
     Message,
+    /// The playlist's next item, such as "Up next: Sermon".
+    UpNext,
+    /// How long the live video has left.
+    VideoLeft,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum StageLayoutError {
-    #[error("a stage layout places 1 to 6 boxes, each part at most once")]
+    #[error("a stage layout places 1 to 8 boxes, each part at most once")]
     Boxes,
     #[error("a stage box lies inside the {CANVAS_WIDTH} by {CANVAS_HEIGHT} stage screen")]
     Frame,
 }
 
-/// A stage layout's boxes: 1 to 6, each part at most once, each inside the stage screen.
+/// A stage layout's boxes: 1 to 8, each part at most once, each inside the stage screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<StageBox>", into = "Vec<StageBox>")]
 pub struct StageBoxes(Vec<StageBox>);
@@ -121,7 +126,7 @@ impl JsonSchema for StageBoxes {
             "type": "array",
             "items": placed,
             "minItems": 1,
-            "maxItems": 6,
+            "maxItems": 8,
             "description": "Each part at most once, inside the 1920 by 1080 stage screen",
         })
     }
