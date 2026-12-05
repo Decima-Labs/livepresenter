@@ -48,6 +48,7 @@ use livepresenter_api::singer::{SingerChoice, SingerStatus};
 use livepresenter_api::song_find::{SongFind, SongHits};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
+use livepresenter_api::stream::StreamStatus;
 use livepresenter_api::sync::{
     SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncPlace, SyncStatus,
 };
@@ -453,6 +454,38 @@ pub fn record_stop(
     engine: tauri::State<'_, Engine>,
 ) -> Result<livepresenter_api::record::RecordStatus, Fault> {
     Ok(engine.client()?.record_stop()?)
+}
+
+#[tauri::command(async)]
+pub fn stream(engine: tauri::State<'_, Engine>) -> Result<StreamStatus, Fault> {
+    Ok(engine.client()?.stream()?)
+}
+
+/// The key goes from the field to the engine, which keeps it in the Keychain; nothing here keeps it.
+#[tauri::command(async)]
+pub fn stream_set(
+    engine: tauri::State<'_, Engine>,
+    set: livepresenter_api::stream::StreamDestination,
+) -> Result<StreamStatus, Fault> {
+    Ok(engine.client()?.stream_set(&set)?)
+}
+
+#[tauri::command(async)]
+pub fn stream_forget(engine: tauri::State<'_, Engine>) -> Result<StreamStatus, Fault> {
+    Ok(engine.client()?.stream_forget()?)
+}
+
+#[tauri::command(async)]
+pub fn stream_start(
+    engine: tauri::State<'_, Engine>,
+    start: livepresenter_api::stream::StreamStart,
+) -> Result<StreamStatus, Fault> {
+    Ok(engine.client()?.stream_start(&start)?)
+}
+
+#[tauri::command(async)]
+pub fn stream_stop(engine: tauri::State<'_, Engine>) -> Result<StreamStatus, Fault> {
+    Ok(engine.client()?.stream_stop()?)
 }
 
 #[tauri::command(async)]

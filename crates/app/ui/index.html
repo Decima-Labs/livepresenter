@@ -11,6 +11,7 @@
 <script src="looks.js" defer></script>
 <script src="cleargroups.js" defer></script>
 <script src="record.js" defer></script>
+<script src="stream.js" defer></script>
 <script src="slidecanvas.js" defer></script>
 </head>
 <body>
@@ -362,6 +363,15 @@
         <div class="row recrow"><button class="btn primary" type="button" id="recBtn">Record</button><span class="rectime" id="recTime" role="timer" aria-live="off">0:00:00</span><span class="small" id="recSize"></span></div>
         <p class="small" id="recLast" hidden></p>
         <span class="err" id="recErr" role="alert" hidden></span>
+        <h2>Stream</h2>
+        <p class="small">Send the stream screen and the sound mix live to a service such as YouTube or Facebook. The stream key goes into this Mac's Keychain and isn't shown again.</p>
+        <form class="kvlist boxed" id="strForm">
+          <div class="fields"><div class="field"><label for="strUrl">Server</label><input class="input" id="strUrl" placeholder="rtmps://a.rtmps.youtube.com/live2" autocomplete="off" spellcheck="false" maxlength="512"></div>
+            <div class="field"><label for="strKey">Stream key</label><input class="input" id="strKey" type="password" autocomplete="off" spellcheck="false" maxlength="512"></div>
+            <button class="btn" type="submit" id="strSave">Save</button><button class="btn sm" type="button" id="strForget" hidden>Forget</button></div>
+        </form>
+        <div class="row recrow"><button class="btn primary" type="button" id="strBtn">Go live</button><span class="small" id="strHealth" role="status"></span></div>
+        <span class="err" id="strErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-sound" hidden>
         <h1>Sound</h1>
