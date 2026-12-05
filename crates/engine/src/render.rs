@@ -1,6 +1,7 @@
 mod fade;
 mod fit;
 mod lower;
+mod mask;
 mod pattern;
 mod placed;
 
@@ -205,6 +206,8 @@ pub struct Picture {
 
 struct PageDrawing {
     pipeline: wgpu::RenderPipeline,
+    /// Draws a mask on a keyed output, clearing what it hides so the key hides it too.
+    cut: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
@@ -382,6 +385,7 @@ impl Renderer {
             output,
             fit: fit.clone(),
             picture,
+            mask: None,
         });
     }
 
@@ -1042,6 +1046,7 @@ impl Renderer {
         let texture = self.layer_texture(width, height, "fitted output");
         let inner = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.draw_what(&inner, width, height, what, name)?;
+        self.mask_for(at, width, height);
         let Some(fitting) = self.fits.get(at) else {
             return Ok(());
         };
@@ -1086,9 +1091,42 @@ impl Renderer {
                 pass.set_bind_group(0, &page.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
+            if let Some(mask) = &fitting.mask {
+                pass.set_pipeline(if keyed {
+                    &self.pages.cut
+                } else {
+                    &self.pages.pipeline
+                });
+                pass.set_bind_group(0, &mask.bind, &[]);
+                pass.draw(0..4, 0..1);
+            }
         }
         self.queue.submit([encoder.finish()]);
         Ok(())
+    }
+
+    /// Draws the mask of the fit at `at` for an output `width` by `height`, once for each size.
+    fn mask_for(&mut self, at: usize, width: u32, height: u32) {
+        let Some(fitting) = self.fits.get(at) else {
+            return;
+        };
+        let Some(shape) = &fitting.fit.mask else {
+            return;
+        };
+        let drawn = fitting
+            .mask
+            .as_ref()
+            .is_some_and(|page| page.texture.width() == width && page.texture.height() == height);
+        if drawn {
+            return;
+        }
+        let picture = mask::picture(shape, width, height);
+        let page = self
+            .pages
+            .upload_at(&self.device, &self.queue, &picture, fit::WHOLE_OUTPUT);
+        if let Some(fitting) = self.fits.get_mut(at) {
+            fitting.mask = Some(page);
+        }
     }
 
     /// Draws a feed, part way from the last slide to the next while `screen` is moving.
@@ -1913,37 +1951,52 @@ impl PageDrawing {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("page pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::default(),
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[("srgb", if format.is_srgb() { 1.0 } else { 0.0 })],
+        let make = |label, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::default(),
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("srgb", if format.is_srgb() { 1.0 } else { 0.0 })],
+                        ..Default::default()
+                    },
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
                     ..Default::default()
                 },
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                cache: None,
+                multiview_mask: None,
+            })
+        };
+        let pipeline = make("page pipeline", wgpu::BlendState::ALPHA_BLENDING);
+        let clearing = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let cut = make(
+            "mask cut pipeline",
+            wgpu::BlendState {
+                color: clearing,
+                alpha: clearing,
             },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            cache: None,
-            multiview_mask: None,
-        });
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("page sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1952,6 +2005,7 @@ impl PageDrawing {
         });
         Self {
             pipeline,
+            cut,
             layout,
             sampler,
         }

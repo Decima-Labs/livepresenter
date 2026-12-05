@@ -7583,12 +7583,35 @@ function renderSetup() {
 
 const FIT_OUTPUTS = { audience: "Audience", stage: "Stage", ndi: "NDI", decklink: "DeckLink" };
 const PLAIN_COLOUR = { brightness: 0, contrast: 0, saturation: 0 };
-const PLAIN_FIT = { scale: 100, x: 0, y: 0, crop: { left: 0, right: 0, top: 0, bottom: 0 }, colour: PLAIN_COLOUR, wall: null };
+const PLAIN_FIT = { scale: 100, x: 0, y: 0, crop: { left: 0, right: 0, top: 0, bottom: 0 }, colour: PLAIN_COLOUR, wall: null, mask: null };
+const MASK_SHAPES = { "": "None", rectangle: "Rectangle", rounded_rectangle: "Rounded rectangle", ellipse: "Ellipse", polygon: "Drawn shape" };
+const MASK_HINTS = {
+  "": "The whole output shows.",
+  polygon: "Click the preview to add each corner, in order. The shape shows once it has three.",
+  box: "Drag across the preview to draw it. Only what's inside shows, back wall too.",
+};
 
 // The engine leaves out an output that isn't changed, and a crop edge, colour or wall that isn't set.
 function keptFit(output) {
   const kept = app.settings?.outputs?.[output] ?? {};
-  return { ...PLAIN_FIT, ...kept, crop: { ...PLAIN_FIT.crop, ...kept.crop }, colour: { ...PLAIN_COLOUR, ...kept.colour }, wall: kept.wall ?? null };
+  return { ...PLAIN_FIT, ...kept, crop: { ...PLAIN_FIT.crop, ...kept.crop }, colour: { ...PLAIN_COLOUR, ...kept.colour }, wall: kept.wall ?? null, mask: kept.mask ?? null };
+}
+
+// The mask as an SVG path over a 1920 by 1080 box: the whole box, then the shape, so even-odd
+// filling darkens only what the shape leaves out.
+function maskPath(mask) {
+  const whole = "M0 0H1920V1080H0Z";
+  if (!mask) return whole;
+  if (mask.shape === "polygon") return mask.points.length < 3 ? whole : `${whole}M${mask.points.map((p) => `${p.x} ${p.y}`).join("L")}Z`;
+  const { left: l, top: t, width: w, height: h } = mask.area;
+  if (mask.shape === "ellipse") return `${whole}M${l} ${t + h / 2}a${w / 2} ${h / 2} 0 1 0 ${w} 0a${w / 2} ${h / 2} 0 1 0 ${-w} 0Z`;
+  const r = mask.shape === "rounded_rectangle" ? mask.radius : 0;
+  return `${whole}M${l + r} ${t}H${l + w - r}a${r} ${r} 0 0 1 ${r} ${r}V${t + h - r}a${r} ${r} 0 0 1 ${-r} ${r}H${l + r}a${r} ${r} 0 0 1 ${-r} ${-r}V${t + r}a${r} ${r} 0 0 1 ${r} ${-r}Z`;
+}
+
+// A mask the engine can take: a drawn shape counts once it has three corners.
+function keptMask(mask) {
+  return mask?.shape === "polygon" && mask.points.length < 3 ? null : mask;
 }
 
 // The engine draws every output at 1920 × 1080; a display shows it at its own size.
@@ -7657,9 +7680,20 @@ function renderFits(up) {
       return button;
     }));
   const pic = el("div", { className: "fit-pic" }, el("span", {}, `${FIT_OUTPUTS[output]} picture`), el("span", { className: "fit-bars" }));
-  const preview = el("div", { className: "fit-preview", id: "fitPreview" }, pic);
+  const svgNs = "http://www.w3.org/2000/svg";
+  const shade = document.createElementNS(svgNs, "svg");
+  const shadePath = document.createElementNS(svgNs, "path");
+  shade.setAttribute("viewBox", "0 0 1920 1080");
+  shade.setAttribute("preserveAspectRatio", "none");
+  shade.setAttribute("class", "fit-mask");
+  shade.id = "fitMaskDraw";
+  shadePath.setAttribute("fill-rule", "evenodd");
+  shade.append(shadePath);
+  const preview = el("div", { className: "fit-preview", id: "fitPreview" }, pic, shade);
   const paint = () => {
     const { wall } = fit;
+    shadePath.setAttribute("d", maskPath(fit.mask));
+    shade.classList.toggle("drawing", Boolean(fit.mask));
     Object.assign(pic.style, fitStyle(fit));
     Object.assign(minis[output].style, fitStyle(fit));
     preview.style.backgroundColor = wall?.kind === "colour" ? wall.colour : "#000";
@@ -7682,6 +7716,66 @@ function renderFits(up) {
     number.addEventListener("change", () => { take(number, range); number.value = range.value; });
     return el("label", { className: "fit-row" }, el("span", { className: "k" }, label), range, number);
   };
+  // The preview's point under the pointer, in canvas pixels.
+  const canvasAt = (event) => {
+    const box = shade.getBoundingClientRect();
+    const clamp = (v, max) => Math.round(Math.min(max, Math.max(0, v)));
+    return { x: clamp(((event.clientX - box.left) / box.width) * 1920, 1920), y: clamp(((event.clientY - box.top) / box.height) * 1080, 1080) };
+  };
+  let dragFrom = null;
+  shade.addEventListener("pointerdown", (event) => {
+    if (!up || !fit.mask) return;
+    const at = canvasAt(event);
+    if (fit.mask.shape === "polygon") {
+      if (fit.mask.points.length < 64) fit.mask = { ...fit.mask, points: [...fit.mask.points, at] };
+      changed();
+      return;
+    }
+    dragFrom = at;
+    shade.setPointerCapture?.(event.pointerId);
+  });
+  shade.addEventListener("pointermove", (event) => {
+    if (!dragFrom || !fit.mask?.area) return;
+    const at = canvasAt(event);
+    const area = { left: Math.min(dragFrom.x, at.x), top: Math.min(dragFrom.y, at.y), width: Math.max(8, Math.abs(at.x - dragFrom.x)), height: Math.max(8, Math.abs(at.y - dragFrom.y)) };
+    area.width = Math.min(area.width, 1920 - area.left);
+    area.height = Math.min(area.height, 1080 - area.top);
+    const radius = fit.mask.shape === "rounded_rectangle" ? Math.min(fit.mask.radius, Math.floor(Math.min(area.width, area.height) / 2)) : undefined;
+    fit.mask = { ...fit.mask, area, ...(radius === undefined ? {} : { radius }) };
+    paint();
+  });
+  const dragDone = () => { if (dragFrom) { dragFrom = null; changed(); } };
+  shade.addEventListener("pointerup", dragDone);
+  shade.addEventListener("pointercancel", dragDone);
+  const maskHint = el("span", { className: "small", id: "fitMaskHint" });
+  const maskPick = el("select", { className: "input", id: "fitMask", disabled: !up, ariaLabel: "Mask shape" },
+    ...Object.entries(MASK_SHAPES).map(([value, label]) => el("option", { value, selected: (fit.mask?.shape ?? "") === value }, label)));
+  const radiusRow = row("Corner radius", "radius", 0, 540, () => fit.mask?.radius ?? 0, (v) => {
+    if (fit.mask?.shape !== "rounded_rectangle") return;
+    fit.mask = { ...fit.mask, radius: Math.min(v, Math.floor(Math.min(fit.mask.area.width, fit.mask.area.height) / 2)) };
+  });
+  const clearCorners = el("button", { className: "btn sm", type: "button", id: "fitMaskClear", disabled: !up }, "Start the shape again");
+  const showMaskControls = () => {
+    const shape = fit.mask?.shape ?? "";
+    radiusRow.hidden = shape !== "rounded_rectangle";
+    clearCorners.hidden = shape !== "polygon";
+    maskHint.textContent = MASK_HINTS[shape === "polygon" || shape === "" ? shape : "box"];
+  };
+  maskPick.addEventListener("change", () => {
+    const shape = maskPick.value;
+    const area = fit.mask?.area ?? { left: 480, top: 270, width: 960, height: 540 };
+    fit.mask = !shape ? null
+      : shape === "polygon" ? { shape, points: [] }
+      : shape === "rounded_rectangle" ? { shape, area, radius: Math.min(120, Math.floor(Math.min(area.width, area.height) / 2)) }
+      : { shape, area };
+    const range = radiusRow.querySelector("input[type=range]");
+    range.value = String(fit.mask?.radius ?? 0);
+    radiusRow.querySelector("input[type=number]").value = range.value;
+    showMaskControls();
+    changed();
+  });
+  clearCorners.addEventListener("click", () => { fit.mask = { shape: "polygon", points: [] }; changed(); });
+  showMaskControls();
   const edge = (label, side) => row(label, `crop-${side}`, 0, 480, () => fit.crop[side], (v) => { fit.crop[side] = v; });
   const tone = (label, key) => row(label, key, -100, 100, () => fit.colour[key], (v) => { fit.colour = { ...fit.colour, [key]: v }; });
   const wallPick = el("select", { className: "input", id: "fitWall", disabled: !up, ariaLabel: "Back wall" },
@@ -7711,6 +7805,9 @@ function renderFits(up) {
     edge("Trim left", "left"), edge("Trim right", "right"), edge("Trim top", "top"), edge("Trim bottom", "bottom"),
     tone("Brightness", "brightness"), tone("Contrast", "contrast"), tone("Saturation", "saturation"),
     el("label", { className: "fit-row" }, el("span", { className: "k" }, "Back wall"), wallPick, colour),
+    el("label", { className: "fit-row" }, el("span", { className: "k" }, "Mask"), maskPick),
+    radiusRow,
+    el("div", { className: "row" }, maskHint, clearCorners),
     el("div", { className: "row" }, reset, el("span", { className: "small", id: "fitNote", role: "status" }))));
   paint();
 }
@@ -7718,7 +7815,10 @@ function renderFits(up) {
 function saveFits() {
   clearTimeout(app.fitTimer);
   app.fitTimer = setTimeout(async () => {
-    const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => [o, app.fitDraft[o] ?? keptFit(o)]));
+    const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => {
+      const fit = app.fitDraft[o] ?? keptFit(o);
+      return [o, { ...fit, mask: keptMask(fit.mask) }];
+    }));
     try {
       app.settings = await invoke("settings_set", { settings: { ...app.settings, outputs } });
       app.fitKept = JSON.stringify(app.settings.outputs ?? {});

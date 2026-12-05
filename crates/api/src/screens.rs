@@ -487,6 +487,9 @@ pub struct OutputFit {
     /// What shows around the picture and where its edges are cut; black without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall: Option<Wall>,
+    /// The part of the output that shows, back wall and all; the whole output without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<Mask>,
 }
 
 fn full_scale() -> u16 {
@@ -502,6 +505,7 @@ impl Default for OutputFit {
             crop: Crop::default(),
             colour: ColourAdjust::default(),
             wall: None,
+            mask: None,
         }
     }
 }
@@ -550,7 +554,107 @@ impl OutputFit {
                 "an output's brightness, contrast and saturation change by at most {ADJUST_MAX} percent"
             ));
         }
-        None
+        self.mask.as_ref().and_then(Mask::fault)
+    }
+}
+
+/// The canvas every output is drawn on, in pixels.
+pub const CANVAS_WIDTH: u16 = 1920;
+pub const CANVAS_HEIGHT: u16 = 1080;
+/// The narrowest a mask's box is, in canvas pixels.
+pub const MASK_SIDE_MIN: u16 = 8;
+pub const MASK_POINTS_MAX: usize = 64;
+
+/// The shape of an output that shows, in pixels of the 1920 by 1080 canvas; the rest of the
+/// output is black, or clear on a keyed output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Mask {
+    Rectangle {
+        area: MaskArea,
+    },
+    RoundedRectangle {
+        area: MaskArea,
+        /// How far each corner is rounded; at most half the box's shorter side.
+        radius: u16,
+    },
+    Ellipse {
+        area: MaskArea,
+    },
+    /// A shape drawn corner by corner, 3 to 64 of them, in the order they join.
+    Polygon {
+        points: Vec<MaskPoint>,
+    },
+}
+
+/// A mask's box: its left and top edges and its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaskArea {
+    #[schemars(range(max = 1920))]
+    pub left: u16,
+    #[schemars(range(max = 1080))]
+    pub top: u16,
+    #[schemars(range(min = 8, max = 1920))]
+    pub width: u16,
+    #[schemars(range(min = 8, max = 1080))]
+    pub height: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaskPoint {
+    #[schemars(range(max = 1920))]
+    pub x: u16,
+    #[schemars(range(max = 1080))]
+    pub y: u16,
+}
+
+impl Mask {
+    /// Why the mask can't be used, if it can't.
+    #[must_use]
+    pub fn fault(&self) -> Option<String> {
+        match self {
+            Self::Rectangle { area } | Self::Ellipse { area } => area.fault(),
+            Self::RoundedRectangle { area, radius } => area.fault().or_else(|| {
+                (*radius > area.width.min(area.height) / 2).then(|| {
+                    "a mask's corners are rounded by at most half its shorter side".to_owned()
+                })
+            }),
+            Self::Polygon { points } => {
+                if !(3..=MASK_POINTS_MAX).contains(&points.len()) {
+                    return Some(format!("a drawn mask has 3 to {MASK_POINTS_MAX} corners"));
+                }
+                if points
+                    .iter()
+                    .any(|point| point.x > CANVAS_WIDTH || point.y > CANVAS_HEIGHT)
+                {
+                    return Some(format!(
+                        "a mask's corners are inside the {CANVAS_WIDTH} by {CANVAS_HEIGHT} canvas"
+                    ));
+                }
+                let twice_area: i64 = points
+                    .iter()
+                    .zip(points.iter().cycle().skip(1))
+                    .map(|(a, b)| i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y))
+                    .sum();
+                (twice_area == 0).then(|| "a drawn mask's corners enclose nothing".to_owned())
+            }
+        }
+    }
+}
+
+impl MaskArea {
+    fn fault(self) -> Option<String> {
+        if self.width < MASK_SIDE_MIN || self.height < MASK_SIDE_MIN {
+            return Some(format!(
+                "a mask is at least {MASK_SIDE_MIN} pixels each way"
+            ));
+        }
+        let right = u32::from(self.left) + u32::from(self.width);
+        let bottom = u32::from(self.top) + u32::from(self.height);
+        (right > u32::from(CANVAS_WIDTH) || bottom > u32::from(CANVAS_HEIGHT))
+            .then(|| format!("a mask is inside the {CANVAS_WIDTH} by {CANVAS_HEIGHT} canvas"))
     }
 }
 

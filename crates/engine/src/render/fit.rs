@@ -7,12 +7,16 @@ use super::{Page, canvas_height, canvas_width, f32_from};
 
 /// The whole texture, as the page shader samples it.
 pub(super) const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+/// The whole output, in clip space.
+pub(super) const WHOLE_OUTPUT: [f32; 4] = [-1.0, 1.0, 1.0, -1.0];
 
 /// One output's fit, with its back wall's picture uploaded when it has one.
 pub(super) struct Fitting {
     pub(super) output: OutputName,
     pub(super) fit: OutputFit,
     pub(super) picture: Option<Page>,
+    /// The mask as last drawn, at the output's size then.
+    pub(super) mask: Option<Page>,
 }
 
 impl Fitting {
