@@ -12,17 +12,21 @@ use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::screens::Freeze;
 use livepresenter_api::timers::TimerKind;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
+use tokio::sync::{Mutex, Notify};
 
 use super::{Shared, UserEvent, ask, follow_routes, perform_now};
 
-/// How often the screens are read, besides at once after each live command.
+/// How often the screens are read, for what changes without a live command, such as a timer
+/// reaching zero; a live command's change is kept before it answers.
 const EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Debug)]
 pub(super) struct Keeper {
     file: PathBuf,
     changed: Notify,
+    /// The screens as last kept, compared as [`unmoving`] gives them; held while keeping, so two
+    /// keeps never write out of order.
+    last: Mutex<Option<LiveState>>,
 }
 
 impl Keeper {
@@ -30,6 +34,7 @@ impl Keeper {
         Self {
             file,
             changed: Notify::new(),
+            last: Mutex::new(None),
         }
     }
 
@@ -75,34 +80,40 @@ fn unmoving(state: &LiveState) -> LiveState {
 
 /// Keeps the screens each time they change, for as long as the engine runs.
 pub(super) async fn every_change(shared: Shared) {
-    let mut last = None;
     loop {
         let _ = tokio::time::timeout(EVERY, shared.kept.changed.notified()).await;
-        let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
-            continue;
-        };
-        let screens = steady(state);
-        let seen = unmoving(&screens);
-        if last.as_ref() == Some(&seen) {
-            continue;
-        }
-        let kept = if screens == LiveState::default() {
-            crate::home::remove_if_present(&shared.kept.file)
-        } else {
-            serde_json::to_vec(&Kept {
-                at_ms: now_ms(),
-                screens,
-            })
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| crate::home::write_private(&shared.kept.file, &bytes))
-        };
-        match kept {
-            Ok(()) => last = Some(seen),
-            Err(error) => tracing::warn!(
-                error = format!("{error:#}"),
-                "couldn't keep what is on the screens"
-            ),
-        }
+        keep(&shared).await;
+    }
+}
+
+/// Keeps the screens now, when they changed since they were last kept, so an engine killed the
+/// moment a command has answered still comes back to what that command put up.
+pub(super) async fn keep(shared: &Shared) {
+    let mut last = shared.kept.last.lock().await;
+    let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+        return;
+    };
+    let screens = steady(state);
+    let seen = unmoving(&screens);
+    if last.as_ref() == Some(&seen) {
+        return;
+    }
+    let kept = if screens == LiveState::default() {
+        crate::home::remove_if_present(&shared.kept.file)
+    } else {
+        serde_json::to_vec(&Kept {
+            at_ms: now_ms(),
+            screens,
+        })
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| crate::home::write_private(&shared.kept.file, &bytes))
+    };
+    match kept {
+        Ok(()) => *last = Some(seen),
+        Err(error) => tracing::warn!(
+            error = format!("{error:#}"),
+            "couldn't keep what is on the screens"
+        ),
     }
 }
 
