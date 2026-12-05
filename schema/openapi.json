@@ -1150,14 +1150,54 @@
         },
         "type": "object"
       },
+      "ClearGroup": {
+        "additionalProperties": false,
+        "description": "A named clear button: one press runs `clear` with its layers.",
+        "properties": {
+          "icon": {
+            "$ref": "#/components/schemas/ClearIcon"
+          },
+          "layers": {
+            "description": "The layers it takes off, each once; at least one.",
+            "items": {
+              "$ref": "#/components/schemas/ClearLayer"
+            },
+            "type": "array"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "name",
+          "icon",
+          "layers"
+        ],
+        "type": "object"
+      },
+      "ClearIcon": {
+        "description": "The picture on a clear group's button.",
+        "enum": [
+          "eraser",
+          "words",
+          "picture",
+          "star",
+          "message",
+          "music",
+          "person",
+          "moon"
+        ],
+        "type": "string"
+      },
       "ClearLayer": {
-        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video.",
+        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,\n`audio` fades the music out over two seconds. `\"all\"` leaves the music as it is.",
         "enum": [
           "slide",
           "media",
           "message",
           "props",
-          "lower_third"
+          "lower_third",
+          "audio"
         ],
         "type": "string"
       },
@@ -6699,6 +6739,13 @@
               }
             ],
             "description": "The church's CCLI copyright licence number, shown on song slides whose theme carries the\ncopyright line."
+          },
+          "clear_groups": {
+            "description": "The church's own clear buttons, in the operator's order, at most 12: each takes the layers\nit names off at once, such as everything but the logo, or the words and the props.",
+            "items": {
+              "$ref": "#/components/schemas/ClearGroup"
+            },
+            "type": "array"
           },
           "logo": {
             "anyOf": [

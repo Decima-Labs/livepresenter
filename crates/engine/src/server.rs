@@ -1878,6 +1878,18 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
             return Err(gone);
         }
     }
+    if matches!(layers, ClearLayers::Some(named) if named.contains(&ClearLayer::Audio)) {
+        let audio = shared.audio.clone();
+        if tokio::task::spawn_blocking(move || audio.stop(Duration::from_secs(2)))
+            .await
+            .is_err()
+        {
+            return Err(problem(
+                ProblemCode::AudioFailed,
+                "the music player stopped",
+            ));
+        }
+    }
     if layers.has(ClearLayer::LowerThird) && state.lower_third.is_some() {
         let gone = lower_third(shared, None).await;
         if !gone.status().is_success() {

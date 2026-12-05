@@ -9,6 +9,7 @@
 <script src="layouts.js" defer></script>
 <script src="stagelayouts.js" defer></script>
 <script src="looks.js" defer></script>
+<script src="cleargroups.js" defer></script>
 <script src="slidecanvas.js" defer></script>
 </head>
 <body>
@@ -183,6 +184,11 @@
         <button class="layer" type="button" id="clearMsgBtn" disabled title="Take the message off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H8l-4 4z"/></svg><span>Messages</span><kbd>F6</kbd></button>
         <button class="layer" type="button" id="clearAudioBtn" disabled title="Fade the music out over two seconds"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Audio</span><kbd>F5</kbd></button>
         <button class="layer" type="button" id="logoBtn" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 7v5.5c0 4-3 7-7 8.5-4-1.5-7-4.5-7-8.5V7z"/></svg><span>Logo</span><kbd>F12</kbd></button>
+      </section>
+      <section class="cgroups" aria-labelledby="clearGroupsHead">
+        <div class="row lookhead"><h3 class="lab" id="clearGroupsHead">Clear groups</h3><span class="spacer"></span><button class="btn sm" type="button" id="clearGroupsBtn" title="Make buttons that each clear the layers you choose">Edit…</button></div>
+        <div class="cgrow" id="clearGroupRow" role="group" aria-labelledby="clearGroupsHead"></div>
+        <p class="small" id="clearGroupHint" hidden>One press for the layers you clear together, such as everything but the logo.</p>
       </section>
       <div class="toggles">
         <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled title="Screens hold while you click around safely"><span class="lamp" aria-hidden="true"></span><span class="tt">Freeze</span></button>
@@ -737,6 +743,22 @@
       </div>
     </div>
     <footer><span class="err" id="lookErr" role="alert" hidden></span><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet" autofocus id="sheetClearGroups" aria-labelledby="cgH">
+    <header><h2 id="cgH">Clear groups</h2><span class="small">Buttons that each take off the layers you choose</span><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="kvlist" id="cgList"></div>
+      <div class="empty-state" id="cgEmpty" hidden><b id="cgEmptyHead"></b><span id="cgEmptyWhy"></span></div>
+      <div class="lookform">
+        <div class="lab" id="cgFormLab">New clear group</div>
+        <input class="input" id="cgName" aria-label="Clear group name" placeholder="All but the logo" maxlength="100" autocomplete="off" spellcheck="false">
+        <div class="field"><span class="lab" id="cgLayersHead">Takes off</span><div class="checks" id="cgLayers" role="group" aria-labelledby="cgLayersHead"></div></div>
+        <div class="field"><span class="lab" id="cgIconsHead">Icon</span><div class="cgicons" id="cgIcons" role="group" aria-labelledby="cgIconsHead"></div></div>
+        <div class="row"><span class="err" id="cgFormErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="cgCancel" hidden>Cancel</button><button class="btn" type="button" id="cgSave" disabled>Save clear group</button></div>
+      </div>
+    </div>
+    <footer><span class="err" id="cgErr" role="alert" hidden></span><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetMacros" aria-labelledby="macH">

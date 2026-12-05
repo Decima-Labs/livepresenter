@@ -45,6 +45,70 @@ pub struct Settings {
     /// Where each output's picture sits on what shows it, and the back wall around it.
     #[serde(default, skip_serializing_if = "crate::screens::Outputs::is_plain")]
     pub outputs: crate::screens::Outputs,
+    /// The church's own clear buttons, in the operator's order, at most 12: each takes the layers
+    /// it names off at once, such as everything but the logo, or the words and the props.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clear_groups: Vec<ClearGroup>,
+}
+
+pub const CLEAR_GROUPS_MAX: usize = 12;
+
+/// A named clear button: one press runs `clear` with its layers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClearGroup {
+    pub name: crate::library::Label,
+    pub icon: ClearIcon,
+    /// The layers it takes off, each once; at least one.
+    pub layers: Vec<crate::command::ClearLayer>,
+}
+
+/// The picture on a clear group's button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClearIcon {
+    Eraser,
+    Words,
+    Picture,
+    Star,
+    Message,
+    Music,
+    Person,
+    Moon,
+}
+
+/// Why a list of clear groups can't be kept, or None when it can.
+#[must_use]
+pub fn clear_groups_fault(groups: &[ClearGroup]) -> Option<String> {
+    if groups.len() > CLEAR_GROUPS_MAX {
+        return Some(format!("keep at most {CLEAR_GROUPS_MAX} clear groups"));
+    }
+    for (at, group) in groups.iter().enumerate() {
+        let name = group.name.as_str();
+        if group.layers.is_empty() {
+            return Some(format!(
+                "the clear group {name} takes nothing off; give it at least one layer"
+            ));
+        }
+        if group
+            .layers
+            .iter()
+            .enumerate()
+            .any(|(i, layer)| group.layers.iter().skip(i + 1).any(|other| other == layer))
+        {
+            return Some(format!("the clear group {name} names a layer twice"));
+        }
+        if groups
+            .iter()
+            .take(at)
+            .any(|before| before.name.as_str().to_lowercase() == name.to_lowercase())
+        {
+            return Some(format!(
+                "two clear groups are called {name}; give each its own name"
+            ));
+        }
+    }
+    None
 }
 
 pub const LICENCE_NUMBER_MAX: u32 = 99_999_999;

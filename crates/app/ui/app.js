@@ -5153,6 +5153,7 @@ function renderClears() {
   $("#clearPropBtn").disabled = idle || !app.prop;
   $("#clearMsgBtn").disabled = idle || !app.message;
   $("#clearAudioBtn").disabled = idle || !app.audio?.playing || !!app.audio.fading_out;
+  if (typeof renderClearGroupRow === "function") renderClearGroupRow($("#clearAll").disabled);
 }
 
 function pickedVideo() {
@@ -5972,11 +5973,13 @@ async function clearAll(layers = "all") {
   const was = { live: app.live, video: app.video };
   const said = clearedText(layers);
   if (layers === "all" && musicOn()) fadeSound();
-  if (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird) {
+  const fades = Array.isArray(layers) && layers.includes("audio") && musicOn();
+  if (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird && !fades) {
     if (said) toast(said);
     return;
   }
   if (await send({ area: "live", type: "clear", ...(layers ? { layers } : {}) })) return;
+  if (fades) setTimeout(() => soundCommand("audio_status"), 2300);
   const undoable = !!was.live && was.live.type !== "nothing";
   if (undoable) app.cleared = was;
   if (said) toast(said, undoable);
@@ -5994,7 +5997,7 @@ function clearedText(layers) {
     app.message && has("message") && "the message",
     app.prop && has("props") && (app.upProps.length > 1 ? "the props" : "the prop"),
     app.lowerThird && has("lower_third") && "the lower third",
-    layers === "all" && musicOn() && "the music",
+    has("audio") && musicOn() && "the music",
   ].filter(Boolean);
   if (!gone.length) return "";
   const running = app.timers.filter((timer) => timer.running).length;
