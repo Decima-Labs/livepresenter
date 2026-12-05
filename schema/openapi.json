@@ -6852,6 +6852,13 @@
             },
             "type": "array"
           },
+          "notes": {
+            "description": "Slides with notes of their own, such as \"Band drops out\" or \"Pastor prays\", shown on the\nstage screen's Notes box and the remote while the slide is live, never to the audience.",
+            "items": {
+              "$ref": "#/components/schemas/SlideNote"
+            },
+            "type": "array"
+          },
           "off": {
             "description": "Slides switched off, counted from 0: kept in the song, stepped over by Next, Back and an\nadvancing item, and not put live from the app.",
             "items": {
@@ -7557,6 +7564,17 @@
                 "const": "text",
                 "type": "string"
               },
+              "notes": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NoteText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The song slide's own notes, for the stage screen's Notes box and the remote."
+              },
               "text": {
                 "$ref": "#/components/schemas/SlideText"
               },
@@ -7756,6 +7774,27 @@
         "required": [
           "slide",
           "items"
+        ],
+        "type": "object"
+      },
+      "SlideNote": {
+        "additionalProperties": false,
+        "description": "One slide's notes, for the stage.",
+        "properties": {
+          "note": {
+            "$ref": "#/components/schemas/NoteText"
+          },
+          "slide": {
+            "description": "Which of its section's slides, counted from 0.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slide",
+          "note"
         ],
         "type": "object"
       },
@@ -8298,7 +8337,7 @@
           },
           {
             "const": "notes",
-            "description": "The live page's speaker notes.",
+            "description": "The live slide's notes: a page's speaker notes or a song slide's own.",
             "type": "string"
           },
           {
@@ -8487,7 +8526,7 @@
                 "type": "null"
               }
             ],
-            "description": "The live page's speaker notes, drawn under a small copy of the page."
+            "description": "The live slide's notes: a page's speaker notes, drawn under a small copy of the page, or a\nsong slide's own, shown in a stage layout's Notes box."
           },
           "shows": {
             "$ref": "#/components/schemas/StageShows",

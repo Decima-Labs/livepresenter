@@ -38,7 +38,8 @@ pub struct StageView {
     /// clock and the timer while it shows the slides or chords.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<NoteText>,
-    /// The live page's speaker notes, drawn under a small copy of the page.
+    /// The live slide's notes: a page's speaker notes, drawn under a small copy of the page, or a
+    /// song slide's own, shown in a stage layout's Notes box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<NoteText>,
     /// The name of the playlist's item after the live one; absent when what is live didn't go up

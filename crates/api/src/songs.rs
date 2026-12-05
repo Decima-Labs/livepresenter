@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::SlideText;
 use crate::layouts::Items;
 use crate::library::{Label, MediaId, SongId, SongSummary};
-use crate::screens::Transition;
+use crate::screens::{NoteText, Transition};
 use crate::theme::{Rgb, ThemeId};
 
 pub const SONGS_MAX: usize = 10_000;
@@ -56,6 +56,8 @@ pub enum SongError {
     Transitions,
     #[error("a slide's own label names one of its section's slides, counted from 0, once")]
     Labels,
+    #[error("a slide's notes name one of its section's slides, counted from 0, once")]
+    Notes,
     #[error("a switched-off slide names one of its section's slides, counted from 0, once")]
     Off,
 }
@@ -77,6 +79,7 @@ impl SongError {
             Self::Looks,
             Self::Transitions,
             Self::Labels,
+            Self::Notes,
             Self::Off,
         ]
         .iter()
@@ -165,6 +168,10 @@ pub struct Section {
     /// operator's slide and never on a screen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<SlideLabel>,
+    /// Slides with notes of their own, such as "Band drops out" or "Pastor prays", shown on the
+    /// stage screen's Notes box and the remote while the slide is live, never to the audience.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<SlideNote>,
     /// Slides switched off, counted from 0: kept in the song, stepped over by Next, Back and an
     /// advancing item, and not put live from the app.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -178,6 +185,15 @@ pub struct SlideLabel {
     /// Which of its section's slides, counted from 0.
     pub slide: u16,
     pub label: Label,
+}
+
+/// One slide's notes, for the stage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNote {
+    /// Which of its section's slides, counted from 0.
+    pub slide: u16,
+    pub note: NoteText,
 }
 
 /// One slide's own boxes of words, text, shapes and pictures.
@@ -199,6 +215,24 @@ pub struct SlideTransition {
 }
 
 impl Section {
+    /// A section of words and their chords alone, with nothing of its own besides.
+    #[must_use]
+    pub fn plain(id: SectionId, text: SlideText, chords: Option<SlideText>) -> Self {
+        Self {
+            id,
+            text,
+            chords,
+            translation: None,
+            theme: None,
+            color: None,
+            looks: Vec::new(),
+            transitions: Vec::new(),
+            labels: Vec::new(),
+            notes: Vec::new(),
+            off: Vec::new(),
+        }
+    }
+
     /// How the section's `slide`th slide comes up, when it has a transition of its own.
     #[must_use]
     pub fn transition(&self, slide: usize) -> Option<Transition> {
@@ -206,6 +240,15 @@ impl Section {
             .iter()
             .find(|own| usize::from(own.slide) == slide)
             .map(|own| own.transition)
+    }
+
+    /// The notes on the section's `slide`th slide, when it has some.
+    #[must_use]
+    pub fn note(&self, slide: usize) -> Option<&NoteText> {
+        self.notes
+            .iter()
+            .find(|own| usize::from(own.slide) == slide)
+            .map(|own| &own.note)
     }
 
     /// Whether the section's `slide`th slide is switched off.
@@ -514,6 +557,14 @@ impl TryFrom<SongFields> for Song {
                 .any(|own| usize::from(own.slide) >= count || !labelled.insert(own.slide))
             {
                 return Err(SongError::Labels);
+            }
+            let mut noted = BTreeSet::new();
+            if section
+                .notes
+                .iter()
+                .any(|own| usize::from(own.slide) >= count || !noted.insert(own.slide))
+            {
+                return Err(SongError::Notes);
             }
             let mut offed = BTreeSet::new();
             if section

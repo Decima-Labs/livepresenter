@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Imports made-up ProPresenter 7 `.pro` files, written field by field in python, through the CLI. It checks
-# the title, CCLI number, author and copyright, that the presentation's and each slide's notes become the song's notes
-# and stay off its slides, that each group becomes a section in the chosen arrangement's order, that each named
+# the title, CCLI number, author and copyright, that the presentation's notes become the song's and each slide's notes
+# go on its slide for the stage and stay off its words, that each group becomes a section in the chosen arrangement's order, that each named
 # arrangement becomes one of the song's, bringing the groups only it sings, that slides and text boxes keep their breaks
 # and RTF quotes and Unicode escapes are read, and that unused groups are left out and named on stderr with
 # the arrangements whose name is used already or that name a missing group, and the stray and wordless slides.
@@ -270,14 +270,15 @@ checks = {
     "slides": text.get("verse-1") == "Lanterns low along the quay\n\nThe boats come ‘round’ the bay",
     "boxes": text.get("chorus") == "Shine on, shine on\nOver the water “home”",
     "breaks": text.get("verse-2") == "Gulls on the wire\nand the tide\nrunning \ufb01late",
-    "notes": s.get("notes") == "Capo 2, start soft\n\nVerse 1: Speaker NOTE\n\nChorus: Band drops out",
-    "hidden": not any(word in json.dumps(s["sections"]) for word in ("NOTE", "Band drops"))
+    "notes": s.get("notes") == "Capo 2, start soft",
+    "slide notes": [x.get("notes") for x in s["sections"][:2]] == [[{"slide": 0, "note": "Speaker NOTE"}], [{"slide": 0, "note": "Band drops out"}]],
+    "hidden": not any(word in json.dumps([x["text"] for x in s["sections"]]) for word in ("NOTE", "Band drops"))
               and not any(word in everything for word in ("Helvetica", "Shape", "unused ending", "stray line", "Box")),
 }
 bad = [k for k, v in checks.items() if not v]
 print("ok" if not bad else "wrong: " + " ".join(bad) + " " + everything)
 PY
-[ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, named arrangements with the groups only they sing, curly quotes, line breaks and notes are read, notes stay off the slides, and fonts and unused groups are left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
+[ "$(head -c 2 "$evidence/import-check.txt")" = ok ] && ok "its title, CCLI number, author, copyright, groups, chosen arrangement, named arrangements with the groups only they sing, curly quotes, line breaks and notes are read, each slide's notes go on its slide and off its words, and fonts and unused groups are left out" || fail "the .pro import: $(cat "$evidence/import-check.txt")"
 left="$(grep '^left out: ' "$evidence/import.err")"
 [ "$left" = "left out: 2 arrangements it couldn't bring in: sunday, Broken
 left out: 1 group no arrangement uses: Ending
@@ -395,7 +396,7 @@ checks = {
                                               {"name": "Sunday", "order": ["verse-1", "chorus", "verse-1", "chorus"]}],
     "words": text.get("verse-1") == "Low tide\nand the lamps are lit\nSecond box line\n\nThe made-up shore",
     "chorus": text.get("chorus") == "Carry the tide home",
-    "notes": s.get("notes") == "Key of D\n\nVerse 1: Soft start",
+    "notes": s.get("notes") == "Key of D" and s["sections"][0].get("notes") == [{"slide": 0, "note": "Soft start"}],
     "hidden": not any(w in json.dumps(s) for w in ("MARKER", "Helvetica", "made-up tag")),
 }
 bad = [k for k, v in checks.items() if not v]

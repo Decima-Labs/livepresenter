@@ -16,9 +16,10 @@ use serde_json::{Map, Value, json};
 
 use crate::layouts::{Content, Frame, Item, Items, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
 use crate::library::{Label, SongId};
-use crate::screens::TRANSITION_MAX_MS;
+use crate::screens::{NoteText, TRANSITION_MAX_MS};
 use crate::songs::{
-    ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLabel, SlideLook, SlideTransition, Song,
+    ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLabel, SlideLook, SlideNote,
+    SlideTransition, Song,
 };
 use crate::songselect::{Draft, ImportError, windows_1252};
 use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, FONT_SIZE_MAX, FONT_SIZE_MIN, Rgb};
@@ -187,7 +188,6 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
         }
         sections
     };
-    let (notes, notes_cut) = notes(&file);
     let draft = Draft {
         title,
         ccli: file
@@ -205,13 +205,14 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
         chorded: false,
     };
     let mut song = draft.into_song(about.id.clone())?;
-    song.notes = notes;
-    let arrangements = if order.is_empty() {
-        Vec::new()
+    let (arrangements, placed) = if order.is_empty() {
+        (Vec::new(), HashSet::new())
     } else {
-        dress(&mut song, &file, &kept, &words);
-        arrange(&mut song, &kept, &words, &order, brought)
+        let placed = dress(&mut song, &file, &kept, &words);
+        (arrange(&mut song, &kept, &words, &order, brought), placed)
     };
+    let (notes, notes_cut) = notes(&file, &placed);
+    song.notes = notes;
     let left_out = left_out(
         &file,
         chosen.map(|arrangement| arrangement.id.as_str()),
@@ -515,8 +516,14 @@ fn designs_left(file: &Presentation) -> Vec<String> {
 /// Gives each section its group's label colour and each of its slides the look its cue had,
 /// over the slide's own background or else the presentation's, matching sections to groups as
 /// `arrange` does. A slide whose words box couldn't be placed keeps its theme's look. A cue's
-/// label goes on its first slide.
-fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]) {
+/// label and notes go on its first slide; the ids of the cues whose notes went on come back.
+fn dress<'a>(
+    song: &mut Song,
+    file: &'a Presentation,
+    kept: &[&Group],
+    words: &[String],
+) -> HashSet<&'a str> {
+    let mut placed = HashSet::new();
     let mut ids = if song.arrangement.is_empty() {
         song.sections.iter().map(|s| s.id.clone()).collect()
     } else {
@@ -544,6 +551,7 @@ fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]
         let dressing = section.looks.is_empty();
         let moving = section.transitions.is_empty();
         let labelling = section.labels.is_empty();
+        let noting = section.notes.is_empty();
         let mut slide = 0_usize;
         for cue in &group.cues {
             let Some(cue_words) = cues.get(cue.as_str()).filter(|w| !w.is_empty()) else {
@@ -572,6 +580,18 @@ fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]
             if let (Some(label), Ok(at)) = (label, u16::try_from(slide)) {
                 section.labels.push(SlideLabel { slide: at, label });
             }
+            let note = file
+                .slide_notes
+                .iter()
+                .find(|(id, _)| id == cue)
+                .filter(|_| noting)
+                .and_then(|(id, note)| {
+                    Some((id, NoteText::try_from(note.trim().to_owned()).ok()?))
+                });
+            if let (Some((id, note)), Ok(at)) = (note, u16::try_from(slide)) {
+                section.notes.push(SlideNote { slide: at, note });
+                placed.insert(id.as_str());
+            }
             for at in slide..slide + parts {
                 let Ok(at) = u16::try_from(at) else {
                     continue;
@@ -592,6 +612,7 @@ fn dress(song: &mut Song, file: &Presentation, kept: &[&Group], words: &[String]
             slide += parts;
         }
     }
+    placed
 }
 
 /// A look's boxes over a background filling the canvas, when it places the slide's words.
@@ -643,21 +664,25 @@ fn counted(count: usize, noun: &str, rest: &str, names: &[&str]) -> String {
     line
 }
 
-/// The presentation's notes, then each slide's under its group's name, kept up to the last
-/// piece a song's notes have room for, and whether any piece didn't fit.
-fn notes(file: &Presentation) -> (Option<SlideText>, bool) {
-    let slides = file.slide_notes.iter().map(|(cue, note)| {
-        let group = file
-            .groups
-            .iter()
-            .find(|group| group.cues.contains(cue))
-            .map(|group| group.name.trim())
-            .filter(|name| !name.is_empty());
-        match group {
-            Some(name) => format!("{name}: {note}"),
-            None => note.clone(),
-        }
-    });
+/// The presentation's notes, then each slide's not `placed` on its slide under its group's name,
+/// kept up to the last piece a song's notes have room for, and whether any piece didn't fit.
+fn notes(file: &Presentation, placed: &HashSet<&str>) -> (Option<SlideText>, bool) {
+    let slides = file
+        .slide_notes
+        .iter()
+        .filter(|(cue, _)| !placed.contains(cue.as_str()))
+        .map(|(cue, note)| {
+            let group = file
+                .groups
+                .iter()
+                .find(|group| group.cues.contains(cue))
+                .map(|group| group.name.trim())
+                .filter(|name| !name.is_empty());
+            match group {
+                Some(name) => format!("{name}: {note}"),
+                None => note.clone(),
+            }
+        });
     let mut kept: Option<SlideText> = None;
     for part in std::iter::once(file.notes.trim().to_owned())
         .chain(slides)

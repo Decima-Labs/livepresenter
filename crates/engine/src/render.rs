@@ -1685,9 +1685,10 @@ fn fit_box(
     }
 }
 
-/// The live page's speaker notes, when the stage shows the slides.
+/// The live page's speaker notes, when the stage shows the slides. A song slide's own notes have
+/// words beside them, so only a stage layout's Notes box shows them.
 fn stage_notes(stage: &StageView) -> Option<&str> {
-    matches!(stage.shows, StageShows::Slides | StageShows::Chords)
+    (matches!(stage.shows, StageShows::Slides | StageShows::Chords) && stage.current.is_none())
         .then_some(stage.notes.as_ref())
         .flatten()
         .map(NoteText::as_str)

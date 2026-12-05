@@ -53,7 +53,7 @@ pub enum StagePart {
     Clock,
     /// The timer the stage shows, red once a countdown runs over.
     Timer,
-    /// The live page's speaker notes.
+    /// The live slide's notes: a page's speaker notes or a song slide's own.
     Notes,
     /// The message to the stage, such as "wrap up in 5".
     Message,

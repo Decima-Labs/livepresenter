@@ -616,6 +616,9 @@ pub enum Slide {
         /// How the slide comes up, in place of its item's or the screens' transition.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// The song slide's own notes, for the stage screen's Notes box and the remote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notes: Option<crate::screens::NoteText>,
     },
     /// A still page of media, such as one slide of an imported presentation.
     Page {
