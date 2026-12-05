@@ -3818,6 +3818,150 @@
         "minimum": 0,
         "type": "integer"
       },
+      "Mask": {
+        "description": "The shape of an output that shows, in pixels of the 1920 by 1080 canvas; the rest of the\noutput is black, or clear on a keyed output.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "area": {
+                "$ref": "#/components/schemas/MaskArea"
+              },
+              "shape": {
+                "const": "rectangle",
+                "type": "string"
+              }
+            },
+            "required": [
+              "shape",
+              "area"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "area": {
+                "$ref": "#/components/schemas/MaskArea"
+              },
+              "radius": {
+                "description": "How far each corner is rounded; at most half the box's shorter side.",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "shape": {
+                "const": "rounded_rectangle",
+                "type": "string"
+              }
+            },
+            "required": [
+              "shape",
+              "area",
+              "radius"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "area": {
+                "$ref": "#/components/schemas/MaskArea"
+              },
+              "shape": {
+                "const": "ellipse",
+                "type": "string"
+              }
+            },
+            "required": [
+              "shape",
+              "area"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A shape drawn corner by corner, 3 to 64 of them, in the order they join.",
+            "properties": {
+              "points": {
+                "items": {
+                  "$ref": "#/components/schemas/MaskPoint"
+                },
+                "type": "array"
+              },
+              "shape": {
+                "const": "polygon",
+                "type": "string"
+              }
+            },
+            "required": [
+              "shape",
+              "points"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "MaskArea": {
+        "additionalProperties": false,
+        "description": "A mask's box: its left and top edges and its size.",
+        "properties": {
+          "height": {
+            "format": "uint16",
+            "maximum": 1080,
+            "minimum": 8,
+            "type": "integer"
+          },
+          "left": {
+            "format": "uint16",
+            "maximum": 1920,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "top": {
+            "format": "uint16",
+            "maximum": 1080,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint16",
+            "maximum": 1920,
+            "minimum": 8,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "left",
+          "top",
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
+      "MaskPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "format": "uint16",
+            "maximum": 1920,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "y": {
+            "format": "uint16",
+            "maximum": 1080,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object"
+      },
       "Me": {
         "additionalProperties": false,
         "properties": {
@@ -4717,6 +4861,17 @@
           },
           "crop": {
             "$ref": "#/components/schemas/Crop"
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Mask"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The part of the output that shows, back wall and all; the whole output without one."
           },
           "scale": {
             "default": 100,
