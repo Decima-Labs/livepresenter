@@ -167,7 +167,7 @@ function slide(text, theme, emptyText, beside) {
   const cqw = (px) => `${px / CANVAS_PX_PER_CQW}cqw`;
   // The engine sets a second translation in the right column of three equal margins.
   const half = cqw((CANVAS_PX_PER_CQW * 100 + (style?.margin ?? 120)) / 2);
-  const column = (words) => el("div", {
+  const column = (words) => fitting(el("div", {
     className: "txt",
     style: style ? {
       color: style.color,
@@ -178,13 +178,43 @@ function slide(text, theme, emptyText, beside) {
       padding: cqw(style.margin),
       ...effectStyle(style.effects, cqw),
     } : { fontSize: cqw(88), textAlign: "center", justifyContent: "center", padding: cqw(120) },
-  }, words);
+  }, words));
   if (beside) {
     const [left, right] = [column(text), column(beside)];
     left.style.paddingRight = right.style.paddingLeft = half;
     box.append(left, right);
   } else box.append(column(text));
   return box;
+}
+
+// Mirrors the engine's Scale to fit: words too many for their box shrink together, down to half
+// their size (FIT_FLOOR in render/placed.rs). Below that they're cut off, and the node is marked
+// "over" so the editor can warn. Needs the node in the page, so a new one is fitted once it's placed.
+const FIT_FLOOR = 0.5;
+
+function fitText(node) {
+  if (!node?.isConnected) return null;
+  node.dataset.size ??= node.style.fontSize;
+  const at = (share) => { node.style.fontSize = share === 1 ? node.dataset.size : `calc(${node.dataset.size} * ${share})`; };
+  const over = () => node.scrollHeight > node.clientHeight + 1;
+  at(1);
+  delete node.dataset.fit;
+  if (!node.clientHeight || !over()) return null;
+  at(FIT_FLOOR);
+  if (over()) return (node.dataset.fit = "over");
+  let [fits, not] = [FIT_FLOOR, 1];
+  for (let step = 0; step < 6; step += 1) {
+    const share = (fits + not) / 2;
+    at(share);
+    if (over()) not = share; else fits = share;
+  }
+  at(fits);
+  return (node.dataset.fit = "shrunk");
+}
+
+function fitting(node) {
+  queueMicrotask(() => fitText(node));
+  return node;
 }
 
 // The engine draws effects as copies of the words; the preview comes close with CSS.
@@ -3035,6 +3065,7 @@ function renderEditor() {
     return row;
   }));
   const here = rows[cur];
+  markTooLong();
   $("#edScreenNote").textContent = EDIT_SCREENS[e.screen];
   $$("#edScreens [data-ls]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ls === e.screen)));
   $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : e.screen === "words" ? wordsView(e, here, theme, cur) : slideCanvas(e, here));
@@ -3098,6 +3129,23 @@ function renderEditor() {
   $("#edSaved").textContent = e.saved;
   renderEditLive();
 }
+
+// A slide whose words don't fit even at the smallest size gets "Too long" on its row, and the
+// open one a note over the canvas saying how to fix it.
+function markTooLong() {
+  let shown = false;
+  for (const row of $$("#elist .erow")) {
+    const over = fitText(row.querySelector(".slide .txt")) === "over";
+    const badge = row.querySelector(".warn-badge");
+    if (over && !badge) row.lastChild.append(warnBadge({ label: "Too long", why: TOO_LONG }));
+    if (!over) badge?.remove();
+    if (over && row.getAttribute("aria-current") === "true") shown = true;
+  }
+  $("#edFitText").textContent = TOO_LONG;
+  $("#edFitNote").hidden = !shown;
+}
+
+const TOO_LONG = "Even at half size these words don't fit, so the screens cut off the last lines. Add a blank line to split the slide, or shorten it.";
 
 // A file's slides join the group of the same name, skipping words that group already has, so
 // importing the same lyrics twice adds nothing.
