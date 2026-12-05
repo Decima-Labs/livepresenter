@@ -104,12 +104,38 @@ function usePreset(preset) {
   renderStageLayouts();
 }
 
-// A part's box goes where the Everything preset puts it; taking one away keeps at least one.
+function overlapping(a, b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+// A new part's box never lands on another: where the Everything preset puts it if that is clear,
+// else the first clear spot of its size or a smaller one, else the tallest box gives up its bottom.
+function freeSpot(part, boxes) {
+  const want = STAGE_PARTS[part].frame;
+  const clear = (frame) => boxes.every((placed) => !overlapping(frame, placed.frame));
+  if (clear(want)) return { ...want };
+  for (const scale of [1, 0.75, 0.5]) {
+    const width = Math.round(want.width * scale);
+    const height = Math.max(80, Math.round(want.height * scale));
+    for (let y = 20; y + height <= CANVAS.height - 20; y += 20) {
+      for (let x = 20; x + width <= CANVAS.width - 20; x += 20) {
+        if (clear({ x, y, width, height })) return { x, y, width, height };
+      }
+    }
+  }
+  const tallest = boxes.reduce((most, placed) => (placed.frame.height > most.frame.height ? placed : most));
+  const gap = 20;
+  const height = Math.min(want.height, Math.floor((tallest.frame.height - gap) / 2));
+  tallest.frame = { ...tallest.frame, height: tallest.frame.height - height - gap };
+  return { x: tallest.frame.x, y: tallest.frame.y + tallest.frame.height + gap, width: tallest.frame.width, height };
+}
+
+// Taking a part away keeps at least one.
 function togglePart(part) {
   const boxes = stl.draft.boxes;
   const at = boxes.findIndex((placed) => placed.part === part);
   if (at < 0) {
-    boxes.push({ part, frame: { ...STAGE_PARTS[part].frame } });
+    boxes.push({ part, frame: freeSpot(part, boxes) });
     stl.chosen = boxes.length - 1;
   } else if (boxes.length > 1) {
     boxes.splice(at, 1);

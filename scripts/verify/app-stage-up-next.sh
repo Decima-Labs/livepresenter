@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a made-up minute-long video and the operator app headless
-# against it, through `app_drive.sh`. In the Stage layouts sheet, ticking Up next and Video left adds their boxes, and
-# saving keeps them in the engine's layout. Put on the stage from the Live column, with the video put up playing from
+# against it, through `app_drive.sh`. In the Stage layouts sheet, ticking Up next and Video left onto the Current and
+# next preset, which fills the screen, adds their boxes with no two boxes overlapping, and saving keeps them in the
+# engine's layout. Put on the stage from the Live column, with the video put up playing from
 # a playlist whose next item, past a header, is a Sermon placeholder, `stage show` names "Sermon" as up next and
 # counts the video's time left down, and the stage frame has ink in both boxes, which were empty before. The band and
 # the speaker see what follows and how long the video has to run, as ProPresenter's Playlist Item and Video Countdown
@@ -37,6 +38,15 @@ ask ticked 'await d.until(s=>s.link==="up"&&!s.pickOff);d.$("#stageLayoutsBtn").
   && [ "$("$cli" stage-layout show band 2>> "$log" | python3 -I -c 'import json,sys; print(",".join(b["part"] for b in json.load(sys.stdin)["boxes"]))')" = current,next,up_next,video_left ] \
   && ok "ticking Up next and Video left adds their boxes, and Save keeps them in the engine's layout" \
   || fail "the new parts: app $(head -c 400 "$evidence/ticked.json"), engine $("$cli" stage-layout show band 2>&1 | head -c 400)"
+# frames: the saved layout's boxes, one x,y,width,height per line.
+frames="$("$cli" stage-layout show band 2>> "$log" | python3 -I -c 'import json,sys; [print(",".join(str(b["frame"][k]) for k in ("x","y","width","height"))) for b in json.load(sys.stdin)["boxes"]]' 2>> "$log")"
+python3 -I -c '
+import sys
+boxes = [tuple(map(int, line.split(","))) for line in sys.argv[1].split()]
+hit = lambda a, b: a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+sys.exit(0 if len(boxes) == 4 and not any(hit(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:]) else 1)' "$frames" 2>> "$log" \
+  && ok "the ticked boxes land in free spots: no two of the four boxes overlap" \
+  || fail "the saved boxes overlap: $(echo $frames)"
 if grep -q '"tag":"sheet-px"' "$report"; then
   setup_to "$evidence/sheet-px.json" grep -m1 '"tag":"sheet-px"' "$report"
   python3 -I -c 'import base64,json,sys; v=json.load(open(sys.argv[1])); open(sys.argv[2],"wb").write(base64.b64decode(v["png"].split(",",1)[1]))' "$evidence/sheet-px.json" "$evidence/sheet.png" 2>> "$log" \
@@ -63,7 +73,7 @@ def ink(x, y, w, h):
 print(" ".join(str(ink(*map(int, box.split(",")))) for box in sys.argv[3:]))
 PY
 }
-boxes=(40,940,1220,100 1300,440,580,160)
+read -r -a boxes <<< "$(echo "$frames" | tail -2 | tr '\n' ' ')"
 before="$(inked before "${boxes[@]}")"
 
 "$cli" playlist go sunday 0 > /dev/null 2>> "$log" || fail "putting the video up from the playlist"
