@@ -42,6 +42,7 @@ use crate::media::{self, Media};
 use crate::messages::Messages;
 use crate::ndi::Ndi;
 use crate::render::{Picture, Placed, Scene};
+use crate::screen_looks::ScreenLooks;
 use crate::songs::Songs;
 use crate::stage_layouts::StageLayouts;
 use crate::sync::Sharing;
@@ -63,6 +64,7 @@ mod identify_routes;
 mod input_routes;
 mod kept;
 mod layout_routes;
+mod look_routes;
 mod macro_routes;
 mod media_routes;
 mod message_routes;
@@ -108,6 +110,7 @@ pub struct Config {
     pub macros: Macros,
     pub layouts: Layouts,
     pub stage_layouts: StageLayouts,
+    pub looks: ScreenLooks,
     pub sync: Sharing,
     pub settings: crate::settings::Store,
     pub sound: crate::settings::Store<crate::sound_outputs::Kept>,
@@ -172,6 +175,7 @@ struct Shared {
     macros: Arc<Macros>,
     layouts: Arc<Layouts>,
     stage_layouts: Arc<StageLayouts>,
+    looks: Arc<ScreenLooks>,
     sync: Arc<Sharing>,
     settings: Arc<crate::settings::Store>,
     sound: Arc<crate::settings::Store<crate::sound_outputs::Kept>>,
@@ -230,6 +234,7 @@ pub fn spawn(
     let (backing, follows) = backing::Backing::new();
     let (run_on, watches) = run_on::RunOn::new();
     let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
+    let beside = |file| config.engine_file.with_file_name(file);
     let shared = Shared {
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
@@ -250,6 +255,7 @@ pub fn spawn(
         macros: Arc::new(config.macros),
         layouts: Arc::new(config.layouts),
         stage_layouts: Arc::new(config.stage_layouts),
+        looks: Arc::new(config.looks),
         sync: Arc::new(config.sync),
         settings: Arc::new(config.settings),
         sound: Arc::new(config.sound),
@@ -257,17 +263,13 @@ pub fn spawn(
         lan: Arc::default(),
         network: Arc::new(config.network),
         wide: Arc::default(),
-        midi: Arc::new(crate::settings::Store::open(
-            config
-                .engine_file
-                .with_file_name(livepresenter_api::home::MIDI_FILE),
-        )?),
+        midi: Arc::new(crate::settings::Store::open(beside(
+            livepresenter_api::home::MIDI_FILE,
+        ))?),
         midi_seen: Arc::default(),
-        follow: Arc::new(crate::follow::Follow::open(
-            config
-                .engine_file
-                .with_file_name(livepresenter_api::home::FOLLOW_FILE),
-        )?),
+        follow: Arc::new(crate::follow::Follow::open(beside(
+            livepresenter_api::home::FOLLOW_FILE,
+        ))?),
         backups: Arc::new(config.backups),
         planning_center: Arc::new(config.planning_center),
         player: config.player,
@@ -281,11 +283,9 @@ pub fn spawn(
         staging: Arc::default(),
         ticking: Arc::default(),
         lower_thirds: Arc::default(),
-        kept: Arc::new(kept::Keeper::new(
-            config
-                .engine_file
-                .with_file_name(livepresenter_api::home::LIVE_FILE),
-        )),
+        kept: Arc::new(kept::Keeper::new(beside(
+            livepresenter_api::home::LIVE_FILE,
+        ))),
     };
     let staging = Arc::clone(&shared.staging);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -492,7 +492,8 @@ fn router(shared: Shared, door: Door) -> Router {
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router)
         .merge(layout_routes::routes())
-        .merge(stage_layout_routes::routes());
+        .merge(stage_layout_routes::routes())
+        .merge(look_routes::routes());
     router = router
         .merge(settings_routes::routes())
         .merge(remote_routes::routes())

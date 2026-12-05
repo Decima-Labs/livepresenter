@@ -13,11 +13,12 @@ use crate::library::{
     BibleId, BibleList, BibleSummary, Cue, Label, MediaId, MediaList, MediaSummary, Playlist,
     PlaylistId, PlaylistList, SlideList, SongId, SongList,
 };
-use crate::library::{LayoutId, MacroId, MessageId, StageLayoutId, TimerId};
+use crate::library::{LayoutId, LookId, MacroId, MessageId, StageLayoutId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
 use crate::propresenter::ProImport;
+use crate::screen_looks::{ScreenLook, ScreenLookList};
 use crate::songs::Song;
 use crate::songselect::SongImport;
 use crate::stage::{StageQuery, StageView};
@@ -851,6 +852,32 @@ impl Client {
 
     pub fn stage_layout_delete(&self, id: &StageLayoutId) -> Result<StageLayout, ClientError> {
         self.delete_json(&routes::STAGE_LAYOUT.replace("{id}", &id.to_string()))
+    }
+
+    pub fn looks(&self) -> Result<ScreenLookList, ClientError> {
+        self.get_json(routes::LOOKS)
+    }
+
+    pub fn look(&self, id: &LookId) -> Result<ScreenLook, ClientError> {
+        self.get_json(&routes::LOOK.replace("{id}", &id.to_string()))
+    }
+
+    pub fn look_add(&self, look: &ScreenLook) -> Result<ScreenLook, ClientError> {
+        self.post_json(routes::LOOKS, look)
+    }
+
+    pub fn look_update(&self, look: &ScreenLook) -> Result<ScreenLook, ClientError> {
+        let path = routes::LOOK.replace("{id}", &look.id.to_string());
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{path}", self.base)))
+                .send_json(look)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn look_delete(&self, id: &LookId) -> Result<ScreenLook, ClientError> {
+        self.delete_json(&routes::LOOK.replace("{id}", &id.to_string()))
     }
 
     pub fn playlists(&self) -> Result<PlaylistList, ClientError> {

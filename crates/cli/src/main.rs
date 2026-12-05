@@ -7,6 +7,7 @@ mod follow;
 mod inputs;
 mod install;
 mod layouts;
+mod looks;
 mod lower_thirds;
 mod macros;
 mod messages;
@@ -112,6 +113,9 @@ enum Action {
     /// Stage layouts: where the slides, clock, timer, notes and message sit on the stage screen
     #[command(subcommand)]
     StageLayout(stage_layouts::StageLayoutAction),
+    /// Looks: what the audience, stream and stage screens each show, switched with one command
+    #[command(subcommand)]
+    Look(looks::LookAction),
     /// Macros: one command that runs a stored list of commands in order
     #[command(subcommand)]
     Macro(macros::MacroAction),
@@ -907,6 +911,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Layout(action) => layouts::run(action, client)?,
         Action::Stage(action) => stage::run(action, client)?,
         Action::StageLayout(action) => stage_layouts::run(action, client)?,
+        Action::Look(action) => looks::run(action, client)?,
         Action::Audio(action) => audio::run(action, client)?,
         Action::Input(action) => inputs::run(action, client)?,
         Action::Screens(action) => screens::run(action, client)?,

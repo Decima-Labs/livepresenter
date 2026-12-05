@@ -29,6 +29,7 @@ mod planning_center;
 mod pptx;
 mod remote;
 mod render;
+mod screen_looks;
 mod server;
 mod settings;
 mod shelf;
@@ -138,37 +139,34 @@ fn run() -> Result<()> {
     let looping = player.looping();
     let media = media::Media::open(home.dir())?;
     let levels = media.levels();
+    let dir = home.dir();
     let server = server::spawn(
         server::Config {
             port: args.port,
             tokens: tokens::Tokens::open(
-                home.dir().join(livepresenter_api::home::TOKENS_FILE),
+                dir.join(livepresenter_api::home::TOKENS_FILE),
                 home.token(),
             )?,
-            themes: themes::Themes::open(home.dir().join(livepresenter_api::home::THEMES_FILE))?,
-            songs: songs::Songs::open(home.dir())?,
-            bibles: bibles::Bibles::open(
-                &home.dir().join(bibles::DIR),
-                bibles::bundled_dir().as_deref(),
-            )?,
+            themes: themes::Themes::open(dir.join(livepresenter_api::home::THEMES_FILE))?,
+            songs: songs::Songs::open(dir)?,
+            bibles: bibles::Bibles::open(&dir.join(bibles::DIR), bibles::bundled_dir().as_deref())?,
             media,
-            messages: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MESSAGES_FILE))?,
-            timers: shelf::Shelf::open(home.dir().join(livepresenter_api::home::TIMERS_FILE))?,
-            macros: shelf::Shelf::open(home.dir().join(livepresenter_api::home::MACROS_FILE))?,
-            layouts: shelf::Shelf::open(home.dir().join(livepresenter_api::home::LAYOUTS_FILE))?,
-            stage_layouts: shelf::Shelf::open(home.dir().join(STAGE_LAYOUTS_FILE))?,
+            messages: shelf::Shelf::open(dir.join(livepresenter_api::home::MESSAGES_FILE))?,
+            timers: shelf::Shelf::open(dir.join(livepresenter_api::home::TIMERS_FILE))?,
+            macros: shelf::Shelf::open(dir.join(livepresenter_api::home::MACROS_FILE))?,
+            layouts: shelf::Shelf::open(dir.join(livepresenter_api::home::LAYOUTS_FILE))?,
+            stage_layouts: shelf::Shelf::open(dir.join(STAGE_LAYOUTS_FILE))?,
+            looks: shelf::Shelf::open(dir.join(livepresenter_api::home::LOOKS_FILE))?,
             sync: sync::Sharing::open(
-                home.dir().join(livepresenter_api::home::SYNC_FILE),
-                home.dir().join(livepresenter_api::home::SYNC_STATE_FILE),
+                dir.join(livepresenter_api::home::SYNC_FILE),
+                dir.join(livepresenter_api::home::SYNC_STATE_FILE),
             )?,
-            backups: backups::Backups::open(home.dir().join(livepresenter_api::home::BACKUPS_DIR))?,
-            planning_center: planning_center::PlanningCenter::open(
-                home.dir().join(PLANNING_CENTER_FILE),
-            )?,
-            settings: settings::Store::open(home.dir().join(SETTINGS_FILE))?,
-            sound: settings::Store::open(home.dir().join(livepresenter_api::home::SOUND_FILE))?,
-            remote: remote::Remote::open(home.dir().join(livepresenter_api::home::REMOTE_FILE))?,
-            network: settings::Store::open(home.dir().join(livepresenter_api::home::NETWORK_FILE))?,
+            backups: backups::Backups::open(dir.join(livepresenter_api::home::BACKUPS_DIR))?,
+            planning_center: planning_center::PlanningCenter::open(dir.join(PLANNING_CENTER_FILE))?,
+            settings: settings::Store::open(dir.join(SETTINGS_FILE))?,
+            sound: settings::Store::open(dir.join(livepresenter_api::home::SOUND_FILE))?,
+            remote: remote::Remote::open(dir.join(livepresenter_api::home::REMOTE_FILE))?,
+            network: settings::Store::open(dir.join(livepresenter_api::home::NETWORK_FILE))?,
             engine_file: home.engine_file(),
             decklink,
             ndi: ndi.clone(),
