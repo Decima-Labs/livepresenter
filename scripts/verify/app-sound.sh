@@ -12,14 +12,15 @@
 # the countdown still and Play plays on into the next track, that Fade out ends it, that the Live column shows the
 # track playing or paused with the same time left and a progress bar and drops it when it ends, that Play plays the
 # picked track when nothing is playing, that a picked video's
-# slider starts at 100% and sets the video's volume, and that the Live column shows the video playing with its time left
+# slider starts at 100% and sets the video's volume, and that the Live column shows the video playing with its time left, and that Next
+# in a playlist lands on a sound item and plays it with the picture before it still up, then goes on to the next picture
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-sound
 usage="usage: scripts/verify/app-sound.sh [--bin <dir>]: starts the engine with a sound item and a video and the operator app headless against it, then plays the sound, turns it down and fades it out from the app while reading the Sound meter, plays, pauses and fades the Audio shelf while reading the Live column, and sets the video's volume"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,nextUp:t("#nextUp"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -27,6 +28,9 @@ files="$scratch/files"
 setup mkdir -p "$files"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=6,volume=4" -ac 2 -c:a aac -b:a 192k "$files/walk-in.m4a"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=6" -ac 2 -c:a aac -b:a 192k "$files/hymn.m4a"
+for pic in logo:0xb23a48 cross:0x2a9d8f; do
+  setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=${pic#*:}:s=320x180" -frames:v 1 "$files/${pic%%:*}.png"
+done
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -f lavfi -i "sine=frequency=440:duration=2" -c:v mpeg4 -c:a aac -shortest "$files/welcome.mp4"
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
 for item in walk-in welcome hymn; do
@@ -116,5 +120,18 @@ ask video 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.in
 ask vidlive 'await d.until(s=>s.np.length===1&&s.np[0].startsWith("video|welcome")&&s.npleft!=="")'
 case "$(ui vidlive np)" in '["video|welcome'*) [ -n "$(ui vidlive npw)" ] ;; *) false ;; esac \
   && ok "the Live column shows the video playing with $(ui vidlive npleft) left" || fail "the Live column's video: $(cat "$evidence/vidlive.json")"
+
+# shown: the media item the engine has live
+shown() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("cue",{}).get("media"))'; }
+for pic in logo cross; do setup "$cli" media import "$files/$pic.png" --id "$pic"; done
+setup "$cli" playlist create service "Sunday"
+for item in logo walk-in cross; do setup "$cli" playlist add service "{\"kind\":\"media\",\"media\":\"$item\"}"; done
+setup_to /dev/null "$cli" playlist go service 0
+ask landed 'await d.until(s=>s.nextUp.startsWith("Next: walk-in")&&!s.nextOff);d.$("#nextBtn").click();await d.until(s=>s.nextUp.startsWith("Next: cross"))'
+[ "$(shown)" = logo ] && [ "$(playing)" = walk-in ] \
+  && ok "Next on a picture lands on the playlist's sound, playing it with the picture still up" || fail "Next onto the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/landed.json")"
+ask onward 'd.$("#nextBtn").click();await d.until(s=>s.nextUp==="Last slide of this item")'
+[ "$(shown)" = cross ] && [ "$(playing)" = walk-in ] \
+  && ok "the following Next goes on to the next picture as the sound plays on" || fail "Next past the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/onward.json")"
 
 finish
