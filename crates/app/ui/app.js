@@ -543,7 +543,7 @@ function cueRow(cue, meta, from = null) {
 // A playlist's empty placeholder clicked while something is on the screens says so in its row, so the item open
 // beside what's live stays open.
 function hintsInstead(cue, from) {
-  return cue.kind === "placeholder" && Boolean(from) && app.live != null;
+  return cue.kind === "placeholder" && Boolean(from) && describeLive(app.live) != null;
 }
 
 function hintRow(from) {
