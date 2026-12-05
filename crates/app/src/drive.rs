@@ -31,6 +31,14 @@ pub fn size() -> Option<(f64, f64)> {
     Some((width.parse().ok()?, height.parse().ok()?))
 }
 
+/// Runs before the page's own scripts, so an error that stops one, such as a syntax error that
+/// leaves the UI dead, reaches the loop's report rather than only the web inspector.
+pub const CATCH_ERRORS: &str = r#"(() => {
+  const report = (error) => window.__TAURI_INTERNALS__.invoke("drive_report", { line: JSON.stringify({ tag: "page-error", error }) });
+  window.addEventListener("error", (e) => report(`${e.message} at ${e.filename}:${e.lineno}`));
+  window.addEventListener("unhandledrejection", (e) => report(`unhandled rejection: ${e.reason?.stack ?? e.reason}`));
+})();"#;
+
 pub fn start(window: tauri::WebviewWindow) {
     let Some(path) = std::env::var_os(SCRIPT_ENV) else {
         return;
