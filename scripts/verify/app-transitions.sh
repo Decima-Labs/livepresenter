@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home, with transitions drawn, and the operator app headless against it;
-# in the Live column's Transition popover sets the audience screen to a 2 s fade through black, the stream screen to
+# in the Live column's Transition popover, which closes on a click outside it, on Escape and on a step with →, sets the audience screen to a 2 s fade through black, the stream screen to
 # cut and Clear to a 2 s fade, reads them back from the engine and reads the audience frame going dark part way
 # from a blue song to a red one and still fading part way through Clear; sets a playlist item's own transition to a
 # 1 s wipe in its options and reads the frame half wiped when the item goes up over a cutting screen; and sets one
@@ -13,7 +13,7 @@
 # Paths: ^scripts/verify/png_stats\.py$
 loop=app-transitions
 usage="usage: scripts/verify/app-transitions.sh [--bin <dir>]: starts the engine on a scratch home, with transitions drawn, and the operator app headless against it; sets each screen's transition and Clear's fade in the Live column, a playlist item's own transition in its options and a slide's own in the slide editor, and reads each back from the engine and in frames read part way through"
-snap='const text=(q)=>($(q)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),moves:$$("#moveRows select").map(s=>s.dataset.move+"="+s.value+(s.disabled?" off":"")),sum:text("#movesSum"),plCtl:!$("#plItemCtl").hidden,opts:!$("#itemOpts").hidden,plTr:$("#plTransition").value,plTrs:$$("#plTransition option").map(o=>o.value),title:text("#cueTitle"),slides:$$("#cueSlides .card").length,edit:$("#edit")?.hidden===false,erows:$$("#elist .erow").length,edMove:($("#edMove")||{}).value??null,edMoves:$$("#edMove option").map(o=>o.value),saved:text("#edSaved")}'
+snap='const text=(q)=>($(q)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),moves:$$("#moveRows select").map(s=>s.dataset.move+"="+s.value+(s.disabled?" off":"")),sum:text("#movesSum"),movesOpen:$("#moves").open,movesFocus:document.activeElement===$("#moves summary"),nextOk:!$("#nextBtn").disabled,plCtl:!$("#plItemCtl").hidden,opts:!$("#itemOpts").hidden,plTr:$("#plTransition").value,plTrs:$$("#plTransition option").map(o=>o.value),title:text("#cueTitle"),slides:$$("#cueSlides .card").length,edit:$("#edit")?.hidden===false,erows:$$("#elist .erow").length,edMove:($("#edMove")||{}).value??null,edMoves:$$("#edMove option").map(o=>o.value),saved:text("#edSaved")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine LIVEPRESENTER_CUT=0
@@ -83,6 +83,16 @@ ask moves-set 'await d.until(s=>s.link==="up");d.$("#moves").open=true;await d.u
   && ok "the Live column's Transition popover sets the audience screen to a 2 s fade through black, the stream screen to cut and Clear to a 2 s fade, and its button names the audience screen's, Black" \
   || fail "setting the screens' transitions: engine $(moves), app $(cat "$evidence/moves-set.json")"
 
+press() { printf '%s.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));' "$1"; }
+escape() { printf '{const t=%s;t.focus();t.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));}' "$1"; }
+ask moves-click "$(press 'd.$("#program")')"'await d.until(s=>!s.movesOpen);'
+ask moves-inside 'd.$("#moves").open=true;await d.until(s=>s.movesOpen);'"$(press 'd.$("#moveRows select")')"'await d.hold(300);'
+ask moves-escape "$(escape 'd.$("#moveRows select")')"'await d.until(s=>!s.movesOpen&&s.movesFocus);'
+[ "$(ui moves-click movesOpen)" = False ] && [ "$(ui moves-inside movesOpen)" = True ] && [ "$(ui moves-escape movesOpen)" = False ] \
+  && [ "$(ui moves-escape movesFocus)" = True ] \
+  && ok "the Transition popover closes on a click outside it and on Escape from one of its menus, back to its button, and stays open for a click inside" \
+  || fail "closing the Transition popover: outside $(cat "$evidence/moves-click.json"), inside $(cat "$evidence/moves-inside.json"), Escape $(cat "$evidence/moves-escape.json")"
+
 cue '{"kind":"song","song":"navy"}'
 settled navy blue
 cue '{"kind":"song","song":"scarlet"}'
@@ -92,6 +102,12 @@ settled scarlet red
 hold 1
 mid="$(edges clearing)"
 [ "$mid" = "dim-red dim-red" ] && ok "a second into Clear's 2 s fade the red is half gone" || fail "a second into Clear: $mid"
+live_index() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("index"))'; }
+cue '{"kind":"song","song":"scarlet"}'
+ask moves-step 'await d.until(s=>s.nextOk);d.$("#moves").open=true;await d.until(s=>s.movesOpen);document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true,cancelable:true}));await d.until(s=>!s.movesOpen);'
+wait_for "the → key to step the song" '[ "$(live_index)" = 1 ]' 'live_index' && [ "$(ui moves-step movesOpen)" = False ] \
+  && ok "stepping with → while the Transition popover is open steps the song and closes the popover" \
+  || fail "stepping with the popover open: live slide $(live_index), app $(cat "$evidence/moves-step.json")"
 
 item() { "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["items"][1]))'; }
 ask item-wipe "$(pick '#moveRows [data-move=audience]' cut)"'await d.until(s=>s.sum==="Cut");d.$("#moves").open=false;d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Navy"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Navy").click();await d.until(s=>s.plCtl&&s.title==="Navy");d.$("#itemOptsBtn").click();await d.until(s=>s.opts);'"$(pick '#plTransition' wipe:1000)"'await d.until(s=>s.plTr==="wipe:1000");'"$(dump item)"
