@@ -58,6 +58,24 @@ def no_agent_files(files: list[pathlib.Path], problems: list[str]) -> None:
             problems.append(f"{rel(path)}: no agent instruction files; put how-to-change in CONTRIBUTING.md and enforce it with a check")
 
 
+RAW_MERGE = re.compile(r"\bgh\s+pr\s+merge\b|/pulls/[^/\s]+/merge\b")
+
+
+def one_way_to_merge(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        if rel(path) in {"scripts/merge.sh", "scripts/check/repo_rules.py"} or not path.is_file():
+            continue
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if RAW_MERGE.search(line):
+                problems.append(f"{rel(path)}:{number}: merge only with scripts/merge.sh <pr>, which checks rustfmt, the repo "
+                                "rules and clippy on the head it merges; a bare gh pr merge lets an unformatted or warning head turn main red")
+                break
+
+
 def no_tests(files: list[pathlib.Path], problems: list[str]) -> None:
     marker = re.compile(r"#\[(test|cfg\(test\)|tokio::test)\]")
     for path in files:
@@ -616,7 +634,7 @@ def ui_design_tokens(files: list[pathlib.Path], problems: list[str]) -> None:
 def main() -> int:
     files = tracked()
     problems: list[str] = []
-    for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
+    for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
                   page_clipboard_only, counts_agree, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens):

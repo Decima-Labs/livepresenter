@@ -10,7 +10,9 @@
 # docs, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
 # expects a message word for word when the message changes, the loops that read a list when a row goes into it, the loops
 # that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink. Last it starts
-# two `main-run.sh` runs at once and checks each builds into a target folder of its own
+# two `main-run.sh` runs at once and checks each builds into a target folder of its own, and that `merge.sh` refuses
+# an unformatted head, merging nothing, and merges a clean head by its exact commit
+# Paths: ^scripts/merge\.sh$
 # Paths: ^scripts/main-run\.sh$
 # Paths: ^scripts/check/repo_rules\.py$
 # Paths: ^\.githooks/
@@ -85,6 +87,7 @@ plant "workflow" "no GitHub Actions workflows" ".github/workflows/planted.yml" $
 plant "workflow as yaml" "no GitHub Actions workflows" ".github/workflows/planted.yaml" $'on: pull_request\njobs: {a: {runs-on: self-hosted, steps: [{run: "true"}]}}'
 plant "unsafe split over lines" "unsafe code outside" "crates/cli/src/main.rs" $'fn planted() {\n    unsafe\n    { std::hint::unreachable_unchecked() }\n}'
 plant "unsafe in engine" "unsafe code outside" "crates/engine/src/render.rs" 'fn planted() { unsafe { std::hint::unreachable_unchecked() } }'
+plant "merge around merge.sh" "merge only with scripts/merge.sh" "docs/landing.md" $'Land it:\n\n    gh pr'' merge 7 --merge --admin'
 plant "unit test" "no unit tests" "crates/api/src/lib.rs" $'#[test]\nfn planted() {}'
 plant "agent instructions file" "no agent instruction files" "CLAUDE.md" "planted"
 plant "secret" "gitleaks found a secret" "crates/cli/src/planted.txt" "github_token = \"$token\""
@@ -362,6 +365,39 @@ if [ "$(sort -u "$targets" 2>/dev/null | grep -c "^$(cd "$scratch/target/main-ru
   note "ok   two main-runs at once build into target folders of their own: $(tr '\n' ' ' < "$targets")"
 else
   note "FAIL two main-runs at once shared a target folder: $(tr '\n' ' ' < "$targets" 2>/dev/null)"
+  failures=$((failures + 1))
+fi
+
+# merge.sh refuses a head rustfmt rejects and merges nothing; a clean head merges by its exact commit.
+merges="$git_dir/merge-guards"
+mkdir -p "$merges"
+printf '#!/bin/bash\nif [ "$1" = api ]; then echo "$MERGE_HEAD"; else printf "%%s\\n" "$*" >> "%s/gh.log"; fi\n' "$merges" > "$merges/gh"
+printf '#!/bin/bash\n[ "$1" = fmt ] && exec %q "$@"\nexit 0\n' "$(command -v cargo)" > "$merges/cargo"
+chmod +x "$merges/gh" "$merges/cargo"
+merge_try() {
+  local label="$1" change="$2" head
+  git -C "$scratch" switch -q -C "merge-$label" main
+  (cd "$scratch" && eval "$change")
+  git -C "$scratch" commit -q --no-verify -am "Plant a $label head"
+  head="$(git -C "$scratch" rev-parse HEAD)"
+  git -C "$remote" fetch -q "$scratch" "+merge-$label:refs/pull/7/head"
+  rm -f "$merges/gh.log"
+  (cd "$scratch" && MERGE_HEAD="$head" PATH="$merges:$PATH" scripts/merge.sh 7) > "$evidence/merge-$label.log" 2>&1
+  echo "$?|$head"
+  git -C "$scratch" switch -q main
+}
+unformatted="$(merge_try unformatted 'printf "fn  planted( ){}\n" >> crates/api/src/lib.rs')"
+if [ "${unformatted%%|*}" != 0 ] && ! grep -q "pr merge" "$merges/gh.log" 2>/dev/null && grep -q "isn't formatted; run cargo fmt --all" "$evidence/merge-unformatted.log"; then
+  note "ok   merge.sh refuses an unformatted head and merges nothing: $(grep -m1 "refused" "$evidence/merge-unformatted.log")"
+else
+  note "FAIL merge.sh let an unformatted head through (exit ${unformatted%%|*}): $(cat "$merges/gh.log" 2>/dev/null) $(tail -1 "$evidence/merge-unformatted.log")"
+  failures=$((failures + 1))
+fi
+clean="$(merge_try clean 'echo merge >> README.md')"
+if [ "${clean%%|*}" = 0 ] && [ "$(cat "$merges/gh.log" 2>/dev/null)" = "pr merge 7 --merge --admin --match-head-commit ${clean#*|}" ]; then
+  note "ok   merge.sh merges a head that passes by its exact commit"
+else
+  note "FAIL merge.sh didn't merge a clean head by its commit (exit ${clean%%|*}): $(cat "$merges/gh.log" 2>/dev/null) $(tail -1 "$evidence/merge-clean.log")"
   failures=$((failures + 1))
 fi
 
