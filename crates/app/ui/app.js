@@ -1015,7 +1015,7 @@ function drawPick() {
   $("#cueTitle").textContent = $("#cueTitle").title = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   const list = app.slides?.list;
   const header = cue?.kind === "header";
-  $("#cueMeta").textContent = header ? "Header" : bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slides` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
+  $("#cueMeta").textContent = header ? "Header" : bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slide${list.length === 1 ? "" : "s"}` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Sound" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
   $("#headField").hidden = !header;
   if (header) {
     if (document.activeElement !== $("#headName")) $("#headName").value = cue.title;
@@ -3721,7 +3721,7 @@ function renderBatch() {
   const good = done.filter((r) => r.ok).length;
   const n = batch.rows.length;
   if (batch.bringing) $("#batchH").textContent = batch.running ? "Bringing over from ProPresenter…" : `Brought over ${good} of ${n}`;
-  else $("#batchH").textContent = batch.running ? `Importing ${done.length + 1} of ${n}` : `Imported ${good} of ${n} files`;
+  else $("#batchH").textContent = batch.running ? `Importing ${done.length + 1} of ${n}` : `Imported ${good} of ${n} file${n === 1 ? "" : "s"}`;
   $("#batchList").replaceChildren(...batch.rows.map((row) => {
     const line = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
     line.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
@@ -4125,7 +4125,7 @@ async function pickBibleFiles(files) {
 function renderBibleSheet() {
   const b = app.bibleImport;
   if (!b || !$("#sheetBible").open) return;
-  $("#bibleFileName").textContent = b.names.length === 1 ? b.names[0] : `${b.names.length} files`;
+  $("#bibleFileName").textContent = b.names.length === 1 ? b.names[0] : `${b.names.length} file${b.names.length === 1 ? "" : "s"}`;
   $("#bibleFileKind").textContent = [b.kind, megabytes(b.size)].filter(Boolean).join(" · ");
   emptyInto("bible", b.fault ? ["Can't import it", faultText(b.fault)] : !b.bytes ? ["Reading the file", ""] : null);
   const filled = ["#bibleName", "#bibleAbbr", "#bibleLicense"].every((field) => $(field).value.trim());
@@ -4146,7 +4146,7 @@ async function importBible() {
     if (shelf?.list && !shelf.list.some((bible) => bible.id === done.bible.id)) shelf.list.push(done.bible);
     renderBiblePane();
     const skipped = done.skipped_books ? `, ${done.skipped_books} book${done.skipped_books === 1 ? "" : "s"} outside the 66 left out` : "";
-    toast(`${done.bible.name}: ${done.books} book${done.books === 1 ? "" : "s"}, ${done.verses} verses${skipped}`);
+    toast(`${done.bible.name}: ${done.books} book${done.books === 1 ? "" : "s"}, ${done.verses} verse${done.verses === 1 ? "" : "s"}${skipped}`);
     loadLibrary();
   } catch (fault) {
     sheetError($("#bibleErr"), fault);
