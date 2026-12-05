@@ -39,6 +39,18 @@ function show(now) {
   $("operate").hidden = !control;
   $("clock").textContent = now.clock ?? "";
   $("live").textContent = now.live ?? "Nothing is live";
+  $("live").hidden = !!now.chords;
+  $("chords").hidden = !now.chords;
+  $("chords").replaceChildren(...(now.chords ? chordSheet(now.chords) : []));
+  $("message").textContent = now.message ?? "";
+  $("message").hidden = !now.message;
+  $("timer").textContent = now.timer ? `${now.timer.name} ${now.timer.text}` : "";
+  $("timer").hidden = !now.timer;
+  $("timer").classList.toggle("over", (now.timer?.seconds ?? 0) < 0);
+  $("videoLeft").textContent = now.video_left ? `Video ${now.video_left}` : "";
+  $("videoLeft").hidden = !now.video_left;
+  $("upNext").textContent = now.up_next ?? "";
+  $("upNextBox").hidden = !now.up_next;
   $("next").textContent = now.next ?? "—";
   $("notes").textContent = now.notes ?? "";
   $("notesBox").hidden = !now.notes;
@@ -55,6 +67,29 @@ function show(now) {
   else if (control && from && from.playlist !== shown) openPlaylist(from.playlist);
   else mark();
   if (!polling) polling = setInterval(refresh, 1500);
+}
+
+// Each chord sits over the words it falls on, and the pair wraps as one so a narrow phone never
+// parts a chord from its syllable.
+function chordSheet(chorded) {
+  const pair = (chord, words) => {
+    const both = document.createElement("span");
+    const above = document.createElement("b");
+    const under = document.createElement("span");
+    both.className = "pair";
+    above.textContent = chord || "\u00a0";
+    under.textContent = words || "\u00a0";
+    both.append(above, under);
+    return both;
+  };
+  return chorded.split("\n").map((line) => {
+    const row = document.createElement("div");
+    const parts = line.split(/\[([^\]]*)\]/);
+    row.className = "line";
+    if (parts[0]) row.append(pair("", parts[0]));
+    for (let at = 1; at < parts.length; at += 2) row.append(pair(parts[at], parts[at + 1]));
+    return row;
+  });
 }
 
 async function answer(response) {

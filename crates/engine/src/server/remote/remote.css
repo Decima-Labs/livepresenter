@@ -30,6 +30,16 @@ button:active { background: #3a3a3a; }
 button.primary, form button { background: #2f6fed; }
 button.primary:active { background: #2457bd; }
 [role=alert] { color: #ff8a80; margin: 0; min-height: 1.2em; }
+header { gap: 4px 12px; flex-wrap: wrap; }
+header span { white-space: nowrap; }
+#timer.over { color: #ff8a80; }
+.message { margin: 0; padding: 12px 14px; border-radius: 14px; background: #f5d76e; color: #111; font-size: 1.3rem; font-weight: 700; }
+.chords .line { display: flex; flex-wrap: wrap; align-items: flex-end; min-height: 1em; }
+.chords .pair { display: inline-flex; flex-direction: column; white-space: pre; }
+.chords .pair b { color: #78c8ff; font-size: .8em; font-weight: 700; padding-right: .3em; }
+.stage .message { font-size: 1.8rem; }
+.stage .chords { font-size: 1.8rem; line-height: 1.15; }
 .stage header { font-size: 2.4rem; color: #eee; font-weight: 600; }
 .stage #live { font-size: 2rem; line-height: 1.2; }
 .stage .notes { font-size: 1.4rem; }
+@media (max-width: 500px) { .stage header { font-size: 1.4rem; } }

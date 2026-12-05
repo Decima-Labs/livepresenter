@@ -94,7 +94,7 @@ fn timer(asked: Asked) -> Result<(Option<TimerId>, StageScreen), Box<Response>> 
 }
 
 /// What stage screen `screen` shows now, with `instead` in place of the live slide's when given.
-async fn view(
+pub(super) async fn view(
     shared: &Shared,
     screen: StageScreen,
     timer: Option<TimerId>,

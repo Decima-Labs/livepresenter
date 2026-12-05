@@ -23,6 +23,8 @@ use livepresenter_api::remote::{
     DEFAULT_PORT, LABEL_MAX_CHARS, PAIRED_FOR_DAYS, PairPhone, PhoneRole, RemoteOn, RemoteStatus,
 };
 use livepresenter_api::screen_looks::UseLook;
+use livepresenter_api::stage::StageScreen;
+use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, ShowCue, routes};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -32,7 +34,7 @@ use tokio::time::{Instant, Sleep};
 
 use super::{
     Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, landed_on,
-    look_routes, object_body, perform, problem, stepped,
+    look_routes, object_body, perform, problem, stage_routes, stepped,
 };
 use crate::app::UserEvent;
 use crate::remote::Login;
@@ -573,10 +575,17 @@ async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
 
 /// What the phone shows: what it may do, the live slide's words, the next slide's, where in the
 /// item it is, the playlist place it went up from, the slide's notes, the look the screens show
-/// and this Mac's clock, and the props up.
+/// and this Mac's clock, and the props up. For the band, it carries what the stage screen does
+/// too: the words with their chords, the stage message, the timer, the item up next and the
+/// video's time left.
 #[derive(Debug, Default, Serialize)]
 struct Showing {
     props: Vec<MediaId>,
+    chords: Option<String>,
+    message: Option<String>,
+    timer: Option<TimerReading>,
+    up_next: Option<String>,
+    video_left: Option<String>,
     role: Option<PhoneRole>,
     live: Option<String>,
     next: Option<String>,
@@ -600,6 +609,7 @@ async fn now(State(shared): State<Shared>, Extension(role): Extension<PhoneRole>
 }
 
 async fn showing(shared: &Shared) -> Result<Showing, Response> {
+    let band = stage_routes::view(shared, StageScreen::Stage, None, None).await?;
     let state = ask(&shared.proxy, None, UserEvent::State).await?;
     let clock = jiff::ZonedDateTime::now().strftime("%-I:%M %p").to_string();
     let look = look_routes::showing(shared, &state.screens).map(|(id, _)| id);
@@ -607,6 +617,11 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
         props: state.props.into_iter().map(|prop| prop.media).collect(),
         look,
         clock,
+        chords: band.chords.map(|chords| chords.as_str().to_owned()),
+        message: band.note.map(|note| note.as_str().to_owned()),
+        timer: band.timer,
+        up_next: band.up_next,
+        video_left: band.video_left,
         ..match state.live {
             Live::Nothing => Showing::default(),
             Live::Text { text, .. } => Showing {

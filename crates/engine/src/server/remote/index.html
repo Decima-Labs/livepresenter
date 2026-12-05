@@ -17,16 +17,22 @@
   <p id="signinErr" role="alert"></p>
 </form>
 <main id="remote" hidden>
-  <header><span id="clock"></span><span id="where"></span></header>
+  <header><span id="clock"></span><span id="timer" hidden></span><span id="videoLeft" hidden></span><span id="where"></span></header>
+  <p id="message" class="message" role="status" hidden></p>
   <section aria-live="polite">
     <p class="label">Live</p>
     <p id="live" class="words"></p>
+    <div id="chords" class="words chords" hidden></div>
     <div id="notesBox" hidden>
       <p class="label">Notes</p>
       <p id="notes" class="words notes"></p>
     </div>
     <p class="label">Next</p>
     <p id="next" class="words dim"></p>
+    <div id="upNextBox" hidden>
+      <p class="label">Up next</p>
+      <p id="upNext" class="words dim"></p>
+    </div>
   </section>
   <p id="err" role="alert"></p>
   <div id="operate" hidden>
