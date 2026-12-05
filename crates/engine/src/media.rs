@@ -76,7 +76,8 @@ struct Item {
     duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Volume::is_full")]
     volume: Volume,
-    /// Whether this video loops when it ends, kept from the last `live loop` while it was live.
+    /// Whether this video loops when it ends, kept from its settings or the last `live loop` while
+    /// it was live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     looping: Option<SetLoop>,
     /// The speaker notes that came with a presentation's pages, by page.
@@ -165,7 +166,7 @@ pub enum SettingsError {
     Unknown(String),
     #[error("{0} isn't a picture or video, so it has no settings")]
     Unshown(String),
-    #[error("{0} is a picture; only a video has a start and end")]
+    #[error("{0} is a picture; only a video has a start, an end or a loop")]
     Still(String),
     #[error(
         "a video's start comes before its end, at least {MEDIA_PLAYS_MIN_MS} ms apart and inside its length of {0} ms"
@@ -294,7 +295,7 @@ impl Media {
             return Err(SettingsError::Unshown(id.to_string()));
         }
         let trimmed = settings.start_ms.is_some() || settings.end_ms.is_some();
-        if trimmed && item.kind != MediaKind::Video {
+        if (trimmed || settings.loops) && item.kind != MediaKind::Video {
             return Err(SettingsError::Still(id.to_string()));
         }
         let length = item.duration_ms.unwrap_or(u64::MAX);
@@ -306,6 +307,13 @@ impl Media {
         item.scaling = settings.scaling;
         item.start_ms = settings.start_ms.filter(|&start| start > 0);
         item.end_ms = settings.end_ms.filter(|&end| end < length);
+        if item.kind == MediaKind::Video {
+            let soft = item.looping.as_ref().is_some_and(|set| set.soft);
+            item.looping = Some(SetLoop {
+                on: settings.loops,
+                soft: soft && settings.loops,
+            });
+        }
         let kept = summary(item);
         self.save(&mut next).map_err(SettingsError::Save)?;
         *store = next;
@@ -1168,6 +1176,8 @@ fn summary(item: &Item) -> MediaSummary {
         scaling: matches!(item.kind, MediaKind::Video | MediaKind::Image).then_some(item.scaling),
         start_ms: item.start_ms,
         end_ms: item.end_ms,
+        loops: (item.kind == MediaKind::Video)
+            .then(|| item.looping.as_ref().is_some_and(|set| set.on)),
     }
 }
 

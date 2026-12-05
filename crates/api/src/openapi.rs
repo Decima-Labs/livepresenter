@@ -471,7 +471,7 @@ fn add_media_settings(
         routes::MEDIA_SETTINGS.into(),
         json!({ "post": {
             "operationId": "media_settings",
-            "summary": "Set how a picture or video fills the screen, and where a video starts and ends",
+            "summary": "Set how a picture or video fills the screen, and where a video starts and ends and whether it loops",
             "x-scope": "library:write",
             "x-cli": "media settings",
             "parameters": [id],

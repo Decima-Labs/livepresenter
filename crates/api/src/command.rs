@@ -192,9 +192,9 @@ pub struct Seek {
     pub position_ms: u64,
 }
 
-/// Whether videos start again from their first frame when they end, rather than stopping. It
-/// holds for every video until set again, and a video live as it's set keeps it for itself: it
-/// loops or stops as set each time it goes live after.
+/// Whether the live video starts again from its first frame when it ends, rather than stopping.
+/// The video keeps it for itself, as a media item's own setting: it loops or stops as set each
+/// time it goes live after, and a video never set stops at its end.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetLoop {
@@ -266,7 +266,7 @@ const SET_LOOP: Operation = Operation {
     path: "/v1/live/set-loop",
     scope: Scope::LiveControl,
     cli: "live loop",
-    summary: "Say whether videos start again when they end, rather than stopping",
+    summary: "Say whether the live video starts again when it ends, rather than stopping",
 };
 
 impl Kind {

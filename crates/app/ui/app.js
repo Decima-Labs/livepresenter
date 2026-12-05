@@ -5131,13 +5131,15 @@ function renderPlayer() {
   $("#scrubKnob").style.left = share;
   $("#tcE").textContent = clockText(Math.floor(at / 1000));
   $("#tcR").textContent = length ? `-${clockText(Math.ceil((length - at) / 1000))}` : "";
-  const looping = !!app.video?.looping;
+  // Loop or stop belongs to the video, as ProPresenter keeps it per media cue, so a picked video
+  // that isn't live shows its own setting rather than the one on screen.
+  const looping = live ? !!app.video?.looping : !!named("media", app.pick.cue?.media)?.loops;
   const from = app.pick.from;
   const next = !!from && !!named("playlists", from.playlist)?.items[from.at]?.then_next;
   const end = looping ? "1" : next ? "next" : "0";
   $$("#player [data-loop]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.loop === end));
-    button.disabled = !up || app.sending || (button.dataset.loop === "next" && !from);
+    button.disabled = !up || app.sending || app.setting || (button.dataset.loop === "next" && !from);
   });
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
@@ -5304,7 +5306,7 @@ async function sendMediaSet(change) {
   const id = app.pick.cue?.media;
   const item = named("media", id);
   if (!item || app.setting) return;
-  const settings = { scaling: item.scaling ?? "fit", start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, ...change };
+  const settings = { scaling: item.scaling ?? "fit", start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, loops: !!item.loops, ...change };
   if (Number.isNaN(settings.start_ms) || Number.isNaN(settings.end_ms)) {
     $("#setErr").textContent = "Type a time such as 0:05 or 1:30.5";
     $("#setErr").hidden = false;
@@ -7980,12 +7982,15 @@ $("#scrub").addEventListener("pointerup", (event) => {
   seekTo(scrubAt(event));
 });
 $("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
-$$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
+$$("#player [data-loop]").forEach((button) => button.addEventListener("click", async () => {
   if (button.disabled) return;
   const next = button.dataset.loop === "next";
+  const on = button.dataset.loop === "1";
   const from = app.pick.from;
+  const live = videoLive();
   if (from && next !== !!named("playlists", from.playlist)?.items[from.at]?.then_next) setItemEnd(next);
-  send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
+  await sendMediaSet({ loops: on });
+  if (live) send({ area: "live", type: "set_loop", on });
 }));
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key, or the keys `anywhere` lists, work while typing in a box; a

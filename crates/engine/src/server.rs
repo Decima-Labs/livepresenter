@@ -2109,8 +2109,8 @@ async fn perform_now(
     }
 }
 
-/// Sets whether videos loop, and keeps it on the live video, if any, for each time it goes live
-/// again, as ProPresenter keeps it per video.
+/// Sets whether the live video loops, and keeps it on that video for each time it goes live
+/// again, as ProPresenter keeps it per media cue.
 async fn set_loop(shared: &Shared, set: &SetLoop) -> Response {
     if let Ok((_, media)) = live_video(shared).await
         && let Err(error) = shared.media.set_looping(&media, set)
@@ -2384,10 +2384,8 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         ),
         Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => (None, None),
     };
-    if let Slide::Video { media } = slide
-        && let Some(set) = shared.media.looping(media)
-    {
-        loop_videos(shared, &set);
+    if let Slide::Video { media } = slide {
+        loop_videos(shared, &shared.media.looping(media).unwrap_or_default());
     }
     let from = show.from.and_then(|place| placed(shared, place, &show.cue));
     let cue = from

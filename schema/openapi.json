@@ -1415,7 +1415,7 @@
                 "type": "object"
               },
               {
-                "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again, and a video live as it's set keeps it for itself: it\nloops or stops as set each time it goes live after.",
+                "description": "Whether the live video starts again from its first frame when it ends, rather than stopping.\nThe video keeps it for itself, as a media item's own setting: it loops or stops as set each\ntime it goes live after, and a video never set stops at its end.",
                 "properties": {
                   "on": {
                     "type": "boolean"
@@ -3909,7 +3909,7 @@
       },
       "MediaSettings": {
         "additionalProperties": false,
-        "description": "A picture or video's settings, all set at once: how it fills the screen and, for a video, the\npart of it that plays. A start or end left out plays from the start or to the end.",
+        "description": "A picture or video's settings, all set at once: how it fills the screen and, for a video, the\npart of it that plays and whether it loops. A start or end left out plays from the start or to\nthe end, and a video left without `loops` stops at its end.",
         "properties": {
           "end_ms": {
             "format": "uint64",
@@ -3918,6 +3918,9 @@
               "integer",
               "null"
             ]
+          },
+          "loops": {
+            "type": "boolean"
           },
           "scaling": {
             "$ref": "#/components/schemas/Scaling",
@@ -3971,6 +3974,13 @@
           },
           "kind": {
             "$ref": "#/components/schemas/MediaKind"
+          },
+          "loops": {
+            "description": "Whether a video starts again when it ends, rather than stopping; absent for anything else.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "name": {
             "$ref": "#/components/schemas/Label"
@@ -6471,7 +6481,7 @@
       },
       "SetLoop": {
         "additionalProperties": false,
-        "description": "Whether videos start again from their first frame when they end, rather than stopping. It\nholds for every video until set again, and a video live as it's set keeps it for itself: it\nloops or stops as set each time it goes live after.",
+        "description": "Whether the live video starts again from its first frame when it ends, rather than stopping.\nThe video keeps it for itself, as a media item's own setting: it loops or stops as set each\ntime it goes live after, and a video never set stops at its end.",
         "properties": {
           "on": {
             "type": "boolean"
@@ -11278,7 +11288,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Set how a picture or video fills the screen, and where a video starts and ends",
+        "summary": "Set how a picture or video fills the screen, and where a video starts and ends and whether it loops",
         "x-cli": "media settings",
         "x-scope": "library:write"
       }
@@ -13732,7 +13742,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Say whether videos start again when they end, rather than stopping",
+        "summary": "Say whether the live video starts again when it ends, rather than stopping",
         "x-cli": "live loop",
         "x-scope": "live:control"
       }

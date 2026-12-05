@@ -2,14 +2,16 @@
 # Proves: A picked picture or video has its own Scaling, and a video its own Start and End, as a media bin's
 # per-item settings: Fit, Fill and Stretch each reach the engine and redraw the live audience frame at once
 # (black sides, edges cut off, pulled out of shape), Start and End typed as m:ss reach the engine, the tile's
-# badge shows the trimmed length, the video cues on its start frame, plays from there and stops at its end, and
-# an end before the start is refused with the reason shown and the kept end put back
+# badge shows the trimmed length, the video cues on its start frame, plays from there and stops at its end, an
+# end before the start is refused with the reason shown and the kept end put back, and When it ends is each
+# video's own: Loop on the live one doesn't carry to a video never set, which shows and does Stop at end, and
+# Stop at end set on a video that isn't live is what it does when it goes live
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/api/src/(library|client|openapi)\.rs$
 loop=app-media-settings
 usage="usage: scripts/verify/app-media-settings.sh [--bin <dir>]: starts the engine with a 4:3 picture and an 8 s video and the operator app headless against it, then sets the picture's scaling to fit, fill and stretch and checks the live frame each time, and trims the video to 0:02-0:04 and checks it starts and stops there"
-snap='const t=(s)=>($(s)||{}).textContent||"";const tile=(n)=>$$("#shelf .tile").find(b=>b.querySelector(".t").textContent===n);const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",set:v("#mediaSet"),scale:($("#mediaSet [data-scale][aria-pressed=true]")||{dataset:{}}).dataset.scale||"",trim:v("#trimStart"),start:($("#trimStart")||{}).value??"",end:($("#trimEnd")||{}).value??"",busy:$$("#mediaSet [data-scale]").some(b=>b.disabled),err:v("#setErr")?t("#setErr"):"",badge:(tile("ramp")?.querySelector(".dur")||{}).textContent||""}'
+snap='const t=(s)=>($(s)||{}).textContent||"";const tile=(n)=>$$("#shelf .tile").find(b=>b.querySelector(".t").textContent===n);const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",set:v("#mediaSet"),scale:($("#mediaSet [data-scale][aria-pressed=true]")||{dataset:{}}).dataset.scale||"",trim:v("#trimStart"),start:($("#trimStart")||{}).value??"",end:($("#trimEnd")||{}).value??"",busy:$$("#mediaSet [data-scale]").some(b=>b.disabled),err:v("#setErr")?t("#setErr"):"",badge:(tile("ramp")?.querySelector(".dur")||{}).textContent||"",ends:($("#player [data-loop][aria-pressed=true]")||{dataset:{}}).dataset.loop||"",ending:$$("#player [data-loop]:not([data-loop=next])").some(b=>b.disabled),max:$("#scrub").getAttribute("aria-valuemax")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -21,7 +23,9 @@ setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=red:s
 # An 8 s video whose red is its frame number, so a frame says where in the video it is.
 setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=black:s=640x360:r=30:d=8,format=gbrp,geq=r='min(N\,255)':g=128:b=0" -c:v h264_videotoolbox -b:v 4M -pix_fmt yuv420p "$files/ramp.mp4"
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
-for item in board.png ramp.mp4; do
+# A 2 s video never given a loop or stop of its own.
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=blue:s=640x360:r=30:d=2" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/spot.mp4"
+for item in board.png ramp.mp4 spot.mp4; do
   "$cli" media import "$files/$item" --id "${item%.*}" --name "${item%.*}" > /dev/null 2>> "$log" || fail "importing $item"
 done
 
@@ -68,5 +72,22 @@ shot ended
 ask refused 'const i=d.$("#trimEnd");i.focus();i.value="0:01";i.dispatchEvent(new Event("change",{bubbles:true}));await d.until(s=>s.err!=="")'
 [ "$(media ramp start_ms end_ms)" = "2000 4000" ] && [ "$(ui refused end)" = "0:04" ] \
   && ok "an end before the start is refused with the reason shown, and End goes back to 0:04: $(ui refused err)" || fail "a backwards trim: engine $(media ramp start_ms end_ms), app $(cat "$evidence/refused.json")"
+
+ask looped 'd.$("#player [data-loop=\"1\"]").click();await d.until(s=>s.ends==="1"&&!s.ending)'
+status looped
+[ "$(media ramp loops)" = True ] && [ "$(video looped looping)" = True ] \
+  && ok "Loop on the live video loops it and keeps it as that video's own" || fail "looping the live video: engine $(media ramp loops), status $(cat "$evidence/status-looped.json"), app $(cat "$evidence/looped.json")"
+
+ask spot "$tile"'tile("spot").click();await d.until(s=>s.trim&&s.start===""&&s.max!=="4000"&&s.ends!=="")'
+"$cli" live cue '{"kind":"media","media":"spot"}' > /dev/null 2>> "$log" || fail "cueing spot"
+status spot
+[ "$(ui spot ends)" = 0 ] && [ "$(media spot loops)" = False ] && [ "$(video spot looping)" != True ] \
+  && ok "a video never set shows Stop at end and stops at its end, though the one before it loops" || fail "the loop carried over: app $(cat "$evidence/spot.json"), engine $(media spot loops), status $(cat "$evidence/status-spot.json")"
+
+ask unlooped "$tile"'tile("ramp").click();await d.until(s=>s.max==="4000"&&s.ends==="1");d.$("#player [data-loop=\"0\"]").click();await d.until(s=>s.ends==="0"&&!s.ending)'
+"$cli" live cue '{"kind":"media","media":"ramp"}' > /dev/null 2>> "$log" || fail "cueing ramp again"
+status unlooped
+[ "$(media ramp loops)" = False ] && [ "$(video unlooped looping)" != True ] \
+  && ok "Stop at end set on a video that isn't live is what it does when it goes live" || fail "setting a video that isn't live: engine $(media ramp loops), status $(cat "$evidence/status-unlooped.json"), app $(cat "$evidence/unlooped.json")"
 
 finish
