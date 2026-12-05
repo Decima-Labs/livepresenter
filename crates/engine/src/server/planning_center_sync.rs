@@ -253,7 +253,8 @@ pub(super) async fn live_at(shared: &Shared, id: &PlaylistId) -> Option<(usize, 
 
 /// The playlist the plan's fresh items make of the one standing. An item still in the plan keeps
 /// what the operator set on it but takes the plan's arrangement; the live item is kept exactly as
-/// it is; an item the plan never put there stays after the item it followed. The live item is
+/// it is; an item the plan never put there stays after the item it followed. A placeholder the plan
+/// put there that's gone, filled or removed by the operator, doesn't come back. The live item is
 /// answered too when the plan dropped it, since it stays until it's off the screens.
 fn merged(
     now: &[Cue],
@@ -264,6 +265,7 @@ fn merged(
     let live_at = live
         .filter(|(at, cue)| now.get(*at).is_some_and(|item| item.same_item(cue)))
         .map(|(at, _)| at);
+    let ours: HashSet<&str> = ours.iter().map(String::as_str).collect();
     let mut placed: Vec<Option<usize>> = vec![None; now.len()];
     let mut out = Vec::with_capacity(fresh.len());
     for cue in fresh {
@@ -273,7 +275,11 @@ fn merged(
             })
         });
         let Some(at) = found else {
-            out.push(cue);
+            let gone = matches!(cue, Cue::Placeholder { .. })
+                && key(&cue).is_some_and(|k| ours.contains(k.as_str()));
+            if !gone {
+                out.push(cue);
+            }
             continue;
         };
         if let Some(slot) = placed.get_mut(at) {
@@ -286,7 +292,6 @@ fn merged(
             carried(item, cue)
         });
     }
-    let ours: HashSet<&str> = ours.iter().map(String::as_str).collect();
     let mut held = None;
     for (at, item) in now.iter().enumerate() {
         let theirs = key(item).is_none_or(|k| !ours.contains(k.as_str()));
