@@ -7240,7 +7240,7 @@ const PLAIN_MOVES = { audience: { kind: "dissolve", ms: 500 }, stream: { kind: "
 // Run; the button names the audience screen's.
 function renderMoves() {
   const now = app.screens.transitions ?? PLAIN_MOVES;
-  $("#movesSum").textContent = MOVE_SHORT[now.audience.kind];
+  put($("#movesSum"), MOVE_SHORT[now.audience.kind]);
   $("#moves summary").title = `${moveText(now.audience)} on the audience screen; each screen's transition and Clear's fade`;
   if (!$("#moves").open) return;
   const up = app.link === "up";
