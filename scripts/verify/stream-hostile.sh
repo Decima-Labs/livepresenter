@@ -1,6 +1,7 @@
 #!/bin/bash
 # Proves: The engine's stream key goes only where it was set, and only while a stream is going, against RTMP servers on
-# loopback that misbehave (scripts/verify/rtmp_hostile.py). An address with the key pasted after the app is refused.
+# loopback that misbehave (scripts/verify/rtmp_hostile.py). An address with a key pasted after the app is refused, and one
+# with an app and an instance is kept, logged only up to its app.
 # A server refusing the publish with the key quoted in capitals and percent-encoded, a forged log line and terminal
 # escapes is named by its status code alone, in the status and the log. A server that drips its handshake a byte at
 # a time is named within 20 s rather than holding the stream at connecting, and stopping closes its connection at
@@ -103,12 +104,23 @@ wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fa
 port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
 setup_to "$scratch/start.json" printf '{}'
 
-destination pasted "rtmp://127.0.0.1:9/live/$(key kept)" "other"
-code="$(ask pasted PUT /v1/stream/destination "$scratch/pasted.json")"
-[ "$code" = 422 ] && holds "$evidence/pasted.json" 'r["code"]=="invalid_request" and "key field" in r["detail"]' \
-  && ok "an address with the key pasted after the app is refused: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["detail"])' "$evidence/pasted.json")" \
-  || fail "an address with the key pasted after the app: HTTP $code"
-[ ! -e "$home/stream.json" ] || ! grep -qF -- "$(key kept)" "$home/stream.json" && ok "and nothing keeps it" || fail "stream.json keeps the pasted key"
+# pasted <name> <url> <key> <what>: setting <url> with <key> is refused, saying where the key goes, and nothing keeps it
+pasted() {
+  local code
+  destination "$1" "$2" "$3"
+  code="$(ask "$1" PUT /v1/stream/destination "$scratch/$1.json")"
+  [ "$code" = 422 ] && holds "$evidence/$1.json" 'r["code"]=="invalid_request" and r["detail"]=="Put the stream key in the Key field"' \
+    && ok "$4 is refused: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["detail"])' "$evidence/$1.json")" \
+    || fail "$4: HTTP $code $(head -c 300 "$evidence/$1.json")"
+}
+pasted pasted "rtmp://127.0.0.1:9/live/$(key kept)" "other" "an address with a long key pasted after the app"
+pasted prefixed "rtmp://127.0.0.1:9/app/live_abc123" "other" "an address with a live_ key after the app"
+pasted same "rtmp://127.0.0.1:9/live/shortkey" "shortkey" "an address holding the key it's set with"
+[ ! -e "$home/stream.json" ] || ! grep -qF -e "$(key kept)" -e shortkey -e live_abc "$home/stream.json" && ok "and nothing keeps them" || fail "stream.json keeps a pasted key"
+destination instance "rtmp://127.0.0.1:9/live/_definst_" "other"
+[ "$(ask instance PUT /v1/stream/destination "$scratch/instance.json")" = 200 ] && holds "$evidence/instance.json" 'r["url"]=="rtmp://127.0.0.1:9/live/_definst_"' \
+  && ok "an address with an app and an instance, as Wowza's, is kept" || fail "an app and instance address: $(head -c 300 "$evidence/instance.json")"
+grep -qF _definst_ "$evidence/engine.log" && fail "the log shows the address past its app" || ok "the log shows the address only up to its app"
 
 server echo_port echo
 destination echo "rtmp://127.0.0.1:$echo_port/live" "$(key echo)"

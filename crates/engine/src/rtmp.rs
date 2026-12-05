@@ -31,6 +31,13 @@ const MESSAGE_MAX: usize = 1 << 20;
 const QUEUE: usize = 240;
 const URL_MAX: usize = 512;
 const KEY_MAX: usize = 512;
+/// Prefixes stream services give their keys, matched without regard to case.
+const KEY_PREFIXES: [&str; 4] = ["live_", "sk_", "fb-", "upload_"];
+/// A path segment at least this long is taken for a pasted key.
+const KEY_LONG: usize = 20;
+/// A segment mixing letters and digits at least this long is taken for a pasted key.
+const KEY_MIXED: usize = 12;
+const PASTED: &str = "Put the stream key in the Key field";
 const AUDIO: u8 = 8;
 const VIDEO: u8 = 9;
 const DATA: u8 = 18;
@@ -52,7 +59,7 @@ pub struct Target {
 impl std::fmt::Debug for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Target")
-            .field("url", &self.tc_url)
+            .field("url", &redacted(&self.tc_url))
             .finish_non_exhaustive()
     }
 }
@@ -77,11 +84,8 @@ impl Target {
             "the address needs the server's app after its name, such as /live2, and no ? or #";
         let (authority, app) = rest.split_once('/').ok_or(no_app)?;
         let app = app.trim_end_matches('/');
-        if app.contains('/') {
-            return Err(
-                "the address ends at the server's app, such as /live2; put the stream key in the key field"
-                    .to_owned(),
-            );
+        if app.split('/').skip(1).any(looks_like_key) || (key.len() >= 6 && url.contains(key)) {
+            return Err(PASTED.to_owned());
         }
         let (host, port) = match authority.split_once(':') {
             Some((host, port)) => (
@@ -117,6 +121,33 @@ impl Target {
             key: key.to_owned(),
         })
     }
+}
+
+/// Whether a path segment after the app looks like a stream key rather than an instance, such as
+/// Wowza's _definst_: one of the services' key prefixes, long, or letters and digits mixed.
+fn looks_like_key(segment: &str) -> bool {
+    let lower = segment.to_ascii_lowercase();
+    let has = |test: fn(&char) -> bool| segment.chars().any(|c| test(&c));
+    KEY_PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
+        || segment.len() >= KEY_LONG
+        || (segment.len() >= KEY_MIXED
+            && has(char::is_ascii_alphabetic)
+            && has(char::is_ascii_digit))
+}
+
+/// The address for logs: up to the server's app, with anything after it shown as `…`, so a key
+/// slipped into an instance's place never reaches a log.
+#[must_use]
+pub fn redacted(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let mut parts = rest.splitn(3, '/');
+    let authority = parts.next().unwrap_or_default();
+    let app = parts.next().unwrap_or_default();
+    let more = parts.next().is_some_and(|more| !more.is_empty());
+    format!(
+        "{scheme}://{authority}/{app}{}",
+        if more { "/…" } else { "" }
+    )
 }
 
 /// How the stream is going, read by the status while the publisher writes it.
@@ -228,12 +259,12 @@ pub fn publish(target: &Target, flv: impl Read + Send + 'static, health: &Arc<He
                 if opened.elapsed() >= STEADY {
                     retry = RETRY_FIRST;
                 }
-                tracing::warn!(url = %target.tc_url, why = %lost, "the stream's server was lost");
+                tracing::warn!(url = %redacted(&target.tc_url), why = %lost, "the stream's server was lost");
                 health.says(Some(lost));
             }
             Err(_) if health.halted() => return,
             Err(why) => {
-                tracing::warn!(url = %target.tc_url, %why, "the stream's server couldn't be reached");
+                tracing::warn!(url = %redacted(&target.tc_url), %why, "the stream's server couldn't be reached");
                 health.says(Some(why));
             }
         }

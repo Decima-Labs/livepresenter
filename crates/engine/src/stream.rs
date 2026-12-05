@@ -184,7 +184,7 @@ impl Streamer {
             })
             .map_err(|error| Refusal::Failed(format!("the address couldn't be kept: {error:#}")))?;
         drop(destination);
-        tracing::info!(%url, "stream server set");
+        tracing::info!(url = %crate::rtmp::redacted(url), "stream server set");
         Ok(self.status())
     }
 
@@ -256,7 +256,7 @@ impl Streamer {
             Err(refusal) => return Err(Refusal::Failed(refusal.to_string())),
         }
         *self.going.lock().unwrap_or_else(PoisonError::into_inner) = Some((health, kbps));
-        tracing::info!(%url, ?feed, kbps, "streaming");
+        tracing::info!(url = %crate::rtmp::redacted(&url), ?feed, kbps, "streaming");
         Ok(self.status())
     }
 
