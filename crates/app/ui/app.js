@@ -479,6 +479,7 @@ function row(key, title, meta, { current, live, onPick, warning = null }) {
     el("span", { className: "t" }, title), el("span", { className: "m" }, meta), ...(warning ? [warnBadge(warning)] : []));
   button.dataset.key = key;
   button.marks = () => [current(), live()];
+  button.browse = onPick;
   markRow(button);
   button.addEventListener("click", onPick);
   return button;
@@ -504,6 +505,7 @@ function cueRow(cue, meta, from = null) {
     onPick: () => pickCue(cue, from, null, !!from),
     warning: cueWarning(cue),
   });
+  button.browse = () => pickCue(cue, from);
   if (cue.kind === "song") button.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     const playlist = from ? named("playlists", from.playlist) : null;
@@ -5233,6 +5235,7 @@ function neighbour(delta) {
 // the last poll.
 async function step(delta) {
   const was = liveCue() ?? (delta > 0 ? app.resume : null);
+  if (!was && delta > 0) return $("#cueSlides .card:not(:disabled, .is-off)")?.click();
   if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
   $("#moves").open = false;
   const at = delta > 0 && app.record ? await trackTime() : null;
@@ -5521,6 +5524,7 @@ function openSyncPop() {
   $("#syncPop").style.left = `${Math.max(8, Math.min(window.innerWidth - 348, chip.right - 340))}px`;
   $("#syncPop").hidden = false;
   $("#syncChip").setAttribute("aria-expanded", "true");
+  $("#popSettings").focus();
 }
 
 function closeSyncPop() {
@@ -7501,21 +7505,30 @@ const KEYS = [
   { group: "Clear", keys: ["z"], label: "Undo the last clear", run: undoClear },
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
   // presentation clicker sends Page Down and Page Up.
-  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide", run: () => step(1), live: ["PageDown"] },
+  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up", run: () => step(1), live: ["PageDown"] },
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"] },
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
+  // ProPresenter's up and down arrows move through the playlist.
+  { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
+  { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
+  { group: "Library", keys: ["Mod+b"], label: "Look up a Bible passage", run: openBibleKey, when: () => app.mode !== "edit" && !locked(), anywhere: true },
   { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
   { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
   { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
   // Only when the cursor isn't in the words, so Cmd-C and Backspace there still work on text.
+  { group: "Song editor", keys: ["Mod+e"], label: "Edit the picked song, and back to Run", run: () => $(app.mode === "edit" ? "#edDone" : "#editBtn").click(), when: () => app.mode === "edit" || (app.mode === "run" && !$("#editBtn").hidden), anywhere: true },
   { group: "Song editor", keys: ["Mod+c"], label: "Copy the picked slides", run: copySlides, when: () => app.mode === "edit" && !String(getSelection()) },
   { group: "Song editor", keys: ["Mod+v"], label: "Paste copied slides after the picked one, in this song or another", run: pasteSlides, when: () => app.mode === "edit" && !!app.slideClip?.length },
   { group: "Song editor", keys: ["Delete", "Backspace"], label: "Delete the picked slides", run: deleteSlides, when: () => app.mode === "edit" },
   { group: "Song editor", keys: ["Shift+Mod+z"], label: "Redo", run: () => undoEdit(false), when: () => app.mode === "edit" },
   { group: "Song editor", keys: ["Mod+z"], label: "Undo", run: () => undoEdit(true), when: () => app.mode === "edit" },
+  // Shift+Tab comes first, as a plain Tab entry matches with Shift held too.
+  { group: "Moving around", keys: ["Shift+Tab"], label: "The control before", run: () => tabTo(-1), anywhere: true, live: ["Shift+Tab"] },
+  { group: "Moving around", keys: ["Tab"], label: "The next control; Return or Space presses it", run: () => tabTo(1), anywhere: true, live: ["Tab"] },
+  { group: "Moving around", keys: ["Shift+F10"], label: "The focused row or slide's menu", run: openFocusedMenu, anywhere: true },
   { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
   { group: "Search box", field: "#find", keys: ["Enter"], label: "Open the typed Bible reference", when: () => app.shelf === "bibles" && !!$("#find").value.trim(), run: openTyped },
   { group: "Search box", field: "#find", keys: ["Escape"], label: "Empty the search box", when: () => !!$("#find").value, run: () => { $("#find").value = ""; renderShelf(); } },
@@ -7530,7 +7543,73 @@ const KEYS = [
 ];
 
 // While following, a key that would change the screens does nothing; these still work.
-const KEYS_WHILE_FOLLOWING = new Set(["Backup Mac", "Library", "Help", "Search box"]);
+const KEYS_WHILE_FOLLOWING = new Set(["Backup Mac", "Library", "Help", "Search box", "Moving around"]);
+
+// WebKit on a Mac tabs only between text boxes unless the Mac's keyboard navigation is on, so Tab is the
+// app's own: it visits every control in page order, and stays inside an open sheet or popover, where Esc
+// is the way out. `keyed` shows the focus ring until the next click; `data-ring` marks the control moved to,
+// as :focus doesn't match while the window is in the background.
+const TAB_STOPS = "button, a[href], input, select, textarea, summary, [tabindex], [contenteditable=true]";
+function tabStops() {
+  const pop = [...$$(".pop:not([hidden])")].find((p) => p.contains(document.activeElement));
+  const scope = document.querySelector("dialog[open]") ?? pop ?? document.body;
+  return [...scope.querySelectorAll(TAB_STOPS)].filter((e) => e.tabIndex >= 0 && !e.disabled && !e.closest("[inert]")
+    && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden"
+    && !(e.type === "radio" && !e.checked && scope.querySelector(`input[type=radio][name="${e.name}"]:checked`)));
+}
+
+function tabTo(delta) {
+  const stops = tabStops();
+  if (!stops.length) return;
+  const now = document.activeElement;
+  let at = stops.indexOf(now);
+  if (at < 0) {
+    const after = stops.findIndex((e) => now.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
+    at = after < 0 ? stops.length : after;
+    if (delta > 0) at -= 1;
+  }
+  keyFocus(stops[(at + delta + stops.length) % stops.length]);
+}
+
+function keyFocus(target) {
+  document.documentElement.classList.add("keyed");
+  for (const was of $$("[data-ring]")) delete was.dataset.ring;
+  target.dataset.ring = "";
+  target.addEventListener("blur", () => delete target.dataset.ring, { once: true });
+  // Scrolled in by hand, as focus() alone leaves out the room scroll-padding keeps for the ring.
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+document.addEventListener("pointerdown", () => document.documentElement.classList.remove("keyed"), true);
+
+// The shelf's next or previous row, picked as a click picks it but without starting its sound.
+function stepRow(delta) {
+  const rows = $$("#shelf .item:not(.plhead)").filter((row) => row.getClientRects().length);
+  if (!rows.length) return;
+  const at = rows.findIndex((row) => row.getAttribute("aria-current") === "true");
+  const row = rows[at < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + delta))];
+  row.browse();
+  keyFocus($$("#shelf .item").find((r) => r.getAttribute("aria-current") === "true") ?? row);
+}
+
+// As ProPresenter's Control-B: the Bible shelf, with the cursor in the reference box.
+function openBibleKey() {
+  const bible = app.pick.kind === "bible" ? app.pick.bible : app.lastBible ?? shelfList("bibles")[0]?.id;
+  setMode("run");
+  app.shelf = "bibles";
+  if (!bible) {
+    renderShelf();
+    return $("#find").focus();
+  }
+  openBibleShelf(bible);
+  $("#ref").select();
+}
+
+// A Mac keyboard has no menu key, so Shift-F10 opens the menu a right click would.
+function openFocusedMenu() {
+  const target = document.activeElement;
+  if (target && target !== document.body) target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+}
 
 function keyMatches(event, spec) {
   if (spec.startsWith("Shift+")) return event.shiftKey && keyMatches(event, spec.slice(6));
@@ -7552,7 +7631,7 @@ function keyFor(event, field, typing, sheet = false) {
   return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when()));
 }
 
-const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
+const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑", Tab: "⇥", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
 function keyCap(spec) {
   if (spec.startsWith("Shift+")) return `⇧${keyCap(spec.slice(6))}`;
   const mod = spec.startsWith("Mod+");
@@ -7584,7 +7663,7 @@ for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented) return;
   // Escape closes the sync popover first, so dismissing it never clears the screens.
-  if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); return; }
+  if (event.key === "Escape" && !$("#syncPop").hidden) { closeSyncPop(); $("#syncChip").focus(); return; }
   if (event.key === "Escape" && $("#brightness").open) { $("#brightness").open = false; $("#brightness summary").focus(); return; }
   if (event.key === "Escape" && $("#moves").open) { $("#moves").open = false; $("#moves summary").focus(); return; }
   if (event.key === "Escape" && !$("#itemOpts").hidden) { closeItemOpts(); $("#itemOptsBtn").focus(); return; }

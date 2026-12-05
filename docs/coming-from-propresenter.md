@@ -65,23 +65,31 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Logo | F12 |
 | Undo the last clear | Z |
 | **Slides** | |
-| Next slide | → or Space or Page Down |
+| Next slide, or the picked item's first when nothing is up | → or Space or Page Down |
 | Previous slide | ← or Page Up |
 | **Song groups** | |
 | Next group whose name starts with the letter, like C for Chorus | A–Z |
 | That verse | 1–9 |
 | **Library** | |
+| Pick the next item in the list | ↓ |
+| Pick the item before | ↑ |
 | Search the library | ⌘F |
+| Look up a Bible passage | ⌘B |
 | Bigger slides | ⌘+ |
 | Smaller slides | ⌘- |
 | **Backup Mac** | |
 | Take over from the main Mac | ⇧⌘T |
 | **Song editor** | |
+| Edit the picked song, and back to Run | ⌘E |
 | Copy the picked slides | ⌘C |
 | Paste copied slides after the picked one, in this song or another | ⌘V |
 | Delete the picked slides | ⌦ or ⌫ |
 | Redo | ⇧⌘Z |
 | Undo | ⌘Z |
+| **Moving around** | |
+| The control before | ⇧⇥ |
+| The next control; Return or Space presses it | ⇥ |
+| The focused row or slide's menu | ⇧F10 |
 | **Help** | |
 | Keyboard shortcuts | ? or ⌘/ |
 | **Search box** | |
@@ -99,3 +107,5 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 <!-- /keys -->
 
 F1 to F8, F12, Page Down and Page Up work with a window open and with the cursor in a search or name box, so a clicker always moves the slides.
+
+The whole service runs from the keyboard. ↓ and ↑ pick the playlist's items, as the arrows do in a ProPresenter playlist, and Space puts the picked one up when nothing else is. ⌘B (or Control-B) opens the Bible, as Control-B does in ProPresenter. Tab reaches every button, even with the Mac's keyboard navigation turned off, and stays inside an open window until Esc closes it.

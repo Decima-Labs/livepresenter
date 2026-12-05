@@ -2,7 +2,8 @@
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`.
 # It checks ⌘/ opens Keyboard shortcuts, which lists every key the app binds by group in ProPresenter's words (F1
 # Clear all, F2 Clear slide, F3 Clear media, F4 Clear props, F5 Clear audio, F6 Clear message, F7 Clear
-# announcements, F12 Logo, the slide keys, the song group keys, and the keys that work only
+# announcements, F12 Logo, the slide keys, ↓ and ↑ through the list, ⌘B for the Bible, ⌘E for the editor, Tab and ⇧F10,
+# the song group keys, and the keys that work only
 # in a box), read from the same table the key handlers use; that Done closes it; that ? opens it too, but types
 # a ? in the search box; that docs/coming-from-propresenter.md lists the same keys as the sheet, row for row; that the
 # sheet's Open ProPresenter guide button asks the app to open that page; that ⌘F puts the cursor in the
@@ -31,11 +32,12 @@ import json, sys
 seen = json.load(open(sys.argv[1]))["keys"]
 want = [
     "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Undo the last clear = Z",
-    "Slides", "Next slide = → or Space or Page Down", "Previous slide = ← or Page Up",
+    "Slides", "Next slide, or the picked item's first when nothing is up = → or Space or Page Down", "Previous slide = ← or Page Up",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
-    "Library", "Search the library = ⌘F", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
+    "Library", "Pick the next item in the list = ↓", "Pick the item before = ↑", "Search the library = ⌘F", "Look up a Bible passage = ⌘B", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
     "Backup Mac", "Take over from the main Mac = ⇧⌘T",
-    "Song editor", "Copy the picked slides = ⌘C", "Paste copied slides after the picked one, in this song or another = ⌘V", "Delete the picked slides = ⌦ or ⌫", "Redo = ⇧⌘Z", "Undo = ⌘Z",
+    "Song editor", "Edit the picked song, and back to Run = ⌘E", "Copy the picked slides = ⌘C", "Paste copied slides after the picked one, in this song or another = ⌘V", "Delete the picked slides = ⌦ or ⌫", "Redo = ⇧⌘Z", "Undo = ⌘Z",
+    "Moving around", "The control before = ⇧⇥", "The next control; Return or Space presses it = ⇥", "The focused row or slide's menu = ⇧F10",
     "Help", "Keyboard shortcuts = ? or ⌘/",
     "Search box", "Open the typed Bible reference = ↩", "Empty the search box = Esc",
     "Words box", "Show the words = ⌘↩",
