@@ -9,7 +9,9 @@
 # naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the loops that own a layouts change, none for
 # docs, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
 # expects a message word for word when the message changes, the loops that read a list when a row goes into it, the loops
-# that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink
+# that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink. Last it starts
+# two `main-run.sh` runs at once and checks each builds into a target folder of its own
+# Paths: ^scripts/main-run\.sh$
 # Paths: ^scripts/check/repo_rules\.py$
 # Paths: ^\.githooks/
 # Paths: ^\.gitleaks\.toml$
@@ -340,9 +342,28 @@ picks "an engine file renamed onto the layouts files" "$( { loops_for crates/eng
 picks "a message a loop expects word for word" "app-fit.sh app-follow.sh app-library.sh " 'sed -i "" "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js'
 row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
 picks "a row added to a list a loop reads" "app-audio-import.sh app-fit.sh app-follow.sh app-import.sh " 'python3 -I -c "$row"'
-picks "a value a loop reads by its id swapped for fixed text" "app-decklink.sh app-fit.sh app-follow.sh app-setup.sh bundle.sh decklink.sh ndi.sh " 'sed -i "" "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js'
+picks "a value a loop reads by its id swapped for fixed text" "app-decklink.sh app-fit.sh app-follow.sh app-setup.sh bundle.sh decklink.sh ndi.sh phone-stage.sh " 'sed -i "" "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
+
+# Two main-runs at once must each build into a target folder of their own, or one swaps the other's binaries
+# under its loops. A stand-in pre-pr records the target folder each run's worktree sees.
+git -C "$scratch" switch -q -C main-runs main
+printf '#!/bin/bash\n(cd target && pwd -P) >> "$MAIN_RUN_TARGETS"\nsleep 3\n' > "$scratch/scripts/pre-pr.sh"
+git -C "$scratch" commit -q --no-verify -am "Stand in for pre-pr to record the target folder"
+git -C "$remote" fetch -q "$scratch" "+main-runs:refs/heads/main"
+git -C "$scratch" switch -q main
+targets="$evidence/main-run-targets.txt"
+(cd "$scratch" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-a.log" 2>&1 &
+first_run=$!
+(cd "$scratch" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-b.log" 2>&1
+wait "$first_run"
+if [ "$(sort -u "$targets" 2>/dev/null | grep -c "^$(cd "$scratch/target/main-run" && pwd -P)/[0-9]$")" = 2 ]; then
+  note "ok   two main-runs at once build into target folders of their own: $(tr '\n' ' ' < "$targets")"
+else
+  note "FAIL two main-runs at once shared a target folder: $(tr '\n' ' ' < "$targets" 2>/dev/null)"
+  failures=$((failures + 1))
+fi
 
 if grep -rqF "$token" "$evidence"; then note "FAIL the planted secret appears in the evidence"; failures=$((failures + 1)); fi
 if [ "$failures" -eq 0 ]; then note "repo-rules: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
