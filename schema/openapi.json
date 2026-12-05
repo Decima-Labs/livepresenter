@@ -5337,6 +5337,19 @@
         ],
         "type": "object"
       },
+      "PlanningCenterLive": {
+        "additionalProperties": false,
+        "description": "Whether taking a pulled plan's item live moves Planning Center Services LIVE to that item.",
+        "properties": {
+          "advance": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "advance"
+        ],
+        "type": "object"
+      },
       "PlanningCenterMatch": {
         "description": "How a plan item found its song in the library.",
         "oneOf": [
@@ -5442,6 +5455,18 @@
           {
             "additionalProperties": false,
             "properties": {
+              "advance_live": {
+                "default": false,
+                "description": "Whether taking a pulled plan's item live moves Planning Center Services LIVE to it.",
+                "type": "boolean"
+              },
+              "live_problem": {
+                "description": "Why Services LIVE didn't move the last time an item went live, when it didn't.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "organization": {
                 "$ref": "#/components/schemas/Label",
                 "description": "The church's name, as Planning Center gave it when the token was checked."
@@ -14562,6 +14587,48 @@
         "summary": "List the playlists kept in step with their plans: when each plan was last read, and what last changed",
         "x-cli": "planning-center links",
         "x-scope": "library:read"
+      }
+    },
+    "/v1/planning-center/live": {
+      "post": {
+        "description": "Only a person's admin token may call this",
+        "operationId": "planning_center_live",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanningCenterLive"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningCenterStatus"
+                }
+              }
+            },
+            "description": "Whether it's connected, and whether it moves Services LIVE"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Turn on or off moving Planning Center Services LIVE to each pulled plan's item as it goes live; it takes control of Services LIVE when nobody has it, and never takes it from someone who does",
+        "x-cli": "planning-center live",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     },
     "/v1/planning-center/plans": {

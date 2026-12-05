@@ -6749,6 +6749,11 @@ async function pcoConnect(event) {
   if (app.pco.status?.state === "on") loadPco();
 }
 
+function pcoLiveTurn() {
+  const advance = $("#pcoLive").checked;
+  pcoDo(async () => ({ status: await invoke("planning_center_live", { advance }) }));
+}
+
 function pcoDisconnect() {
   pcoDo(async () => ({ status: await invoke("planning_center_disconnect"), plans: null, asking: false }));
 }
@@ -6785,6 +6790,10 @@ function renderPco() {
     : on && pco.plans?.length === 0 ? ["No plans coming up", "Planning Center has no future plans in any service type."] : null);
   $("#pcoOn").hidden = !on;
   $("#pcoOrg").textContent = on ? status.organization : "";
+  $("#pcoLive").checked = on && status.advance_live;
+  $("#pcoLive").disabled = !!pco?.busy;
+  put($("#pcoLiveNote"), !on ? "" : status.live_problem ? `Didn't move last time: ${status.live_problem}`
+    : status.advance_live ? "Taking an item of a pulled plan live moves Services LIVE to it. Nobody else's control is taken." : "Off: Services LIVE stays where its own operator puts it.");
   $("#pcoAsk").hidden = !pco?.asking;
   $("#pcoDisconnect").hidden = !!pco?.asking;
   $("#pcoAskYes").disabled = !!pco?.busy;
@@ -7909,6 +7918,7 @@ $("#pcoForm").addEventListener("submit", pcoConnect);
 $("#pcoDisconnect").addEventListener("click", () => { app.pco.asking = true; renderPco(); });
 $("#pcoAskNo").addEventListener("click", () => { app.pco.asking = false; renderPco(); });
 $("#pcoAskYes").addEventListener("click", pcoDisconnect);
+$("#pcoLive").addEventListener("change", pcoLiveTurn);
 $("#pcoOpen").addEventListener("click", pcoOpen);
 $("#backupUndo").addEventListener("click",() => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
 $$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));

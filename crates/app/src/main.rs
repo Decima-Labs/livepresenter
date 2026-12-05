@@ -92,6 +92,7 @@ macro_rules! handler {
             engine::planning_center,
             engine::planning_center_connect,
             engine::planning_center_disconnect,
+            engine::planning_center_live,
             engine::planning_center_plans,
             engine::planning_center_import,
             engine::planning_center_links,

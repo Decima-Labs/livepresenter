@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, SongId};
 use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterLink,
-    PlanningCenterLinks, PlanningCenterMatch, PlanningCenterMatched, PlanningCenterPlans,
+    PlanningCenterLinks, PlanningCenterLive, PlanningCenterMatch, PlanningCenterMatched, PlanningCenterPlans,
     PlanningCenterStatus,
 };
 use livepresenter_api::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, Song};
@@ -35,6 +35,7 @@ pub(super) fn routes() -> Router<Shared> {
                 .merge(admin(delete(disconnect))),
         )
         .route(routes::PLANNING_CENTER_CONNECT, admin(post(connect)))
+        .route(routes::PLANNING_CENTER_LIVE, admin(post(live)))
         .route(
             routes::PLANNING_CENTER_PLANS,
             guarded(Access::Scope(Scope::LibraryRead), get(plans)),
@@ -91,6 +92,25 @@ async fn connect(
     .await;
     if outcome.is_ok() {
         tracing::info!(by = caller.id, "connected Planning Center");
+    }
+    answer(outcome)
+}
+
+async fn live(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    let PlanningCenterLive { advance } = match object_body(body) {
+        Ok(live) => live,
+        Err(response) => return *response,
+    };
+    let outcome = off_thread(shared, move |shared| {
+        shared.planning_center.set_advance(advance)
+    })
+    .await;
+    if outcome.is_ok() {
+        tracing::info!(by = caller.id, advance, "set whether Services LIVE follows the show");
     }
     answer(outcome)
 }
