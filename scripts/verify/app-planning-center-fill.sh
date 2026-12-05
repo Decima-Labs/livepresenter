@@ -1,0 +1,133 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home and a scratch keychain, pointed at a stand-in Planning Center on
+# loopback, connected, with songs, pictures, a timer and a translation in the library, and the operator app headless
+# against it, through `app_drive.sh`. In Setup › Planning Center, Pull into a playlist opens one Fill from the library
+# sheet without anything filled yet: it says how many placeholders matched and how many need the operator, each row
+# saying what fills it and how it was found, the song the library hasn't got offered from the plan's lyrics and the
+# tie left for the operator. Ticking the lyrics offer counts that song in, and Fill fills every match in one step,
+# closes the sheet, says how many are left, and keeps Fill from the library… for the one still to fill.
+# Owns: ^crates/app/ui/app\.js$
+# Paths: ^crates/app/
+# Paths: ^crates/engine/src/server/planning_center_fill\.rs$
+loop=app-planning-center-fill
+usage="usage: scripts/verify/app-planning-center-fill.sh [--bin <dir>]: starts the engine against a stand-in Planning Center and the operator app headless, pulls a plan, and fills its placeholders from one summary sheet"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",pane:v("#pane-pco"),plans:$$("#pcoPlans > div").length,sheet:!!$("#sheetFillAll")?.open,said:$("#fillAllSaid")?.textContent||"",rows:$$("#fillAllList > div").map(r=>r.dataset.state+"|"+r.querySelector(".k").textContent+"|"+r.querySelector(".v").textContent),lyrics:v("#fillAllLyricsRow"),offer:$("#fillAllLyricsSaid")?.textContent||"",go:$("#fillAllGo")?.textContent||"",goOff:!!$("#fillAllGo")?.disabled,err:v("#fillAllErr")?$("#fillAllErr").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",again:v("#pcoFill"),done:v("#pcoDone")?$("#pcoDone").textContent:""}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+
+keychain="$scratch/scratch.keychain-db"
+app_id="app0123456789abcdef"
+secret="pco_pat_$(python3 -I -c "import secrets; print(secrets.token_hex(16))")"
+server_pid=""
+trap 'stop_pid "$server_pid"; security delete-keychain "$keychain" 2>/dev/null; cleanup' EXIT
+scratch_keychain "$keychain"
+setup_to "$scratch/secret" printf '%s\n' "$secret"
+setup mkdir -p "$home/bibles"
+setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+
+# The stand-in Planning Center's plan: music, a countdown, three songs (one the library hasn't got, with lyrics), a
+# reading, the welcome, a video and the sermon.
+setup_to "$scratch/pco.py" cat <<'PY'
+import base64, http.server, json, os, sys
+scratch, app_id, secret = sys.argv[1:4]
+good = "Basic " + base64.b64encode(f"{app_id}:{secret}".encode()).decode()
+
+def res(kind, id, **attributes):
+    return {"type": kind, "id": id, "attributes": attributes}
+
+def item(id, title, kind="item", song=None, arrangement=None):
+    rel = {"song": {"data": {"type": "Song", "id": song} if song else None},
+           "arrangement": {"data": {"type": "Arrangement", "id": arrangement} if arrangement else None}}
+    return {"type": "Item", "id": id, "attributes": {"title": title, "item_type": kind, "sequence": int(id)}, "relationships": rel}
+
+plan = res("Plan", "9100", title="Advent 2", dates="December 7, 2026", sort_date="2026-12-07T10:00:00Z")
+ROUTES = {
+    "/services/v2": {"data": res("Organization", "1", name="Grace Church")},
+    "/services/v2/service_types": {"data": [res("ServiceType", "111", name="Sunday Morning")]},
+    "/services/v2/service_types/111/plans": {"data": [plan]},
+    "/services/v2/service_types/111/plans/9100": {"data": plan},
+    "/services/v2/service_types/111/plans/9100/items": {
+        "data": [item("1", "Walk-in music"), item("2", "Countdown"), item("3", "Harbour Song", "song", "s2"),
+                 item("4", "Morning Light", "song", "s1"), item("5", "Steady Ground", "song", "s3", "a3"),
+                 item("6", "Scripture: John 3:16-17"), item("7", "Welcome & announcements"),
+                 item("8", "Mission moment video"), item("9", "Sermon")],
+        "included": [res("Song", "s1", title="Morning Light", ccli_number=7000001),
+                     res("Song", "s2", title="Harbour Song", ccli_number=7000002),
+                     res("Song", "s3", title="Steady Ground", ccli_number=7000003),
+                     res("Arrangement", "a3", name="Default", sequence=["Verse 1"], lyrics="VERSE 1\nMade-up steady words for the loop")],
+    },
+}
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        status, body = (200, ROUTES[path]) if path in ROUTES else (404, {"errors": [{"status": "404"}]})
+        if self.headers.get("Authorization") != good:
+            status, body = 401, {"errors": [{"status": "401", "title": "Unauthorized"}]}
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(f"{scratch}/port.tmp", "w") as port:
+    port.write(str(server.server_address[1]))
+os.rename(f"{scratch}/port.tmp", f"{scratch}/port")
+server.serve_forever()
+PY
+setup python3 -I - "$scratch" <<'PY'
+import json, struct, sys, zlib
+scratch = sys.argv[1]
+raw = b"".join(b"\x00" + b"\x20\x40\x80" * 64 for _ in range(36))
+chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+open(f"{scratch}/picture.png", "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 36, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+for id, title, ccli in [("harbour", "Harbour (Live)", 7000002), ("morning-light", "Morning light!", None)]:
+    song = {"id": id, "title": title, "sections": [{"id": "verse-1", "text": "Made-up words for testing"}]}
+    if ccli:
+        song["ccli"] = ccli
+    json.dump(song, open(f"{scratch}/{id}.json", "w"))
+PY
+python3 -I "$scratch/pco.py" "$scratch" "$app_id" "$secret" 2>> "$log" &
+server_pid=$!
+wait_for "the stand-in Planning Center to listen" '[ -s "$scratch/port" ]' 'ls "$scratch"'
+
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" LIVEPRESENTER_PLANNING_CENTER_URL="http://127.0.0.1:$(cat "$scratch/port")" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_PLANNING_CENTER_EVERY_S=3600
+setup_to /dev/null "$cli" planning-center connect --app-id "$app_id" < "$scratch/secret"
+for song in harbour morning-light; do
+  setup_to /dev/null "$cli" song add "$scratch/$song.json"
+done
+for name in "Walk-in Mix" "Announcements" "Mission Moment" "Sermon notes" "Sermon slides"; do
+  setup_to /dev/null "$cli" media import "$scratch/picture.png" --id "$(printf '%s' "$name" | tr 'A-Z ' 'a-z-')" --name "$name.png"
+done
+setup_to /dev/null "$cli" timer add countdown "Countdown" --countdown 5:00
+kinds() { "$cli" playlist show planning-center-9100 < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(c["kind"] for c in json.load(sys.stdin)["items"]))'; }
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+dom='for(const i of d.$$("input"))i.toggleAttribute("checked",i.checked);d.report({tag:"dom-'
+dom_end='",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight});'
+
+ask pulled 'await d.until(s=>s.link==="up");d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=pco]").click();await d.until(s=>s.pane&&s.plans===1);d.$("#pcoPlans [data-plan=\"9100\"] button").click();await d.until(s=>s.sheet&&s.said.includes("matched"));'"${dom}fill-sheet${dom_end}"
+[ "$(ui pulled said)" = "5 matched, 2 need you" ] && [ "$(ui pulled go)" = "Fill 5" ] && [ "$(ui pulled goOff)" = False ] \
+  && ok "Pull into a playlist opens one sheet saying 5 matched, 2 need you, with one Fill 5" || fail "the sheet after pulling: $(cat "$evidence/pulled.json")"
+[ "$(ui pulled rows)" = '["matched|Walk-in music|Walk-in Mix.png · closest name", "matched|Countdown|Countdown · closest name", "lyrics|Steady Ground|Not in the library. The plan has its lyrics.", "matched|Scripture: John 3:16-17|John 3:16-17 · Bible passage", "matched|Welcome & announcements|Announcements.png · closest name", "matched|Mission moment video|Mission Moment.png · closest name", "needs|Sermon|Nothing in the library is close enough. Fill it from the playlist."]' ] \
+  && ok "each row says what fills it and how, the lyrics song and the tie left for the operator" || fail "the sheet's rows: $(ui pulled rows)"
+[ "$(ui pulled lyrics)" = True ] && [ "$(ui pulled offer)" = "Make the song the library hasn't got from the plan's lyrics" ] \
+  && ok "it offers to make the song from the plan's lyrics" || fail "the lyrics offer: $(cat "$evidence/pulled.json")"
+[ "$(kinds)" = "placeholder placeholder song song placeholder placeholder placeholder placeholder placeholder" ] \
+  && ok "and nothing but the two songs the pull matched is filled before Fill" || fail "the sheet filled before asked: $(kinds)"
+
+ask lyrics 'd.$("#fillAllLyrics").click();await d.until(s=>s.go==="Fill 6");'"${dom}fill-lyrics${dom_end}"
+[ "$(ui lyrics said)" = "6 matched, 1 needs you" ] \
+  && ok "ticking the lyrics offer counts that song in: 6 matched, 1 needs you" || fail "with the lyrics offer: $(cat "$evidence/lyrics.json")"
+
+ask filled 'd.$("#fillAllGo").click();await d.until(s=>!s.sheet&&s.toast!=="");'"${dom}fill-done${dom_end}"
+[ "$(kinds)" = "media timer song song song scripture media media placeholder" ] \
+  && ok "Fill fills every match in one step, the lyrics song too" || fail "after Fill: $(kinds)"
+[ "$(ui filled toast)" = "Filled 6 of 7. 1 still to fill from the playlist." ] && [ "$(ui filled again)" = True ] \
+  && ok "it closes the sheet, says one is left, and keeps Fill from the library… for it" || fail "after Fill: $(cat "$evidence/filled.json")"
+
+finish

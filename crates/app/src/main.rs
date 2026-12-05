@@ -103,6 +103,7 @@ macro_rules! handler {
             engine::planning_center_live,
             engine::planning_center_plans,
             engine::planning_center_import,
+            engine::planning_center_fill,
             engine::planning_center_links,
             engine::usage_report,
             engine::save_csv,

@@ -418,7 +418,7 @@
             <div class="field"><label for="pcoSecret">Secret</label><input class="input" id="pcoSecret" type="password" autocomplete="off" spellcheck="false"></div>
             <button class="btn primary" type="submit" id="pcoConnect">Connect</button></div>
         </form>
-        <div class="inline" id="pcoPulled" role="status" hidden><span class="v" id="pcoDone" hidden></span><button class="btn sm" type="button" id="pcoOpen">Open the playlist</button></div>
+        <div class="inline" id="pcoPulled" role="status" hidden><span class="v" id="pcoDone" hidden></span><button class="btn sm" type="button" id="pcoFill" hidden>Fill from the library…</button><button class="btn sm" type="button" id="pcoOpen">Open the playlist</button></div>
         <span class="err" id="pcoErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-cloud" hidden>
@@ -673,6 +673,16 @@
     <header><h2 id="keysH">Keyboard shortcuts</h2></header>
     <div class="body" id="keysBody" tabindex="0" aria-label="The keys"><div class="kvlist" id="keysList"></div></div>
     <footer><button class="btn" type="button" data-link="propresenter" id="keysPro" title="Coming from ProPresenter: the guide to what's the same and what's new">Open ProPresenter guide</button><button class="btn" type="button" id="keysWelcome" title="The welcome card, with screen setup">Show welcome</button><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet" autofocus id="sheetFillAll" aria-labelledby="fillAllH">
+    <header><h2 id="fillAllH">Fill from the library</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <p id="fillAllSaid" role="status"></p>
+      <div class="kvlist" id="fillAllList"></div>
+      <label class="inline" id="fillAllLyricsRow" hidden><input type="checkbox" id="fillAllLyrics"><span id="fillAllLyricsSaid"></span></label>
+    </div>
+    <footer><span class="err" id="fillAllErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Not now</button><button class="btn primary" type="button" id="fillAllGo">Fill</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetBatch" aria-labelledby="batchH">
