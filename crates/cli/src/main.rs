@@ -232,8 +232,9 @@ enum MediaAction {
     Volume { id: String, volume: u8 },
     /// Give a media item a new name; its id, and every playlist that names it, stays
     Rename { id: String, name: String },
-    /// Set how a picture or video fills the screen (fit, fill or stretch) and where a video starts
-    /// and ends, in milliseconds; a start or end left out plays from the start or to the end
+    /// Set how a picture or video fills the screen (fit, fill or stretch), where a video starts
+    /// and ends, in milliseconds, and whether it loops; a start or end left out plays from the
+    /// start or to the end, and a video without --loops stops at its end
     Settings {
         id: String,
         #[arg(long, default_value = "fit")]
@@ -242,6 +243,8 @@ enum MediaAction {
         start_ms: Option<u64>,
         #[arg(long)]
         end_ms: Option<u64>,
+        #[arg(long)]
+        loops: bool,
     },
     /// Put a media item in a folder on its shelf, or take it out of the one it's in with no folder
     Folder {
@@ -371,7 +374,8 @@ enum LiveAction {
         /// How far into the video, in milliseconds
         position_ms: u64,
     },
-    /// Say whether videos start again when they end, rather than stopping
+    /// Say whether the live video starts again when it ends, rather than stopping; it keeps this
+    /// for each time it goes live after
     Loop {
         #[arg(value_enum)]
         switch: Switch,
@@ -870,6 +874,7 @@ fn media_settings(
     scaling: &str,
     start_ms: Option<u64>,
     end_ms: Option<u64>,
+    loops: bool,
     client: &Client,
 ) -> Result<String> {
     let settings = livepresenter_api::library::MediaSettings {
@@ -877,6 +882,7 @@ fn media_settings(
             .context("scaling is fit, fill or stretch")?,
         start_ms,
         end_ms,
+        loops,
     };
     Ok(serde_json::to_string(
         &client.media_settings(&MediaId::try_from(id)?, &settings)?,
@@ -933,7 +939,8 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
             scaling,
             start_ms,
             end_ms,
-        } => media_settings(id, &scaling, start_ms, end_ms, client)?,
+            loops,
+        } => media_settings(id, &scaling, start_ms, end_ms, loops, client)?,
         MediaAction::Delete { id } => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }
