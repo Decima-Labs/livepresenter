@@ -24,7 +24,7 @@ pub(super) fn routes() -> Router<Shared> {
 }
 
 async fn status(State(shared): State<Shared>) -> Response {
-    let recorder = shared.bus.recorder().clone();
+    let recorder = shared.bus.taps().record.clone();
     match tokio::task::spawn_blocking(move || recorder.status()).await {
         Ok(status) => Json(status).into_response(),
         Err(_) => problem(ProblemCode::RecordFailed, "the recorder stopped"),
@@ -49,7 +49,7 @@ async fn start(
             "this engine has no LGPL FFmpeg to record with",
         );
     };
-    let recorder = shared.bus.recorder().clone();
+    let recorder = shared.bus.taps().record.clone();
     let size = crate::render::canvas();
     match tokio::task::spawn_blocking(move || recorder.start(&tools, request, size)).await {
         Ok(Ok(status)) => {
@@ -66,7 +66,7 @@ async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>
     if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
         return refusal;
     }
-    let recorder = shared.bus.recorder().clone();
+    let recorder = shared.bus.taps().record.clone();
     match tokio::task::spawn_blocking(move || recorder.stop()).await {
         Ok(Ok(status)) => {
             tracing::info!(by = caller.id, "recording stopped");

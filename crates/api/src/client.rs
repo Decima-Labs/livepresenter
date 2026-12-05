@@ -532,6 +532,29 @@ impl Client {
         self.delete_json(routes::RECORD)
     }
 
+    pub fn stream(&self) -> Result<crate::stream::StreamStatus, ClientError> {
+        self.get_json(routes::STREAM)
+    }
+
+    pub fn stream_set(
+        &self,
+        set: &crate::stream::StreamDestination,
+    ) -> Result<crate::stream::StreamStatus, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .put(format!("{}{}", self.base, routes::STREAM_DESTINATION)),
+            )
+            .send_json(set)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn stream_forget(&self) -> Result<crate::stream::StreamStatus, ClientError> {
+        self.delete_json(routes::STREAM_DESTINATION)
+    }
+
     pub fn decklink_status(&self) -> Result<crate::DeckLinkStatus, ClientError> {
         self.get_json(routes::DECKLINK_AUDIENCE)
     }

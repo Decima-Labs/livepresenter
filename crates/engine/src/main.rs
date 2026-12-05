@@ -30,6 +30,7 @@ mod pptx;
 mod record;
 mod remote;
 mod render;
+mod rtmp;
 mod screen_looks;
 mod server;
 mod settings;
@@ -38,6 +39,7 @@ mod singer;
 mod songs;
 mod sound_outputs;
 mod stage_layouts;
+mod stream;
 mod sync;
 mod themes;
 mod timers;
@@ -138,7 +140,7 @@ fn run() -> Result<()> {
     )?;
     let decklink_feed = decklink.feed();
     let ndi = ndi::Ndi::start(home.dir().join(livepresenter_api::home::NDI_FILE))?;
-    let recorder = record::Recorder::in_movies(home.dir());
+    let taps = stream::Taps::open(home.dir())?;
     let media = media::Media::open(home.dir())?;
     let levels = media.levels();
     let dir = home.dir();
@@ -172,7 +174,7 @@ fn run() -> Result<()> {
             engine_file: home.engine_file(),
             decklink,
             ndi: ndi.clone(),
-            recorder: recorder.clone(),
+            taps: taps.clone(),
             player,
             walls: std::sync::Arc::clone(&walls),
         },
@@ -194,10 +196,10 @@ fn run() -> Result<()> {
     )
     .metering(levels)
     .walling(walls)
-    .recording(recorder.clone());
+    .recording(taps.clone());
     let run = event_loop.run_app(&mut app);
     server.stop();
-    let _ = recorder.stop();
+    taps.stop();
     ndi.stop();
     let ran = run.context("running the window event loop");
     home.stopped(ran.and_then(|()| app.into_result()))

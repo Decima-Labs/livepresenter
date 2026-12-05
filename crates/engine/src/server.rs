@@ -87,6 +87,7 @@ mod singer_routes;
 mod song_routes;
 mod stage_layout_routes;
 mod stage_routes;
+mod stream_routes;
 mod sync_routes;
 mod timer_routes;
 
@@ -126,7 +127,7 @@ pub struct Config {
     pub engine_file: PathBuf,
     pub decklink: DeckLink,
     pub ndi: Ndi,
-    pub recorder: crate::record::Recorder,
+    pub taps: crate::stream::Taps,
     pub player: Arc<Player>,
     pub walls: Arc<crate::video::Walls>,
 }
@@ -252,7 +253,7 @@ pub fn spawn(
         cleared: Arc::default(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
-        bus: crate::audio::Bus::new(config.ndi.clone(), config.decklink.feed(), config.recorder),
+        bus: crate::audio::Bus::new(config.ndi.clone(), config.decklink.feed(), config.taps),
         decklink: Arc::new(config.decklink),
         ndi: Arc::new(config.ndi),
         themes: Arc::new(config.themes),
@@ -521,7 +522,7 @@ fn router(shared: Shared, door: Door) -> Router {
     router = output_routes(sync_routes::routes(stage_routes::routes(router)));
     router = router.merge(identify_routes::routes());
     router = router.merge(display_routes::routes().merge(record_routes::routes()));
-    router = router.merge(audio_routes::routes());
+    router = router.merge(stream_routes::routes().merge(audio_routes::routes()));
     router = router.merge(input_routes::routes());
     router = router.merge(pro_remote::routes());
     for kind in Kind::all() {

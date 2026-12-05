@@ -23,6 +23,7 @@ mod singer;
 mod songs;
 mod stage;
 mod stage_layouts;
+mod stream;
 mod sync;
 mod timers;
 mod usage;
@@ -154,6 +155,9 @@ enum Action {
     /// Recording a screen, with the mixed sound, to a movie file on this Mac
     #[command(subcommand)]
     Record(record::RecordAction),
+    /// Streaming a screen, with the mixed sound, to an RTMP or RTMPS server
+    #[command(subcommand)]
+    Stream(stream::StreamAction),
     /// A backup Mac: follow the main Mac's live screens, and take over when it fails
     #[command(subcommand)]
     Follow(follow::FollowAction),
@@ -948,6 +952,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Midi(action) => midi::run(&action, client)?,
         Action::Singer(action) => singer::run(action, client)?,
         Action::Record(action) => record::run(action, client)?,
+        Action::Stream(action) => stream::run(action, client)?,
         Action::Follow(action) => follow::run(action, client)?,
         Action::Media(action) => media(action, client)?,
         Action::Library(LibraryAction::Slides { cue }) => slides(&cue, client)?,
