@@ -82,11 +82,13 @@ The engine checks `Command::required_scope()` for every command, on both the com
 
 There is no CI. GitHub runs no jobs for this repo; it only keeps Dependabot, secret scanning with push protection, and CodeQL's default setup. Everything else runs on a maintainer's Mac.
 
-Open a pull request against `main`. The `pre-pr` ruleset (`.github/rulesets/pre-pr.json`, applied by `scripts/apply-repo-settings.sh`) has no bypass, so GitHub refuses to merge a head without the `pre-pr` status, even with `--admin`. A Dependabot pull request merges only after a maintainer runs `pre-pr.sh` on its branch. No mode, lander or batch merge script is exempt: if a merge tool skips `pre-pr.sh`, the guard refuses it, and the fix is to run `pre-pr.sh`, never to work around the guard. The `main` ruleset also refuses a pull request whose CodeQL results add a high or critical alert, and the `tags` and `tags-immutable` rulesets let only admins create a `v*` tag and nobody move or delete one. `scripts/apply-repo-settings.sh <owner/repo> [ruleset...]` applies every ruleset in `.github/rulesets`, or only those named. A maintainer merges with a merge commit:
+Open a pull request against `main`. The `pre-pr` ruleset (`.github/rulesets/pre-pr.json`, applied by `scripts/apply-repo-settings.sh`) has no bypass, so GitHub refuses to merge a head without the `pre-pr` status, even with `--admin`. A Dependabot pull request merges only after a maintainer runs `pre-pr.sh` on its branch. No mode, lander or batch merge script is exempt: if a merge tool skips `pre-pr.sh`, the guard refuses it, and the fix is to run `pre-pr.sh`, never to work around the guard. The `main` ruleset also refuses a pull request whose CodeQL results add a high or critical alert, and the `tags` and `tags-immutable` rulesets let only admins create a `v*` tag and nobody move or delete one. `scripts/apply-repo-settings.sh <owner/repo> [ruleset...]` applies every ruleset in `.github/rulesets`, or only those named. A maintainer merges only with:
 
 ```sh
-gh pr merge --merge --admin --match-head-commit <sha>
+scripts/merge.sh <pr>
 ```
+
+It checks the pull request's head in a throwaway worktree with `cargo fmt --check`, the repo rules and clippy `-D warnings`, and merges exactly that head with a merge commit only if all pass. A refusal names the fix: fix the branch, push, and run it again. The repo rules refuse any other merge command in the repo.
 
 ### Outside contributors
 
