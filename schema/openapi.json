@@ -5455,6 +5455,7 @@
           "renderer_timeout",
           "shutting_down",
           "frame_failed",
+          "still_moving",
           "token_store_failed",
           "theme_not_found",
           "theme_exists",
@@ -13987,6 +13988,18 @@
     "/v1/screens/audience/frame.png": {
       "get": {
         "operationId": "audience_frame",
+        "parameters": [
+          {
+            "description": "Only a screen that has finished moving to the live slide; while it still moves, the engine answers still_moving",
+            "in": "query",
+            "name": "settled",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -14240,6 +14253,18 @@
     "/v1/screens/stream/frame.png": {
       "get": {
         "operationId": "stream_frame",
+        "parameters": [
+          {
+            "description": "Only a screen that has finished moving to the live slide; while it still moves, the engine answers still_moving",
+            "in": "query",
+            "name": "settled",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

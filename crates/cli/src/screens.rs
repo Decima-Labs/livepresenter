@@ -244,8 +244,8 @@ pub fn transition(args: &TransitionArgs, client: &Client) -> Result<String> {
 
 pub fn frame(screen: Screen, client: &Client) -> Result<Vec<u8>> {
     Ok(match screen {
-        Screen::Audience => client.audience_frame()?,
-        Screen::Stream => client.stream_frame()?,
+        Screen::Audience => client.audience_frame(false)?,
+        Screen::Stream => client.stream_frame(false)?,
     })
 }
 

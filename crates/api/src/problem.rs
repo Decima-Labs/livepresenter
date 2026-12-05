@@ -21,6 +21,7 @@ pub enum ProblemCode {
     RendererTimeout,
     ShuttingDown,
     FrameFailed,
+    StillMoving,
     TokenStoreFailed,
     ThemeNotFound,
     ThemeExists,
@@ -189,7 +190,8 @@ impl ProblemCode {
             | Self::RemoteOff
             | Self::NetworkPortTaken
             | Self::Following
-            | Self::FollowOff => 409,
+            | Self::FollowOff
+            | Self::StillMoving => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
             Self::InvalidRequest
@@ -312,6 +314,7 @@ impl ProblemCode {
             Self::RendererTimeout => "The renderer didn't answer in time; nothing was changed",
             Self::ShuttingDown => "The engine is shutting down",
             Self::FrameFailed => "The frame couldn't be captured",
+            Self::StillMoving => "The screen is still moving to the next slide; ask again shortly",
             Self::TokenStoreFailed => "The token file couldn't be saved; nothing was changed",
             Self::ThemeNotFound => "No theme has that id",
             Self::ThemeExists => "A theme already has that id; nothing was changed",

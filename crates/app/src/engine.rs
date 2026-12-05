@@ -1200,12 +1200,18 @@ pub fn slides(engine: tauri::State<'_, Engine>, cue: Cue) -> Result<SlideList, F
     Ok(engine.client()?.slides(&cue)?)
 }
 
-/// The audience screen as the engine last drew it, as PNG bytes the web view gets as an
-/// `ArrayBuffer` rather than a JSON array of numbers.
+/// The audience screen as it looks now or, with `settled`, once it has finished moving to the
+/// live slide, as PNG bytes the web view gets as an `ArrayBuffer` rather than a JSON array of
+/// numbers.
 #[tauri::command(async)]
-pub fn frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
+pub fn frame(
+    engine: tauri::State<'_, Engine>,
+    settled: Option<bool>,
+) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
-        engine.client()?.audience_frame()?,
+        engine
+            .client()?
+            .audience_frame(settled.unwrap_or_default())?,
     ))
 }
 
@@ -1250,8 +1256,13 @@ pub fn stage_preview(
 
 /// The stream screen, which carries the words overlay, as PNG bytes like `frame`.
 #[tauri::command(async)]
-pub fn stream_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
-    Ok(tauri::ipc::Response::new(engine.client()?.stream_frame()?))
+pub fn stream_frame(
+    engine: tauri::State<'_, Engine>,
+    settled: Option<bool>,
+) -> Result<tauri::ipc::Response, Fault> {
+    Ok(tauri::ipc::Response::new(
+        engine.client()?.stream_frame(settled.unwrap_or_default())?,
+    ))
 }
 
 /// A song file the operator picked, read but not yet imported: what the import sheet shows.

@@ -879,8 +879,25 @@ impl Renderer {
             Draw::Stage(_) => STAGE_SIZE,
             Draw::Feed(..) | Draw::Keyed(_) => canvas(),
         };
+        let moving = match what {
+            Draw::Feed(_, Some(screen)) => self.moves(screen),
+            Draw::Feed(_, None) | Draw::Stage(_) | Draw::Keyed(_) => false,
+        };
         let (pixels, bgra) = self.render_offscreen(size, what, output, name)?;
-        Ok(Capture { pixels, bgra, size })
+        Ok(Capture {
+            pixels,
+            bgra,
+            size,
+            moving,
+        })
+    }
+
+    /// Whether `screen` is part way from one slide to the next now, so a picture of it holds both.
+    fn moves(&self, screen: MovingScreen) -> bool {
+        let now = Instant::now();
+        self.fades
+            .iter()
+            .any(|fade| fade.screen == screen && fade.progress(now).is_some())
     }
 
     /// The audience screen drawn at `width` by `height`, as 8-bit BGRA rows with no padding.
@@ -2184,6 +2201,7 @@ pub struct Capture {
     pixels: Vec<u8>,
     bgra: bool,
     size: (u32, u32),
+    moving: bool,
 }
 
 impl std::fmt::Debug for Capture {
@@ -2200,7 +2218,13 @@ impl Capture {
             pixels: pattern::rgba(pattern, size.0, size.1),
             bgra: false,
             size,
+            moving: false,
         }
+    }
+
+    /// Whether the screen was still moving to the next slide when it was drawn.
+    pub const fn moving(&self) -> bool {
+        self.moving
     }
 
     pub fn png(self) -> Result<Vec<u8>> {

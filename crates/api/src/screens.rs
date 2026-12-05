@@ -793,10 +793,33 @@ pub(crate) fn add_paths(
             "summary": "Capture the stream screen as it looks now",
             "x-scope": "live:view",
             "x-cli": "frame --screen stream",
+            "parameters": [settled()],
             "responses": {
                 "200": { "description": "The frame", "content": { "image/png": { "schema": png } } },
                 "default": problems,
             },
         }}),
     );
+}
+
+/// What a frame route is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameQuery {
+    /// Only a screen that has finished moving to the live slide: while it still moves, the
+    /// engine answers `still_moving` rather than a picture holding both slides.
+    #[serde(default)]
+    pub settled: bool,
+}
+
+/// The `settled` query a frame route takes, as the API document lists it.
+#[must_use]
+pub fn settled() -> Value {
+    json!({
+        "name": "settled",
+        "in": "query",
+        "required": false,
+        "description": "Only a screen that has finished moving to the live slide; while it still moves, the engine answers still_moving",
+        "schema": { "type": "boolean", "default": false },
+    })
 }
