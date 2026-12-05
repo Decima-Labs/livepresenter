@@ -75,6 +75,11 @@ pub(super) struct TextBox {
 const AROUND: u16 = 16;
 /// How much of the box a shrunk word fills, so rounding in shaping can't push it back over the edge.
 const FIT_MARGIN: f32 = 0.98;
+/// The smallest share of its size that words too many for their box shrink to; the app's editor
+/// warns about a slide that needs smaller (`FIT_FLOOR` in app.js).
+const FIT_FLOOR: f32 = 0.5;
+/// Shrinking re-wraps the words, so a size is tried a few times until the lines fit.
+const FIT_TRIES: u8 = 4;
 /// Rings of copies a glow fades out over, and how strongly each copy lights the background.
 const GLOW_RINGS: u16 = 3;
 const GLOW_ALPHA: u8 = 40;
@@ -147,8 +152,8 @@ impl TextBox {
         self.position = over.position.unwrap_or(theme.position);
         self.effects = over.effects.unwrap_or(theme.effects);
         self.buffer.set_metrics(Metrics::new(size, size * spacing));
-        self.buffer
-            .set_size(Some(width.max(size)), Some(height.max(size * spacing)));
+        // Measured with no bottom, so lines past the box are laid out and counted, not dropped.
+        self.buffer.set_size(Some(width.max(size)), None);
         let installed = theme
             .font_name
             .as_ref()
@@ -190,12 +195,29 @@ impl TextBox {
             .layout_runs()
             .map(|run| run.line_w)
             .fold(0.0_f32, f32::max);
+        let mut fitted = size;
         if widest > width {
-            let fitted = (size * width / widest * FIT_MARGIN).max(size / 3.0);
+            fitted = (size * width / widest * FIT_MARGIN).max(size / 3.0);
             self.buffer
                 .set_metrics(Metrics::new(fitted, fitted * spacing));
         }
         self.buffer.set_wrap(Wrap::WordOrGlyph);
+        self.buffer.shape_until_scroll(fs, false);
+        // Scale to fit: more lines than the box holds shrink together until they all fit, down to half
+        // the size, so the last line is never cut off the screen. Below that the editor warns instead.
+        let floor = (size * FIT_FLOOR).min(fitted);
+        for _ in 0..FIT_TRIES {
+            let tall = text_height(&self.buffer);
+            if tall <= height || fitted <= floor {
+                break;
+            }
+            fitted = (fitted * height / tall * FIT_MARGIN).max(floor);
+            self.buffer
+                .set_metrics(Metrics::new(fitted, fitted * spacing));
+            self.buffer.shape_until_scroll(fs, false);
+        }
+        self.buffer
+            .set_size(Some(width.max(fitted)), Some(height.max(fitted * spacing)));
         self.buffer.shape_until_scroll(fs, false);
     }
 
@@ -224,8 +246,15 @@ impl TextBox {
         };
         under.lay_out(fs, second, theme, &small, rect);
         let gap = f32::from(translation.size.get()) * TRANSLATION_GAP;
-        let (above, below) = (text_height(&self.buffer), text_height(&under.buffer));
+        let (mut above, mut below) = (text_height(&self.buffer), text_height(&under.buffer));
         let [left, y, width, room] = rect;
+        // Together too tall for the box, each shrinks to fit its share of it.
+        if above + gap + below > room && above + below > 0.0 {
+            let share = (room - gap).max(0.0) / (above + below);
+            self.lay_out(fs, first, theme, &top, [left, y, width, above * share]);
+            under.lay_out(fs, second, theme, &small, [left, y, width, below * share]);
+            (above, below) = (text_height(&self.buffer), text_height(&under.buffer));
+        }
         let shown = above + gap + below;
         let start = match position {
             Position::Top => y,

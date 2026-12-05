@@ -89,7 +89,7 @@ function boxNode(e, item, at, here, theme, cqw) {
     words.setAttribute("aria-label", content.kind === "words" ? "Slide words" : "Text box");
     words.textContent = content.kind === "words" ? here?.text ?? "" : content.text;
     words.addEventListener("input", () => typed(e, at, content.kind, words, theme));
-    box.append(words);
+    box.append(fitting(words));
   } else if (content.kind === "shape") {
     Object.assign(box.style, { background: content.fill, opacity: String(content.opacity / 100), borderRadius: content.shape === "ellipse" ? "50%" : "" });
   } else if (content.kind === "media") {
@@ -113,9 +113,11 @@ function typed(e, at, kind, words, theme) {
       row.querySelector(".t").textContent = text;
       row.querySelector(".slide").replaceWith(slide(text, theme));
     }
+    markTooLong();
   } else {
     ownItems(e, theme)[at].content.text = text;
   }
+  fitText(words);
   saveEdit(400);
 }
 

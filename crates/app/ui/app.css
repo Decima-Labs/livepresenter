@@ -494,6 +494,9 @@ svg[hidden] { display: none; }
 
 
 .banner.file { background: var(--raised); border-color: var(--line); }
+.banner.toolong { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.banner.toolong .warn-badge { margin: 0; flex: none; }
+.erow .warn-badge { margin: var(--s-1) 0 0; }
 .banner.follow { background: var(--raised); border-color: var(--line); }
 .banner.follow[data-state="quiet"] { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
 .banner.follow .grow { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
