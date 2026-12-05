@@ -337,6 +337,8 @@ input.switch:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outli
 button.seg { width: 100%; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--s-5); margin-top: var(--s-4); border-radius: var(--r); text-align: left; }
 button.seg:hover { background: var(--hover); }
 .seg[draggable=true] { cursor: grab; }
+.pco-line { padding: 0 var(--s-5) var(--s-2) var(--s-12); }
+.pco-line.warn { color: var(--warn); }
 .fold { width: 100%; display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: var(--r); font-weight: var(--w-semi); text-align: left; color: var(--text); }
 .fold:hover { background: var(--hover); }
 .fold .chev, .seg .chev { width: 6px; height: 6px; margin: 0 var(--s-2) 0 var(--s-1); border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }

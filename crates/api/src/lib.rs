@@ -170,6 +170,8 @@ pub mod routes {
     pub const PLANNING_CENTER_CONNECT: &str = "/v1/planning-center/connect";
     pub const PLANNING_CENTER_PLANS: &str = "/v1/planning-center/plans";
     pub const PLANNING_CENTER_IMPORT: &str = "/v1/planning-center/import";
+    pub const PLANNING_CENTER_LINKS: &str = "/v1/planning-center/links";
+    pub const PLANNING_CENTER_SYNC: &str = "/v1/planning-center/sync";
 }
 
 pub mod home {
@@ -202,6 +204,7 @@ pub mod home {
     pub const SYNC_FILE: &str = "sync.json";
     pub const SYNC_STATE_FILE: &str = "sync-state.json";
     pub const PLANNING_CENTER_FILE: &str = "planning-center.json";
+    pub const PLANNING_CENTER_LINKS_FILE: &str = "planning-center-links.json";
     pub const MEDIA_DIR: &str = "media";
     pub const LOCK_FILE: &str = "engine.lock";
     /// What the screens show, kept as it changes until the engine stops on purpose so a crashed one puts it back.

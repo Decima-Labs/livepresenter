@@ -123,6 +123,7 @@ const app = {
   msgTimers: [],
   // The playlist place the live cue went up from: { playlist, at, key }, or null.
   liveFrom: null,
+  pcoLinks: null,
   soundAt: null,
   // What the playlist sheet adds to a playlist: a cue, or null when it only makes a new playlist.
   plFor: null,
@@ -1213,7 +1214,39 @@ function playlistRows(playlist, find, folderFound) {
     libraryMenu(menuAt(event, head), "playlists", playlist.id);
   });
   const body = items.length ? items.map(({ cue, at }) => itemRow(playlist, cue, at)) : [el("div", { className: "small seg" }, "Nothing in it yet")];
-  return [head, el("div", { className: "pl-body" }, ...(open ? body : []))];
+  const line = pcoLine(playlist);
+  return [head, ...(line ? [line] : []), el("div", { className: "pl-body" }, ...(open ? body : []))];
+}
+
+// The line under a playlist kept in step with its Planning Center plan: what the plan last
+// changed, the live item it couldn't take out yet, or why the last read failed.
+function pcoLine(playlist) {
+  const link = app.pcoLinks?.find((each) => each.playlist === playlist.id);
+  if (!link) return null;
+  const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const change = link.change;
+  const parts = change ? [
+    change.added.length && `added ${change.added.join(", ")}`,
+    change.removed.length && `removed ${change.removed.join(", ")}`,
+    change.changed.length && `changed ${change.changed.join(", ")}`,
+    change.moved && "reordered",
+  ].filter(Boolean) : [];
+  let text = change ? `Planning Center updated it at ${at(change.at)}${parts.length ? `: ${parts.join("; ")}` : ""}` : "Kept in step with Planning Center";
+  if (change?.held) text += `. ${change.held} stays until it's off the screens`;
+  if (link.problem) text = `Planning Center couldn't be read, so it's as it was: ${link.problem}`;
+  const line = el("div", { className: "small pco-line", title: text }, text);
+  if (link.problem) line.classList.add("warn");
+  return line;
+}
+
+// A Planning Center check or another Mac can move the playlist under the live item; the place is
+// found again by the item, so Next and the live mark stay on it.
+function refindLiveFrom() {
+  const from = app.liveFrom;
+  const items = from && named("playlists", from.playlist)?.items;
+  if (!items || cueKey(items[from.at]) === from.key) return;
+  const at = items.findIndex((item) => cueKey(item) === from.key);
+  if (at >= 0) keepLiveFrom({ ...from, at });
 }
 
 function shutPlaylist(id) {
@@ -1886,11 +1919,14 @@ async function loadLibrary() {
   ]);
   const settings = await invoke("settings").catch(() => null);
   const timers = await invoke("timers").catch(() => null);
+  // Only what the line under a playlist shows is compared, so a check that found nothing new
+  // doesn't draw every shelf again.
+  const links = await invoke("planning_center_links").then((body) => body.links.map(({ playlist, change, problem }) => ({ playlist, change, problem })), () => app.pcoLinks);
   if (timers) app.timerNames = new Map(timers.timers.map((timer) => [timer.id, timer.name]));
   // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
   // changed grew the web view by about 300 MB an hour with 200 songs.
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
-  const same = held(answers, missing, settings ?? app.settings) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, app.settings);
+  const same = held(answers, missing, [settings ?? app.settings, links]) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, [app.settings, app.pcoLinks]);
   app.libraryLoading = false;
   if (same) {
     if (settings) offerWelcome();
@@ -1898,6 +1934,8 @@ async function loadLibrary() {
   }
   const wasEmpty = firstRun();
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
+  app.pcoLinks = links;
+  refindLiveFrom();
   // Songs brought in some other way while the card still offers ways in answer it, so it goes on
   // to the screens, as each of its own ways does.
   if (wasEmpty && !firstRun() && app.welcome?.step === "start") welcomeScreens();

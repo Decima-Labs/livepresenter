@@ -44,7 +44,7 @@ evidence="$root/evidence/planning-center/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into home mktemp -d "${TMPDIR:-/tmp}/pco-home.XXXXXX"
 setup_into scratch mktemp -d "${TMPDIR:-/tmp}/pco-scratch.XXXXXX"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_PLANNING_CENTER_URL LIVEPRESENTER_KEYCHAIN
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_PLANNING_CENTER_URL LIVEPRESENTER_KEYCHAIN LIVEPRESENTER_PLANNING_CENTER_EVERY_S
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
@@ -228,7 +228,7 @@ grep -qF "takes only http://127.0.0.1" "$evidence/engine-foreign.log" \
   && ok "the engine won't start pointed at a Planning Center that isn't loopback" \
   || fail "a foreign Planning Center URL: $(tail -c 300 "$evidence/engine-foreign.log")"
 
-LIVEPRESENTER_PLANNING_CENTER_URL="$pco" LIVEPRESENTER_KEYCHAIN="$keychain" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+LIVEPRESENTER_PLANNING_CENTER_URL="$pco" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_PLANNING_CENTER_EVERY_S=3600 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 

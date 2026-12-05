@@ -1,0 +1,250 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home and a scratch keychain against a stand-in Planning Center whose plan
+# changes, checking the engine every 2 seconds, and checks that a pulled plan is linked to its playlist, that a change
+# to the plan reaches the playlist on the engine's own check with nothing asked, that `planning-center links` names
+# what was added, removed and changed and whether the order moved, that items still in the plan keep the theme the
+# operator set and take the plan's new arrangement, that an item the operator added stays after the item it followed,
+# that the live item the plan dropped stays exactly where it was and is named as held, with the screens and the
+# playlist place still on it, that once it's off the screens the next check takes it out, that pulling the plan again
+# keeps the operator's item and a live item the plan dropped, that a plan Planning Center can't read leaves the playlist as it
+# was and names the problem, and that a plan gone from Planning Center or a deleted playlist ends the link
+# Owns: ^crates/engine/src/server/planning_center_sync\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/api/
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/planning-center-sync.sh [--bin <dir>]: launches the built engine against a stand-in Planning Center whose plan changes, and checks the pulled playlist keeps in step without moving the live item"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "planning-center-sync: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "planning-center-sync: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/planning-center-sync/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/pcs-home.XXXXXX"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/pcs-scratch.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_PLANNING_CENTER_URL LIVEPRESENTER_KEYCHAIN LIVEPRESENTER_PLANNING_CENTER_EVERY_S
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+server_pid=""
+keychain="$scratch/scratch.keychain-db"
+app_id="app0123456789abcdef"
+secret="pco_pat_$(python3 -I -c "import secrets; print(secrets.token_hex(16))")"
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$engine_pid"
+  stop_pid "$server_pid"
+  security delete-keychain "$keychain" 2>/dev/null
+  rm -rf "${home:?}" "${scratch:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+# Prints the expression $1 of stdin's JSON, called v.
+jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+run() { "$cli" "$@" < /dev/null 2>> "$log"; }
+# The playlist as (kind, song or title, theme, arrangement) in order.
+items() { run playlist show planning-center-9001 | jq_ '[(c["kind"], c.get("song") or c.get("title"), c.get("theme"), c.get("arrangement")) for c in v["items"]]'; }
+names() { run playlist show planning-center-9001 | jq_ '" | ".join(c.get("song") or c.get("title") for c in v["items"])'; }
+link() { run planning-center links | jq_ "$1"; }
+live() { run live status | jq_ '"%s %s" % (v["live"].get("cue", {}).get("song"), (v["live"].get("from") or {}).get("at")) if v["live"].get("type") == "cue" else "none"'; }
+
+scratch_keychain "$keychain"
+setup_to "$scratch/secret" printf '%s\n' "$secret"
+
+# The stand-in Planning Center: one plan, 9001, whose items are whatever items.json holds; mode "down" answers 500 and
+# mode "gone" answers 404 for the plan.
+setup_to "$scratch/pco.py" cat <<'PY'
+import base64, http.server, json, os, sys
+scratch, app_id, secret = sys.argv[1:4]
+good = "Basic " + base64.b64encode(f"{app_id}:{secret}".encode()).decode()
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        mode = open(f"{scratch}/mode").read().strip() if os.path.exists(f"{scratch}/mode") else ""
+        if self.headers.get("Authorization") != good:
+            return self.answer(401, {"errors": [{"status": "401"}]})
+        if path == "/services/v2":
+            return self.answer(200, {"data": {"type": "Organization", "id": "1", "attributes": {"name": "Grace Church"}}})
+        if path.startswith("/services/v2/service_types/111/plans/9001"):
+            if mode == "down":
+                return self.answer(500, {"errors": [{"status": "500"}]})
+            if mode == "gone":
+                return self.answer(404, {"errors": [{"status": "404"}]})
+            if path.endswith("/items"):
+                with open(f"{scratch}/items.json") as items:
+                    return self.answer(200, json.load(items))
+            return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5, 2026", "sort_date": "2026-04-05T10:00:00Z"}}})
+        return self.answer(404, {"errors": [{"status": "404"}]})
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(f"{scratch}/port.tmp", "w") as port:
+    port.write(str(server.server_address[1]))
+os.rename(f"{scratch}/port.tmp", f"{scratch}/port")
+server.serve_forever()
+PY
+
+# plan-<n>.json are the plan as it changes. One: a header, Harbour Lights (the library's Lanterns by CCLI number),
+# a welcome and Morning Sails. Two: Harbour Lights dropped, an offering added, Morning Sails in a new arrangement.
+# Three: the offering moved to the top.
+setup python3 -I - "$scratch" <<'PY'
+import copy, json, sys
+def item(id, title, kind, song=None, arrangement=None):
+    rel = {"song": {"data": {"type": "Song", "id": song} if song else None},
+           "arrangement": {"data": {"type": "Arrangement", "id": arrangement} if arrangement else None}}
+    return {"type": "Item", "id": id, "attributes": {"title": title, "item_type": kind, "sequence": 0}, "relationships": rel}
+def song(id, title, ccli):
+    return {"type": "Song", "id": id, "attributes": {"title": title, "ccli_number": ccli}}
+def arrangement(id, name, sequence):
+    return {"type": "Arrangement", "id": id, "attributes": {"name": name, "sequence": sequence}}
+def plan(items, a2):
+    items = copy.deepcopy(items)
+    for n, i in enumerate(items):
+        i["attributes"]["sequence"] = n
+    return {"data": items, "included": [song("s1", "Harbour Lights", 1234567), song("s2", "Morning Sails", None),
+            arrangement("a1", "Sunday", ["Verse 1", "Chorus"]), a2]}
+header, lights = item("1", "Worship", "header"), item("2", "Harbour Lights", "song", "s1", "a1")
+welcome, offering = item("3", "Welcome", "item"), item("5", "Offering", "item")
+sails = lambda a: item("4", "Morning Sails", "song", "s2", a)
+one = plan([header, lights, welcome, sails("a2")], arrangement("a2", "Short", ["Verse 1"]))
+two = plan([header, welcome, offering, sails("a3")], arrangement("a3", "Long", ["Verse 1", "Chorus", "Verse 1"]))
+three = plan([offering, header, welcome, sails("a3")], arrangement("a3", "Long", ["Verse 1", "Chorus", "Verse 1"]))
+for n, p in [(1, one), (2, two), (3, three)]:
+    json.dump(p, open(f"{sys.argv[1]}/plan-{n}.json", "w"))
+for id, title, ccli in [("lanterns", "Lanterns", 1234567), ("morning-sails", "Morning Sails", None), ("evening", "Evening Hymn", None)]:
+    s = {"id": id, "title": title, "author": "A. Example", "copyright": "Public domain (made up for testing)",
+         "sections": [{"id": "verse-1", "text": "Made-up words for testing"}, {"id": "chorus", "text": "A made-up chorus"}],
+         "arrangement": ["verse-1", "chorus"]}
+    if ccli:
+        s["ccli"] = ccli
+    json.dump(s, open(f"{sys.argv[1]}/{id}.json", "w"))
+PY
+setup cp "$scratch/plan-1.json" "$scratch/items.json"
+
+python3 -I "$scratch/pco.py" "$scratch" "$app_id" "$secret" 2>> "$log" &
+server_pid=$!
+wait_for "the stand-in Planning Center to listen" '[ -s "$scratch/port" ]' 'ls "$scratch"'
+
+LIVEPRESENTER_PLANNING_CENTER_URL="http://127.0.0.1:$(cat "$scratch/port")" LIVEPRESENTER_KEYCHAIN="$keychain" \
+  LIVEPRESENTER_PLANNING_CENTER_EVERY_S=2 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+
+"$cli" planning-center connect --app-id "$app_id" < "$scratch/secret" > /dev/null 2>> "$log" || fail "connecting"
+for song in lanterns morning-sails evening; do run song add "$scratch/$song.json" > /dev/null; done
+run planning-center import --service-type 111 --plan 9001 > "$evidence/import.out"
+[ "$(names)" = "Worship | lanterns | Welcome | morning-sails" ] && ok "the plan is pulled into its playlist" || fail "pulled: $(names)"
+[ "$(link '[(l["playlist"], l["plan"], "change" in l) for l in v["links"]]')" = "[('planning-center-9001', '9001', False)]" ] \
+  && ok "and linked to its plan, with no change yet" || fail "links after the pull: $(run planning-center links)"
+
+theme="$(run theme list | jq_ 'v["themes"][0]["id"]')"
+run playlist theme planning-center-9001 "$theme" > /dev/null
+run playlist add planning-center-9001 '{"kind":"song","song":"evening"}' > /dev/null
+run playlist move planning-center-9001 4 3 > /dev/null
+[ "$(names)" = "Worship | lanterns | Welcome | evening | morning-sails" ] && ok "the operator sets a theme and adds Evening Hymn after the welcome" || fail "after the operator's changes: $(names)"
+run playlist go planning-center-9001 1 > /dev/null
+[ "$(live)" = "lanterns 1" ] && ok "Lanterns goes live from the playlist" || fail "live: $(live)"
+hold 3
+[ "$(names)" = "Worship | lanterns | Welcome | evening | morning-sails" ] && ok "an unchanged plan leaves the playlist alone across checks" || fail "an unchanged plan changed the playlist: $(names)"
+
+setup cp "$scratch/plan-2.json" "$scratch/items.json"
+wait_for "the engine's own check to take the plan's change" '[ "$(link "len(v[\"links\"]) == 1 and \"change\" in v[\"links\"][0]")" = True ]' 'run planning-center links'
+change='(lambda c: (c["added"], c["removed"], c["changed"], c["moved"], c.get("held")))(v["links"][0]["change"])'
+[ "$(link "$change")" = "(['Offering'], ['Harbour Lights'], ['Morning Sails'], False, 'Lanterns')" ] \
+  && ok "links names the offering added, Harbour Lights removed, Morning Sails changed, and Lanterns held" \
+  || fail "the change: $(link "$change")"
+want="[('header', 'Worship', None, None), ('song', 'lanterns', '$theme', 'Sunday'), ('placeholder', 'Welcome', None, None), ('song', 'evening', None, None), ('placeholder', 'Offering', None, None), ('song', 'morning-sails', '$theme', 'Long')]"
+[ "$(items)" = "$want" ] \
+  && ok "the live item stays where it was, the operator's item after the welcome, the offering in, Morning Sails keeping its theme in the plan's new arrangement" \
+  || fail "items after the change: $(items)"
+[ "$(live)" = "lanterns 1" ] && ok "the screens and the playlist place are still on Lanterns" || fail "live after the change: $(live)"
+
+run live clear > /dev/null
+wait_for "the next check to take the held item out" '[ "$(names)" = "Worship | Welcome | evening | Offering | morning-sails" ]' 'names'
+[ "$(link '"held" in v["links"][0]["change"]')" = False ] && ok "once Lanterns is off the screens the next check takes it out" || fail "still held: $(run planning-center links)"
+
+setup cp "$scratch/plan-3.json" "$scratch/items.json"
+run playlist go planning-center-9001 2 > /dev/null
+run planning-center sync > "$evidence/sync.out"
+[ "$(jq_ '(lambda c: (c["added"], c["removed"], c["moved"]))(v["links"][0]["change"])' < "$evidence/sync.out")" = "([], [], True)" ] \
+  && [ "$(names)" = "Offering | Worship | Welcome | evening | morning-sails" ] \
+  && ok "planning-center sync takes a moved item at once, saying the order moved" \
+  || fail "after the move: $(names); $(cat "$evidence/sync.out")"
+run live next > /dev/null
+run live next > /dev/null
+[ "$(live)" = "morning-sails 4" ] && ok "Next runs on from the live item to the one now after it" || fail "Next after the move reached: $(live)"
+run live clear > /dev/null
+
+run planning-center import --service-type 111 --plan 9001 > "$evidence/again.out"
+[ "$(names)" = "Offering | Worship | Welcome | evening | morning-sails" ] && ok "pulling the plan again keeps the operator's item" || fail "pulled again: $(names)"
+setup cp "$scratch/plan-1.json" "$scratch/items.json"
+run planning-center import --service-type 111 --plan 9001 > /dev/null
+run playlist go planning-center-9001 1 > /dev/null
+setup cp "$scratch/plan-2.json" "$scratch/items.json"
+run planning-center import --service-type 111 --plan 9001 > "$evidence/again-live.out"
+[ "$(names)" = "Worship | lanterns | Welcome | evening | Offering | morning-sails" ] && [ "$(live)" = "lanterns 1" ] \
+  && ok "pulling a plan that dropped the live item keeps it where it is" || fail "pulled again while live: $(names); live $(live)"
+run live clear > /dev/null
+wait_for "the next check to take the held item out" '[ "$(names)" = "Worship | Welcome | evening | Offering | morning-sails" ]' 'names'
+
+before="$(names)"
+setup_to "$scratch/mode" echo down
+setup cp "$scratch/plan-2.json" "$scratch/items.json"
+wait_for "a check to name the problem" '[ "$(link "\"problem\" in v[\"links\"][0]")" = True ]' 'run planning-center links' \
+  && [ "$(names)" = "$before" ] && ok "a plan Planning Center can't read leaves the playlist as it was and names the problem" || fail "a failed read: $(names); $(run planning-center links)"
+setup_to "$scratch/mode" echo gone
+wait_for "a plan gone from Planning Center to end the link" '[ "$(link "len(v[\"links\"])")" = 0 ]' 'run planning-center links' \
+  && [ "$(names)" = "$before" ] && ok "a plan gone from Planning Center ends the link and leaves the playlist" || fail "after the plan went: $(names); $(run planning-center links)"
+
+setup_to "$scratch/mode" true
+run planning-center import --service-type 111 --plan 9001 > /dev/null
+run playlist delete planning-center-9001 > /dev/null
+run planning-center sync > "$evidence/deleted.out"
+[ "$(jq_ 'len(v["links"])' < "$evidence/deleted.out")" = 0 ] && ok "a deleted playlist ends its link" || fail "after deleting the playlist: $(cat "$evidence/deleted.out")"
+[ "$(stat -f %Lp "$home/planning-center-links.json")" = 600 ] && ok "the links file is private" || fail "the links file: $(stat -f %Lp "$home/planning-center-links.json")"
+
+stop_pid "$engine_pid"
+engine_pid=""
+leaks="$(grep -rlF -- "$secret" "$home" "$evidence" 2>/dev/null)"
+[ -z "$leaks" ] && ok "the secret is in no file, log or answer" || fail "the secret is in $leaks"
+
+note "evidence in $evidence"
+if [ "$failures" -gt 0 ]; then
+  note "$failures step(s) failed"
+  exit 1
+fi
+note "every step passed"

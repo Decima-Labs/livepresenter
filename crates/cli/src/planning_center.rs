@@ -26,6 +26,10 @@ pub enum PlanningCenterAction {
         #[arg(long)]
         plan: String,
     },
+    /// List the playlists kept in step with their plans, with when each was last read and what last changed
+    Links,
+    /// Read every linked plan now, rather than waiting for the next 30-second check; the live item is never moved
+    Sync,
 }
 
 pub fn run(action: PlanningCenterAction, client: &Client) -> Result<String> {
@@ -45,5 +49,7 @@ pub fn run(action: PlanningCenterAction, client: &Client) -> Result<String> {
         PlanningCenterAction::Import { service_type, plan } => serde_json::to_string(
             &client.planning_center_import(&PlanningCenterImport { service_type, plan })?,
         )?,
+        PlanningCenterAction::Links => serde_json::to_string(&client.planning_center_links()?)?,
+        PlanningCenterAction::Sync => serde_json::to_string(&client.planning_center_sync()?)?,
     })
 }
