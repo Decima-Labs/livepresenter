@@ -4154,6 +4154,27 @@
             "maximum": 127,
             "minimum": 0,
             "type": "integer"
+          },
+          "propresenter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProHeard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What ProPresenter's MIDI Map did with a note no trigger took."
+          },
+          "velocity": {
+            "description": "A note's velocity, 1 to 127; absent for a program change.",
+            "format": "uint8",
+            "maximum": 127,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4211,8 +4232,19 @@
       "MidiStatus": {
         "additionalProperties": false,
         "properties": {
+          "cue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MidiHeard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last note ProPresenter's MIDI Map ran since the engine started, as a band's backing\ntracks send them."
+          },
           "devices": {
-            "description": "The MIDI devices this Mac has now; the engine listens to all of them.",
+            "description": "The MIDI devices this Mac has now, network sessions and the IAC bus among them; the\nengine listens to all of them.",
             "items": {
               "type": "string"
             },
@@ -4228,6 +4260,16 @@
               }
             ],
             "description": "The last note or program change heard since the engine started."
+          },
+          "propresenter_map": {
+            "description": "The note ProPresenter's MIDI Map starts at, or absent while it's off.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "triggers": {
             "items": {
@@ -4260,8 +4302,19 @@
       },
       "MidiTriggers": {
         "additionalProperties": false,
-        "description": "Which MIDI messages run which macros. The first trigger that matches a message runs.",
+        "description": "Which MIDI messages run which macros. The first trigger that matches a message runs; a note\nnone takes runs ProPresenter's MIDI Map.",
         "properties": {
+          "propresenter_map": {
+            "default": 0,
+            "description": "The note ProPresenter's MIDI Map starts at, as its Auto Fill box says: 0 unless given, as\nPlayback, Prime and Ableton sets made for ProPresenter expect. `null` turns the map off.",
+            "format": "uint8",
+            "maximum": 99,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "triggers": {
             "items": {
               "$ref": "#/components/schemas/MidiTrigger"
@@ -5545,6 +5598,98 @@
           "bottom"
         ],
         "type": "string"
+      },
+      "ProAction": {
+        "description": "ProPresenter's MIDI Map, in the order its Auto Fill numbers it from the start note: the note at\neach place runs that action, and for those that pick one of several, the note's velocity, 1 to\n127, says which, counting from 1.",
+        "oneOf": [
+          {
+            "enum": [
+              "clear_all",
+              "clear_slide",
+              "clear_background",
+              "clear_props",
+              "clear_audio",
+              "bail_to_logo",
+              "video_to_start",
+              "video_play_pause",
+              "video_play",
+              "video_pause",
+              "next_item",
+              "previous_item",
+              "next_slide",
+              "previous_slide",
+              "start_timeline",
+              "stop_timeline",
+              "rewind_timeline",
+              "select_media_playlist",
+              "trigger_media",
+              "select_audio_playlist",
+              "trigger_audio",
+              "trigger_prop",
+              "start_clock",
+              "stop_clock",
+              "reset_clock",
+              "clear_messages"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "select_playlist",
+            "description": "Picks the playlist the next Select Item counts in, in the order `playlist list` gives.",
+            "type": "string"
+          },
+          {
+            "const": "select_item",
+            "description": "Picks the item the next Trigger Slide counts in; nothing on the screens changes.",
+            "type": "string"
+          },
+          {
+            "const": "trigger_slide",
+            "description": "Puts up the picked item's slide at the velocity's number, in the order it is sung; with\nno item picked, the live item's.",
+            "type": "string"
+          }
+        ]
+      },
+      "ProHeard": {
+        "additionalProperties": false,
+        "description": "A note ProPresenter's MIDI Map ran.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ProAction"
+          },
+          "number": {
+            "description": "The playlist, item, slide or clock it picked, counting from 1, for an action that picks\none by the note's velocity.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why it did nothing, when it didn't.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "section": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SectionId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The song section the slide it put up is in, such as `chorus`."
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
       },
       "Problem": {
         "properties": {
@@ -13922,7 +14067,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Replace the MIDI triggers: each note or program change runs a stored macro, as a remote that runs the screens would; they are kept across restarts",
+        "summary": "Replace the MIDI triggers: each note or program change runs a stored macro, as a remote that runs the screens would, and a note none takes runs ProPresenter's MIDI Map from `propresenter_map`; they are kept across restarts",
         "x-cli": "midi set",
         "x-scope": "library:write"
       }

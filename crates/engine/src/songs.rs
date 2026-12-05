@@ -14,7 +14,7 @@ use livepresenter_api::playlists::{
 use livepresenter_api::screens::Transition;
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
-use livepresenter_api::songs::{SONGS_MAX, Song, transposed};
+use livepresenter_api::songs::{SONGS_MAX, SectionId, Song, transposed};
 use livepresenter_api::theme::CopyrightOn;
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
@@ -24,8 +24,9 @@ use crate::words::Wanted;
 
 const LYRICS_THEME: &str = "lyrics";
 
-/// Each slide's words, chords, translation, theme and own boxes in the order the song is sung,
-/// leaving out any a slide can't hold, so a found slide's number is the one the song opens at.
+/// Each slide's words, chords, translation, theme, own boxes, transition, whether it's off and
+/// the section it is in, in the order the song is sung, leaving out any a slide can't hold, so a
+/// found slide's number is the one the song opens at.
 type Shown<'a> = (
     SlideText,
     Option<&'a str>,
@@ -34,6 +35,7 @@ type Shown<'a> = (
     Option<&'a Items>,
     Option<Transition>,
     bool,
+    &'a SectionId,
 );
 
 fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item = Shown<'a>> {
@@ -51,11 +53,12 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                         section.look(at),
                         section.transition(at),
                         section.is_off(at),
+                        &section.id,
                     )
                 })
         })
         .filter_map(
-            |(((words, chords), translation), theme, items, transition, off)| {
+            |(((words, chords), translation), theme, items, transition, off, id)| {
                 Some((
                     SlideText::try_from(words.to_owned()).ok()?,
                     chords,
@@ -64,6 +67,7 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                     items,
                     transition,
                     off,
+                    id,
                 ))
             },
         )
@@ -175,6 +179,25 @@ impl Songs {
         }
     }
 
+    /// The section the song's slide `at`, counting from 0 in the order it is sung, is in.
+    pub fn section_at(
+        &self,
+        id: &SongId,
+        arrangement: Option<&Label>,
+        at: u32,
+    ) -> Option<SectionId> {
+        let song = self.find(id)?;
+        shown(&song, arrangement)
+            .nth(at as usize)
+            .map(|(.., section)| section.clone())
+    }
+
+    /// How many slides the song has in the order it is sung.
+    pub fn slide_count(&self, id: &SongId, arrangement: Option<&Label>) -> usize {
+        self.find(id)
+            .map_or(0, |song| shown(&song, arrangement).count())
+    }
+
     pub fn find(&self, id: &SongId) -> Option<Song> {
         self.library.find(id)
     }
@@ -215,7 +238,7 @@ impl Songs {
             shown(&song, arrangement)
                 .enumerate()
                 .map(
-                    |(at, (text, chords, translation, own, items, transition, _))| {
+                    |(at, (text, chords, translation, own, items, transition, ..))| {
                         let theme = own.cloned().unwrap_or_else(|| theme.clone());
                         let on = copyright(&theme);
                         Slide::Text {
@@ -250,7 +273,7 @@ impl Songs {
         self.find(id).map_or_else(Vec::new, |song| {
             shown(&song, arrangement)
                 .zip(0u32..)
-                .filter_map(|((.., off), at)| off.then_some(at))
+                .filter_map(|((.., off, _), at)| off.then_some(at))
                 .collect()
         })
     }

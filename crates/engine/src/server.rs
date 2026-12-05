@@ -75,6 +75,7 @@ mod pattern_routes;
 mod planning_center_routes;
 mod planning_center_sync;
 mod playlist_routes;
+mod pro_midi;
 mod pro_remote;
 mod remote_routes;
 mod run_on;

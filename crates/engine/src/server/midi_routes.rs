@@ -1,5 +1,5 @@
 //! The MIDI triggers' routes, and running the macro a trigger names when its note or program
-//! change is heard ([`crate::midi`]).
+//! change is heard ([`crate::midi`]), or ProPresenter's MIDI Map for a note none takes.
 
 use std::collections::BTreeSet;
 
@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use livepresenter_api::auth::Grant;
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::macros::MacroRef;
-use livepresenter_api::midi::{MidiHeard, MidiStatus, MidiTriggers};
+use livepresenter_api::midi::{MidiHeard, MidiKind, MidiStatus, MidiTriggers, ProAction};
 use livepresenter_api::{ProblemCode, Scope, routes};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -36,6 +36,8 @@ fn described(shared: &Shared) -> MidiStatus {
         triggers: shared.midi.get().triggers,
         devices: shared.midi_seen.devices(),
         heard: shared.midi_seen.heard(),
+        cue: shared.midi_seen.cue(),
+        propresenter_map: shared.midi.get().propresenter_map,
     }
 }
 
@@ -98,12 +100,12 @@ fn pad() -> Caller {
     }
 }
 
-/// Runs the macro of the first trigger each message matches, one message at a time.
+/// Runs the macro of the first trigger each message matches, or ProPresenter's MIDI Map for a
+/// note none does, one message at a time.
 pub(super) async fn run(shared: Shared, mut heard: UnboundedReceiver<Heard>) {
     while let Some(message) = heard.recv().await {
-        let found = shared
-            .midi
-            .get()
+        let set = shared.midi.get();
+        let found = set
             .triggers
             .into_iter()
             .find(|trigger| {
@@ -112,12 +114,24 @@ pub(super) async fn run(shared: Shared, mut heard: UnboundedReceiver<Heard>) {
                     .matches(message.kind, message.channel, message.number)
             })
             .map(|trigger| trigger.r#macro);
+        let mapped = set
+            .propresenter_map
+            .filter(|_| found.is_none() && message.kind == MidiKind::Note)
+            .and_then(|from| ProAction::of(from, message.number));
+        let propresenter = match mapped {
+            Some(action) => {
+                Some(super::pro_midi::run(&shared, &pad(), action, message.velocity).await)
+            }
+            None => None,
+        };
         shared.midi_seen.hear(MidiHeard {
             device: message.device.clone(),
             kind: message.kind,
             channel: message.channel,
             number: message.number,
+            velocity: (message.kind == MidiKind::Note).then_some(message.velocity),
             r#macro: found.clone(),
+            propresenter,
         });
         let Some(id) = found else {
             continue;

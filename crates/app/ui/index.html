@@ -496,6 +496,11 @@
             <button class="btn sm primary" type="submit" id="midiAdd">Add</button></div>
         </form>
         <span class="err" id="midiErr" role="alert" hidden></span>
+        <div class="kvlist boxed" id="bandForm" hidden>
+          <div><span class="k grow">Band tracks</span><span class="v" id="bandState"></span><button class="btn sm" type="button" id="bandToggle">Turn off</button></div>
+          <div><span class="v grow">Playback, Prime or Ableton Live, set up to run ProPresenter's slides from its MIDI Map at note 0, runs these unchanged. Send its MIDI here over a network session or the IAC bus.</span></div>
+          <div><span class="k grow">Last cue</span><span class="v" id="bandCue"></span></div>
+        </div>
       </section>
       <section class="spane" id="pane-look" hidden>
         <h1>Appearance</h1>

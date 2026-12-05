@@ -7113,13 +7113,14 @@ async function loadMidiStatus() {
   renderMidi();
 }
 
-async function midiSave(triggers) {
+async function midiSave(triggers, map = app.midi.status.propresenter_map ?? null) {
   if (app.midi?.busy) return;
   Object.assign(app.midi, { busy: true, error: null });
   renderMidi();
+  const kept = triggers === app.midi.status.triggers;
   try {
-    app.midi.status = await invoke("midi_set", { triggers: { triggers } });
-    $("#midiNumber").value = $("#midiChannel").value = "";
+    app.midi.status = await invoke("midi_set", { triggers: { triggers, propresenter_map: map } });
+    if (!kept) $("#midiNumber").value = $("#midiChannel").value = "";
   } catch (fault) {
     app.midi.error = fault;
   }
@@ -7142,6 +7143,37 @@ function midiLearn() {
   $("#midiChannel").value = heard.channel;
 }
 
+// ProPresenter's names for its MIDI Map's actions.
+const PRO_ACTIONS = {
+  clear_all: "Clear All", clear_slide: "Clear Slide", clear_background: "Clear Background", clear_props: "Clear Props",
+  clear_audio: "Clear Audio", bail_to_logo: "Logo", video_to_start: "Video to Start", video_play_pause: "Play/Pause",
+  video_play: "Play", video_pause: "Pause", next_item: "Next Item", previous_item: "Previous Item", next_slide: "Next Slide",
+  previous_slide: "Previous Slide", start_timeline: "Start Timeline", stop_timeline: "Stop Timeline",
+  rewind_timeline: "Rewind Timeline", select_playlist: "Select Playlist", select_item: "Select Item",
+  trigger_slide: "Trigger Slide", select_media_playlist: "Select Media Playlist", trigger_media: "Trigger Media",
+  select_audio_playlist: "Select Audio Playlist", trigger_audio: "Trigger Audio", trigger_prop: "Trigger Prop",
+  start_clock: "Start Clock", stop_clock: "Stop Clock", reset_clock: "Reset Clock", clear_messages: "Clear Messages",
+};
+
+function bandCueWords(cue) {
+  const pro = cue.propresenter;
+  const what = `${PRO_ACTIONS[pro.action] ?? pro.action}${pro.number ? ` ${pro.number}` : ""} (note ${cue.number})`;
+  if (pro.problem) return `${what}: ${pro.problem}`;
+  return pro.section ? `${what} → ${sectionLabel(pro.section)}` : what;
+}
+
+function renderBand() {
+  const status = app.midi?.status;
+  $("#bandForm").hidden = !status;
+  if (!status) return;
+  const on = status.propresenter_map != null;
+  const cue = status.cue;
+  $("#bandState").textContent = !on ? "Off" : cue ? `Connected to ${cue.device}` : "Waiting for a cue";
+  $("#bandToggle").textContent = on ? "Turn off" : "Turn on";
+  $("#bandToggle").disabled = !!app.midi.busy;
+  $("#bandCue").textContent = cue ? bandCueWords(cue) : "None yet";
+}
+
 function midiWords(on) {
   return `${on.kind === "note" ? "Note" : "Program change"} ${on.number}, ${on.channel ? `channel ${on.channel}` : "any channel"}`;
 }
@@ -7151,6 +7183,7 @@ function renderMidi() {
   const status = midi?.status;
   $("#midiForm").hidden = !status;
   sheetError($("#midiErr"), midi?.fault ?? midi?.error ?? null);
+  renderBand();
   if (!status) return;
   const devices = status.devices;
   $("#midiDevices").textContent = !devices.length ? "No MIDI device on this Mac" : `Listening to ${devices.join(", ")}`;
@@ -7756,6 +7789,7 @@ $("#phoneForm").addEventListener("submit", phoneOn);
 $("#pairForm").addEventListener("submit", phonePair);
 $("#midiForm").addEventListener("submit", midiAdd);
 $("#midiLearn").addEventListener("click", midiLearn);
+$("#bandToggle").addEventListener("click", () => midiSave(app.midi.status.triggers, app.midi.status.propresenter_map != null ? null : 0));
 $("#phoneOff").addEventListener("click", () => phoneDo(() => invoke("phone_off")));
 $("#pcoForm").addEventListener("submit", pcoConnect);
 $("#pcoDisconnect").addEventListener("click", () => { app.pco.asking = true; renderPco(); });
