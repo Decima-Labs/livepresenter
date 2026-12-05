@@ -34,7 +34,7 @@ case "$(ui accept-picked foot)" in *.m4a*) [[ "$(ui accept-picked foot)" == *.wa
   && ok "Import sound and Import's Music and sound effects row both pick $(ui accept-picked foot)" || fail "the sound pickers: $(cat "$evidence/accept-picked.json")"
 
 ask picked 'const i=d.$("#importFile");const t=new DataTransfer();t.items.add('"$(file "$files/walk-in.m4a" "Walk-in.m4a")"');i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.pptx||s.song)'
-[ "$(ui picked pptx)" = True ] && [ "$(ui picked song)" = False ] && [ "$(ui picked pptxH)" = "Import a sound" ] && [ "$(ui picked pptxBtn)" = "Add to Audio" ] \
+[ "$(ui picked pptx)" = True ] && [ "$(ui picked song)" = False ] && [ "$(ui picked pptxH)" = "Import audio" ] && [ "$(ui picked pptxBtn)" = "Add to Audio" ] \
   && ok "a picked .m4a opens Import's sheet as a sound, with Add to Audio" || fail "the picked .m4a: $(cat "$evidence/picked.json")"
 
 ask added 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&s.tracks.includes("Walk-in"))'

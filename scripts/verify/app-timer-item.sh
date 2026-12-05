@@ -4,11 +4,12 @@
 # opens the playlist sheet named for the timer with a Behind the countdown choice of None and each picture; picking
 # the picture and adding it to the service stores a timer item with that background in the engine, and the service
 # shows the item by the timer's name, tagged Timer. New timer's At zero offers the playlist's next item, which the
-# engine keeps as at_zero next and the timer's row describes
+# engine keeps as at_zero next and the timer's row describes; adding that new countdown to the service names it in the
+# playlist sheet and lists it by its name from the first moment, never its id
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css)$ ^scripts/verify/app-timer-item\.sh$
 loop=app-timer-item
 usage="usage: scripts/verify/app-timer-item.sh [--bin <dir>]: starts the engine with a picture, a countdown and a service playlist and the operator app headless against it, adds the countdown to the service over the picture from the Timers sheet and makes a countdown that puts the next item up at zero, and proves the engine keeps both"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",timersOpen:!!($("#sheetTimers")||{}).open,plOpen:!!($("#sheetPlaylist")||{}).open,plH:($("#plH")||{}).textContent||"",bgs:v("#plBgField")?$$("#plBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")):"hidden",plRows:$$("#plList button").map(b=>b.textContent),adds:$$("#timerList [data-to=playlist]").length,timerRows:$$("#timerList > div").map(r=>r.querySelector(".k").textContent+" / "+r.querySelector(".v").textContent),items:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+((b.querySelector(".m")||{}).textContent||"")),err:(v("#plErr")?$("#plErr").textContent:"")+(v("#timNewErr")?$("#timNewErr").textContent:"")}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,seen:window.seenRows||[],head:window.seenHead||"",link:$("#link").dataset.state||"",timersOpen:!!($("#sheetTimers")||{}).open,plOpen:!!($("#sheetPlaylist")||{}).open,plH:($("#plH")||{}).textContent||"",bgs:v("#plBgField")?$$("#plBgs .gbtn").map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")):"hidden",plRows:$$("#plList button").map(b=>b.textContent),adds:$$("#timerList [data-to=playlist]").length,timerRows:$$("#timerList > div").map(r=>r.querySelector(".k").textContent+" / "+r.querySelector(".v").textContent),items:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+((b.querySelector(".m")||{}).textContent||"")),err:(v("#plErr")?$("#plErr").textContent:"")+(v("#timNewErr")?$("#timNewErr").textContent:"")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -47,5 +48,11 @@ stored="$("$cli" timer list 2>> "$log" | python3 -I -c 'import json,sys; print(j
 [ "$stored" = '[{"next": true}]' ] && [[ "$(ui next timerRows)" == *"Doors / Counts down from 0:30, then the playlist's next item"* ]] \
   && ok "At zero's next-item choice is kept as at_zero next and the timer's row says so" \
   || fail "the next-item countdown: engine $stored, app $(cat "$evidence/next.json")"
+
+ask new-added 'const seen=[];const watch=new MutationObserver(()=>{for(const b of d.$$("#shelf .item"))seen.push(b.textContent)});watch.observe(d.$("#shelf"),{childList:true,subtree:true,characterData:true});d.$$("#timerList > div").find(r=>r.dataset.timer==="doors").querySelector("[data-to=playlist]").click();await d.until(s=>s.plOpen);window.seenHead=d.$("#plH").textContent;d.$$("#plList button").find(b=>/^Add/.test(b.textContent)).click();await d.until(s=>!s.plOpen&&s.items.filter(i=>i.endsWith("|Timer")).length===2);await d.hold(300);watch.disconnect();window.seenRows=[...new Set(seen)]'
+seen="$(ui new-added seen)"
+[[ "$seen" == *Doors* ]] && [[ "$seen" != *doors* ]] && [ "$(ui new-added head)" = "Add Doors to a playlist" ] \
+  && ok "a countdown made in the app and added to the service is listed as Doors from the first moment, never by its id" \
+  || fail "the new countdown: sheet $(ui new-added head), rows as it went in $seen"
 
 finish

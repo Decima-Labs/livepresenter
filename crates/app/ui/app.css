@@ -225,6 +225,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .timacts { flex: 1 0 100%; display: flex; gap: var(--s-3); }
 .sheet { width: min(620px, calc(100vw - 40px)); padding: 0; border: 1px solid var(--line-2); border-radius: var(--r-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow-sheet); }
 .welcome { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 50; }
+/* A sheet over the welcome card makes it unclickable, so it waits out of sight until the sheet closes. */
+body:has(dialog:modal) .welcome { visibility: hidden; }
 .welcome.tucked { top: auto; bottom: 92px; left: 12px; transform: none; width: 264px; }
 .welcome.tucked .body, .welcome.tucked footer { display: none; }
 .welcome.tucked header { border-bottom: 0; padding: var(--s-5) var(--s-6); }
