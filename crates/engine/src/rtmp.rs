@@ -1,17 +1,27 @@
 //! Publishing FFmpeg's FLV to an RTMP or RTMPS server from the engine itself, so the stream key
 //! never reaches a command line or a log. When the server is lost it is reached again, waiting
 //! longer each time up to 8 seconds, and the picture starts again at the next key frame; frames
-//! the network can't take are dropped and counted rather than held up.
+//! the network can't take are dropped and counted rather than held up. Setting up gives up
+//! after 15 seconds all told, and stopping ends it within a fraction of a second, so nothing goes
+//! to the server after a stop. Nothing the server says reaches a log or the status but its code.
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs as _};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs as _};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(10);
+/// The longest reaching the server, shaking hands and asking to publish may take all told.
+const SETUP: Duration = Duration::from_secs(15);
+/// How often a connection waiting on the server looks to see whether the stream was stopped.
+const TICK: Duration = Duration::from_millis(200);
+/// How long a connection must stay up before the wait to reach the server again starts over.
+const STEADY: Duration = Duration::from_secs(10);
+/// The most of a server's status code that is shown.
+const CODE_MAX: usize = 64;
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_MOST: Duration = Duration::from_secs(8);
 const CHUNK: u32 = 4096;
@@ -21,6 +31,13 @@ const MESSAGE_MAX: usize = 1 << 20;
 const QUEUE: usize = 240;
 const URL_MAX: usize = 512;
 const KEY_MAX: usize = 512;
+/// Prefixes stream services give their keys, matched without regard to case.
+const KEY_PREFIXES: [&str; 4] = ["live_", "sk_", "fb-", "upload_"];
+/// A path segment at least this long is taken for a pasted key.
+const KEY_LONG: usize = 20;
+/// A segment mixing letters and digits at least this long is taken for a pasted key.
+const KEY_MIXED: usize = 12;
+const PASTED: &str = "Put the stream key in the Key field";
 const AUDIO: u8 = 8;
 const VIDEO: u8 = 9;
 const DATA: u8 = 18;
@@ -42,7 +59,7 @@ pub struct Target {
 impl std::fmt::Debug for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Target")
-            .field("url", &self.tc_url)
+            .field("url", &redacted(&self.tc_url))
             .finish_non_exhaustive()
     }
 }
@@ -67,6 +84,9 @@ impl Target {
             "the address needs the server's app after its name, such as /live2, and no ? or #";
         let (authority, app) = rest.split_once('/').ok_or(no_app)?;
         let app = app.trim_end_matches('/');
+        if app.split('/').skip(1).any(looks_like_key) || (key.len() >= 6 && url.contains(key)) {
+            return Err(PASTED.to_owned());
+        }
         let (host, port) = match authority.split_once(':') {
             Some((host, port)) => (
                 host,
@@ -101,11 +121,33 @@ impl Target {
             key: key.to_owned(),
         })
     }
+}
 
-    /// `text` with the key taken out, for a server's words that may quote it.
-    fn scrub(&self, text: &str) -> String {
-        text.replace(&self.key, "(the stream key)")
-    }
+/// Whether a path segment after the app looks like a stream key rather than an instance, such as
+/// Wowza's _definst_: one of the services' key prefixes, long, or letters and digits mixed.
+fn looks_like_key(segment: &str) -> bool {
+    let lower = segment.to_ascii_lowercase();
+    let has = |test: fn(&char) -> bool| segment.chars().any(|c| test(&c));
+    KEY_PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
+        || segment.len() >= KEY_LONG
+        || (segment.len() >= KEY_MIXED
+            && has(char::is_ascii_alphabetic)
+            && has(char::is_ascii_digit))
+}
+
+/// The address for logs: up to the server's app, with anything after it shown as `…`, so a key
+/// slipped into an instance's place never reaches a log.
+#[must_use]
+pub fn redacted(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let mut parts = rest.splitn(3, '/');
+    let authority = parts.next().unwrap_or_default();
+    let app = parts.next().unwrap_or_default();
+    let more = parts.next().is_some_and(|more| !more.is_empty());
+    format!(
+        "{scheme}://{authority}/{app}{}",
+        if more { "/…" } else { "" }
+    )
 }
 
 /// How the stream is going, read by the status while the publisher writes it.
@@ -117,6 +159,9 @@ pub struct Health {
     pub dropped: AtomicU64,
     pub reconnects: AtomicU64,
     pub problem: Mutex<Option<String>>,
+    halted: AtomicBool,
+    ended: Mutex<bool>,
+    ending: std::sync::Condvar,
 }
 
 impl Health {
@@ -129,6 +174,33 @@ impl Health {
 
     fn says(&self, problem: Option<String>) {
         *self.problem.lock().unwrap_or_else(PoisonError::into_inner) = problem;
+    }
+
+    /// Tells the publisher to stop, then waits up to `within` for it to have stopped; true once
+    /// it has, after which nothing more goes to the server.
+    pub fn halt(&self, within: Duration) -> bool {
+        self.halted.store(true, Relaxed);
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        let (ended, _) = self
+            .ending
+            .wait_timeout_while(ended, within, |ended| !*ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        *ended
+    }
+
+    fn halted(&self) -> bool {
+        self.halted.load(Relaxed)
+    }
+}
+
+/// Marks the publisher stopped however it returns.
+struct Ended<'a>(&'a Health);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.live.store(false, Relaxed);
+        *self.0.ended.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.0.ending.notify_all();
     }
 }
 
@@ -157,6 +229,7 @@ impl Tag {
 
 /// Publishes the FLV `flv` gives to `target` until it ends, reaching the server again when lost.
 pub fn publish(target: &Target, flv: impl Read + Send + 'static, health: &Arc<Health>) {
+    let _ended = Ended(health);
     let (tx, rx) = sync_channel(QUEUE);
     let reading = Arc::clone(health);
     let reader = std::thread::Builder::new()
@@ -168,10 +241,10 @@ pub fn publish(target: &Target, flv: impl Read + Send + 'static, health: &Arc<He
     }
     let mut headers: Vec<Tag> = Vec::new();
     let mut retry = RETRY_FIRST;
-    loop {
-        match Session::open(target) {
+    while !health.halted() {
+        match Session::open(target, health) {
             Ok(mut session) => {
-                retry = RETRY_FIRST;
+                let opened = Instant::now();
                 if health.was_live.swap(true, Relaxed) {
                     health.reconnects.fetch_add(1, Relaxed);
                 }
@@ -183,12 +256,16 @@ pub fn publish(target: &Target, flv: impl Read + Send + 'static, health: &Arc<He
                 let Some(lost) = lost else {
                     return;
                 };
-                tracing::warn!(url = %target.tc_url, why = %target.scrub(&lost), "the stream's server was lost");
-                health.says(Some(target.scrub(&lost)));
+                if opened.elapsed() >= STEADY {
+                    retry = RETRY_FIRST;
+                }
+                tracing::warn!(url = %redacted(&target.tc_url), why = %lost, "the stream's server was lost");
+                health.says(Some(lost));
             }
+            Err(_) if health.halted() => return,
             Err(why) => {
-                tracing::warn!(url = %target.tc_url, why = %target.scrub(&why), "the stream's server couldn't be reached");
-                health.says(Some(target.scrub(&why)));
+                tracing::warn!(url = %redacted(&target.tc_url), %why, "the stream's server couldn't be reached");
+                health.says(Some(why));
             }
         }
         if !drain(&rx, retry, &mut headers, health) {
@@ -246,15 +323,22 @@ fn read_tags(mut flv: impl Read, tx: &SyncSender<Tag>, health: &Health) {
     }
 }
 
-/// Waits `time` before reaching the server again, dropping what comes; false once FFmpeg ends.
+/// Waits `time` before reaching the server again, dropping what comes; false once FFmpeg ends or
+/// the stream is stopped.
 fn drain(rx: &Receiver<Tag>, time: Duration, headers: &mut Vec<Tag>, health: &Health) -> bool {
     let until = Instant::now() + time;
     loop {
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        if health.halted() {
+            return false;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        match rx.recv_timeout(left.min(TICK)) {
             Ok(tag) if tag.header() => keep(headers, tag),
             Ok(tag) if tag.kind == VIDEO => _ = health.dropped.fetch_add(1, Relaxed),
-            Ok(_) => {}
-            Err(RecvTimeoutError::Timeout) => return true,
+            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return false,
         }
     }
@@ -270,18 +354,21 @@ impl<T: Read + Write + Send> Wire for T {}
 
 struct Session {
     wire: Box<dyn Wire>,
+    setup: Arc<Mutex<Option<Instant>>>,
     incoming: Incoming,
     stream: u32,
     sent: u64,
 }
 
 impl Session {
-    /// Reaches the server, shakes hands and asks to publish under the key.
-    fn open(target: &Target) -> Result<Self, String> {
-        let mut wire = connect(target)?;
+    /// Reaches the server, shakes hands and asks to publish under the key, all within [`SETUP`].
+    fn open(target: &Target, health: &Arc<Health>) -> Result<Self, String> {
+        let setup = Arc::new(Mutex::new(Some(Instant::now() + SETUP)));
+        let mut wire = connect(target, health, &setup)?;
         handshake(&mut wire).map_err(|error| format!("the server didn't shake hands: {error}"))?;
         let mut session = Self {
             wire,
+            setup,
             incoming: Incoming::default(),
             stream: 0,
             sent: 0,
@@ -315,6 +402,7 @@ impl Session {
             (name == "onStatus" && describe(args).starts_with("NetStream.Publish.Start"))
                 .then_some(Ok(()))
         })?;
+        *session.setup.lock().unwrap_or_else(PoisonError::into_inner) = None;
         Ok(session)
     }
 
@@ -332,7 +420,7 @@ impl Session {
         }
         let mut skipping = !headers.is_empty();
         let mut counted = (Instant::now(), self.sent);
-        loop {
+        while !health.halted() {
             let next = rx.recv_timeout(Duration::from_secs(1));
             let elapsed = counted.0.elapsed();
             if elapsed >= Duration::from_secs(1) {
@@ -361,6 +449,7 @@ impl Session {
                 return Some(format!("the server was lost: {error}"));
             }
         }
+        None
     }
 
     fn tag(&mut self, tag: &Tag) -> io::Result<()> {
@@ -460,17 +549,85 @@ fn is(txn: f64, n: f64) -> bool {
     (txn - n).abs() < 0.5
 }
 
+/// The server's status code, such as NetStream.Publish.BadName, up to its first character that isn't a
+/// letter or a dot: never its free text, which may quote the key or forge a log line.
 fn describe(args: &[Amf]) -> String {
-    args.iter()
-        .find_map(|arg| {
-            let code = arg.field("code").and_then(Amf::text)?;
-            let what = arg.field("description").and_then(Amf::text).unwrap_or("");
-            Some(format!("{code} {what}").trim().to_owned())
-        })
-        .unwrap_or_else(|| "no reason given".to_owned())
+    let code: String = args
+        .iter()
+        .find_map(|arg| arg.field("code").and_then(Amf::text))
+        .unwrap_or_default()
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic() || *c == '.')
+        .take(CODE_MAX)
+        .collect();
+    if code.is_empty() {
+        "no reason given".to_owned()
+    } else {
+        code
+    }
 }
 
-fn connect(target: &Target) -> Result<Box<dyn Wire>, String> {
+/// A connection that gives up when the stream is stopped, when setting up runs past its deadline,
+/// or when one read or write waits longer than [`WAIT`].
+#[derive(Debug)]
+struct Timed {
+    tcp: TcpStream,
+    health: Arc<Health>,
+    setup: Arc<Mutex<Option<Instant>>>,
+}
+
+impl Timed {
+    fn bounded<T>(&mut self, mut op: impl FnMut(&mut TcpStream) -> io::Result<T>) -> io::Result<T> {
+        let began = Instant::now();
+        loop {
+            if self.health.halted() {
+                let _ = self.tcp.shutdown(Shutdown::Both);
+                return Err(io::Error::other("the stream was stopped"));
+            }
+            let setup = *self.setup.lock().unwrap_or_else(PoisonError::into_inner);
+            let until = setup.map_or(began + WAIT, |setup| setup.min(began + WAIT));
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the server took too long",
+                ));
+            }
+            self.tcp.set_read_timeout(Some(left.min(TICK)))?;
+            self.tcp.set_write_timeout(Some(left.min(TICK)))?;
+            match op(&mut self.tcp) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                done => return done,
+            }
+        }
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.bounded(|tcp| tcp.read(buf))
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.bounded(|tcp| tcp.write(buf))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.bounded(Write::flush)
+    }
+}
+
+fn connect(
+    target: &Target,
+    health: &Arc<Health>,
+    setup: &Arc<Mutex<Option<Instant>>>,
+) -> Result<Box<dyn Wire>, String> {
     let host = &target.host;
     let address = (host.as_str(), target.port)
         .to_socket_addrs()
@@ -480,9 +637,11 @@ fn connect(target: &Target) -> Result<Box<dyn Wire>, String> {
     let tcp = TcpStream::connect_timeout(&address, WAIT)
         .map_err(|error| format!("{host} couldn't be reached: {error}"))?;
     let _ = tcp.set_nodelay(true);
-    tcp.set_read_timeout(Some(WAIT))
-        .and_then(|()| tcp.set_write_timeout(Some(WAIT)))
-        .map_err(|error| format!("{host} couldn't be reached: {error}"))?;
+    let tcp = Timed {
+        tcp,
+        health: Arc::clone(health),
+        setup: Arc::clone(setup),
+    };
     if !target.tls {
         return Ok(Box::new(tcp));
     }
@@ -490,7 +649,12 @@ fn connect(target: &Target) -> Result<Box<dyn Wire>, String> {
         .map_err(|error| format!("no secure connection could be made: {error}"))?;
     match tls.connect(host, tcp) {
         Ok(secure) => Ok(Box::new(secure)),
-        Err(error) => Err(format!("{host} refused a secure connection: {error}")),
+        Err(native_tls::HandshakeError::Failure(error)) => {
+            Err(format!("{host} refused a secure connection: {error}"))
+        }
+        Err(native_tls::HandshakeError::WouldBlock(_)) => {
+            Err(format!("{host} took too long to make a secure connection"))
+        }
     }
 }
 
