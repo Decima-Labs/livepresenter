@@ -7,7 +7,7 @@
 # out as ProPresenter's Clear All stops its audio, and says so, that a sound picked in a
 # playlist plays the playlist's sounds in turn from it, round to the first, that F5 (ProPresenter's Clear audio) fades it out, that the
 # Audio shelf lists the sound items with their lengths and the Media shelf doesn't, that clicking a track there picks
-# it without playing, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays the
+# it without playing and opens it in the header, whose Add to playlist then adds it, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays the
 # shelf through from it, round to the top, with its name, place and a time-left countdown, that Pause holds it with
 # the countdown still and Play plays on into the next track, that Fade out ends it, that the Live column shows the
 # track playing or paused with the same time left and a progress bar and drops it when it ends, that Play plays the
@@ -19,7 +19,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-sound
 usage="usage: scripts/verify/app-sound.sh [--bin <dir>]: starts the engine with a sound item and a video and the operator app headless against it, then plays the sound, turns it down and fades it out from the app while reading the Sound meter, plays, pauses and fades the Audio shelf while reading the Live column, and sets the video's volume"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -78,7 +78,8 @@ wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio
 ask bin 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===2&&s.bar==="Not playing"&&s.pp==="Play")'
 [ "$(ui bin tracks)" = '["hymn|0:06", "walk-in|0:06"]' ] && ok "the Audio shelf lists each sound with its length" || fail "the Audio shelf: $(cat "$evidence/bin.json")"
 ask binpick 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").click();await d.until(s=>s.picked==="hymn"&&!d.$("#audioAdd").disabled);await d.hold(1000)'
-[ "$(playing)" = None ] && [ "$(ui binpick bar)" = "Not playing" ] && ok "clicking a track picks it and plays nothing" || fail "clicking a track: engine $(playing), app $(cat "$evidence/binpick.json")"
+[ "$(playing)" = None ] && [ "$(ui binpick bar)" = "Not playing" ] && [ "$(ui binpick cue)" = hymn ] && [ "$(ui binpick addTo)" = True ] \
+  && ok "clicking a track picks it, plays nothing and opens it in the header, so its Add to playlist adds hymn" || fail "clicking a track: engine $(playing), app $(cat "$evidence/binpick.json")"
 before="$("$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; print(sum(c.get("media")=="hymn" for p in json.load(sys.stdin)["playlists"] if p["id"]=="before" for c in p["items"]))')"
 ask binadd 'd.$("#audioAdd").click();await d.until(s=>s.plsheet);d.$("#plList [data-playlist=before] .btn:not([data-replace])").click();await d.until(s=>!s.plsheet)'
 after="$("$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; print(sum(c.get("media")=="hymn" for p in json.load(sys.stdin)["playlists"] if p["id"]=="before" for c in p["items"]))')"
