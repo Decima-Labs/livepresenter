@@ -2191,7 +2191,7 @@ function renderLive() {
   }
   const theme = shown && themeById(shown.theme);
   fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known]), () => (frozen
-    ? [el("b", {}, "Frozen."), " Screens hold the last picture. Turn Freeze off to send changes."]
+    ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
     : shown
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
