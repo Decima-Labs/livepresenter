@@ -213,12 +213,12 @@ playlists() { "$cli" playlist list | python3 -I -c 'import json,sys; print(" ".j
 ask bundle 'd.$("#batchDone").click();const input=d.$("#importFile");let got=null;input.click=()=>{got=input.accept};d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impKinds [data-import=bundle]").click();await d.until(()=>got);delete input.click;d.report({tag:"bundle-accept",accept:got});'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
 grep -m1 '"tag":"bundle-accept"' "$report" > "$evidence/bundle-accept.json"
 [ "$(ui bundle-accept accept)" = .lpbundle ] && [ "$(ui bundle batchRows)" = "Evening.lpbundle=done:Added playlist Evening with 1 media item. Already here, so kept as they were: 1 song." ] \
-  && [ "$(ui bundle batchH)" = "Imported 1 of 1 files" ] && [ "$(playlists)" = evening ] && [ "$(kind_of welcome)" = image ] \
+  && [ "$(ui bundle batchH)" = "Imported 1 of 1 file" ] && [ "$(playlists)" = evening ] && [ "$(kind_of welcome)" = image ] \
   && ok "Playlist bundle picks a .lpbundle, adds its playlist and picture, keeps the song already stored and says so" \
   || fail "the bundle import: $(cat "$evidence/bundle-accept.json") $(ui bundle batchRows); $(ui bundle batchH); playlists $(playlists); media $(media)"
 
 ask bundle-again 'd.$("#batchDone").click();'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
-[[ "$(ui bundle-again batchRows)" == "Evening.lpbundle=failed:"?* ]] && [ "$(ui bundle-again batchH)" = "Imported 0 of 1 files" ] && [ "$(playlists)" = evening ] \
+[[ "$(ui bundle-again batchRows)" == "Evening.lpbundle=failed:"?* ]] && [ "$(ui bundle-again batchH)" = "Imported 0 of 1 file" ] && [ "$(playlists)" = evening ] \
   && ok "the same bundle picked again is refused, saying why, and changes nothing" || fail "the second bundle import: $(ui bundle-again batchRows); playlists $(playlists)"
 
 ask bring 'd.$("#batchDone").click();d.pickFolder=async()=>'"$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$files/ProPresenter")"';try{d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impProLibrary").click();await d.until(s=>s.batch&&!s.batchDoneOff)}finally{delete d.pickFolder}'
