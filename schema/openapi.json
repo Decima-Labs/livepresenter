@@ -1186,7 +1186,20 @@
       },
       "ClearProp": {
         "additionalProperties": false,
-        "description": "Takes the prop down, leaving the slides under it.",
+        "description": "Takes one prop down in its own transition, or every prop when no media is given, leaving the\nslides under them.",
+        "properties": {
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The prop to take down; it must be up."
+          }
+        },
         "type": "object"
       },
       "ClearStageNote": {
@@ -1470,7 +1483,7 @@
                 "type": "object"
               },
               {
-                "description": "Puts a picture from Media above the slides, in place of any prop already up.",
+                "description": "Puts a picture from Media above the slides, on top of the props already up; showing one that\nis already up moves it, or changes its transition, where it is.",
                 "properties": {
                   "media": {
                     "$ref": "#/components/schemas/MediaId",
@@ -1487,6 +1500,17 @@
                     ],
                     "description": "A corner to set the picture in, such as a logo bug; without it the picture fills the screen."
                   },
+                  "transition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Transition"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "How this prop comes up and goes down; without it, each screen's own transition. A cut\npops it and a wipe uncovers it from the left; any other kind dissolves."
+                  },
                   "type": {
                     "const": "show_prop",
                     "type": "string"
@@ -1499,8 +1523,19 @@
                 "type": "object"
               },
               {
-                "description": "Takes the prop down, leaving the slides under it.",
+                "description": "Takes one prop down in its own transition, or every prop when no media is given, leaving the\nslides under them.",
                 "properties": {
+                  "media": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MediaId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The prop to take down; it must be up."
+                  },
                   "type": {
                     "const": "clear_prop",
                     "type": "string"
@@ -5872,7 +5907,9 @@
           "follow_refused",
           "follow_unreachable",
           "follow_store_failed",
-          "pro_presenter_busy"
+          "pro_presenter_busy",
+          "prop_not_up",
+          "props_full"
         ],
         "type": "string"
       },
@@ -6683,7 +6720,7 @@
       },
       "ShowProp": {
         "additionalProperties": false,
-        "description": "Puts a picture from Media above the slides, in place of any prop already up.",
+        "description": "Puts a picture from Media above the slides, on top of the props already up; showing one that\nis already up moves it, or changes its transition, where it is.",
         "properties": {
           "media": {
             "$ref": "#/components/schemas/MediaId",
@@ -6699,6 +6736,17 @@
               }
             ],
             "description": "A corner to set the picture in, such as a logo bug; without it the picture fills the screen."
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Transition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How this prop comes up and goes down; without it, each screen's own transition. A cut\npops it and a wipe uncovers it from the left; any other kind dissolves."
           }
         },
         "required": [
@@ -6763,7 +6811,7 @@
       },
       "ShownProp": {
         "additionalProperties": false,
-        "description": "The prop above the slides.",
+        "description": "A prop above the slides.",
         "properties": {
           "media": {
             "$ref": "#/components/schemas/MediaId"
@@ -6772,6 +6820,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PropPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Transition"
               },
               {
                 "type": "null"
@@ -7960,7 +8018,14 @@
                 "type": "null"
               }
             ],
-            "description": "The prop above the slides; present only while one is up."
+            "description": "The top prop above the slides; present only while one is up."
+          },
+          "props": {
+            "description": "Every prop above the slides, bottom to top.",
+            "items": {
+              "$ref": "#/components/schemas/ShownProp"
+            },
+            "type": "array"
           },
           "screens": {
             "$ref": "#/components/schemas/Screens",
@@ -13205,7 +13270,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Take the prop down, leaving the slides under it",
+        "summary": "Take one prop down, or all of them, leaving the slides under them",
         "x-cli": "prop clear",
         "x-scope": "live:control"
       }
@@ -13845,7 +13910,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Put a picture from Media, such as a logo, above the slides on each screen whose look shows props",
+        "summary": "Put a picture from Media, such as a logo, above the slides and any props up, on each screen whose look shows props",
         "x-cli": "prop show",
         "x-scope": "live:control"
       }

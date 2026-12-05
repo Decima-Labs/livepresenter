@@ -39,6 +39,7 @@ const app = {
   volume: { busy: false },
   audio: null,
   props: [],
+  upProps: [],
   level: null,
   themes: [],
   themeId: null,
@@ -316,6 +317,8 @@ function wordsCleared() {
 
 // Each transition the app offers, as "kind:ms"; Clear is offered a cut or a fade.
 const MOVES = [["cut", "Cut"], ["dissolve:500", "Dissolve 0.5 s"], ["dissolve:1000", "Dissolve 1 s"], ["dissolve:2000", "Dissolve 2 s"], ["fade_through_black:1000", "Through black 1 s"], ["fade_through_black:2000", "Through black 2 s"], ["push:500", "Push 0.5 s"], ["push:1000", "Push 1 s"], ["wipe:500", "Wipe 0.5 s"], ["wipe:1000", "Wipe 1 s"]];
+// A prop cuts, dissolves or wipes in; any other kind would move the slide under it.
+const PROP_MOVES = [["cut", "Cut"], ["dissolve:500", "Dissolve 0.5 s"], ["dissolve:1000", "Dissolve 1 s"], ["wipe:500", "Wipe 0.5 s"], ["wipe:1000", "Wipe 1 s"]];
 const CLEAR_MOVES = [["cut", "Cut"], ["dissolve:500", "Fade 0.5 s"], ["dissolve:1000", "Fade 1 s"], ["dissolve:2000", "Fade 2 s"]];
 const MOVE_NAMES = { cut: "Cut", dissolve: "Dissolve", fade_through_black: "Through black", push: "Push", wipe: "Wipe" };
 
@@ -1621,6 +1624,9 @@ function drawPick() {
   $("#logoSet").textContent = picture && cue.media === app.logo ? "This is the logo" : "Use as logo";
   $("#propSet").hidden = !picture;
   $("#propCorner").hidden = !picture;
+  $("#propMove").hidden = !picture;
+  if (picture) moveOptions($("#propMove"), "Prop moves as the screen does", moveOf(propMoves()[cue.media] ?? ""), PROP_MOVES);
+  if (picture) $("#propMove").value = propMoves()[cue.media] ?? "";
   const shelved = picture && app.props.includes(cue.media);
   $("#propSet").textContent = shelved ? "Remove from props" : "Add to props";
   $("#propSet").title = shelved ? "Take this picture off the props shelf in the Live column" : "Put this picture on the props shelf in the Live column, to show above the slides";
@@ -1826,7 +1832,7 @@ function renderSheet() {
     app.sheet = null;
     loadSheet(items);
   }
-  for (const id of ["#headField", "#refField", "#perField", "#cueArr", "#arrPick", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#plItemCtl", "#relinkBtn", "#fillBtn", "#fillPick"]) $(id).hidden = true;
+  for (const id of ["#headField", "#refField", "#perField", "#cueArr", "#arrPick", "#editBtn", "#addToBtn", "#logoSet", "#propSet", "#propCorner", "#propMove", "#plItemCtl", "#relinkBtn", "#fillBtn", "#fillPick"]) $(id).hidden = true;
   const sheet = app.sheet;
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = $("#cueTitle").title = playlist?.name ?? "Playlist";
@@ -2210,11 +2216,11 @@ function sameLayers(one, other) {
   return Object.keys(LAYER_NAMES).every((layer) => one[layer] === other[layer]);
 }
 
-// Each picture on the props shelf is a tile, with the one up pressed. A prop put up from elsewhere,
-// such as the CLI, gets a tile too, so the shelf always shows what F4 takes down.
+// Each picture on the props shelf is a tile, with every one up pressed. A prop put up from
+// elsewhere, such as the CLI, gets a tile too, so the shelf always shows what F4 takes down.
 function renderPropShelf(ready) {
-  const up = app.prop?.media;
-  const props = [...app.props, ...(up && !app.props.includes(up) ? [up] : [])].map((id) => named("media", id)).filter(Boolean);
+  const up = app.upProps.map((prop) => prop.media);
+  const props = [...app.props, ...up.filter((id) => !app.props.includes(id))].map((id) => named("media", id)).filter(Boolean);
   const shelf = $("#propShelf");
   const ids = props.map((media) => `${media.id}:${media.name}`).join("|");
   if (shelf.dataset.ids !== ids) {
@@ -2228,29 +2234,58 @@ function renderPropShelf(ready) {
     }));
   }
   for (const tile of shelf.children) {
-    const shown = tile.dataset.prop === up;
+    const shown = up.includes(tile.dataset.prop);
     tile.disabled = !ready;
     tile.setAttribute("aria-pressed", String(shown));
     const title = `${shown ? "Take" : "Show"} ${tile.ariaLabel} ${shown ? "down" : "above the slides"}`;
     if (tile.title !== title) tile.title = title;
   }
-  const name = named("media", up)?.name;
-  put($("#propWhat"), name ? `${name} is up. Click it or press F4 to take it down.` : props.length ? "Click a prop to show it above the slides." : "Pick a picture in Media and choose Add to props.");
-  const clear = name ? `Take ${name} off` : "Take the prop off";
+  const names = up.map((id) => named("media", id)?.name ?? id);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  put($("#propWhat"), names.length === 1 ? `${list} is up. Click it or press F4 to take it down.`
+    : names.length ? `${list} are up. Click one to take it down, or press F4 for all.`
+      : props.length ? "Click a prop to show it above the slides." : "Pick a picture in Media and choose Add to props.");
+  const clear = names.length === 1 ? `Take ${list} off` : names.length ? `Take all ${names.length} props off` : "Take the props off";
   if ($("#clearPropBtn").title !== clear) $("#clearPropBtn").title = clear;
 }
 
-// A click shows the prop in place of any other, or takes the one up down.
+// A click puts the prop up above any others, or takes that one down.
 function pressProp(event) {
   const tile = event.target.closest("#propShelf .prop");
   if (!tile || tile.disabled) return;
-  if (app.prop?.media === tile.dataset.prop) send({ area: "live", type: "clear_prop" });
-  else showProp(tile.dataset.prop);
+  const media = tile.dataset.prop;
+  if (app.upProps.some((prop) => prop.media === media)) send({ area: "live", type: "clear_prop", media });
+  else showProp(media);
+}
+
+function propMoves() {
+  try {
+    return JSON.parse(localStorage.getItem("propMoves") ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+// Where a prop sits and how it moves, as the item options set them.
+function propShow(media) {
+  const corner = $("#propCorner").value;
+  const transition = moveOf(propMoves()[media] ?? "");
+  return { media, ...(corner ? { place: { corner } } : {}), ...(transition ? { transition } : {}) };
 }
 
 function showProp(media) {
-  const corner = $("#propCorner").value;
-  send({ area: "live", type: "show_prop", media, ...(corner ? { place: { corner } } : {}) });
+  send({ area: "live", type: "show_prop", ...propShow(media) });
+}
+
+// The picked picture's own transition; one that is up shows it at once.
+function setPropMove() {
+  const media = app.pick.cue?.media;
+  if (!media) return;
+  const moves = propMoves();
+  if ($("#propMove").value) moves[media] = $("#propMove").value;
+  else delete moves[media];
+  localStorage.setItem("propMoves", JSON.stringify(moves));
+  if (app.upProps.some((prop) => prop.media === media)) showProp(media);
 }
 
 // A new place moves a prop that is up at once, so the operator sees where it lands.
@@ -2395,7 +2430,9 @@ async function addHeader() {
 
 function moveProp() {
   localStorage.setItem("propCorner", $("#propCorner").value);
-  if (app.prop) showProp(app.prop.media);
+  const media = app.pick.cue?.media;
+  const up = app.upProps.find((prop) => prop.media === media) ?? app.prop;
+  if (up) showProp(up.media);
 }
 
 function shelveProp() {
@@ -2882,7 +2919,7 @@ async function openTimers() {
 // A macro step in a few words, from its command type, like "start timer".
 function stepWords(command) {
   const words = String(command?.type ?? "step").replaceAll("_", " ");
-  const what = command?.timer ?? command?.message ?? command?.look ?? command?.text;
+  const what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
   return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
 }
 
@@ -2896,7 +2933,8 @@ const PINNED_MACROS = [
 const MACRO_STEP_KINDS = [
   { type: "clear", label: "Clear all" },
   { type: "clear_message", label: "Clear message" },
-  { type: "clear_prop", label: "Clear prop" },
+  { type: "clear_prop", label: "Clear prop", may: "prop" },
+  { type: "show_prop", label: "Show prop", needs: "prop" },
   { type: "freeze", label: "Freeze" },
   { type: "unfreeze", label: "Unfreeze" },
   { type: "start_timer", label: "Start timer", needs: "timer" },
@@ -2919,6 +2957,10 @@ function stepCommand(step) {
   if (step.message) command.message = step.message;
   if (step.look) command.look = step.look;
   if (step.text != null) command.text = step.text;
+  const kind = macroStepKind(step.type);
+  if (kind.needs === "prop" && step.media !== step.stored?.media) Object.assign(command, propShow(step.media));
+  else if (kind.may === "prop" && step.media) command.media = step.media;
+  else if (kind.may === "prop") delete command.media;
   return command;
 }
 
@@ -2936,6 +2978,7 @@ function macroDraftReady() {
       if (needs === "timer") return !!step.timer;
       if (needs === "message") return !!step.message;
       if (needs === "look") return !!step.look;
+      if (needs === "prop") return !!step.media;
       if (needs === "text") return !!(step.text && step.text.trim());
       return true;
     });
@@ -2966,20 +3009,22 @@ function renderMacroDraft() {
       el("div", { className: "grow" }, el("div", { className: "k" }, `${index + 1}. ${kindInfo.label}`)),
       remove);
     row.dataset.step = String(index);
-    if (kindInfo.needs) {
-      const field = kindInfo.needs === "text"
+    const picks = kindInfo.needs ?? kindInfo.may;
+    if (picks) {
+      const field = picks === "text"
         ? el("input", { className: "input", type: "text", value: step.text ?? "", placeholder: "The words to show", autocomplete: "off", spellcheck: "false" })
         : el("select", { className: "input" },
-          el("option", { value: "" }, `Pick a ${kindInfo.needs}`),
-          ...macroPicks(kindInfo.needs).map((item) => {
+          el("option", { value: "" }, kindInfo.may ? `Every ${picks}` : `Pick a ${picks}`),
+          ...macroPicks(picks).map((item) => {
             const option = el("option", { value: item.id }, item.name);
-            if (item.id === (step.timer ?? step.message ?? step.look)) option.selected = true;
+            if (item.id === (step.timer ?? step.message ?? step.look ?? step.media)) option.selected = true;
             return option;
           }));
       field.addEventListener("input", () => {
-        if (kindInfo.needs === "text") step.text = field.value;
-        else if (kindInfo.needs === "timer") step.timer = field.value || undefined;
-        else if (kindInfo.needs === "look") step.look = field.value || undefined;
+        if (picks === "text") step.text = field.value;
+        else if (picks === "timer") step.timer = field.value || undefined;
+        else if (picks === "look") step.look = field.value || undefined;
+        else if (picks === "prop") step.media = field.value || undefined;
         else step.message = field.value || undefined;
         $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
       });
@@ -2994,6 +3039,7 @@ function renderMacroDraft() {
 function macroPicks(needs) {
   if (needs === "timer") return app.macTimers;
   if (needs === "look") return typeof everyLook === "function" ? everyLook() : LOOKS;
+  if (needs === "prop") return [...new Set([...app.props, ...app.upProps.map((prop) => prop.media)])].map((id) => named("media", id)).filter(Boolean);
   return app.macMessages;
 }
 
@@ -3004,7 +3050,7 @@ function renderMacros() {
   emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
     : !macros.length ? ["No macros of your own yet", "Make one below, like Clear all then start the sermon timer."] : null);
   const busy = app.link !== "up" || app.sending || app.live === null;
-  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look"].map((needs) => macroPicks(needs).map((one) => one.id))]);
+  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look", "prop"].map((needs) => macroPicks(needs).map((one) => one.id))]);
   const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
   if (app.drawn.macros === key) return;
   app.drawn.macros = key;
@@ -3046,6 +3092,7 @@ function editMacro(stored) {
       if (command.timer) step.timer = command.timer;
       if (command.message) step.message = command.message;
       if (command.look) step.look = command.look;
+      if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
       return step;
     }),
@@ -3064,6 +3111,7 @@ async function addMacroStep() {
   if (kind.needs === "timer") step.timer = app.macTimers[0]?.id;
   if (kind.needs === "message") step.message = app.macMessages[0]?.id;
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
+  if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
   if (kind.needs === "text") step.text = "";
   app.macDraft.steps = [...app.macDraft.steps, step];
   app.drawn.macros = "";
@@ -5708,6 +5756,7 @@ function took(state) {
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
+  app.upProps = state?.props ?? [];
   app.lowerThird = state?.lower_third ?? null;
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
@@ -5930,7 +5979,7 @@ function clearedText(layers) {
     live?.type === "cue" && !words && has("media") && (live.slide?.kind === "video" ? "the video" : "the picture"),
     words && has("slide") && "the slide",
     app.message && has("message") && "the message",
-    app.prop && has("props") && "the prop",
+    app.prop && has("props") && (app.upProps.length > 1 ? "the props" : "the prop"),
     app.lowerThird && has("lower_third") && "the lower third",
     layers === "all" && musicOn() && "the music",
   ].filter(Boolean);
@@ -7841,6 +7890,7 @@ $("#logoSet").addEventListener("click", useAsLogo);
 $("#propSet").addEventListener("click", shelveProp);
 $("#propShelf").addEventListener("click", pressProp);
 $("#propCorner").addEventListener("change", moveProp);
+$("#propMove").addEventListener("change", setPropMove);
 $("#startForm").addEventListener("submit", syncStart);
 $("#joinForm").addEventListener("submit", syncJoin);
 $("#syncNow").addEventListener("click", syncNow);

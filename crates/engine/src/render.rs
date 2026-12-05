@@ -16,8 +16,9 @@ use glyphon::{
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
 use livepresenter_api::layouts::{BoxStyle, Content};
+use livepresenter_api::library::MediaId;
 use livepresenter_api::library::Slide;
-use livepresenter_api::props::{Corner, PropPlace};
+use livepresenter_api::props::{Corner, PropPlace, ShownProp};
 use livepresenter_api::screens::{
     Languages, Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Screens,
     StageShows, Transition, TransitionKind, TransitionMs,
@@ -140,8 +141,9 @@ pub struct Renderer {
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
-    /// The prop above the slides, with its corner and size, or None when it fills the screen.
-    prop: Option<(Page, Option<PropPlace>)>,
+    /// The props above the slides, bottom to top, each with its corner and size, or None when it
+    /// fills the screen.
+    props: Vec<(MediaId, Page, Option<PropPlace>)>,
     lower: Option<lower::Lower>,
     lowering: TextRenderer,
     lower_text: Buffer,
@@ -359,7 +361,7 @@ impl Renderer {
             lowering,
             lower_text,
             band: None,
-            prop: None,
+            props: Vec::new(),
             naming,
             name,
             name_band,
@@ -460,15 +462,26 @@ impl Renderer {
             );
     }
 
-    /// Puts a picture above the slides, fitted to the screen or set in a corner; None takes it down.
-    pub fn set_prop(&mut self, picture: Option<&Picture>, place: Option<PropPlace>) {
-        self.prop = picture.map(|picture| {
-            let at = prop_at(picture.width, picture.height, place);
-            (
-                self.pages.upload_at(&self.device, &self.queue, picture, at),
-                place,
-            )
-        });
+    /// Puts a picture above the slides and the props up, fitted to the screen or set in a corner;
+    /// one already up keeps its place in the order.
+    pub fn show_prop(&mut self, shown: &ShownProp, picture: &Picture) {
+        let at = prop_at(picture.width, picture.height, shown.place);
+        let page = self.pages.upload_at(&self.device, &self.queue, picture, at);
+        let prop = (shown.media.clone(), page, shown.place);
+        match self
+            .props
+            .iter_mut()
+            .find(|(media, ..)| *media == shown.media)
+        {
+            Some(up) => *up = prop,
+            None => self.props.push(prop),
+        }
+    }
+
+    /// Takes one prop down, or all of them.
+    pub fn clear_props(&mut self, media: Option<&MediaId>) {
+        self.props
+            .retain(|(up, ..)| media.is_some_and(|media| media != up));
     }
 
     /// Places the pictures again on a canvas whose shape changed, and ends any transition part
@@ -482,7 +495,7 @@ impl Renderer {
             self.queue
                 .write_buffer(&page.place, 0, &place_bytes(at, 1.0));
         }
-        if let Some((prop, place)) = &self.prop {
+        for (_, prop, place) in &self.props {
             let size = prop.texture.size();
             let at = prop_at(size.width, size.height, *place);
             self.queue
@@ -642,14 +655,17 @@ impl Renderer {
 
     /// Each moving screen that doesn't cut, drawn whole as it looks now, so a message or prop
     /// going up or coming down dissolves in the screen's time rather than popping. A push
-    /// dissolves too, since the slide under it stays where it is.
-    pub fn overlays_changing(&mut self, screens: &Screens) {
+    /// dissolves too, since the slide under it stays where it is. A prop's own transition, when
+    /// given, stands in for every screen's, and may wipe.
+    pub fn overlays_changing(&mut self, screens: &Screens, own: Option<Transition>) {
         let fades = self.leaving(
             screens.look,
             |screen| {
-                let transition = screens.transitions.of(screen);
+                let transition = own.unwrap_or_else(|| screens.transitions.of(screen));
                 Transition {
-                    kind: if transition.cuts() {
+                    kind: if transition.cuts()
+                        || (own.is_some() && transition.kind == TransitionKind::Wipe)
+                    {
                         transition.kind
                     } else {
                         TransitionKind::Dissolve
@@ -1156,15 +1172,15 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pages.pipeline);
-            let prop = self
-                .prop
-                .as_ref()
-                .map(|(prop, _)| prop)
-                .filter(|_| layers.props && !whole);
+            let props = if layers.props && !whole {
+                self.props.as_slice()
+            } else {
+                &[]
+            };
             pass.set_bind_group(0, &next.bind, &[]);
             pass.draw(0..4, 0..1);
             draw_from(&mut pass, &fade.from, step.uncovered, (width, height));
-            if let Some(prop) = prop {
+            for (_, prop, _) in props {
                 pass.set_bind_group(0, &prop.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
@@ -1266,15 +1282,12 @@ impl Renderer {
                     .render(&self.atlas, &self.viewport, &mut pass)
                     .context("drawing the slide text")?;
             }
-            if let Some(prop) = self
-                .prop
-                .as_ref()
-                .map(|(prop, _)| prop)
-                .filter(|_| layers.props && !keyed)
-            {
+            if layers.props && !keyed && !self.props.is_empty() {
                 pass.set_pipeline(&self.pages.pipeline);
-                pass.set_bind_group(0, &prop.bind, &[]);
-                pass.draw(0..4, 0..1);
+                for (_, prop, _) in &self.props {
+                    pass.set_bind_group(0, &prop.bind, &[]);
+                    pass.draw(0..4, 0..1);
+                }
             }
             if lower {
                 self.draw_lower(&mut pass)?;

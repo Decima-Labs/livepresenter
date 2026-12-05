@@ -127,6 +127,8 @@ pub enum ProblemCode {
     FollowUnreachable,
     FollowStoreFailed,
     ProPresenterBusy,
+    PropNotUp,
+    PropsFull,
 }
 
 impl ProblemCode {
@@ -155,6 +157,7 @@ impl ProblemCode {
             | Self::LayoutNotFound
             | Self::StageLayoutNotFound
             | Self::LookNotFound
+            | Self::PropNotUp
             | Self::BackupNotFound
             | Self::AudioNoOutput
             | Self::AudioNoInput
@@ -187,6 +190,7 @@ impl ProblemCode {
             | Self::StageLayoutLibraryFull
             | Self::LookExists
             | Self::LookLibraryFull
+            | Self::PropsFull
             | Self::SyncOn
             | Self::SyncOff
             | Self::MediaNotMissing
@@ -397,6 +401,8 @@ impl ProblemCode {
                 "The stage layouts couldn't be saved; nothing was changed"
             }
             Self::LookNotFound => "No look has that id",
+            Self::PropNotUp => "That prop isn't up; nothing was changed",
+            Self::PropsFull => "As many props are up as can be; take one down first",
             Self::LookExists => "A look already has that id; nothing was changed",
             Self::LookLibraryFull => "The looks are as many as can be kept; delete one first",
             Self::LookStoreFailed => "The looks couldn't be saved; nothing was changed",

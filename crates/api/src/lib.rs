@@ -388,9 +388,12 @@ pub struct State {
     /// The message shown over what is live; present only while one is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<messages::ShownMessage>,
-    /// The prop above the slides; present only while one is up.
+    /// The top prop above the slides; present only while one is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prop: Option<props::ShownProp>,
+    /// Every prop above the slides, bottom to top.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub props: Vec<props::ShownProp>,
     /// The lower third on the stream, and the audience screen if asked; present only while one is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lower_third: Option<lower_thirds::ShowLowerThird>,

@@ -17,7 +17,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::serve::ListenerExt;
 use axum::{Json, Router};
-use livepresenter_api::library::{Cue, PlaylistId, PlaylistPlace, Slide};
+use livepresenter_api::library::{Cue, MediaId, MediaKind, PlaylistId, PlaylistPlace, Slide};
+use livepresenter_api::props::{ClearProp, ShowProp};
 use livepresenter_api::remote::{
     DEFAULT_PORT, LABEL_MAX_CHARS, PAIRED_FOR_DAYS, PairPhone, PhoneRole, RemoteOn, RemoteStatus,
 };
@@ -332,6 +333,8 @@ fn lan_router(shared: Shared) -> Router {
         .route("/go", post(go))
         .route("/looks", get(looks))
         .route("/look", post(use_look))
+        .route("/props", get(props))
+        .route("/prop", post(toggle_prop))
         .layer(DefaultBodyLimit::max(BODY_MAX_BYTES))
         .layer(axum::middleware::from_fn_with_state(
             shared.clone(),
@@ -570,9 +573,10 @@ async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
 
 /// What the phone shows: what it may do, the live slide's words, the next slide's, where in the
 /// item it is, the playlist place it went up from, the slide's notes, the look the screens show
-/// and this Mac's clock.
+/// and this Mac's clock, and the props up.
 #[derive(Debug, Default, Serialize)]
 struct Showing {
+    props: Vec<MediaId>,
     role: Option<PhoneRole>,
     live: Option<String>,
     next: Option<String>,
@@ -600,6 +604,7 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
     let clock = jiff::ZonedDateTime::now().strftime("%-I:%M %p").to_string();
     let look = look_routes::showing(shared, &state.screens).map(|(id, _)| id);
     Ok(Showing {
+        props: state.props.into_iter().map(|prop| prop.media).collect(),
         look,
         clock,
         ..match state.live {
@@ -830,6 +835,61 @@ async fn use_look(
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), look = %chosen.look, "the phone remote switched the look");
     let shown = perform(&shared, Command::Live(LiveCmd::UseLook(chosen)), Some(turn)).await;
+    answered(&shared, shown).await
+}
+
+/// The most pictures the phone lists to put up as props, so a large library stays one short list.
+const PHONE_PROPS_MAX: usize = 60;
+
+/// The pictures in Media the phone can put up as props.
+async fn props(State(shared): State<Shared>) -> Response {
+    let props: Vec<serde_json::Value> = shared
+        .media
+        .list()
+        .media
+        .into_iter()
+        .filter(|item| item.kind == MediaKind::Image)
+        .take(PHONE_PROPS_MAX)
+        .map(|item| serde_json::json!({ "id": item.id, "name": item.name }))
+        .collect();
+    Json(serde_json::json!({ "props": props })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneProp {
+    media: MediaId,
+}
+
+/// Puts a prop up above the others, or takes that one prop down when it is already up.
+async fn toggle_prop(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Body,
+) -> Response {
+    let chosen = match object_body::<PhoneProp>(body) {
+        Ok(chosen) => chosen,
+        Err(response) => return *response,
+    };
+    let state = match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => state,
+        Err(response) => return response,
+    };
+    let up = state.props.iter().any(|prop| prop.media == chosen.media);
+    let command = if up {
+        LiveCmd::ClearProp(ClearProp {
+            media: Some(chosen.media.clone()),
+        })
+    } else {
+        LiveCmd::ShowProp(ShowProp {
+            media: chosen.media.clone(),
+            place: None,
+            transition: None,
+        })
+    };
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    tracing::info!(peer = %peer.ip(), prop = %chosen.media, up = !up, "the phone remote changed a prop");
+    let shown = perform(&shared, Command::Live(command), Some(turn)).await;
     answered(&shared, shown).await
 }
 

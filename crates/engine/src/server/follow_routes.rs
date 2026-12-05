@@ -15,7 +15,7 @@ use livepresenter_api::command::{Clear, Command, LiveCmd, Pause, Play, Seek, Sho
 use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::TimerId;
 use livepresenter_api::messages::{ClearMessage, ShowMessage};
-use livepresenter_api::props::{ClearProp, ShowProp};
+use livepresenter_api::props::{ClearProp, ShowProp, ShownProp};
 use livepresenter_api::screens::{ClearStageNote, Freeze, Look, SetLook, StageNote, Unfreeze};
 use livepresenter_api::stage::StageScreen;
 use livepresenter_api::stage_layouts::SetStageLayout;
@@ -320,18 +320,7 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
             },
         ));
     }
-    if have.prop != want.prop {
-        steps.push((
-            "prop",
-            match &want.prop {
-                Some(prop) => LiveCmd::ShowProp(ShowProp {
-                    media: prop.media.clone(),
-                    place: prop.place,
-                }),
-                None => LiveCmd::ClearProp(ClearProp {}),
-            },
-        ));
-    }
+    steps.extend(prop_steps(&have.props, &want.props).map(|step| ("prop", step)));
     if here.note != there.note {
         steps.push((
             "stage note",
@@ -356,6 +345,30 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
         steps.push(("unfreeze", LiveCmd::Unfreeze(Unfreeze {})));
     }
     steps
+}
+
+/// Each prop the follower has that the main doesn't, taken down, then each the main has that the
+/// follower lacks or shows otherwise, put up.
+fn prop_steps<'a>(
+    have: &'a [ShownProp],
+    want: &'a [ShownProp],
+) -> impl Iterator<Item = LiveCmd> + 'a {
+    let gone = have
+        .iter()
+        .filter(|gone| want.iter().all(|prop| prop.media != gone.media))
+        .map(|gone| {
+            LiveCmd::ClearProp(ClearProp {
+                media: Some(gone.media.clone()),
+            })
+        });
+    let shown = want.iter().filter(|prop| !have.contains(prop)).map(|prop| {
+        LiveCmd::ShowProp(ShowProp {
+            media: prop.media.clone(),
+            place: prop.place,
+            transition: prop.transition,
+        })
+    });
+    gone.chain(shown)
 }
 
 /// Each timer to set to the main's reading, or to take off (`None`); one a second off is left
