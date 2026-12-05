@@ -126,6 +126,7 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 },
             )?;
             let cue = Cue::Scripture {
+                r#macro: None,
                 bible,
                 passage: found.passage,
                 verses_per_slide,

@@ -1,0 +1,75 @@
+//! The macros a playlist item or a song slide runs as it goes live: an item's as it goes up from
+//! another item, and a slide's as it goes up from another slide. A macro's own steps set off
+//! neither, so a macro that moves the slides can't run another, or itself, in a loop.
+
+use livepresenter_api::library::{Cue, MacroId};
+use livepresenter_api::{Live, State};
+
+use super::{Shared, UserEvent, ask, macro_routes};
+
+tokio::task_local! {
+    /// Set on the task while a macro's steps run.
+    static STEPPING: ();
+}
+
+/// Runs `steps` as a macro's steps, so the slides they put up run no macros of their own.
+pub(super) async fn stepping<F: Future>(steps: F) -> F::Output {
+    STEPPING.scope((), steps).await
+}
+
+/// The macros `live` runs as it replaces what is up now, the item's before the slide's; none
+/// while a macro's steps put it up or while this Mac follows its main, which runs its own.
+pub(super) async fn due(shared: &Shared, live: &Live) -> Vec<MacroId> {
+    let Live::Cue { cue, index, .. } = live else {
+        return Vec::new();
+    };
+    if STEPPING.try_with(|()| ()).is_ok() || shared.follow.mode() == crate::follow::Mode::Following
+    {
+        return Vec::new();
+    }
+    let item = cue.cue_macro().cloned();
+    let slide = match cue {
+        Cue::Song {
+            song, arrangement, ..
+        } => shared.songs.macro_at(song, arrangement.as_ref(), *index),
+        _ => None,
+    };
+    if item.is_none() && slide.is_none() {
+        return Vec::new();
+    }
+    let Ok(was) = ask(&shared.proxy, None, UserEvent::State).await else {
+        return Vec::new();
+    };
+    let (same_item, same_slide) = match &was.live {
+        Live::Cue {
+            cue: was,
+            index: at,
+            ..
+        } if was.same_item(cue) => (true, at == index),
+        _ => (false, false),
+    };
+    item.filter(|_| !same_item)
+        .into_iter()
+        .chain(slide.filter(|_| !same_slide))
+        .collect()
+}
+
+/// Runs each macro in turn, as a stored macro runs, logging one that is gone or stops at a step,
+/// and answers with what is live after them; nothing when there were none.
+pub(super) async fn fire(shared: &Shared, due: Vec<MacroId>) -> Option<State> {
+    if due.is_empty() {
+        return None;
+    }
+    for id in due {
+        let Some(stored) = shared.macros.find(&id) else {
+            tracing::warn!(r#macro = %id, "a slide's macro is gone from the library");
+            continue;
+        };
+        tracing::info!(r#macro = %id, "a slide went live and runs its macro");
+        let response = Box::pin(macro_routes::steps(shared, &stored, "cue")).await;
+        if !response.status().is_success() {
+            tracing::warn!(r#macro = %id, status = %response.status(), "a slide's macro stopped at a step");
+        }
+    }
+    ask(&shared.proxy, None, UserEvent::State).await.ok()
+}

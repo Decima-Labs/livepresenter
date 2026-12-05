@@ -59,6 +59,7 @@ mod backing;
 mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
+mod cue_macros;
 mod display_routes;
 mod follow_routes;
 mod identify_routes;
@@ -2061,6 +2062,7 @@ async fn perform_now(
         _ => None,
     };
     let track = backing::wanted(&shared, &live).await;
+    let due = cue_macros::due(&shared, &live).await;
     let counts = match &live {
         Live::Cue {
             cue: Cue::Timer { timer, .. },
@@ -2091,7 +2093,7 @@ async fn perform_now(
     };
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
-        Ok(state) => {
+        Ok(mut state) => {
             // While following, the main logs the song; logging it here too would count it twice.
             if let Some(song) =
                 song.filter(|_| shared.follow.mode() != crate::follow::Mode::Following)
@@ -2112,6 +2114,9 @@ async fn perform_now(
             }
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
+            }
+            if let Some(now) = cue_macros::fire(&shared, due).await {
+                state = now;
             }
             if autoplay {
                 return play_now(&shared).await;

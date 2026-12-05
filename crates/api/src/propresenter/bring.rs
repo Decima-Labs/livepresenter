@@ -346,21 +346,16 @@ fn playlist(
                 file,
                 arrangement,
             } => match by_file.get(&file.to_lowercase()) {
-                Some(from_file) => items.push(Cue::Song {
-                    song: from_file.song.clone(),
-                    theme: None,
-                    background: None,
-                    arrangement: arrangement.and_then(|chosen| {
+                Some(from_file) => items.push(Cue::song(
+                    from_file.song.clone(),
+                    arrangement.and_then(|chosen| {
                         from_file
                             .arrangements
                             .iter()
                             .find(|(id, _)| id == &chosen)
                             .map(|(_, name)| name.clone())
                     }),
-                    transition: None,
-                    advance_s: None,
-                    track: None,
-                }),
+                )),
                 None => match placeholder(&name, &file) {
                     Some(title) => {
                         missing += 1;

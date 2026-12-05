@@ -1,5 +1,7 @@
 //! The stored macros' routes, and running one, which is a live command; see `run` in the server.
 
+use std::pin::Pin;
+
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
 use axum::http::header::CONTENT_TYPE;
@@ -12,7 +14,7 @@ use livepresenter_api::{Problem, ProblemCode, Scope, routes};
 use tokio::sync::OwnedMutexGuard;
 
 use super::song_routes::refused;
-use super::{Access, Shared, forbidden, guarded, object_body, perform, problem};
+use super::{Access, Shared, cue_macros, forbidden, guarded, object_body, perform, problem};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -52,23 +54,35 @@ pub(super) async fn run(
     let token = caller.id.clone();
     let task = tokio::spawn(async move {
         let _turn = turn;
+        steps(&shared, &stored, &token).await
+    });
+    task.await.unwrap_or_else(|error| {
+        tracing::error!(%error, "a macro stopped");
+        problem(ProblemCode::MacroStopped, "see the engine log")
+    })
+}
+
+/// Runs a macro's commands in order, for `by`, stopping at the first that is refused. The slides
+/// they put up run no macros of their own.
+pub(super) fn steps<'a>(
+    shared: &'a Shared,
+    stored: &'a Macro,
+    by: &'a str,
+) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
+    Box::pin(cue_macros::stepping(async move {
         let steps = stored.commands.commands();
         let mut last = None;
         for (index, command) in steps.iter().enumerate() {
             let operation = command.kind().operation().id;
-            tracing::info!(r#macro = %stored.id, step = index + 1, command = operation, token, "macro step");
-            let response = perform(&shared, command.clone(), None).await;
+            tracing::info!(r#macro = %stored.id, step = index + 1, command = operation, token = by, "macro step");
+            let response = perform(shared, command.clone(), None).await;
             if !response.status().is_success() {
                 return step_refused(response, index + 1, steps.len(), operation).await;
             }
             last = Some(response);
         }
         last.unwrap_or_else(|| problem(ProblemCode::MacroStopped, "the macro has no commands"))
-    });
-    task.await.unwrap_or_else(|error| {
-        tracing::error!(%error, "a macro stopped");
-        problem(ProblemCode::MacroStopped, "see the engine log")
-    })
+    }))
 }
 
 /// The refused step's own problem, its detail saying which step it was.

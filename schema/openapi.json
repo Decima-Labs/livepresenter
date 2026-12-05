@@ -2116,6 +2116,17 @@
                 "const": "song",
                 "type": "string"
               },
+              "macro": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MacroId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A stored macro that runs as this item goes up from another, such as starting a timer."
+              },
               "song": {
                 "$ref": "#/components/schemas/SongId"
               },
@@ -2179,6 +2190,17 @@
               "kind": {
                 "const": "scripture",
                 "type": "string"
+              },
+              "macro": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MacroId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A stored macro that runs as this item goes up from another, such as starting a timer."
               },
               "parallel": {
                 "anyOf": [
@@ -2252,6 +2274,17 @@
                 "const": "media",
                 "type": "string"
               },
+              "macro": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MacroId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A stored macro that runs as this item goes up from another, such as starting a timer."
+              },
               "media": {
                 "$ref": "#/components/schemas/MediaId"
               },
@@ -2302,6 +2335,17 @@
               "kind": {
                 "const": "input",
                 "type": "string"
+              },
+              "macro": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MacroId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A stored macro that runs as this item goes up from another, such as starting a timer."
               },
               "transition": {
                 "anyOf": [
@@ -2387,6 +2431,17 @@
                 "const": "timer",
                 "type": "string"
               },
+              "macro": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MacroId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A stored macro that runs as this item goes up from another, such as starting a timer."
+              },
               "timer": {
                 "$ref": "#/components/schemas/TimerId"
               },
@@ -2429,6 +2484,17 @@
               },
               "layout": {
                 "$ref": "#/components/schemas/LayoutId"
+              },
+              "macro": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MacroId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A stored macro that runs as this item goes up from another, such as starting a timer."
               },
               "transition": {
                 "anyOf": [
@@ -6852,6 +6918,13 @@
             },
             "type": "array"
           },
+          "macros": {
+            "description": "Slides that run a stored macro each time they go live, such as starting the sermon timer.",
+            "items": {
+              "$ref": "#/components/schemas/SlideMacro"
+            },
+            "type": "array"
+          },
           "notes": {
             "description": "Slides with notes of their own, such as \"Band drops out\" or \"Pastor prays\", shown on the\nstage screen's Notes box and the remote while the slide is live, never to the audience.",
             "items": {
@@ -7774,6 +7847,27 @@
         "required": [
           "slide",
           "items"
+        ],
+        "type": "object"
+      },
+      "SlideMacro": {
+        "additionalProperties": false,
+        "description": "The macro one slide runs as it goes live.",
+        "properties": {
+          "macro": {
+            "$ref": "#/components/schemas/MacroId"
+          },
+          "slide": {
+            "description": "Which of its section's slides, counted from 0.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slide",
+          "macro"
         ],
         "type": "object"
       },

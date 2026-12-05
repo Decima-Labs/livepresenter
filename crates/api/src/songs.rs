@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::SlideText;
 use crate::layouts::Items;
-use crate::library::{Label, MediaId, SongId, SongSummary};
+use crate::library::{Label, MacroId, MediaId, SongId, SongSummary};
 use crate::screens::{NoteText, Transition};
 use crate::theme::{Rgb, ThemeId};
 
@@ -58,6 +58,8 @@ pub enum SongError {
     Labels,
     #[error("a slide's notes name one of its section's slides, counted from 0, once")]
     Notes,
+    #[error("a slide's macro names one of its section's slides, counted from 0, once")]
+    Macros,
     #[error("a switched-off slide names one of its section's slides, counted from 0, once")]
     Off,
 }
@@ -80,6 +82,7 @@ impl SongError {
             Self::Transitions,
             Self::Labels,
             Self::Notes,
+            Self::Macros,
             Self::Off,
         ]
         .iter()
@@ -172,6 +175,9 @@ pub struct Section {
     /// stage screen's Notes box and the remote while the slide is live, never to the audience.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<SlideNote>,
+    /// Slides that run a stored macro each time they go live, such as starting the sermon timer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub macros: Vec<SlideMacro>,
     /// Slides switched off, counted from 0: kept in the song, stepped over by Next, Back and an
     /// advancing item, and not put live from the app.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -196,6 +202,15 @@ pub struct SlideNote {
     pub note: NoteText,
 }
 
+/// The macro one slide runs as it goes live.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlideMacro {
+    /// Which of its section's slides, counted from 0.
+    pub slide: u16,
+    pub r#macro: MacroId,
+}
+
 /// One slide's own boxes of words, text, shapes and pictures.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -214,6 +229,12 @@ pub struct SlideTransition {
     pub transition: Transition,
 }
 
+/// Whether each of `slides` is one of a section's `count` slides, named once.
+fn once(mut slides: impl Iterator<Item = u16>, count: usize) -> bool {
+    let mut seen = BTreeSet::new();
+    slides.all(|slide| usize::from(slide) < count && seen.insert(slide))
+}
+
 impl Section {
     /// A section of words and their chords alone, with nothing of its own besides.
     #[must_use]
@@ -229,6 +250,7 @@ impl Section {
             transitions: Vec::new(),
             labels: Vec::new(),
             notes: Vec::new(),
+            macros: Vec::new(),
             off: Vec::new(),
         }
     }
@@ -249,6 +271,15 @@ impl Section {
             .iter()
             .find(|own| usize::from(own.slide) == slide)
             .map(|own| &own.note)
+    }
+
+    /// The macro the section's `slide`th slide runs as it goes live, when it has one.
+    #[must_use]
+    pub fn slide_macro(&self, slide: usize) -> Option<&MacroId> {
+        self.macros
+            .iter()
+            .find(|own| usize::from(own.slide) == slide)
+            .map(|own| &own.r#macro)
     }
 
     /// Whether the section's `slide`th slide is switched off.
@@ -534,45 +565,31 @@ impl TryFrom<SongFields> for Song {
                 return Err(SongError::Chords);
             }
             let count = section.slides().count();
-            let mut looked = BTreeSet::new();
-            if section
-                .looks
-                .iter()
-                .any(|look| usize::from(look.slide) >= count || !looked.insert(look.slide))
-            {
-                return Err(SongError::Looks);
-            }
-            let mut moved = BTreeSet::new();
-            if section
-                .transitions
-                .iter()
-                .any(|own| usize::from(own.slide) >= count || !moved.insert(own.slide))
-            {
-                return Err(SongError::Transitions);
-            }
-            let mut labelled = BTreeSet::new();
-            if section
-                .labels
-                .iter()
-                .any(|own| usize::from(own.slide) >= count || !labelled.insert(own.slide))
-            {
-                return Err(SongError::Labels);
-            }
-            let mut noted = BTreeSet::new();
-            if section
-                .notes
-                .iter()
-                .any(|own| usize::from(own.slide) >= count || !noted.insert(own.slide))
-            {
-                return Err(SongError::Notes);
-            }
-            let mut offed = BTreeSet::new();
-            if section
-                .off
-                .iter()
-                .any(|slide| usize::from(*slide) >= count || !offed.insert(*slide))
-            {
-                return Err(SongError::Off);
+            let checks = [
+                (
+                    once(section.looks.iter().map(|own| own.slide), count),
+                    SongError::Looks,
+                ),
+                (
+                    once(section.transitions.iter().map(|own| own.slide), count),
+                    SongError::Transitions,
+                ),
+                (
+                    once(section.labels.iter().map(|own| own.slide), count),
+                    SongError::Labels,
+                ),
+                (
+                    once(section.notes.iter().map(|own| own.slide), count),
+                    SongError::Notes,
+                ),
+                (
+                    once(section.macros.iter().map(|own| own.slide), count),
+                    SongError::Macros,
+                ),
+                (once(section.off.iter().copied(), count), SongError::Off),
+            ];
+            if let Some((_, error)) = checks.into_iter().find(|(fine, _)| !fine) {
+                return Err(error);
             }
         }
         if !(-TRANSPOSE_MAX..=TRANSPOSE_MAX).contains(&fields.transpose) {
