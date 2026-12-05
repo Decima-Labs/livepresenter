@@ -81,6 +81,7 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
                     .collect::<Result<_, _>>()?,
                 crossfade_ms: FadeMs::try_from(crossfade_ms)?,
                 repeat: !once,
+                shuffle: false,
             };
             serde_json::to_string(&client.audio_play(&play)?)?
         }
