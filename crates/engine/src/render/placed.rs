@@ -180,6 +180,13 @@ impl TextBox {
         } else {
             Style::Normal
         };
+        let capitals;
+        let text = if theme.all_caps {
+            capitals = text.to_uppercase();
+            capitals.as_str()
+        } else {
+            text
+        };
         self.buffer.set_text(
             text,
             &Attrs::new().family(family).weight(weight).style(style),

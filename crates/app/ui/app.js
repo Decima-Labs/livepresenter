@@ -176,6 +176,7 @@ function slide(text, theme, emptyText, beside) {
       textAlign: style.align,
       justifyContent: JUSTIFY[style.position] ?? "center",
       padding: cqw(style.margin),
+      textTransform: style.all_caps ? "uppercase" : "",
       ...effectStyle(style.effects, cqw),
     } : { fontSize: cqw(88), textAlign: "center", justifyContent: "center", padding: cqw(120) },
   }, words));
@@ -4018,6 +4019,7 @@ function fillThemeForm() {
   $("#thFont").value = theme.text.font_name ? `installed:${theme.text.font_name}` : theme.text.font;
   $("#thSize").value = theme.text.size;
   $("#thMargin").value = theme.text.margin;
+  $("#thCaps").checked = Boolean(theme.text.all_caps);
   const tr = theme.translation;
   $("#thTrOn").checked = Boolean(tr);
   $("#thTrSize").value = tr?.size ?? Math.max(16, Math.round(theme.text.size * 0.7));
@@ -7429,6 +7431,10 @@ $("#thFont").addEventListener("change", () => themeInput((t) => {
 }));
 $("#thSize").addEventListener("input", () => themeInput((t) => { t.text.size = $("#thSize").valueAsNumber; }));
 $("#thMargin").addEventListener("input", () => themeInput((t) => { t.text.margin = $("#thMargin").valueAsNumber; }));
+$("#thCaps").addEventListener("change", () => themeInput((t) => {
+  if ($("#thCaps").checked) t.text.all_caps = true;
+  else delete t.text.all_caps;
+}));
 $$("#thAlign [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.align = button.dataset.v; })));
 $$("#thPosition [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.position = button.dataset.v; })));
 $$("#thCopyright [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => {

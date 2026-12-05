@@ -7662,6 +7662,10 @@
           "align": {
             "$ref": "#/components/schemas/Align"
           },
+          "all_caps": {
+            "default": false,
+            "type": "boolean"
+          },
           "bold": {
             "default": false,
             "type": "boolean"
